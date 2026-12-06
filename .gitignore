@@ -1,0 +1,15 @@
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.apl
+*.rar
+*.7z
+*.zst
+*.zip
+*.exe
+*.dll
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Local-server config for JFZR.exe (tencent 1.5.93 engine). Gateway 3332 / WorldStatus 3333 / Game 3331.
+     Resources: sibling ..\Resource. Original vfun config backed up in backup_vfun\. -->
+<config>
+  <publisher>
+    <name value="tencent" />
+  </publisher>
+  <publisher_tencent>
+    <standalone value="true" />
+    <accountid value="10001" />
+    <serverip value="127.0.0.1" />
+    <serverport value="3332" />
+    <loginmodule_enable value="false" />
+    <worldmonitor_enable value="false" />
+    <itcaddresses value="" />
+  </publisher_tencent>
+  <antihacking>
+    <enable value="false" />
+    <servicemode value="dev" />
+  </antihacking>
+  <dev>
+    <worldlisturl value="WorldList.xml" />
+  </dev>
+  <gateway>
+    <ip value="127.0.0.1" />
+    <port value="3332" />
+  </gateway>
+  <logging>
+    <enable value="true" />
+    <debuglogfilebasename_client value="Client.ktest.log" />
+    <ExceptionLogFile value="true" />
+    <uilogenable value="true" />
+    <uilogfilebasename value="storage-ui.local.apl" />
+  </logging>
+  <lua>
+    <config value="/Init.lua" />
+  </lua>
+  <sdb>
+    <dblist value="Database/DBList.xml" />
+    <isxml value="1" />
+    <preloading value="true" />
+  </sdb>
+  <audio>
+    <enable value="true" />
+    <fmodexproject value="Sound/Sound.fev" />
+    <fmodexmetadata value="Sound/Sound.txt" />
+  </audio>
+  <camera>
+    <fov value="45" />
+    <addCameraHeight value="2.5" />
+  </camera>
+  <autologin>
+    <id value="10001" />
+    <password value="1" />
+  </autologin>
+  <resource>
+    <path_1 value="../Resource/AppleMain" />
+    <path_2 value="../Resource/Common" />
+    <path_3 value="../Resource/Common/Script" />
+    <path_4 value="../Resource/DummyRdb" />
+    <path_5 value="../Resource/AppleMain/UI2" />
+  </resource>
+  <ui>
+    <entry value="main.swf" />
+    <floatingHeader value="FloatingHeader.swf" />
+    <headStamp value="HeadStamp.swf" />
+    <uiFont value="fontconfig.xml" />
+  </ui>
+  <window>
+    <iconpath value="" />
+    <title value="疾风之刃" />
+  </window>
+</config>
