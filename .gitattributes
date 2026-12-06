@@ -1,0 +1,4 @@
+# Overlay SHA-256 covers on-disk bytes, including on autocrlf-enabled Windows clones.
+kritika_test/** -text
+Resource/** -text
+overlay.sha256 text eol=lf

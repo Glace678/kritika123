@@ -1,0 +1,76 @@
+﻿Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+function Resolve-OverlayRoot([string]$Root) {
+    $r = Get-Item -Force -LiteralPath $Root
+    if (!$r.PSIsContainer -or ($r.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Expected a real game directory.' }
+    return [IO.Path]::GetFullPath($r.FullName)
+}
+function Checked-Child([string]$Root,[string]$Rel) {
+    if (!$Rel -or $Rel.Contains('\') -or $Rel.Contains(':') -or $Rel -match '(^|/)(\.{1,2}|)(/|$)' -or [IO.Path]::IsPathRooted($Rel)) {
+        throw 'Unsafe relative path in overlay metadata.'
+    }
+    $p = $Root
+    foreach ($part in $Rel.Split('/')) {
+        if ($part.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { throw 'Invalid overlay path component.' }
+        $p = Join-Path $p $part
+        $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+        if ($null -ne $i -and ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing link/reparse path: $Rel" }
+    }
+    return $p
+}
+function File-Sha([string]$File) {
+    if ([IO.File]::Exists($File)) { return (Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash.ToLowerInvariant() }
+    if ([IO.Directory]::Exists($File)) { throw 'A file destination is an existing directory.' }
+    return $null
+}
+function Install-Bytes([string]$Src,[string]$Dst) {
+    $dir = [IO.Path]::GetDirectoryName($Dst)
+    $null = [IO.Directory]::CreateDirectory($dir)
+    $tmp = Join-Path $dir ('.overlay-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::Copy($Src,$tmp,$false)
+        if ([IO.File]::Exists($Dst)) {
+            # File.Replace requires a nonempty backup path on some .NET hosts.
+            $replaced = $tmp + '.prior'
+            [IO.File]::Replace($tmp,$Dst,$replaced)
+            if ([IO.File]::Exists($replaced)) { [IO.File]::Delete($replaced) }
+        } else { [IO.File]::Move($tmp,$Dst) }
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+}
+function Read-SafeXml([string]$File) {
+    $x = New-Object Xml.XmlDocument
+    $x.PreserveWhitespace = $true; $x.XmlResolver = $null
+    $settings = New-Object Xml.XmlReaderSettings
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit; $settings.XmlResolver = $null
+    $settings.MaxCharactersInDocument = 33554432
+    $reader = [Xml.XmlReader]::Create($File,$settings)
+    try { $x.Load($reader) } finally { $reader.Dispose() }
+    return ,$x
+}
+function Preserve-LocalLogin([string]$Old,[string]$Stage) {
+    $oldXml = Read-SafeXml $Old
+    $newXml = Read-SafeXml $Stage
+    foreach ($xpath in @('/config/publisher_tencent/accountid','/config/autologin/id','/config/autologin/password')) {
+        $a = $oldXml.SelectNodes($xpath); $b = $newXml.SelectNodes($xpath)
+        if ($a.Count -gt 1 -or $b.Count -ne 1) { throw 'Ambiguous login configuration; not overwriting it.' }
+        if ($a.Count -eq 1 -and $a[0].HasAttribute('value')) {
+            $b[0].SetAttribute('value', $a[0].GetAttribute('value'))
+        }
+    }
+    $newXml.Save($Stage)
+}
+function Save-Journal([string]$File,$Journal) {
+    $data = $Journal | ConvertTo-Json -Depth 5
+    $tmp = $File + '.' + [Guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText($tmp,$data,(New-Object Text.UTF8Encoding($false)))
+    try { Install-Bytes $tmp $File } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+}
+function Validate-Rel([string]$Rel) {
+    if ($Rel -cnotmatch '^(kritika_test|Resource)/.+$') { throw 'Overlay mapping is outside its two allowed trees.' }
+}
+function Open-OverlayLock([string]$Game) {
+    $parent = Checked-Child $Game 'overlay-backups'
+    $null = [IO.Directory]::CreateDirectory($parent)
+    $lock = Checked-Child $parent '.overlay.lock'
+    return [IO.File]::Open($lock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+}
