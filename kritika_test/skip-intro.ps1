@@ -1,4 +1,4 @@
-param([int]$First = 80, [int]$Second = 140, [string]$Key = "ESC")
+﻿param([int]$First = 80, [int]$Second = 140, [string]$Key = "ESC")
 # The startup intro movie never finishes (bink decode/present stalls) and
 # leaves a black window. Nudging ESC advances it to channel/character select.
 Add-Type @"

@@ -1,4 +1,12 @@
-# Overlay SHA-256 covers on-disk bytes, including on autocrlf-enabled Windows clones.
+# Installer checks exact bytes, not a normalized text representation.
 kritika_test/** -text
 Resource/** -text
+tools/templates/** -text
+# Authored PS scripts are UTF-8 BOM + CRLF, batches CRLF without BOM;
+# keep those EXACT bytes in both the index and every checkout.
+*.ps1 -text whitespace=trailing-space,space-before-tab,cr-at-eol
+*.cmd -text whitespace=trailing-space,space-before-tab,cr-at-eol
 overlay.sha256 text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+.gitattributes text eol=lf

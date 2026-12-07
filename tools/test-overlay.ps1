@@ -6,7 +6,62 @@ $root=Join-Path ([IO.Path]::GetTempPath()) ('kritika-overlay-test-'+[Guid]::NewG
 function Verify($Condition,[string]$Message) { if (!$Condition) { throw $Message } }
 function Write-Test([string]$p,[string]$s) { $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); [IO.File]::WriteAllText($p,$s) }
 function Must-Fail([scriptblock]$cmd) { $failed=$false; try { & $cmd | Out-Null } catch {$failed=$true}; Verify $failed 'Expected a safe refusal.' }
+# These checks also run on Windows PowerShell 5.1; use its parser when hosted there.
+function Test-ScriptBytes([string]$Tree) {
+ $scripts=@(Get-ChildItem -LiteralPath $Tree -Recurse -File -Filter '*.ps1')
+ Verify ($scripts.Count -gt 0) 'No PowerShell scripts found.'
+ foreach ($f in $scripts) {
+  $b=[IO.File]::ReadAllBytes($f.FullName)
+  Verify ($b.Length -ge 3 -and $b[0] -eq 239 -and $b[1] -eq 187 -and $b[2] -eq 191) ('Missing UTF-8 BOM: '+$f.Name)
+  $utf=New-Object Text.UTF8Encoding($false,$true)
+  $s=$utf.GetString($b,3,$b.Length-3)
+  Verify ($s -notmatch '(?<!\r)\n|\r(?!\n)') ('Non-CRLF script: '+$f.Name)
+  $tokens=$null; $problems=$null
+  $ast=[Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$tokens,[ref]$problems)
+  Verify ($problems.Count -eq 0) ('Parse failure: '+$f.Name)
+  # A PS7 host also accepts syntax that the 5.1 parser rejects. Inspect actual tokens/ASTs,
+  # not text (question marks can legitimately appear in regexes, comments and strings).
+  $modern=@($tokens | Where-Object { @('QuestionQuestion','QuestionQuestionEquals','QuestionDot','QuestionLBracket','AndAnd','OrOr') -contains $_.Kind.ToString() })
+  Verify ($modern.Count -eq 0) ('Unsupported Windows PowerShell 5.1 token: '+$f.Name)
+  $ternary=$ast.Find({param($node) $node.GetType().Name -eq 'TernaryExpressionAst'},$true)
+  Verify ($null -eq $ternary) ('Unsupported ternary expression: '+$f.Name)
+ }
+ foreach ($f in @(Get-ChildItem -LiteralPath $Tree -Recurse -File -Filter '*.cmd')) {
+  $s=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f.FullName))
+  Verify ($s.Contains("`r`n") -and $s -notmatch '(?<!\r)\n|\r(?!\n)') ('Non-CRLF batch: '+$f.Name)
+ }
+ return $scripts.Count
+}
+function Test-FreshCheckout([string]$Source,[string]$Work) {
+ $checkout=Join-Path $Work 'git-autocrlf-true'
+ $null=[IO.Directory]::CreateDirectory($Work)
+ & git -c core.autocrlf=true clone --quiet --no-local --config core.autocrlf=true -- $Source $checkout
+ if ($LASTEXITCODE -ne 0) { throw 'Fresh Git checkout failed.' }
+ $configured=(& git -C $checkout config --get core.autocrlf)
+ Verify ($LASTEXITCODE -eq 0 -and $configured -eq 'true') 'Fresh checkout has no autocrlf=true.'
+ $n=Test-ScriptBytes $checkout
+ $fixture=Join-Path $Work 'fresh-fixture'
+ $null=[IO.Directory]::CreateDirectory($fixture)
+ $record=Join-Path $fixture 'kritika_test/systemconfig.xml'
+ Write-Test $record '<config><autologin><id value="synthetic"/></autologin></config>'
+ $before=(Get-FileHash -LiteralPath $record -Algorithm SHA256).Hash
+ $apply=Join-Path $checkout 'apply-to-local.ps1'
+ & $apply -GameRoot $fixture -DryRun | Out-Null
+ & $apply -GameRoot $fixture | Out-Null
+ $file=@(Get-ChildItem -LiteralPath (Join-Path $fixture 'overlay-backups') -Recurse -File -Filter 'manifest.json')
+ Verify ($file.Count -eq 1) 'Clean checkout failed to create exactly one journal.'
+ & (Join-Path $checkout 'rollback-local.ps1') -GameRoot $fixture -BackupDir $file[0].DirectoryName | Out-Null
+ Verify ((Get-FileHash -LiteralPath $record -Algorithm SHA256).Hash -ceq $before) 'Fresh checkout rollback lost original bytes.'
+ Verify (![IO.File]::Exists((Join-Path $fixture 'kritika_test/start-local-game.ps1'))) 'Fresh rollback left an installed file.'
+ # Deliberate fixture-only corruption verifies that checksum enforcement was not weakened.
+ $template=Join-Path $checkout 'tools/templates/systemconfig.xml'
+ [IO.File]::AppendAllText($template,'<!--synthetic-corruption-->')
+ Must-Fail { & $apply -GameRoot $fixture -DryRun }
+ Write-Output ("PASS: fresh autocrlf=true checkout, " + $n + " BOM/CRLF scripts parsed, install, exact rollback, checksum rejection.")
+}
 try {
+ $null=Test-ScriptBytes $repo
+ Test-FreshCheckout $repo $root
  $game = Join-Path $root 'game'; $dir=Join-Path $game 'kritika_test'
  $account=Join-Path $dir 'systemconfig.xml'
  $cfg='<config><publisher_tencent><accountid value="fixture-account"/></publisher_tencent><autologin><id value="fixture-login"/><password value="fixture-placeholder"/></autologin></config>'
@@ -24,7 +79,7 @@ try {
  Verify ($null -ne $file) 'Missing manifest'
  $bdir=$file.DirectoryName; [xml]$installed=[IO.File]::ReadAllText($account)
  Verify ($installed.config.publisher_tencent.accountid.value -eq 'fixture-account' -and $installed.config.autologin.id.value -eq 'fixture-login' -and $installed.config.autologin.password.value -eq 'fixture-placeholder') 'Local login changed'
- Verify ($installed.config.logging.uilogenable.value -eq 'false') 'Production UI logging was not disabled'
+ Verify ($installed.config.logging.uilogenable.value -eq 'false' -and $installed.config.logging.debuglogenable.value -eq 'false' -and $installed.config.logging.uidebuglogenable.value -eq 'false') 'Production logging switches do not match the validated profile'
  $added=Join-Path $dir 'set-resolution.ps1'
  Verify ([IO.File]::Exists($added)) 'Missing installed script'
  & (Join-Path $repo 'rollback-local.ps1') -BackupDir $bdir -GameRoot $game -DryRun | Out-Null
