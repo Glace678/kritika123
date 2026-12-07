@@ -1,10 +1,26 @@
-# Kritika Local Client & Shared Resource Overlay (`Glace678/kritika123`)
+# 疾风之刃本地覆盖包
+此仓只提供自写启动器、配置与两个单机 Lua 公式，不附游戏、不替换可执行文件，不创建或复制 1.15 GB 的 UI 目录，不安装后台诊断探针。需要已经安装的本地 Windows 客户端和**匹配的本机服务端**。不要将本包用于在线服务。
 
-1:1 drop-in overlay transit repository for local Windows `E:\疾风之刃`:
+## 安装、预览和回退
+关闭游戏和启动器，在此仓根目录打开 PowerShell。示例使用现有安装的根目录（含 `kritika_test`、`Resource`），不是本仓的目录：
+```powershell
+.\apply-to-local.ps1 -GameRoot 'E:\疾风之刃' -DryRun
+.\apply-to-local.ps1 -GameRoot 'E:\疾风之刃'
+```
+预览不写盘。正式安装先核对文件清单及 SHA‑256，再备份并逐一安装；原有账号设置只在本机备份/保留。全新安装会使用空白登录模板，不会复制仓库历史版本的登录字段。**不要将备份目录或私人 systemconfig.xml 发送给他人。** 保存脚本回显的完整备份目录。回滚先预览再执行：
+```powershell
+.\rollback-local.ps1 -GameRoot 'E:\疾风之刃' -BackupDir '<本次备份的完整路径>' -DryRun
+.\rollback-local.ps1 -GameRoot 'E:\疾风之刃' -BackupDir '<本次备份的完整路径>'
+```
+安装后自己修改过的文件会触发冲突保护，不会被静默覆盖。先备份自己的新修改，再人工决定保留哪个版本。要用 vanilla 服务端，先回滚单机 Lua 覆盖，再切换服务端配置，不要混用价格曲线。
 
-- `kritika_test/` -> overlays `E:\疾风之刃\kritika_test\` (launchers, `systemconfig.xml`, resolution/UI/performance configs, minimal SWF patches or patch scripts).
-- `Resource/` -> overlays `E:\疾风之刃\Resource\` (shared client/server `Common/Script/Formula/*.lua`, `Common/Database/*.xml`, `FontConfig_zh-Hans.txt` delta/overrides for single-player zero-paywall rebalance so client tooltips & formulas match the server 100%).
-- `tools/` -> offline analysis, ALP/SDB/SWF inspection & deterministic patcher scripts, plus verification scripts.
-- `apply-to-local.ps1` / `rollback-local.ps1` -> safe one-command backup, apply, and rollback on Windows.
+## 正常启动与诊断
+双击 `kritika_test/启动游戏.cmd`。启动器首先检查本机三个监听端口，然后在启动游戏前修复 `option.xml` 真正的 XML 节点。不会启动第二个同路径客户端，默认不抢焦点、不合成跳片头按键。默认关闭重复的 UI 与 Debug 日志。需要排障时请先备份正式配置并在本机使用 `systemconfig.diag.xml`，复测后切回；不要上传含账号信息的日志。端口可连不代表游戏全部业务已准备好。
 
-> Do NOT commit `.exe`, `.dll`, `.db`, `.rar`, `.zst`, logs, credentials, or any file > 50 MiB.
+`set-resolution.ps1` 可单独用 `-DryRun` 检查，或显式 `-Width 1280 -Height 720`。它按 XML 节点而不是文件大小修复 `/allm/Option/Resolution` 与 `ScreenMode`；合法的其它设置予以保留。只用可解析的备份恢复损坏文件。维持本机现有质量/纹理设置，不凭静态字符串乱改显卡参数。
+
+## 已实测与仍需 Windows 确认的部分
+- PowerShell 7 在 Linux 隔离目录实际通过：哈希校验、干跑不写盘、保留合成登录、安装、拒绝覆盖安装后的修改、精确回滚、删除本包创建的文件、反复运行、240+ KiB UTF‑16 缺标签与错误 XML 回退。
+- 本机只读核验：`python tools/inspect-local-ui.py --self-test --swf <已有Main.swf> --exe <已有JFZR.exe>`。本次文件为 1,069,433 字节 CWS v8，展开 4,424,665 字节；根时间轴 1 帧、40 fps 元数据、1,855 个 Sprite 和 1,855 个初始化动作。没有 `__codexProbe` 字面标记。这个“40”是动画文件头，不是游戏实际帧率。可执行文件中找到了 `main.swf`、`uilogenable` 和 `uilogfilebasename` 配置字符串。
+- 静态证据能排除“该原始 SWF 含这个命名的刷屏探针”；不能独立证实当年的空白界面只由某一原因导致。需要在真实 Windows/D3D9 依次执行：两次启停检查原本丢失的设置；登录、选角、返回村镇；确认 HUD、背包、技能、商城和副本结算可见、可点击；检查无重复客户端及异常日志增长。此仓不宣称这些 Windows 画面已目测。
+- 两个本地客户端 Lua 与匹配服务端的 17,781 个已测数值向量相同；这不是“游戏所有原版公式都已验证”。其中高强保底为服务端判定；没有证据表明老 UI 会显示新的自写概率函数。

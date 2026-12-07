@@ -1,0 +1,43 @@
+﻿[CmdletBinding()]
+param([int]$TimeoutSeconds = 45, [switch]$AssistIntro, [switch]$KeepFocus)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+function Test-Port([int]$Port) {
+    $client = New-Object Net.Sockets.TcpClient
+    try { $pending = $client.ConnectAsync('127.0.0.1',$Port); return ($pending.Wait(250) -and $client.Connected) }
+    catch { return $false } finally { $client.Dispose() }
+}
+function Test-LocalServer { return (Test-Port 3331) -and (Test-Port 3332) -and (Test-Port 3333) }
+$exe = Join-Path $PSScriptRoot 'JFZR.exe'
+if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'JFZR.exe is missing from the local client directory.' }
+if (Get-Process -Name 'JFZR' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw 'This local client is already running.' }
+if (!(Test-LocalServer)) {
+    $start = Join-Path $PSScriptRoot 'ser/start-server.cmd'
+    if (!(Test-Path -LiteralPath $start -PathType Leaf)) { throw 'Missing ser/start-server.cmd.' }
+    & $start
+    if ($LASTEXITCODE -ne 0) { throw "Local server startup exited $LASTEXITCODE." }
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while (!(Test-LocalServer)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Local server did not become ready on ports 3331, 3332 and 3333.' }
+        Start-Sleep -Milliseconds 350
+    }
+}
+& (Join-Path $PSScriptRoot 'set-resolution.ps1')
+$game = Start-Process -FilePath $exe -ArgumentList '--config','systemconfig.xml' -WorkingDirectory $PSScriptRoot -PassThru
+$helpers = @()
+try {
+    # Helpers are opt-in. Never steal focus, synthesize keystrokes or start a second client by default.
+    foreach ($helper in @(@($AssistIntro,'skip-intro.ps1'),@($KeepFocus,'focus-keep.ps1'))) {
+        if ([bool]$helper[0]) {
+            $script = Join-Path $PSScriptRoot $helper[1]
+            $helpers += Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$script+'"')) -WindowStyle Hidden -PassThru
+        }
+    }
+    $game.WaitForExit()
+    $code = $game.ExitCode
+} finally {
+    foreach ($h in $helpers) { try { if (!$h.HasExited) { $h.Kill(); $h.WaitForExit() } } finally { $h.Dispose() } }
+    $game.Dispose()
+}
+if ($code -ne 0) { throw "JFZR.exe exited $code. Check the client configuration and use diagnostic logging if needed." }
