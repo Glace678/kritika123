@@ -1,5 +1,5 @@
 # 疾风之刃本地覆盖包
-此仓只提供自写启动器、配置与两个单机 Lua 公式，不附游戏、不替换可执行文件，不创建或复制 1.15 GB 的 UI 目录，不安装后台诊断探针。需要已经安装的本地 Windows 客户端和**匹配的本机服务端**。不要将本包用于在线服务。
+此仓只提供自写启动器、配置与三个单机 Lua 公式，不附游戏、不替换可执行文件，不创建或复制 1.15 GB 的 UI 目录，不安装后台诊断探针。需要已经安装的本地 Windows 客户端和**匹配的本机服务端**。不要将本包用于在线服务。
 
 ## 安装、预览和回退
 关闭游戏和启动器，在此仓根目录打开 PowerShell。示例使用现有安装的根目录（含 `kritika_test`、`Resource`），不是本仓的目录：
@@ -23,9 +23,14 @@
 - PowerShell 7 在 Linux 隔离目录实际通过：哈希校验、干跑不写盘、保留合成登录、安装、拒绝覆盖安装后的修改、精确回滚、删除本包创建的文件、反复运行、240+ KiB UTF‑16 缺标签与错误 XML 回退。
 - 本机只读核验：`python tools/inspect-local-ui.py --self-test --swf <已有Main.swf> --exe <已有JFZR.exe>`。本次文件为 1,069,433 字节 CWS v8，展开 4,424,665 字节；根时间轴 1 帧、40 fps 元数据、1,855 个 Sprite 和 1,855 个初始化动作。没有 `__codexProbe` 字面标记。这个“40”是动画文件头，不是游戏实际帧率。可执行文件中找到了 `main.swf`、`uilogenable` 和 `uilogfilebasename` 配置字符串。
 - 静态证据能排除“该原始 SWF 含这个命名的刷屏探针”；不能独立证实当年的空白界面只由某一原因导致。需要在真实 Windows/D3D9 依次执行：两次启停检查原本丢失的设置；登录、选角、返回村镇；确认 HUD、背包、技能、商城和副本结算可见、可点击；检查无重复客户端及异常日志增长。此仓不宣称这些 Windows 画面已目测。
-- 两个本地客户端 Lua 与匹配服务端的 17,781 个已测数值向量相同；这不是“游戏所有原版公式都已验证”。其中高强保底为服务端判定；没有证据表明老 UI 会显示新的自写概率函数。
+- 二期的两个本地客户端 Lua 与匹配服务端的 17,781 个已测数值向量相同；这不是“游戏所有原版公式都已验证”。其中高强保底为服务端判定；没有证据表明老 UI 会显示新的自写概率函数。
 
 ### 客户端二期：安装回归与只读诊断
 - 全新 Git 检出后运行 `powershell.exe -NoProfile -File tools/test-overlay.ps1`（Windows PowerShell 5.1），或用 `pwsh -NoProfile -File tools/test-overlay.ps1` 检查 PowerShell 7 环境。它会再以 autocrlf=true 克隆当前**已提交的 HEAD**，只向临时夹具安装和回滚，不启动游戏。
 - [UI 根因证据与 Windows 验收矩阵](docs/UI_ROOT_CAUSE_ANALYSIS.md) · [性能配置与读写位置](docs/CLIENT_PERFORMANCE_TUNING.md) · [本地归档只读检查](docs/ARCHIVE_INDEX_INSPECTION.md)。
 - 分析器仅操作所有者授权的本地文件；公开仓不包含可执行文件、游戏素材或测试存档。
+
+### 客户端三期
+- [公式对照与分解费修正](docs/OVERLAY_FORMULA_PARITY.md)：只用 Python 标准库复跑；单机商店卖价不再污染分解预览。
+- [城镇/养成 Scaleform 事件图谱](docs/SCALEFORM_UI_EVENT_GRAPH.md)：区分包装器、宿主载荷、注册回调和动态未知项。
+- [Windows 只读环境预检](docs/WINDOWS_PREFLIGHT.md)：独立运行诊断，或在启动器中显式加上 `-Preflight`。不依赖网络，不上传日志；监听检测只连接本机回环。

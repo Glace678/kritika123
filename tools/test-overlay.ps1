@@ -27,7 +27,9 @@ function Test-ScriptBytes([string]$Tree) {
   Verify ($null -eq $ternary) ('Unsupported ternary expression: '+$f.Name)
  }
  foreach ($f in @(Get-ChildItem -LiteralPath $Tree -Recurse -File -Filter '*.cmd')) {
-  $s=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($f.FullName))
+  $bytes=[IO.File]::ReadAllBytes($f.FullName)
+  Verify (@($bytes | Where-Object {$_ -gt 127}).Count -eq 0) ('Non-ASCII batch: '+$f.Name)
+  $s=[Text.Encoding]::ASCII.GetString($bytes)
   Verify ($s.Contains("`r`n") -and $s -notmatch '(?<!\r)\n|\r(?!\n)') ('Non-CRLF batch: '+$f.Name)
  }
  return $scripts.Count
@@ -40,18 +42,30 @@ function Test-FreshCheckout([string]$Source,[string]$Work) {
  $configured=(& git -C $checkout config --get core.autocrlf)
  Verify ($LASTEXITCODE -eq 0 -and $configured -eq 'true') 'Fresh checkout has no autocrlf=true.'
  $n=Test-ScriptBytes $checkout
+ $doctor=Join-Path $checkout 'kritika_test/diagnose-local-env.ps1'
+ $doctorResult=(& $doctor -SelfTest -Json) | ConvertFrom-Json
+ Verify ($doctorResult.self_test -eq $true -and $doctorResult.ok) 'Fresh checkout doctor fixture failed.'
  $fixture=Join-Path $Work 'fresh-fixture'
  $null=[IO.Directory]::CreateDirectory($fixture)
  $record=Join-Path $fixture 'kritika_test/systemconfig.xml'
  Write-Test $record '<config><autologin><id value="synthetic"/></autologin></config>'
  $before=(Get-FileHash -LiteralPath $record -Algorithm SHA256).Hash
+ $priorPatch=Join-Path $fixture 'kritika_test/PatchConfig.ini'
+ [IO.File]::WriteAllBytes($priorPatch,[byte[]](255,254,91,0,93,0,13,0,10,0))
+ $priorPatchHash=(Get-FileHash -LiteralPath $priorPatch).Hash
  $apply=Join-Path $checkout 'apply-to-local.ps1'
  & $apply -GameRoot $fixture -DryRun | Out-Null
  & $apply -GameRoot $fixture | Out-Null
  $file=@(Get-ChildItem -LiteralPath (Join-Path $fixture 'overlay-backups') -Recurse -File -Filter 'manifest.json')
  Verify ($file.Count -eq 1) 'Clean checkout failed to create exactly one journal.'
+ $patchBytes=[IO.File]::ReadAllBytes($priorPatch)
+ Verify ($patchBytes.Length -gt 2 -and $patchBytes[0] -eq 255 -and $patchBytes[1] -eq 254) 'Installed patch config lost UTF-16LE BOM.'
  & (Join-Path $checkout 'rollback-local.ps1') -GameRoot $fixture -BackupDir $file[0].DirectoryName | Out-Null
  Verify ((Get-FileHash -LiteralPath $record -Algorithm SHA256).Hash -ceq $before) 'Fresh checkout rollback lost original bytes.'
+ Verify ((Get-FileHash -LiteralPath $priorPatch).Hash -ceq $priorPatchHash) 'Patch config did not roll back byte-for-byte.'
+ foreach ($restored in @('kritika_test/diagnose-local-env.ps1','Resource/Common/Script/Formula/GetDisassembleFee.lua')) {
+     Verify (![IO.File]::Exists((Join-Path $fixture $restored))) ('Fresh rollback left '+$restored)
+ }
  Verify (![IO.File]::Exists((Join-Path $fixture 'kritika_test/start-local-game.ps1'))) 'Fresh rollback left an installed file.'
  # Deliberate fixture-only corruption verifies that checksum enforcement was not weakened.
  $template=Join-Path $checkout 'tools/templates/systemconfig.xml'
@@ -61,6 +75,19 @@ function Test-FreshCheckout([string]$Source,[string]$Work) {
 }
 try {
  $null=Test-ScriptBytes $repo
+ # If 5.1 is installed, ask that exact runtime to parse every script in addition
+ # to our current-host AST/token checks. Never call a different executable on PATH.
+ $native='unavailable'
+ if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+     $winps=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+     if (!(Test-Path -LiteralPath $winps -PathType Leaf)) {throw 'Windows PowerShell 5.1 parser unavailable.'}
+     $parse='if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {exit 1}; foreach ($f in Get-ChildItem -LiteralPath . -Filter *.ps1 -Recurse -File) {$t=$null;$e=$null;$null=[Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$t,[ref]$e);if($e.Count){exit 2}};exit 0'
+     Push-Location -LiteralPath $repo
+     try {& $winps -NoProfile -NonInteractive -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($parse)));if ($LASTEXITCODE -ne 0) {throw 'Native 5.1 AST parse failed.'}}
+     finally {Pop-Location}
+     $native='passed'
+ }
+ Write-Output ('Native Windows PowerShell 5.1 AST: '+$native)
  Test-FreshCheckout $repo $root
  $game = Join-Path $root 'game'; $dir=Join-Path $game 'kritika_test'
  $account=Join-Path $dir 'systemconfig.xml'
@@ -82,6 +109,25 @@ try {
  Verify ($installed.config.logging.uilogenable.value -eq 'false' -and $installed.config.logging.debuglogenable.value -eq 'false' -and $installed.config.logging.uidebuglogenable.value -eq 'false') 'Production logging switches do not match the validated profile'
  $added=Join-Path $dir 'set-resolution.ps1'
  Verify ([IO.File]::Exists($added)) 'Missing installed script'
+ # Exercise actual on-disk endpoint files with the installed doctor without writing to
+ # the game or sharing the fixture login. Cold loopback listeners may legitimately fail.
+ $doctor=Join-Path $dir 'diagnose-local-env.ps1'
+ $beforeFiles=@(Get-ChildItem -LiteralPath $game -Recurse -Force -File | ForEach-Object { $_.FullName+':'+(Get-FileHash -LiteralPath $_.FullName).Hash })
+ $diagRaw=(& $doctor -GameRoot $game -Json)
+ $diag=$diagRaw | ConvertFrom-Json
+ foreach ($key in @('WorldList.xml','PatchConfig.ini','systemconfig.xml')) {
+     Verify (@($diag.checks | Where-Object {$_.check -eq $key -and $_.status -eq 'pass'}).Count -eq 1) ('Local fixture rejected: '+$key)
+ }
+ Verify ($diagRaw -notmatch 'fixture-account|fixture-login|fixture-placeholder') 'Doctor exposed a credential.'
+ $afterFiles=@(Get-ChildItem -LiteralPath $game -Recurse -Force -File | ForEach-Object { $_.FullName+':'+(Get-FileHash -LiteralPath $_.FullName).Hash })
+ Verify (!(Compare-Object $beforeFiles $afterFiles)) 'Read-only doctor changed the fixture.'
+ $patchFile=Join-Path $dir 'PatchConfig.ini';$savedPatch=[IO.File]::ReadAllBytes($patchFile)
+ try {
+     [IO.File]::WriteAllText($patchFile,('[World]'+[Environment]::NewLine+'Current=2'+[Environment]::NewLine+'Server=https://not-local.invalid'),[Text.Encoding]::Unicode)
+     $invalid=(& $doctor -GameRoot $game -Json) | ConvertFrom-Json
+     Verify (@($invalid.checks | Where-Object {$_.check -eq 'PatchConfig.ini' -and $_.status -eq 'fail'}).Count -eq 1) 'Unexpected network endpoint not detected.'
+ } finally {[IO.File]::WriteAllBytes($patchFile,$savedPatch)}
+
  & (Join-Path $repo 'rollback-local.ps1') -BackupDir $bdir -GameRoot $game -DryRun | Out-Null
  Verify ([IO.File]::Exists($added)) 'Dry rollback wrote to disk'
  $old=[IO.File]::ReadAllBytes($added); [IO.File]::AppendAllText($added,'# user-edit'); Must-Fail { & (Join-Path $repo 'rollback-local.ps1') -BackupDir $bdir -GameRoot $game }
@@ -114,3 +160,5 @@ try {
   [IO.Directory]::Delete($root,$true)
  }
 }
+
+exit 0

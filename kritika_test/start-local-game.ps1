@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([int]$TimeoutSeconds = 45, [switch]$AssistIntro, [switch]$KeepFocus)
+param([int]$TimeoutSeconds = 45, [switch]$AssistIntro, [switch]$KeepFocus, [switch]$Preflight)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
@@ -24,6 +24,13 @@ if (!(Test-LocalServer)) {
     }
 }
 & (Join-Path $PSScriptRoot 'set-resolution.ps1')
+if ($Preflight) {
+    $doctor=Join-Path $PSScriptRoot 'diagnose-local-env.ps1'
+    $root=Split-Path -Parent $PSScriptRoot
+    $report=(& $doctor -GameRoot $root -Json) | ConvertFrom-Json
+    $mode=@($report.checks | Where-Object {$_.check -eq 'd3d9_mode' -and $_.status -eq 'pass'})
+    if (!$report.ok -or $mode.Count -ne 1) {throw 'Preflight did not confirm local files, endpoints and display mode; run diagnose-local-env.ps1 for details.'}
+}
 $game = Start-Process -FilePath $exe -ArgumentList '--config','systemconfig.xml' -WorkingDirectory $PSScriptRoot -PassThru
 $helpers = @()
 try {
@@ -39,5 +46,9 @@ try {
 } finally {
     foreach ($h in $helpers) { try { if (!$h.HasExited) { $h.Kill(); $h.WaitForExit() } } finally { $h.Dispose() } }
     $game.Dispose()
+}
+if ($Preflight) {
+    $after=(& $doctor -GameRoot $root -Json) | ConvertFrom-Json
+    $after.checks | Where-Object {$_.check -eq 'client_log'} | ForEach-Object {Write-Output $_.detail}
 }
 if ($code -ne 0) { throw "JFZR.exe exited $code. Check the client configuration and use diagnostic logging if needed." }

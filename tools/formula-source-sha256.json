@@ -1,0 +1,21 @@
+{
+  "Enhance.lua": "3184fade371b5d5c6f48a4f85076955d7a772553a871f9ce9fbee442cbd6a830",
+  "GetBackAttackDamageRate.lua": "02cc1543124b6f6dacf84003952e04c7f1f924e663a9f76562079ab1050f7159",
+  "GetCriticalDamageRate.lua": "21d3d3f837e466af7b66b50da9e0eeb68ed034bd4a735dc5549d679e2ccfd00f",
+  "GetDamage.lua": "a39dfee6b55937b31be34d81f957a6f7aea2e4ac077c96c6760f6c19457681e3",
+  "GetDeltaPvpPoint.lua": "ff624539b8d48991b17ed7d14071e4ddb67d9b246df9ae95e24172d53adcc06d",
+  "GetDisassembleFee.lua": "b67c250440df07dd238c648784ade77e088469b140a371c2aa824782c93442b6",
+  "GetDisassembleOutputId.lua": "328a58cf922b71e46ed7d5776c52afb339aeb8086be2a9460d49475f277b610a",
+  "GetPartyExp.lua": "f2a8e43e4d7bc4766c92bec50e5b9ef2697535ac02c0aa811d5092edeff4c4d1",
+  "GetPrice.lua": "b905c188a6a452c084316f48816bc7d90d022029e91abead68b010d9abbc3533",
+  "HowMuchGold.lua": "ce9b6e934e65f11189344717f84e1856d50d65660b25dac40faa90b07622bdd8",
+  "NpcStatus.lua": "636b433e049000133e1240b63c46e603949598c01091c087cef1268a6e532bee",
+  "PlayerStatus.lua": "e67d027a291fa1a70161323aae710536544254dc9262fd599911e7d29c9f2d60",
+  "PriceTable.lua": "fe3cd7a6988a113712a52d263cbc1c94d23d965fbf95bc612b8248285c4f5f33",
+  "QuestScript.lua": "cc9960c46c9225ca85a209556a31309f0ae07664445604d7230a26662e6d0c7c",
+  "RequiredValueTable.lua": "c1943c1a4228ebb3f6809c741b907b3288b83d181419084b3e0a3b13ca1ca1dd",
+  "ScoreFomula.lua": "ab1889740e430305f3e30b79137b4ebf343fcd9c4e1b6d47804da9786d4a6ecf",
+  "TutorialScript.lua": "d51d23378a106f194ee668285081fb98833874baabb0e0a33dfbec9896ba6186",
+  "UpdateStatus.lua": "f3e07e9ead40a1af7fbe1b18415e069ecbde56c3008fba177610b97832f40c9d",
+  "VerifyHit.lua": "61cbd618d06db33fe2d6366814e75bdd7ef55dc8ec41186d443fd568af200a7c"
+}

@@ -10,6 +10,8 @@ import json
 import struct
 import sys
 import zlib
+import re
+from as2_graph import compact, Graph, Symbol, FunctionRef, literal
 from pathlib import Path
 
 LIMIT = 128 << 20
@@ -72,11 +74,13 @@ def expand(raw):
 
 
 class Analysis:
-    def __init__(self, movie):
+    def __init__(self, movie, targets=None):
         self.b = movie
         self.tags = collections.Counter()
         self.ops = collections.Counter()
         self.notes = collections.Counter()
+        self.graph=Graph()
+        self.targets=set() if targets is None else set(targets)
         self.pools = 0
         self.count = 0
         self.refs = {}
@@ -96,22 +100,23 @@ class Analysis:
         if depth > MAX_DEPTH:
             raise BadMovie('AVM1 nesting limit')
         block = Cursor(self.b, a, e)
-        stack = []
+        stack = []; registers={}
         def pop():
             return stack.pop() if stack else UNKNOWN
         def path(obj, member):
             if isinstance(obj, str) and isinstance(member, str) and len(obj)+len(member) < 192:
-                return obj + '.' + member
+                return Symbol(obj + '.' + member)
             return UNKNOWN
         def args():
             n = pop()
-            if type(n) is int and 0 <= n <= len(stack):
-                if n:
-                    del stack[-n:]
-            else:
-                stack.clear()
+            if type(n) is not int or not 0<=n<=1024:
+                stack.clear();return None,()
+            # If earlier stack state is unavailable, preserve any proven top arguments,
+            # not stale values from before a control-flow boundary.
+            return n,tuple(pop() for _ in range(n))
         while block.p < e:
             va = block.p
+            if va in self.targets: stack.clear();registers.clear()
             op = block.u8()
             if op == 0:
                 if any(self.b[block.p:e]):
@@ -152,7 +157,7 @@ class Analysis:
                     if ty == 0: v = c.cstr()
                     elif ty == 1: c.take(4); v = UNKNOWN
                     elif ty in (2, 3): v = UNKNOWN
-                    elif ty == 4: c.take(1); v = UNKNOWN
+                    elif ty == 4: v = registers.get(c.u8(), UNKNOWN)
                     elif ty == 5: v = bool(c.u8())
                     elif ty == 6: c.take(8); v = UNKNOWN
                     elif ty == 7: v = int.from_bytes(c.take(4), 'little', signed=True)
@@ -178,12 +183,14 @@ class Analysis:
                     c.cstr()
                 nbytes = c.u16()
                 child(nbytes, f'{scope}/fn@{va:X}')
-                if not name: stack.append(UNKNOWN)
+                fn=f'{scope}/fn@{va:X}'
+                if name: self.graph.bindings[fn]=name
+                else: stack.append(FunctionRef(fn))
             elif op == 0x94:  # With
                 n = c.u16()
                 pop()
                 child(n, f'{scope}/with@{va:X}')
-                stack.clear()
+                stack.clear();registers.clear()
             elif op == 0x8F:  # Try/Catch/Finally, even when a size is zero
                 flags = c.u8()
                 sizes = [c.u16() for _ in range(3)]
@@ -191,17 +198,18 @@ class Analysis:
                 else: c.cstr()
                 for n, label in zip(sizes, ('try', 'catch', 'finally')):
                     child(n, f'{scope}/{label}@{va:X}')
-                stack.clear()
+                stack.clear();registers.clear()
             elif op == 0x1C:
                 s = pop()
                 self.ref(s, 'GetVariable', va, scope, frame)
-                stack.append(s if isinstance(s, str) else UNKNOWN)
+                stack.append(Symbol(s) if isinstance(s, str) else UNKNOWN)
             elif op == 0x1D:
                 pop()
                 self.ref(pop(), 'SetVariable', va, scope, frame)
             elif op in (0x4E, 0x4F):
-                if op == 0x4F: pop()
+                assigned=pop() if op==0x4F else None
                 member, obj = pop(), pop()
+                if isinstance(assigned,FunctionRef) and literal(member):self.graph.bindings[assigned.path]=member
                 combined = path(obj, member)
                 use = 'GetMember' if op == 0x4E else 'SetMember'
                 self.ref(member, use, va, scope, frame)
@@ -210,24 +218,38 @@ class Analysis:
             elif op in (0x3D, 0x52):
                 name = pop()
                 self.ref(name, 'CallFunction' if op == 0x3D else 'CallMethod', va, scope, frame)
+                obj = pop() if op==0x52 else UNKNOWN
                 if op == 0x52:
-                    obj = pop()
                     self.ref(path(obj, name), 'CallMethod path', va, scope, frame)
                     if isinstance(obj, str) and obj.split('.')[-1].casefold() == 'externalinterface':
                         self.ref('ExternalInterface', 'method receiver', va, scope, frame)
-                args()
-                stack.append(UNKNOWN)
+                n,av=args()
+                if op==0x3d and type(name) is str and name.casefold()=='fscommand':
+                    self.graph.call(scope,frame,va,obj,av[0] if av else None,None if n is None else max(0,n-1),av,'host.fscommand')
+                else:self.graph.call(scope,frame,va,obj,name,n,av)
+                result=Symbol(str(obj)+'.getInstance()') if n==0 and name=='getInstance' and isinstance(obj,Symbol) else UNKNOWN
+                stack.append(result)
+            elif op==0x42: # InitArray, entries pop in source order
+                n,av=args();stack.append(av if n is not None else UNKNOWN)
+            elif op in (0x99,0x9d): # Branch or jump: straight-line constants do not cross a join.
+                rel=int.from_bytes(c.take(2),'little',signed=True);target=block.p+rel
+                if not 0<=target<=len(self.b):raise BadMovie('branch beyond movie')
+                if not a<=target<=e:self.notes['branches crossing nested scope']+=1
+                self.targets.add(target);stack.clear();registers.clear()
             elif op == 0x83:
-                url = c.cstr(); c.cstr()
+                url = c.cstr(); target=c.cstr()
                 if url.casefold().startswith('fscommand:'):
                     self.ref('fscommand', 'GetURL command', va, scope, frame)
+                    self.graph.call(scope,frame,va,None,url[10:],1,(),'host.geturl_fscommand')
             elif op == 0x9A:
                 c.u8(); pop(); url = pop()
-                if isinstance(url, str) and url.casefold().startswith('fscommand:'):
+                if type(url) is str and url.casefold().startswith('fscommand:'):
                     self.ref('fscommand', 'GetURL2 command', va, scope, frame)
-            elif op == 0x2D:  # FSCommand2, no host execution
+                    self.graph.call(scope,frame,va,None,url[10:],1,(),'host.geturl2_fscommand')
+            elif op == 0x2D:
                 self.ref('fscommand', 'FSCommand2 action', va, scope, frame)
-                stack.clear()
+                n,av=args();self.graph.call(scope,frame,va,None,av[0] if av else None,None if n is None else max(0,n-1),av,'host.fscommand2')
+                stack.append(UNKNOWN)
             elif op == 0x17: pop()
             elif op == 0x4C: stack.append(stack[-1] if stack else UNKNOWN)
             elif op == 0x4D:
@@ -235,8 +257,8 @@ class Analysis:
             elif op in (0x47, 0x21):  # Add2/StringAdd. Only fold literal-sized text.
                 right, left = pop(), pop()
                 stack.append(left+right if isinstance(left,str) and isinstance(right,str) and len(left)+len(right)<192 else UNKNOWN)
-            elif op == 0x87:  # StoreRegister leaves the top intact; register values not inferred
-                c.u8()
+            elif op == 0x87:
+                registers[c.u8()]=stack[-1] if stack else UNKNOWN
             elif op == 0x22:
                 prop, target = pop(), pop()
                 if prop == 7: self.ref('_visible', 'GetProperty index 7', va, scope, frame)
@@ -248,6 +270,35 @@ class Analysis:
                 # No execution/symbolic guesses beyond the tracked straight-line stack idioms.
                 stack.clear()
         return
+
+    def placement(self,a,end,scope,frame,tag):
+        c=Cursor(self.b,a,end);flags=c.u8();more=c.u8() if tag==70 else 0
+        depth=c.u16()
+        if tag==70 and (more&8 or (more&16 and flags&2)):c.cstr()
+        sid=c.u16() if flags&2 else None
+        def bitfield(matrix):
+            bit=c.p*8
+            def bits(n):
+                nonlocal bit
+                if bit+n>end*8:raise BadMovie('truncated placement transform')
+                v=0
+                for _ in range(n):
+                    v=v*2+((self.b[bit//8]>>(7-bit%8))&1);bit+=1
+                return v
+            if matrix:
+                for _ in range(2):
+                    if bits(1):bits(2*bits(5))
+                bits(2*bits(5))
+            else:
+                add,mul,n=bits(1),bits(1),bits(4);bits(4*n*(add+mul))
+            c.p=(bit+7)//8
+        if flags&4:bitfield(True)
+        if flags&8:bitfield(False)
+        if flags&16:c.u16()
+        if flags&32:
+            name=c.cstr()
+            if sid is not None and literal(name):
+                self.graph.placements[sid].append({'parent_scope':scope,'instance':name,'depth':depth,'frame':frame})
 
     def timeline(self, start, end, scope='root', depth=0):
         if depth > MAX_DEPTH:
@@ -261,6 +312,15 @@ class Analysis:
             if typ == 0:
                 if n or c.p != end: raise BadMovie('misplaced End tag')
                 return
+            if typ in (56,76):
+                payload=Cursor(self.b,a,c.p)
+                for _ in range(payload.u16()):
+                    sid=payload.u16();self.graph.exports[sid]=payload.cstr()
+                if payload.p!=c.p:raise BadMovie('trailing export names')
+            if typ == 43:
+                payload=Cursor(self.b,a,c.p);self.graph.labels[scope,frame]=payload.cstr()
+            elif typ in (26,70):
+                self.placement(a,c.p,scope,frame,typ)
             if typ == 1: frame += 1
             elif typ == 39:
                 if n < 6: raise BadMovie('short sprite')
@@ -278,11 +338,13 @@ class Analysis:
 def analyse(raw):
     b = expand(raw); bits = b[8] >> 3; start=8+(5+4*bits+7)//8+4
     if not 1 <= bits <= 31 or start > len(b)-2: raise BadMovie('invalid stage header')
-    a=Analysis(b); a.timeline(start, len(b))
+    # First pass identifies even backward branch targets before binding constants.
+    first=Analysis(b); first.timeline(start,len(b));a=Analysis(b,first.targets);del first
+    a.timeline(start, len(b))
     return {'sha256':hashlib.sha256(raw).hexdigest(),'version':b[3],'expanded_bytes':len(b),
             'tags':{str(k):n for k,n in sorted(a.tags.items()) if k in (12,39,59)},
             'action_records':a.count,'pool_entries':a.pools,'opcodes':{f'0x{k:02X}':n for k,n in sorted(a.ops.items())},
-            'references':a.refs,'notes':a.notes,
+            'references':a.refs,'notes':a.notes,'ui_event_graph':a.graph.output(),
             'limits':'Static references, not runtime traces; no button/clip event handlers or host implementations are executed/inferred.'}
 
 
@@ -317,17 +379,45 @@ def test():
         try: analyse(bad)
         except (BadMovie,zlib.error): pass
         else: raise AssertionError('invalid movie accepted')
+    # Class linkage can associate a panel; a same-named constant alone must not create a call.
+    def integer(v):return action(0x96,b'\x07'+struct.pack('<i',v))
+    def sym(name):return push(name)+action(0x1c)
+    def method(owner,name):return sym(owner)+push(name)+action(0x52)
+    ext=push('ignored')+push('RequestMail')+integer(2)+method('ExternalInterface','call')+action(0x17)
+    cb=push('OnMailContents')+integer(1)+method('ExternalInterface','addCallback')+action(0x17)
+    wrapper=push('arg')+push('RequestMailOpen')+integer(2)+action(0x42)+integer(99)+integer(2)+method('utils.ProtocolUtil','callExternalInterface')+action(0x17)
+    fake=push('ExternalInterface.call')+action(0x17)+sym('dynamicEvent')+integer(1)+method('ExternalInterface','call')
+    exp=tag(56,struct.pack('<HH',1,5)+b'MailBoxPanel\0')
+    sprite=tag(39,struct.pack('<HH',5,1)+tag(0))
+    placed=tag(26,b'\x22'+struct.pack('<HH',1,5)+b'mailButton\0')
+    init=tag(59,struct.pack('<H',5)+ext+cb+wrapper+fake+b'\0')
+    report=analyse(movie(exp+sprite+placed+tag(43,b'inbox\0')+init+tag(0)))['ui_event_graph']
+    sites=report['sites'];assert len(sites)==4 and report['frame_labels']==1
+    a,b,c,d=sites
+    assert (a['symbol'],a['host_payload_argc'],a['frame_label'])==('RequestMail',1,'inbox') and a['placed_instances'][0]['instance']=='mailButton'
+    assert b['kind']=='host.callback_registration' and b['host_payload_argc'] is None
+    assert c['symbol']=='RequestMailOpen' and c['host_payload_argc']==1
+    assert d['symbol'] is None
+    table=compact(report);cols=table['columns'];row=table['sites'][0]
+    assert table['symbols'][row[cols.index('symbol')]]=='RequestMail' and table['panels_by_bit'][row[1].bit_length()-1]=='mail'
     return {'self_test':True}
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--swf', type=Path);p.add_argument('--self-test',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--swf', type=Path);p.add_argument('--self-test',action='store_true');p.add_argument('--compact',action='store_true',help='Deduplicate repeated symbols in --graph-json');p.add_argument('--graph-json',type=Path,help='Write the static graph only (JSON), keeping stdout summary small');a=p.parse_args()
+    if a.compact and not a.graph_json:p.error('--compact needs --graph-json')
+    if a.graph_json and not a.swf:p.error('--graph-json needs --swf')
     if not a.self_test and not a.swf: p.error('use --self-test or --swf PATH')
     try:
         result=test() if a.self_test else {}
         if a.swf:
             if not 14<=a.swf.stat().st_size<=LIMIT: raise BadMovie('input outside size limit')
             result['movie']=analyse(a.swf.read_bytes())
+            if a.graph_json:
+                if a.graph_json.resolve()==a.swf.resolve():raise BadMovie('graph path equals input')
+                graph=result['movie'].pop('ui_event_graph');graph['movie_sha256']=result['movie']['sha256']
+                a.graph_json.write_text(json.dumps(compact(graph) if a.compact else graph,ensure_ascii=False,separators=(',',':'))+'\n',encoding='utf-8')
+                result['movie']['graph_summary']={'sites':len(graph['sites']),'panels':graph['panel_counts'],'by_kind':graph['by_kind']}
         print(json.dumps(result,indent=2))
     except (ValueError,OSError,zlib.error) as e:
         print(f'analysis refused: {e}',file=sys.stderr);return 2
