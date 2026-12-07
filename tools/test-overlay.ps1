@@ -109,5 +109,8 @@ try {
  Verify ([IO.File]::ReadAllText($option).Contains('BackupMarker')) 'Local backup recovery failed'
  Write-Output 'PASS: read-only preview, checked install, local login preservation, rollback conflict guard, exact rollback, new-file cleanup, idempotence, 240+ KiB UTF-16 option repair, invalid XML and fallback.'
 } finally {
- if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root,$true) }
+ if ([IO.Directory]::Exists($root)) {
+  Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+  [IO.Directory]::Delete($root,$true)
+ }
 }
