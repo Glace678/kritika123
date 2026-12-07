@@ -27,6 +27,9 @@
   </gateway>
   <logging>
     <enable value="false" />
+    <!-- The native client has separate general-debug and UI-debug switches. -->
+    <debuglogenable value="false" />
+    <uidebuglogenable value="false" />
     <debuglogfilebasename_client value="Client.ktest.log" />
     <ExceptionLogFile value="true" />
     <uilogenable value="false" />

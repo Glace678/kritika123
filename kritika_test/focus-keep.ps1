@@ -1,4 +1,4 @@
-param([int]$Seconds = 180)
+﻿param([int]$Seconds = 180)
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
