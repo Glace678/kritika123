@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Option = (Join-Path $PSScriptRoot 'option.xml'),
+    [string]$Option = '',
     [string]$Fallback,
     [ValidateRange(0,16384)][int]$Width = 0,
     [ValidateRange(0,16384)][int]$Height = 0,
@@ -8,6 +8,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($Option)) { $Option = Join-Path $PSScriptRoot 'option.xml' }
 $Option = [IO.Path]::GetFullPath($Option)
 if (!$Fallback) { $Fallback = Join-Path ([IO.Path]::GetDirectoryName($Option)) 'option.sm1.bak' }
 function Read-Options([string] $File) {
