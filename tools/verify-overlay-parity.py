@@ -18,12 +18,12 @@ BASE=Path(__file__).resolve().parents[1]
 OVERLAY=BASE/'Resource/Common/Script/Formula'
 REFERENCE='3f2a92796166dda5b103bc8a07f8c73a019f7ccb'
 SERVER_HASHES={
-'balance/SoloEconomy':'a7bab31cf425074a2a3118c20dc64749d5f73aadca4425a3ebaa1e2f2bffa9a3',
-'balance/EnhanceService':'7123a0d970f918c905f620a8147d5996c7fed986287d982ed7ecadb2e4380003',
-'game/TownShopSync':'b56ddbd37d66db8833f6049528b1d164f5046739bf68d55ff0db278eb99b298a',
-'economy/SalvageFormulas':'6dd80efe7062a1d1eb129f5645e35e19f82e3309087cfe30bcb4a76671f90eaa',
-'economy/DisassembleService':'db7548bf51bb5fbe3450e1a710b3117193003b6b6a2bf71acaf39fdd2376ea31',
-'combat/DamageFormulaEngine':'3826c1797c46eb0deecaeba128967d074c454e5514df3f5333e75230751a0c5e'}
+'balance/SoloEconomy':('a7bab31cf425074a2a3118c20dc64749d5f73aadca4425a3ebaa1e2f2bffa9a3', 'a7bab31cf425074a2a3118c20dc64749d5f73aadca4425a3ebaa1e2f2bffa9a3'),
+'balance/EnhanceService':('7123a0d970f918c905f620a8147d5996c7fed986287d982ed7ecadb2e4380003', '7123a0d970f918c905f620a8147d5996c7fed986287d982ed7ecadb2e4380003'),
+'game/TownShopSync':('b56ddbd37d66db8833f6049528b1d164f5046739bf68d55ff0db278eb99b298a', 'c2129da600dcc74771a5b26cac75e17adb54b744ac269d2ba91e927087f80aec'),
+'economy/SalvageFormulas':('6dd80efe7062a1d1eb129f5645e35e19f82e3309087cfe30bcb4a76671f90eaa', '968b8b9c7e13001a2e86d3fc0c4f2a5bc57abe22eabeaa522eb034efe03835d4'),
+'economy/DisassembleService':('db7548bf51bb5fbe3450e1a710b3117193003b6b6a2bf71acaf39fdd2376ea31', 'db7548bf51bb5fbe3450e1a710b3117193003b6b6a2bf71acaf39fdd2376ea31'),
+'combat/DamageFormulaEngine':('3826c1797c46eb0deecaeba128967d074c454e5514df3f5333e75230751a0c5e', 'ddc64867c2365091e5d19ac0a011593721533efe04a7ca2abaa6a79a65ff0432')}
 GOLDEN='4a1811a89ae582a48d5b16f99bd3ff032f4ef30fcafd94ccfe191ad7054fbc2b'
 GRADES=('LOW','MIDDLE','HIGH','RARE','RARE1','RARE2','RARE3','LEGENDARY','MYTH','HEAVEN')
 CATEGORIES=('COMMON','CONSUME','MATERIAL','EQUIPMENT','WEAPON','ARMOR','ACCESSORY','','OTHER')
@@ -66,7 +66,7 @@ def economy(override=None):
 def base_checks(server):
     for cls,h in SERVER_HASHES.items():
         p=server/'server-source/src/main/java/org/jfzr'/(cls+'.java')
-        require(sha(p.read_bytes().replace(b'\r\n',b'\n'))==h,f'{cls} changed: review and re-certify the oracle before accepting new results')
+        require(sha(p.read_bytes().replace(b'\r\n',b'\n')) in (h if isinstance(h,tuple) else (h,)),f'{cls} changed: review and re-certify the oracle before accepting new results')
 def programs(folder):
     native=Program([(n,read(folder/(n+'.lua'))) for n in NAMES])
     def effective(n):

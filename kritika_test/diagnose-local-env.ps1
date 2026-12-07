@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
-param([string]$GameRoot = (Split-Path -Parent $PSScriptRoot), [switch]$Json, [switch]$SelfTest)
+param([string]$GameRoot = '', [switch]$Json, [switch]$SelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($GameRoot)) { $GameRoot = Split-Path -Parent $PSScriptRoot }
 # No write probes, repairs, process launches, DNS or connections to configured addresses.
 $native = @'
 using System;
