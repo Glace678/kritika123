@@ -25,6 +25,16 @@
     <ip value="127.0.0.1" />
     <port value="3332" />
   </gateway>
+  <Graphics>
+    <BackgroundLoadMipmap value="true" />
+  </Graphics>
+  <Cache>
+    <AnimationFormatCacheMemory value="104857600" />
+    <SharedTextureCacheMemory value="134217728" />
+  </Cache>
+  <errorReportingSystem>
+    <reporturl value="" />
+  </errorReportingSystem>
   <logging>
     <enable value="false" />
     <!-- The native client has separate general-debug and UI-debug switches. -->
@@ -62,6 +72,7 @@
     <path_3 value="../Resource/Common/Script" />
     <path_4 value="../Resource/DummyRdb" />
     <path_5 value="../Resource/AppleMain/UI2" />
+    <path_6 value="fast_overlay" />
   </resource>
   <ui>
     <entry value="main.swf" />

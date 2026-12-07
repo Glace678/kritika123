@@ -1,0 +1,2902 @@
+{
+  "build_sha256": "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9",
+  "registrar_va": "0x4495d0",
+  "scanned_register_calls": 496,
+  "identified_calls": 490,
+  "sections_identified": 71,
+  "unresolved_register_calls": [
+    "0x453010",
+    "0x453c75",
+    "0x453d67",
+    "0x453fcc",
+    "0x4540a0",
+    "0x45cadf"
+  ],
+  "section_counts": {
+    "Cache": 1,
+    "Gamepad": 1,
+    "GoogleAnalytics": 3,
+    "aas": 9,
+    "admin": 1,
+    "antihacking": 4,
+    "audio": 1,
+    "autologin": 5,
+    "bankrearrangeinterval": 1,
+    "banner": 1,
+    "billing": 1,
+    "billingtest": 2,
+    "bireporting": 1,
+    "blockchainservice": 5,
+    "camera": 1,
+    "captcha": 1,
+    "ccu": 1,
+    "config": 2,
+    "cooldown": 8,
+    "damagereport": 1,
+    "debug": 17,
+    "dev": 47,
+    "dummyclienttest": 1,
+    "dummyrdb": 2,
+    "errorReportingSystem": 4,
+    "filtering": 3,
+    "fishing": 1,
+    "ga": 1,
+    "gameserverpingtest": 1,
+    "gameservice": 45,
+    "graphics": 1,
+    "localdatabase": 1,
+    "locale": 2,
+    "logging": 40,
+    "login": 3,
+    "loginservice": 6,
+    "lua": 1,
+    "naver_captcha": 4,
+    "physx": 9,
+    "preload": 1,
+    "preloading": 2,
+    "profile": 5,
+    "publisher": 2,
+    "publisher_allm": 2,
+    "publisher_eme": 2,
+    "publisher_gameflier": 8,
+    "publisher_gameon": 6,
+    "publisher_global": 17,
+    "publisher_happytuk": 13,
+    "publisher_kor": 12,
+    "publisher_nhn": 22,
+    "publisher_steam": 2,
+    "publisher_tencent": 40,
+    "pvpservice": 10,
+    "qualityindicator": 2,
+    "rdb": 25,
+    "resource": 2,
+    "screenshot": 2,
+    "sdb": 4,
+    "security": 2,
+    "selectstagefocus": 4,
+    "service": 1,
+    "serviceblock": 4,
+    "sessionservice": 30,
+    "snet": 7,
+    "sns": 6,
+    "ui": 6,
+    "usefatigue": 1,
+    "video": 1,
+    "webevent": 4,
+    "worldstatusservice": 6
+  },
+  "sections": {
+    "Cache": [
+      {
+        "key": "SharedTextureCacheMemory",
+        "default": "20971520",
+        "register_va": "0x44e95f"
+      }
+    ],
+    "Gamepad": [
+      {
+        "key": "enable",
+        "default": "false",
+        "register_va": "0x450b68"
+      }
+    ],
+    "GoogleAnalytics": [
+      {
+        "key": "maxqueuelimit",
+        "default": "1000",
+        "register_va": "0x4509d6"
+      },
+      {
+        "key": "gapushinterval",
+        "default": "200",
+        "register_va": "0x450a5c"
+      },
+      {
+        "key": "gapushcount",
+        "default": "10",
+        "register_va": "0x450ae2"
+      }
+    ],
+    "aas": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x457968"
+      },
+      {
+        "key": "heartbeatinterval",
+        "default": "300",
+        "register_va": "0x4579ee"
+      },
+      {
+        "key": "ip",
+        "default": "(empty)",
+        "register_va": "0x457a74"
+      },
+      {
+        "key": "port",
+        "default": "(empty)",
+        "register_va": "0x457afa"
+      },
+      {
+        "key": "test",
+        "default": "false",
+        "register_va": "0x457b80"
+      },
+      {
+        "key": "test_userId",
+        "default": "(empty)",
+        "register_va": "0x457c06"
+      },
+      {
+        "key": "tencentaas_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x457c8c"
+      },
+      {
+        "key": "tencentaas_appid",
+        "default": "hpf5c85a82a36ace9b",
+        "register_va": "0x457d12"
+      },
+      {
+        "key": "tencentaas_secret",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x457d98"
+      }
+    ],
+    "admin": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x450e8c"
+      }
+    ],
+    "antihacking": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x44b3f9"
+      },
+      {
+        "key": "servicemode",
+        "default": "real",
+        "register_va": "0x44b505"
+      },
+      {
+        "key": "whitelist_enable",
+        "default": "false",
+        "register_va": "0x44b58b"
+      },
+      {
+        "key": "kicktotown_msg_interval",
+        "default": "5.0",
+        "register_va": "0x44b611"
+      }
+    ],
+    "audio": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x44e7cd"
+      }
+    ],
+    "autologin": [
+      {
+        "key": "enable",
+        "default": "false",
+        "register_va": "0x44dccf"
+      },
+      {
+        "key": "id",
+        "default": "(empty)",
+        "register_va": "0x44dd55"
+      },
+      {
+        "key": "password",
+        "default": "(empty)",
+        "register_va": "0x44dddb"
+      },
+      {
+        "key": "playername",
+        "default": "(empty)",
+        "register_va": "0x44de61"
+      },
+      {
+        "key": "secondarypassword",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44dee7"
+      }
+    ],
+    "bankrearrangeinterval": [
+      {
+        "key": "interval",
+        "default": "2",
+        "register_va": "0x44df6d"
+      }
+    ],
+    "banner": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x4500f0"
+      }
+    ],
+    "billing": [
+      {
+        "key": "billingmodule_enable",
+        "default": "true",
+        "register_va": "0x45b384"
+      }
+    ],
+    "billingtest": [
+      {
+        "key": "enable",
+        "default": "false",
+        "register_va": "0x44dc49"
+      },
+      {
+        "key": "enable",
+        "default": "false",
+        "register_va": "0x45abaa"
+      }
+    ],
+    "bireporting": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x450176"
+      }
+    ],
+    "blockchainservice": [
+      {
+        "key": "enabled",
+        "default": "false",
+        "register_va": "0x45746b"
+      },
+      {
+        "key": "serverid",
+        "default": "(empty)",
+        "register_va": "0x4574f1"
+      },
+      {
+        "key": "listeningport",
+        "default": "3336",
+        "register_va": "0x457686"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x45785c"
+      },
+      {
+        "key": "title",
+        "default": "(empty)",
+        "register_va": "0x4578e2"
+      }
+    ],
+    "camera": [
+      {
+        "key": "fov",
+        "default": "45.0",
+        "register_va": "0x44e8d9"
+      }
+    ],
+    "captcha": [
+      {
+        "key": "captcha_image_filename",
+        "default": "captcha.jpg",
+        "register_va": "0x44e0ff"
+      }
+    ],
+    "ccu": [
+      {
+        "key": "interval",
+        "default": "60",
+        "register_va": "0x452599"
+      }
+    ],
+    "config": [
+      {
+        "key": "default",
+        "default": "systemconfig.xml",
+        "register_va": "0x44c5c5"
+      },
+      {
+        "key": "AutoReload",
+        "default": "false",
+        "register_va": "0x44c64b"
+      }
+    ],
+    "cooldown": [
+      {
+        "key": "marketSearch",
+        "default": "2",
+        "register_va": "0x45af54"
+      },
+      {
+        "key": "mailSend",
+        "default": "2",
+        "register_va": "0x45afda"
+      },
+      {
+        "key": "updateitem",
+        "default": "0.25",
+        "register_va": "0x45b060"
+      },
+      {
+        "key": "rearrangeitem",
+        "default": "2",
+        "register_va": "0x45b0e6"
+      },
+      {
+        "key": "ranklist",
+        "default": "10",
+        "register_va": "0x45b16c"
+      },
+      {
+        "key": "fishing",
+        "default": "1",
+        "register_va": "0x45b1f2"
+      },
+      {
+        "key": "petition",
+        "default": "1800",
+        "register_va": "0x45b278"
+      },
+      {
+        "key": "openItemPackage",
+        "default": "1",
+        "register_va": "0x45b2fe"
+      }
+    ],
+    "damagereport": [
+      {
+        "key": "reporturl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450d80"
+      }
+    ],
+    "debug": [
+      {
+        "key": "dumptype",
+        "default": "mini",
+        "register_va": "0x449b30"
+      },
+      {
+        "key": "dumpHistory",
+        "default": "false",
+        "register_va": "0x449c2c"
+      },
+      {
+        "key": "drawlocale",
+        "default": "false",
+        "register_va": "0x44c757"
+      },
+      {
+        "key": "enablevmmaprefresh",
+        "default": "false",
+        "register_va": "0x44c7dd"
+      },
+      {
+        "key": "vmmaprefreshinterval",
+        "default": "1.0",
+        "register_va": "0x44c863"
+      },
+      {
+        "key": "drawcollisionspherenpc",
+        "default": "false",
+        "register_va": "0x44c8e9"
+      },
+      {
+        "key": "drawcollisionsphereplayer",
+        "default": "false",
+        "register_va": "0x44c96f"
+      },
+      {
+        "key": "drawcollisionsphereprojectile",
+        "default": "false",
+        "register_va": "0x44c9f5"
+      },
+      {
+        "key": "drawminmaxfps",
+        "default": "false",
+        "register_va": "0x44ca7b"
+      },
+      {
+        "key": "drawlargestblocksize",
+        "default": "false",
+        "register_va": "0x44cb01"
+      },
+      {
+        "key": "memorycheck",
+        "default": "false",
+        "register_va": "0x44cb87"
+      },
+      {
+        "key": "memoryprofileterm",
+        "default": "60",
+        "register_va": "0x44cc0d"
+      },
+      {
+        "key": "enablefreesizedebug",
+        "default": "false",
+        "register_va": "0x44cc93"
+      },
+      {
+        "key": "uidebug_displaymemory",
+        "default": "false",
+        "register_va": "0x44cd19"
+      },
+      {
+        "key": "alertuimemsize",
+        "default": "0",
+        "register_va": "0x44cd9f"
+      },
+      {
+        "key": "enableuidebug",
+        "default": "false",
+        "register_va": "0x44ce25"
+      },
+      {
+        "key": "errormessagepath",
+        "default": "Database/ErrorMessageInfo.xml",
+        "register_va": "0x44e747"
+      }
+    ],
+    "dev": [
+      {
+        "key": "disableclient",
+        "default": "(empty)",
+        "register_va": "0x44a103"
+      },
+      {
+        "key": "disableserver",
+        "default": "(empty)",
+        "register_va": "0x44a1fb"
+      },
+      {
+        "key": "httptimeoutsecs",
+        "default": "5.0",
+        "register_va": "0x44a2f3"
+      },
+      {
+        "key": "bannerlisturl",
+        "default": "(empty)",
+        "register_va": "0x44a3eb"
+      },
+      {
+        "key": "bannerlistdownloadattemptslimit",
+        "default": "5",
+        "register_va": "0x44a4e3"
+      },
+      {
+        "key": "bannerimagedownloadattemptslimit",
+        "default": "5",
+        "register_va": "0x44a5db"
+      },
+      {
+        "key": "pvplooseplayercount",
+        "default": "false",
+        "register_va": "0x44a6d3"
+      },
+      {
+        "key": "useSendBackgroundThread",
+        "default": "true",
+        "register_va": "0x44a7cb"
+      },
+      {
+        "key": "handlesuspectenable",
+        "default": "true",
+        "register_va": "0x44a8c3"
+      },
+      {
+        "key": "bannertimeoutsecs",
+        "default": "60.0",
+        "register_va": "0x44a9bb"
+      },
+      {
+        "key": "packet_delay_check",
+        "default": "false",
+        "register_va": "0x44aa8d"
+      },
+      {
+        "key": "CheckSpQueueCount",
+        "default": "true",
+        "register_va": "0x44ab13"
+      },
+      {
+        "key": "SpQueueCountTimeOutSecond",
+        "default": "3600",
+        "register_va": "0x44ab99"
+      },
+      {
+        "key": "useAsyncBackgroundSender",
+        "default": "false",
+        "register_va": "0x44ac1f"
+      },
+      {
+        "key": "TestEnableMileage",
+        "default": "false",
+        "register_va": "0x44ceae"
+      },
+      {
+        "key": "TestEnableMileageForCS",
+        "default": "false",
+        "register_va": "0x44cf34"
+      },
+      {
+        "key": "TestEnableMileageSystemForReturnee",
+        "default": "false",
+        "register_va": "0x44cfb9"
+      },
+      {
+        "key": "TestMileageSeasonBeginDateTime",
+        "default": "9999-01-01 06:00:00",
+        "register_va": "0x44d03f"
+      },
+      {
+        "key": "TestMileageSeasonEndDateTime",
+        "default": "9999-01-02 06:00:00",
+        "register_va": "0x44d0c5"
+      },
+      {
+        "key": "actionbubble",
+        "default": "false",
+        "register_va": "0x44d14b"
+      },
+      {
+        "key": "NoArgumentRedirectionUrl",
+        "default": "(empty)",
+        "register_va": "0x44d1d1"
+      },
+      {
+        "key": "IgnoreServerTime",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44d257"
+      },
+      {
+        "key": "checkinvaliddamage",
+        "default": "false",
+        "register_va": "0x44d9ab"
+      },
+      {
+        "key": "allowDuplication",
+        "default": "false",
+        "register_va": "0x44da31"
+      },
+      {
+        "key": "useGfxWriter2",
+        "default": "true",
+        "register_va": "0x44dab7"
+      },
+      {
+        "key": "maxupdatedistance",
+        "default": "20.0f",
+        "register_va": "0x44db3d"
+      },
+      {
+        "key": "botcheckinfointerval",
+        "default": "300.0f",
+        "register_va": "0x44dbc3"
+      },
+      {
+        "key": "worldlisturl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44e9e5"
+      },
+      {
+        "key": "emptyworkingset",
+        "default": "false",
+        "register_va": "0x44ea6b"
+      },
+      {
+        "key": "expirationCheckInterval",
+        "default": "5",
+        "register_va": "0x44eaf1"
+      },
+      {
+        "key": "eventcheckinterval",
+        "default": "5",
+        "register_va": "0x44eb77"
+      },
+      {
+        "key": "connectiontimecheckinterval",
+        "default": "30",
+        "register_va": "0x44ebfd"
+      },
+      {
+        "key": "connectiontimesaveinterval",
+        "default": "600",
+        "register_va": "0x44ec83"
+      },
+      {
+        "key": "contractexpirenoticeinterval",
+        "default": "10",
+        "register_va": "0x44ed09"
+      },
+      {
+        "key": "contractremaintimeinterval",
+        "default": "60",
+        "register_va": "0x44ed8f"
+      },
+      {
+        "key": "stageClearTimeCheckInterval",
+        "default": "1",
+        "register_va": "0x44ee15"
+      },
+      {
+        "key": "navigationTimeCheckInterval",
+        "default": "0.1",
+        "register_va": "0x44ee9b"
+      },
+      {
+        "key": "questNavigationCheckInterval",
+        "default": "5",
+        "register_va": "0x44ef21"
+      },
+      {
+        "key": "dpsCheckInterval",
+        "default": "1",
+        "register_va": "0x44efa7"
+      },
+      {
+        "key": "npcHpBarUpdateIntervalConfigValue",
+        "default": "0.01",
+        "register_va": "0x44f02d"
+      },
+      {
+        "key": "startSlowDestoryTimeCheckInterval",
+        "default": "1",
+        "register_va": "0x44f0b3"
+      },
+      {
+        "key": "dueDayCheckIntervalConfigValue",
+        "default": "60",
+        "register_va": "0x44f139"
+      },
+      {
+        "key": "autoHuntingUpdateIntervalConfigValue",
+        "default": "60",
+        "register_va": "0x44f1bf"
+      },
+      {
+        "key": "attackPowerForSecondsCheckInterval",
+        "default": "1",
+        "register_va": "0x44f245"
+      },
+      {
+        "key": "cashShopCouponCheckInterval",
+        "default": "60",
+        "register_va": "0x44f2cb"
+      },
+      {
+        "key": "ignoreDamageFloatingByHitRating",
+        "default": "false",
+        "register_va": "0x44f351"
+      },
+      {
+        "key": "servertimecheckinterval",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450cfa"
+      }
+    ],
+    "dummyclienttest": [
+      {
+        "key": "emetesttoken",
+        "default": "(empty)",
+        "register_va": "0x45c91c"
+      }
+    ],
+    "dummyrdb": [
+      {
+        "key": "accounts",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x457e1e"
+      },
+      {
+        "key": "blocklist",
+        "default": "DummyBlockList.xml",
+        "register_va": "0x457ea4"
+      }
+    ],
+    "errorReportingSystem": [
+      {
+        "key": "errorreporter",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x449d23"
+      },
+      {
+        "key": "reporturl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x449e1b"
+      },
+      {
+        "key": "reportexpire",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x449f13"
+      },
+      {
+        "key": "reportingPercentage",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44a00b"
+      }
+    ],
+    "filtering": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x457f2a"
+      },
+      {
+        "key": "retryterm",
+        "default": "0.1",
+        "register_va": "0x457fb0"
+      },
+      {
+        "key": "totalwaittime",
+        "default": "1.0",
+        "register_va": "0x458036"
+      }
+    ],
+    "fishing": [
+      {
+        "key": "fisherLimit",
+        "default": "-1",
+        "register_va": "0x45b40a"
+      }
+    ],
+    "ga": [
+      {
+        "key": "tid",
+        "default": "UA-60059933-1",
+        "register_va": "0x44e853"
+      }
+    ],
+    "gameserverpingtest": [
+      {
+        "key": "timeout",
+        "default": "2000",
+        "register_va": "0x45006a"
+      }
+    ],
+    "gameservice": [
+      {
+        "key": "selectWorldNumber",
+        "default": "-1",
+        "register_va": "0x450520"
+      },
+      {
+        "key": "enabled",
+        "default": "false",
+        "register_va": "0x4544b3"
+      },
+      {
+        "key": "serverid",
+        "default": "(empty)",
+        "register_va": "0x4545ab"
+      },
+      {
+        "key": "channelnumber",
+        "default": "1",
+        "register_va": "0x4548bc"
+      },
+      {
+        "key": "listeningport",
+        "default": "3335",
+        "register_va": "0x4549b4"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x454d2c"
+      },
+      {
+        "key": "title",
+        "default": "(empty)",
+        "register_va": "0x454e24"
+      },
+      {
+        "key": "minimalNumberOfBroadcastingTargets",
+        "default": "50",
+        "register_va": "0x454f16"
+      },
+      {
+        "key": "numberOfVillagePacketLimit",
+        "default": "400",
+        "register_va": "0x454ff9"
+      },
+      {
+        "key": "lengthOfBroadcastingTarget",
+        "default": "20",
+        "register_va": "0x4550e2"
+      },
+      {
+        "key": "AllowableServerClientDistanceSecond",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4551da"
+      },
+      {
+        "key": "channelpropertyid",
+        "default": "(empty)",
+        "register_va": "0x4552d2"
+      },
+      {
+        "key": "kicklistcheckclock",
+        "default": "06:00:00",
+        "register_va": "0x4553ca"
+      },
+      {
+        "key": "joinVillageQueueSize",
+        "default": "4",
+        "register_va": "0x4554c2"
+      },
+      {
+        "key": "preventitemduplicationstartserial",
+        "default": "0",
+        "register_va": "0x4555ba"
+      },
+      {
+        "key": "CalculateRankInterval",
+        "default": "1",
+        "register_va": "0x4556b2"
+      },
+      {
+        "key": "DpsRankCountingCheckInterval",
+        "default": "5",
+        "register_va": "0x4557aa"
+      },
+      {
+        "key": "guildbossupdatecheckinterval",
+        "default": "7200",
+        "register_va": "0x4558a2"
+      },
+      {
+        "key": "intraguildsystemtimerinterval",
+        "default": "180",
+        "register_va": "0x45599a"
+      },
+      {
+        "key": "isautobattlechannel",
+        "default": "false",
+        "register_va": "0x455d0c"
+      },
+      {
+        "key": "connectiontag_statistics_enable",
+        "default": "false",
+        "register_va": "0x45a800"
+      },
+      {
+        "key": "sender_statistics_enable",
+        "default": "false",
+        "register_va": "0x45a886"
+      },
+      {
+        "key": "sender_statistics_report_count",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a90c"
+      },
+      {
+        "key": "performance_report_interval",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a992"
+      },
+      {
+        "key": "floodCheckerCollectingPeriod",
+        "default": "2000",
+        "register_va": "0x45aa18"
+      },
+      {
+        "key": "floodCheckerLimitCount",
+        "default": "2000",
+        "register_va": "0x45aa9e"
+      },
+      {
+        "key": "BlockCheckIntervalMinutes",
+        "default": "60",
+        "register_va": "0x45ab24"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x45b516"
+      },
+      {
+        "key": "latestguildbossdatasresetdate",
+        "default": "(empty)",
+        "register_va": "0x45bcf0"
+      },
+      {
+        "key": "latestguildbossrankrewardgivendate",
+        "default": "(empty)",
+        "register_va": "0x45bd76"
+      },
+      {
+        "key": "latestguildsiegeweeklyreset",
+        "default": "(empty)",
+        "register_va": "0x45bdfc"
+      },
+      {
+        "key": "latestmonsterwavefreezeseason",
+        "default": "0",
+        "register_va": "0x45be82"
+      },
+      {
+        "key": "latestchaostowerfreezeseason",
+        "default": "-1",
+        "register_va": "0x45bf08"
+      },
+      {
+        "key": "latestarenafreezeseason",
+        "default": "-1",
+        "register_va": "0x45bf8e"
+      },
+      {
+        "key": "lastestpowerrankingeventdbupdatedate",
+        "default": "(empty)",
+        "register_va": "0x45c014"
+      },
+      {
+        "key": "lastguildcompetitionprogressupdatedate",
+        "default": "(empty)",
+        "register_va": "0x45c09a"
+      },
+      {
+        "key": "guildcompetitionstages",
+        "default": "(empty)",
+        "register_va": "0x45c120"
+      },
+      {
+        "key": "pvptournamentpreliminaryresetplaylimitdate",
+        "default": "2050-12-31 06:00:00",
+        "register_va": "0x45c1a9"
+      },
+      {
+        "key": "pvptournamentresetdate",
+        "default": "1990-01-01 06:00:00",
+        "register_va": "0x45c22f"
+      },
+      {
+        "key": "pvptournamentsetfinalsresultdate",
+        "default": "1990-01-01 06:00:00",
+        "register_va": "0x45c2b5"
+      },
+      {
+        "key": "isneedtosetguildcompetitionbettingreward",
+        "default": "false",
+        "register_va": "0x45c33b"
+      },
+      {
+        "key": "pvptournamentbettingresetdate",
+        "default": "1990-01-01 06:00:00",
+        "register_va": "0x45c3c1"
+      },
+      {
+        "key": "iscurrentguildcompetitionbettingrefund",
+        "default": "false",
+        "register_va": "0x45c447"
+      },
+      {
+        "key": "iscurrentpvptournamentbettingrefund",
+        "default": "false",
+        "register_va": "0x45c4cd"
+      },
+      {
+        "key": "pvptournamenthackusersreservedbettingrefundlist",
+        "default": "(empty)",
+        "register_va": "0x45c5f8"
+      }
+    ],
+    "graphics": [
+      {
+        "key": "backgroundloadmipmap",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44f999"
+      }
+    ],
+    "localdatabase": [
+      {
+        "key": "filename",
+        "default": "LocalDatabase.xml",
+        "register_va": "0x45b490"
+      }
+    ],
+    "locale": [
+      {
+        "key": "languageCode",
+        "default": "(empty)",
+        "register_va": "0x44aca5"
+      },
+      {
+        "key": "localefilename",
+        "default": "database/fontconfig.txt",
+        "register_va": "0x44ad2b"
+      }
+    ],
+    "logging": [
+      {
+        "key": "debugginglevel",
+        "default": "511",
+        "register_va": "0x44adb1"
+      },
+      {
+        "key": "loggingLimit",
+        "default": "0",
+        "register_va": "0x44ae37"
+      },
+      {
+        "key": "useBackgroundThread",
+        "default": "false",
+        "register_va": "0x44aebd"
+      },
+      {
+        "key": "debugStringEnable",
+        "default": "false",
+        "register_va": "0x44af43"
+      },
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x44afc9"
+      },
+      {
+        "key": "tlogHeartbeatInterval",
+        "default": "300000",
+        "register_va": "0x44b04f"
+      },
+      {
+        "key": "packetLogging",
+        "default": "false",
+        "register_va": "0x44b0d5"
+      },
+      {
+        "key": "showuimethod",
+        "default": "false",
+        "register_va": "0x44d2dd"
+      },
+      {
+        "key": "uiprofilefilename",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44d363"
+      },
+      {
+        "key": "actionCrashTraceLog",
+        "default": "false",
+        "register_va": "0x44d3e9"
+      },
+      {
+        "key": "debuglogenable",
+        "default": "true",
+        "register_va": "0x44e185"
+      },
+      {
+        "key": "debuglogseparator",
+        "default": ",",
+        "register_va": "0x44e20b"
+      },
+      {
+        "key": "debuglogfilebasename_client",
+        "default": "log.apl",
+        "register_va": "0x44e291"
+      },
+      {
+        "key": "debuglogfilechangestandarddatetime",
+        "default": "2000-01-01 00:00:00.000",
+        "register_va": "0x44e317"
+      },
+      {
+        "key": "debuglogfilechangeintervalminutes_client",
+        "default": "-1",
+        "register_va": "0x44e39d"
+      },
+      {
+        "key": "debuglogfileheader",
+        "default": "(empty)",
+        "register_va": "0x44e423"
+      },
+      {
+        "key": "debuglogfilechangeappend",
+        "default": "false",
+        "register_va": "0x44e4a9"
+      },
+      {
+        "key": "uilogenable",
+        "default": "false",
+        "register_va": "0x44e52f"
+      },
+      {
+        "key": "uidebuglogenable",
+        "default": "false",
+        "register_va": "0x44e5b5"
+      },
+      {
+        "key": "uilogfilebasename",
+        "default": "uilog.apl",
+        "register_va": "0x44e63b"
+      },
+      {
+        "key": "soundcountlogenable",
+        "default": "false",
+        "register_va": "0x44e6c1"
+      },
+      {
+        "key": "playereventlogurl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450e06"
+      },
+      {
+        "key": "debuglogfilebasename",
+        "default": "DebugLog/log.apl",
+        "register_va": "0x4529c8"
+      },
+      {
+        "key": "debuglogfilechangeintervalminutes",
+        "default": "60",
+        "register_va": "0x452a4e"
+      },
+      {
+        "key": "patternlevel",
+        "default": "0",
+        "register_va": "0x452ad4"
+      },
+      {
+        "key": "serverconsole",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x452b5a"
+      },
+      {
+        "key": "servicelogenable",
+        "default": "true",
+        "register_va": "0x452be0"
+      },
+      {
+        "key": "servicelogseparator",
+        "default": ",",
+        "register_va": "0x452c66"
+      },
+      {
+        "key": "servicelogparammaxcount",
+        "default": "55",
+        "register_va": "0x452cec"
+      },
+      {
+        "key": "servicelogfilebasename",
+        "default": "GameLog/log.txt",
+        "register_va": "0x452d72"
+      },
+      {
+        "key": "servicesublogseparator",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x452df8"
+      },
+      {
+        "key": "servicesublogfilebasename",
+        "default": "GameSubLog/sublog.txt",
+        "register_va": "0x452e7e"
+      },
+      {
+        "key": "servicelogfilechangestandarddatetime",
+        "default": "2000-01-01 00:00:00.000",
+        "register_va": "0x452f04"
+      },
+      {
+        "key": "servicelogfilechangeintervalminutes",
+        "default": "60",
+        "register_va": "0x452f8a"
+      },
+      {
+        "key": "chatlogenable",
+        "default": "true",
+        "register_va": "0x453096"
+      },
+      {
+        "key": "chatlogseparator",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45311c"
+      },
+      {
+        "key": "chatlogfilebasename",
+        "default": "Chat/chat.txt",
+        "register_va": "0x4531a2"
+      },
+      {
+        "key": "chatlogfilechangestandarddatetime",
+        "default": "2000-01-01 00:00:00.000",
+        "register_va": "0x453228"
+      },
+      {
+        "key": "chatlogfilechangeintervalminutes",
+        "default": "60",
+        "register_va": "0x4532ae"
+      },
+      {
+        "key": "chatlogfileheader",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x453334"
+      }
+    ],
+    "login": [
+      {
+        "key": "login_retry_count",
+        "default": "1",
+        "register_va": "0x44dff3"
+      },
+      {
+        "key": "login_timeout_duration",
+        "default": "90.0",
+        "register_va": "0x44e079"
+      },
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x44f3d7"
+      }
+    ],
+    "loginservice": [
+      {
+        "key": "enabled",
+        "default": "false",
+        "register_va": "0x455e04"
+      },
+      {
+        "key": "serverid",
+        "default": "(empty)",
+        "register_va": "0x455efc"
+      },
+      {
+        "key": "listeningport",
+        "default": "3333",
+        "register_va": "0x45620d"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x456585"
+      },
+      {
+        "key": "title",
+        "default": "(empty)",
+        "register_va": "0x45667d"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x45b59c"
+      }
+    ],
+    "lua": [
+      {
+        "key": "config",
+        "default": "/Init.lua",
+        "register_va": "0x44b15b"
+      }
+    ],
+    "naver_captcha": [
+      {
+        "key": "naver_captcha_key_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44bac7"
+      },
+      {
+        "key": "naver_captcha_image_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44bb4d"
+      },
+      {
+        "key": "naver_captcha_client_id",
+        "default": "ShKfnOE73EWa2eKYCoZM",
+        "register_va": "0x44bbd3"
+      },
+      {
+        "key": "naver_captcha_client_secret",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44bc59"
+      }
+    ],
+    "physx": [
+      {
+        "key": "enablevisualization",
+        "default": "false",
+        "register_va": "0x44d4f5"
+      },
+      {
+        "key": "interation",
+        "default": "8",
+        "register_va": "0x44f45d"
+      },
+      {
+        "key": "loadstaticobject",
+        "default": "true",
+        "register_va": "0x44f4e3"
+      },
+      {
+        "key": "timestepinverse",
+        "default": "60",
+        "register_va": "0x44f569"
+      },
+      {
+        "key": "hwConvexMax",
+        "default": "2048",
+        "register_va": "0x44f5ef"
+      },
+      {
+        "key": "hwPageMax",
+        "default": "256",
+        "register_va": "0x44f675"
+      },
+      {
+        "key": "flags",
+        "default": "3",
+        "register_va": "0x44f6fb"
+      },
+      {
+        "key": "gpuHeapSize",
+        "default": "32",
+        "register_va": "0x44f781"
+      },
+      {
+        "key": "meshCacheSize",
+        "default": "4294967295",
+        "register_va": "0x44f807"
+      }
+    ],
+    "preload": [
+      {
+        "key": "usemappreload",
+        "default": "true",
+        "register_va": "0x44f88d"
+      }
+    ],
+    "preloading": [
+      {
+        "key": "dbpath",
+        "default": "/Database/Preload.db",
+        "register_va": "0x44c6d1"
+      },
+      {
+        "key": "enabled",
+        "default": "true",
+        "register_va": "0x44f913"
+      }
+    ],
+    "profile": [
+      {
+        "key": "enabledpprofile",
+        "default": "false",
+        "register_va": "0x44d793"
+      },
+      {
+        "key": "drawprofile",
+        "default": "false",
+        "register_va": "0x44d819"
+      },
+      {
+        "key": "logging",
+        "default": "false",
+        "register_va": "0x44d89f"
+      },
+      {
+        "key": "realtimeprofile",
+        "default": "false",
+        "register_va": "0x44d925"
+      },
+      {
+        "key": "lagreporturl",
+        "default": "(empty)",
+        "register_va": "0x4501fc"
+      }
+    ],
+    "publisher": [
+      {
+        "key": "name",
+        "default": "(empty)",
+        "register_va": "0x44b47f"
+      },
+      {
+        "key": "channelType",
+        "default": "UNDEFINED",
+        "register_va": "0x450c74"
+      }
+    ],
+    "publisher_allm": [
+      {
+        "key": "use_cash_trade",
+        "default": "false",
+        "register_va": "0x44b697"
+      },
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x45824e"
+      }
+    ],
+    "publisher_eme": [
+      {
+        "key": "isalphazone",
+        "default": "false",
+        "register_va": "0x450282"
+      },
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x45835a"
+      }
+    ],
+    "publisher_gameflier": [
+      {
+        "key": "login_retry_count",
+        "default": "1",
+        "register_va": "0x45038e"
+      },
+      {
+        "key": "login_timeout_duration",
+        "default": "90.0",
+        "register_va": "0x450414"
+      },
+      {
+        "key": "wrong_second_password_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45049a"
+      },
+      {
+        "key": "gameflier_authserverip",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x459e94"
+      },
+      {
+        "key": "gameflier_authserver_start_port",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x459f1a"
+      },
+      {
+        "key": "gameflier_authserver_end_port",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x459fa0"
+      },
+      {
+        "key": "gameflierstandalonelogin",
+        "default": "false",
+        "register_va": "0x45a026"
+      },
+      {
+        "key": "gameflierid",
+        "default": "TempAccountId",
+        "register_va": "0x45a0ac"
+      }
+    ],
+    "publisher_gameon": [
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x4594a0"
+      },
+      {
+        "key": "gameonstandalonelogin",
+        "default": "false",
+        "register_va": "0x459529"
+      },
+      {
+        "key": "gameonid",
+        "default": "root",
+        "register_va": "0x4595af"
+      },
+      {
+        "key": "gameon_login_key",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x459634"
+      },
+      {
+        "key": "gameon_wicmodule_enable",
+        "default": "true",
+        "register_va": "0x4596ba"
+      },
+      {
+        "key": "gameon_xigncodedump_enable",
+        "default": "false",
+        "register_va": "0x459740"
+      }
+    ],
+    "publisher_global": [
+      {
+        "key": "global_standalone_login",
+        "default": "false",
+        "register_va": "0x44bcdf"
+      },
+      {
+        "key": "global_standalone_accountid",
+        "default": "(empty)",
+        "register_va": "0x44bd65"
+      },
+      {
+        "key": "global_xigncodedump_enable",
+        "default": "false",
+        "register_va": "0x44bdeb"
+      },
+      {
+        "key": "global_validate_token_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44be71"
+      },
+      {
+        "key": "isalphazone",
+        "default": "false",
+        "register_va": "0x44bef7"
+      },
+      {
+        "key": "steam_callback_interval",
+        "default": "10",
+        "register_va": "0x44bf7d"
+      },
+      {
+        "key": "steam_web_api_key",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c003"
+      },
+      {
+        "key": "steam_inittxn_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c089"
+      },
+      {
+        "key": "steam_finalizetxn_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c10f"
+      },
+      {
+        "key": "steam_transactionclient_timeout_sec",
+        "default": "60",
+        "register_va": "0x44c195"
+      },
+      {
+        "key": "server_steam_port",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c21b"
+      },
+      {
+        "key": "server_game_port",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c2a1"
+      },
+      {
+        "key": "server_query_port",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c327"
+      },
+      {
+        "key": "server_pch_version_string",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c3ad"
+      },
+      {
+        "key": "server_mod_dir",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c433"
+      },
+      {
+        "key": "server_product",
+        "default": "(empty)",
+        "register_va": "0x44c4b9"
+      },
+      {
+        "key": "server_game_description",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44c53f"
+      }
+    ],
+    "publisher_happytuk": [
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x4597c6"
+      },
+      {
+        "key": "happytukstandalonelogin",
+        "default": "false",
+        "register_va": "0x45984c"
+      },
+      {
+        "key": "happytuk_servicecode",
+        "default": "(empty)",
+        "register_va": "0x4598d2"
+      },
+      {
+        "key": "happytuk_clientaccountlogin_url",
+        "default": "(empty)",
+        "register_va": "0x459958"
+      },
+      {
+        "key": "happytuk_webauthenticationlogin_url",
+        "default": "(empty)",
+        "register_va": "0x4599de"
+      },
+      {
+        "key": "happytuk_requestauthkey_url",
+        "default": "(empty)",
+        "register_va": "0x459a64"
+      },
+      {
+        "key": "happytuk_validateotp_url",
+        "default": "(empty)",
+        "register_va": "0x459aea"
+      },
+      {
+        "key": "happytuk_requestuserwallet_url",
+        "default": "(empty)",
+        "register_va": "0x459b70"
+      },
+      {
+        "key": "happytuk_requestpurchaseitem_url",
+        "default": "(empty)",
+        "register_va": "0x459bf6"
+      },
+      {
+        "key": "happytuk_usingDbLocale",
+        "default": "(empty)",
+        "register_va": "0x459c7c"
+      },
+      {
+        "key": "happytuk_xigncodedump_enable",
+        "default": "false",
+        "register_va": "0x459d02"
+      },
+      {
+        "key": "avoid_otp_auth",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x459d88"
+      },
+      {
+        "key": "isalphazone",
+        "default": "false",
+        "register_va": "0x459e0e"
+      }
+    ],
+    "publisher_kor": [
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x45a1b8"
+      },
+      {
+        "key": "isalphazone",
+        "default": "false",
+        "register_va": "0x45a23e"
+      },
+      {
+        "key": "token_validate_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a2c4"
+      },
+      {
+        "key": "webzen_module_enabled",
+        "default": "true",
+        "register_va": "0x45a34a"
+      },
+      {
+        "key": "webzen_billing_server_ip",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a3d0"
+      },
+      {
+        "key": "webzen_billing_server_port",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a456"
+      },
+      {
+        "key": "webserver_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a4dc"
+      },
+      {
+        "key": "webserver_url_alpha",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a562"
+      },
+      {
+        "key": "nexonsession_domainsn",
+        "default": "90",
+        "register_va": "0x45a5e8"
+      },
+      {
+        "key": "nexonsession_domainname",
+        "default": "dev_channel01",
+        "register_va": "0x45a66e"
+      },
+      {
+        "key": "standalonelogin",
+        "default": "false",
+        "register_va": "0x45a6f4"
+      },
+      {
+        "key": "accountid",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45a77a"
+      }
+    ],
+    "publisher_nhn": [
+      {
+        "key": "servicecode",
+        "default": "real",
+        "register_va": "0x44b71d"
+      },
+      {
+        "key": "pag_moduletest",
+        "default": "false",
+        "register_va": "0x44b7a3"
+      },
+      {
+        "key": "nexonsession_ip",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44b829"
+      },
+      {
+        "key": "nexonsession_port",
+        "default": "10111",
+        "register_va": "0x44b8af"
+      },
+      {
+        "key": "nexonsession_gamesn",
+        "default": "111",
+        "register_va": "0x44b935"
+      },
+      {
+        "key": "nexonsession_domainsn",
+        "default": "(empty)",
+        "register_va": "0x44b9bb"
+      },
+      {
+        "key": "nexonsession_domainname",
+        "default": "K_KRITIKA",
+        "register_va": "0x44ba41"
+      },
+      {
+        "key": "nexon_charge_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450308"
+      },
+      {
+        "key": "adminmodule_port",
+        "default": "8888",
+        "register_va": "0x450f12"
+      },
+      {
+        "key": "adminmodule_timeout",
+        "default": "5",
+        "register_va": "0x450f98"
+      },
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x4582d4"
+      },
+      {
+        "key": "servicemonitor_enable",
+        "default": "true",
+        "register_va": "0x4583e0"
+      },
+      {
+        "key": "servicemonitor_interval",
+        "default": "60",
+        "register_va": "0x458466"
+      },
+      {
+        "key": "servicemonitor_gameid",
+        "default": "K_KRITIKA",
+        "register_va": "0x4584ec"
+      },
+      {
+        "key": "servicemonitor_servername",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458572"
+      },
+      {
+        "key": "bireporting_clientcrashreportingurl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4585f8"
+      },
+      {
+        "key": "nexon_api_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45867e"
+      },
+      {
+        "key": "nexon_querycoin_suburl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458704"
+      },
+      {
+        "key": "nexon_usecoin_suburl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45878a"
+      },
+      {
+        "key": "nexon_cancelcoin_suburl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458810"
+      },
+      {
+        "key": "nexon_clientsecret_header",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458896"
+      },
+      {
+        "key": "nexonBillingPoolSize",
+        "default": "10",
+        "register_va": "0x45891c"
+      }
+    ],
+    "publisher_steam": [
+      {
+        "key": "test_accountid",
+        "default": "(empty)",
+        "register_va": "0x450bee"
+      },
+      {
+        "key": "steam_sandbox_transaction",
+        "default": "false",
+        "register_va": "0x45a132"
+      }
+    ],
+    "publisher_tencent": [
+      {
+        "key": "CS_Gate_url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4505a6"
+      },
+      {
+        "key": "user_discussion_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45062c"
+      },
+      {
+        "key": "user_block_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4506b2"
+      },
+      {
+        "key": "user_penalty_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450738"
+      },
+      {
+        "key": "close_handle_suspect_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4507be"
+      },
+      {
+        "key": "connect_failed_server_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450844"
+      },
+      {
+        "key": "wrong_second_password_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4508ca"
+      },
+      {
+        "key": "trade_block_URL",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x450950"
+      },
+      {
+        "key": "adminmodule_port",
+        "default": "8888",
+        "register_va": "0x45101e"
+      },
+      {
+        "key": "adminmodule_timeout",
+        "default": "5",
+        "register_va": "0x4510a4"
+      },
+      {
+        "key": "worldmonitor_enable",
+        "default": "true",
+        "register_va": "0x45112a"
+      },
+      {
+        "key": "worldmonitor_interval",
+        "default": "5.0",
+        "register_va": "0x4511b0"
+      },
+      {
+        "key": "worldmonitor_gameserverid",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x451236"
+      },
+      {
+        "key": "worldmonitor_mainserver",
+        "default": "(empty)",
+        "register_va": "0x4512bc"
+      },
+      {
+        "key": "worldmonitor_backupserver",
+        "default": "(empty)",
+        "register_va": "0x451342"
+      },
+      {
+        "key": "standalone",
+        "default": "false",
+        "register_va": "0x4513c8"
+      },
+      {
+        "key": "accountid",
+        "default": "(empty)",
+        "register_va": "0x45144e"
+      },
+      {
+        "key": "serverip",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4514d4"
+      },
+      {
+        "key": "serverport",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45155a"
+      },
+      {
+        "key": "loginmodule_enable",
+        "default": "true",
+        "register_va": "0x4589a2"
+      },
+      {
+        "key": "loginmodule_config_path",
+        "default": "tsigapi_config.ini",
+        "register_va": "0x458a28"
+      },
+      {
+        "key": "servertloglocalconfigpath",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458aae"
+      },
+      {
+        "key": "servertlognetworkconfigpath",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458b34"
+      },
+      {
+        "key": "itcAddresses",
+        "default": "(empty)",
+        "register_va": "0x458bba"
+      },
+      {
+        "key": "itcUserId",
+        "default": "(empty)",
+        "register_va": "0x458c40"
+      },
+      {
+        "key": "itcSecretKey",
+        "default": "(empty)",
+        "register_va": "0x458cc6"
+      },
+      {
+        "key": "itcArea",
+        "default": "0",
+        "register_va": "0x458d4c"
+      },
+      {
+        "key": "tss_gameid",
+        "default": "40",
+        "register_va": "0x458dd2"
+      },
+      {
+        "key": "tss_auth_token",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x458e58"
+      },
+      {
+        "key": "tss_use_tencent_internal_uic",
+        "default": "true",
+        "register_va": "0x458ede"
+      },
+      {
+        "key": "tss_use_experimental_uic",
+        "default": "false",
+        "register_va": "0x458f64"
+      },
+      {
+        "key": "tss_test_log",
+        "default": "false",
+        "register_va": "0x458fea"
+      },
+      {
+        "key": "tss_data_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x459070"
+      },
+      {
+        "key": "tss_busi_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x4590f6"
+      },
+      {
+        "key": "tss_test_data_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x45917c"
+      },
+      {
+        "key": "tss_test_busi_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x459202"
+      },
+      {
+        "key": "tss_internal_data_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x459288"
+      },
+      {
+        "key": "tss_internal_busi_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x45930e"
+      },
+      {
+        "key": "tss_internal_test_data_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x459394"
+      },
+      {
+        "key": "tss_internal_test_busi_proxy_domain",
+        "default": "www.kritikacn.com",
+        "register_va": "0x45941a"
+      }
+    ],
+    "pvpservice": [
+      {
+        "key": "enabled",
+        "default": "false",
+        "register_va": "0x456775"
+      },
+      {
+        "key": "serverid",
+        "default": "(empty)",
+        "register_va": "0x45686d"
+      },
+      {
+        "key": "channelnumber",
+        "default": "2",
+        "register_va": "0x456a74"
+      },
+      {
+        "key": "listeningport",
+        "default": "3336",
+        "register_va": "0x456afa"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x456cd0"
+      },
+      {
+        "key": "title",
+        "default": "(empty)",
+        "register_va": "0x456d56"
+      },
+      {
+        "key": "minpvppoint",
+        "default": "0",
+        "register_va": "0x456ddc"
+      },
+      {
+        "key": "maxpvppoint",
+        "default": "10000",
+        "register_va": "0x456e62"
+      },
+      {
+        "key": "istournamentchannel",
+        "default": "false",
+        "register_va": "0x456ee8"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x45b622"
+      }
+    ],
+    "qualityindicator": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x44fa1f"
+      },
+      {
+        "key": "reportTime",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x44faa5"
+      }
+    ],
+    "rdb": [
+      {
+        "key": "globaldbconnectionstring",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4515e0"
+      },
+      {
+        "key": "AdminPlayerDbConnectionString",
+        "default": "(empty)",
+        "register_va": "0x451666"
+      },
+      {
+        "key": "AdminGlobalDbConnectionString",
+        "default": "(empty)",
+        "register_va": "0x4516ec"
+      },
+      {
+        "key": "AdminRankDbConnectionString",
+        "default": "(empty)",
+        "register_va": "0x451772"
+      },
+      {
+        "key": "AdminShopDbConnectionString",
+        "default": "(empty)",
+        "register_va": "0x4517f8"
+      },
+      {
+        "key": "numberOfSpThreadForGlobalConnectionDB",
+        "default": "(empty)",
+        "register_va": "0x45187e"
+      },
+      {
+        "key": "channelconfigupdateinterval",
+        "default": "10.0",
+        "register_va": "0x451904"
+      },
+      {
+        "key": "checkItemSerial",
+        "default": "(empty)",
+        "register_va": "0x45198a"
+      },
+      {
+        "key": "playerdbconnectionstring",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4533ba"
+      },
+      {
+        "key": "shopDbConnectionString",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x453440"
+      },
+      {
+        "key": "rankDbConnectionString",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4534c6"
+      },
+      {
+        "key": "cashDbConnectionString",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45354c"
+      },
+      {
+        "key": "memoryDbConnectionString",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4535d2"
+      },
+      {
+        "key": "numberOfSpThreadForPlayerDB",
+        "default": "(empty)",
+        "register_va": "0x453658"
+      },
+      {
+        "key": "numberOfSpThreadForShopDB",
+        "default": "(empty)",
+        "register_va": "0x4536de"
+      },
+      {
+        "key": "numberOfSpThreadForRankDB",
+        "default": "(empty)",
+        "register_va": "0x453764"
+      },
+      {
+        "key": "numberOfSpThreadForCashDB",
+        "default": "(empty)",
+        "register_va": "0x4537ea"
+      },
+      {
+        "key": "printStoredProcedure",
+        "default": "false",
+        "register_va": "0x453870"
+      },
+      {
+        "key": "maxMarketThreadQueueSize",
+        "default": "100",
+        "register_va": "0x4538f6"
+      },
+      {
+        "key": "numberOfDetailPlayerDB",
+        "default": "1",
+        "register_va": "0x45397c"
+      },
+      {
+        "key": "numberOfDetailGlobalDB",
+        "default": "1",
+        "register_va": "0x453a02"
+      },
+      {
+        "key": "sectorInfoUpdateCacheFileName",
+        "default": "sectorInfoUpdate.kc",
+        "register_va": "0x453a88"
+      },
+      {
+        "key": "useDbCache",
+        "default": "true",
+        "register_va": "0x453b0e"
+      },
+      {
+        "key": "billingdbconnectionstring",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x4541cb"
+      },
+      {
+        "key": "maxRetryCount",
+        "default": "5",
+        "register_va": "0x4542c3"
+      }
+    ],
+    "resource": [
+      {
+        "key": "optionfile",
+        "default": "option.xml",
+        "register_va": "0x44fb2e"
+      },
+      {
+        "key": "localoptionfile",
+        "default": "option_",
+        "register_va": "0x44fbb4"
+      }
+    ],
+    "screenshot": [
+      {
+        "key": "usemypicturesdirectorypath",
+        "default": "false",
+        "register_va": "0x44fed8"
+      },
+      {
+        "key": "customdirectorypath",
+        "default": "screenshot",
+        "register_va": "0x44ff5e"
+      }
+    ],
+    "sdb": [
+      {
+        "key": "dblist",
+        "default": "DataBase/DbList.xml",
+        "register_va": "0x44b1e1"
+      },
+      {
+        "key": "isxml",
+        "default": "false",
+        "register_va": "0x44b267"
+      },
+      {
+        "key": "preloading",
+        "default": "true",
+        "register_va": "0x44b2ed"
+      },
+      {
+        "key": "dbpath",
+        "default": "/Database/Sdb/",
+        "register_va": "0x44b373"
+      }
+    ],
+    "security": [
+      {
+        "key": "hashfilename",
+        "default": "HashCheckList.txt",
+        "register_va": "0x4580bc"
+      },
+      {
+        "key": "resourcehashfilename",
+        "default": "ResourceHashList.txt",
+        "register_va": "0x458142"
+      }
+    ],
+    "selectstagefocus": [
+      {
+        "key": "difficulty",
+        "default": "(empty)",
+        "register_va": "0x44d57b"
+      },
+      {
+        "key": "enable",
+        "default": "false",
+        "register_va": "0x44d601"
+      },
+      {
+        "key": "sector",
+        "default": "(empty)",
+        "register_va": "0x44d687"
+      },
+      {
+        "key": "stage",
+        "default": "(empty)",
+        "register_va": "0x44d70d"
+      }
+    ],
+    "service": [
+      {
+        "key": "reconnectsessionserviceinterval",
+        "default": "1",
+        "register_va": "0x4543bb"
+      }
+    ],
+    "serviceblock": [
+      {
+        "key": "bitvalue",
+        "default": "0",
+        "register_va": "0x45b6a8"
+      },
+      {
+        "key": "byidvalues",
+        "default": "(empty)",
+        "register_va": "0x45b72e"
+      },
+      {
+        "key": "blockstagebyidwithduration",
+        "default": "(empty)",
+        "register_va": "0x45b7b4"
+      },
+      {
+        "key": "blocktrade",
+        "default": "(empty)",
+        "register_va": "0x45b83a"
+      }
+    ],
+    "sessionservice": [
+      {
+        "key": "enabled",
+        "default": "false",
+        "register_va": "0x451a10"
+      },
+      {
+        "key": "whitelistenable",
+        "default": "false",
+        "register_va": "0x451a96"
+      },
+      {
+        "key": "serverid",
+        "default": "(empty)",
+        "register_va": "0x451b1c"
+      },
+      {
+        "key": "listeningport",
+        "default": "3334",
+        "register_va": "0x451ba2"
+      },
+      {
+        "key": "worldnumber",
+        "default": "1",
+        "register_va": "0x451c28"
+      },
+      {
+        "key": "worldsortingnumber",
+        "default": "1",
+        "register_va": "0x451cae"
+      },
+      {
+        "key": "PaymentsUrl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x451d34"
+      },
+      {
+        "key": "title",
+        "default": "(empty)",
+        "register_va": "0x451dba"
+      },
+      {
+        "key": "randomquestidproviderpath",
+        "default": "RandomQuestIds.txt",
+        "register_va": "0x451e40"
+      },
+      {
+        "key": "randompvpmissionidproviderpath",
+        "default": "RandomPvpMissionIds.txt",
+        "register_va": "0x451ec6"
+      },
+      {
+        "key": "rankinforesettime",
+        "default": "06:00:00:00",
+        "register_va": "0x451f4c"
+      },
+      {
+        "key": "resetdailytime",
+        "default": "06:00:00:00",
+        "register_va": "0x451fd2"
+      },
+      {
+        "key": "linkeditemmaxcachecount",
+        "default": "500",
+        "register_va": "0x45205d"
+      },
+      {
+        "key": "CrmServiceAddress",
+        "default": "(empty)",
+        "register_va": "0x4520e3"
+      },
+      {
+        "key": "enabledailycrmreport",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x452169"
+      },
+      {
+        "key": "dailycrmtime",
+        "default": "00:00:01:00",
+        "register_va": "0x4521ef"
+      },
+      {
+        "key": "CalculateRankInterval",
+        "default": "1",
+        "register_va": "0x452275"
+      },
+      {
+        "key": "popupcashshopproductlistpath",
+        "default": "PopupCashShopProductList.txt",
+        "register_va": "0x4522fb"
+      },
+      {
+        "key": "randomsubmissionidproviderpath",
+        "default": "RandomSubMission.txt",
+        "register_va": "0x452381"
+      },
+      {
+        "key": "blocktradefilename",
+        "default": "blocktrade.db",
+        "register_va": "0x452407"
+      },
+      {
+        "key": "worldbannerlisturl",
+        "default": "(empty)",
+        "register_va": "0x45248d"
+      },
+      {
+        "key": "worlderrorreporturl",
+        "default": "(empty)",
+        "register_va": "0x452513"
+      },
+      {
+        "key": "clientversion",
+        "default": "(empty)",
+        "register_va": "0x45b946"
+      },
+      {
+        "key": "client_sha1_database.alp",
+        "default": "(empty)",
+        "register_va": "0x45b9cc"
+      },
+      {
+        "key": "client_sha1_script.alp",
+        "default": "(empty)",
+        "register_va": "0x45ba52"
+      },
+      {
+        "key": "disablecreateplayer",
+        "default": "false",
+        "register_va": "0x45bad8"
+      },
+      {
+        "key": "worldstatus",
+        "default": "undefined",
+        "register_va": "0x45bb5e"
+      },
+      {
+        "key": "accountgarbagecollectinterval",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45bbe4"
+      },
+      {
+        "key": "disableditemtaglist",
+        "default": "(empty)",
+        "register_va": "0x45bc6a"
+      },
+      {
+        "key": "latestlevelreserveeventstarttime",
+        "default": "(empty)",
+        "register_va": "0x45c67e"
+      }
+    ],
+    "snet": [
+      {
+        "key": "maximumpendingcount",
+        "default": "-1",
+        "register_va": "0x45261f"
+      },
+      {
+        "key": "maximumpendingbytes",
+        "default": "4194304",
+        "register_va": "0x4526a5"
+      },
+      {
+        "key": "compressdatasize",
+        "default": "65536",
+        "register_va": "0x45272b"
+      },
+      {
+        "key": "numberofiothreads",
+        "default": "(empty)",
+        "register_va": "0x4527b1"
+      },
+      {
+        "key": "numberofasyncthreads",
+        "default": "(empty)",
+        "register_va": "0x452837"
+      },
+      {
+        "key": "numberofplayerstoparallelsend",
+        "default": "1000",
+        "register_va": "0x4528bd"
+      },
+      {
+        "key": "reserveiocontextbuffer",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x452942"
+      }
+    ],
+    "sns": [
+      {
+        "key": "disablesns",
+        "default": "true",
+        "register_va": "0x45ac30"
+      },
+      {
+        "key": "url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45acb6"
+      },
+      {
+        "key": "suburl",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45ad3c"
+      },
+      {
+        "key": "maxqueuelimit",
+        "default": "1000",
+        "register_va": "0x45adc2"
+      },
+      {
+        "key": "snspushinterval",
+        "default": "500",
+        "register_va": "0x45ae48"
+      },
+      {
+        "key": "snspushcount",
+        "default": "1",
+        "register_va": "0x45aece"
+      }
+    ],
+    "ui": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x44d46f"
+      },
+      {
+        "key": "entry",
+        "default": "main.swf",
+        "register_va": "0x44fc3a"
+      },
+      {
+        "key": "floatingheader",
+        "default": "FloatingHeader.swf",
+        "register_va": "0x44fcc0"
+      },
+      {
+        "key": "headstamp",
+        "default": "HeadStamp.swf",
+        "register_va": "0x44fd46"
+      },
+      {
+        "key": "uifont",
+        "default": "fontconfig.xml",
+        "register_va": "0x44fdcc"
+      },
+      {
+        "key": "profileport",
+        "default": "0",
+        "register_va": "0x44fe52"
+      }
+    ],
+    "usefatigue": [
+      {
+        "key": "enable",
+        "default": "true",
+        "register_va": "0x4581c8"
+      }
+    ],
+    "video": [
+      {
+        "key": "customdirectorypath",
+        "default": "video",
+        "register_va": "0x44ffe4"
+      }
+    ],
+    "webevent": [
+      {
+        "key": "url",
+        "default": "(redacted-non-tuning)",
+        "register_va": "0x45c704"
+      },
+      {
+        "key": "maxqueuelimit",
+        "default": "1000",
+        "register_va": "0x45c78a"
+      },
+      {
+        "key": "webeventpushinterval",
+        "default": "200",
+        "register_va": "0x45c810"
+      },
+      {
+        "key": "webeventpushcount",
+        "default": "10",
+        "register_va": "0x45c896"
+      }
+    ],
+    "worldstatusservice": [
+      {
+        "key": "enabled",
+        "default": "false",
+        "register_va": "0x456f6e"
+      },
+      {
+        "key": "serverid",
+        "default": "(empty)",
+        "register_va": "0x456ff4"
+      },
+      {
+        "key": "listeningport",
+        "default": "3337",
+        "register_va": "0x457189"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x45735f"
+      },
+      {
+        "key": "title",
+        "default": "(empty)",
+        "register_va": "0x4573e5"
+      },
+      {
+        "key": "maxuserlimit",
+        "default": "500",
+        "register_va": "0x45b8c0"
+      }
+    ]
+  },
+  "option_xml_fields": {
+    "Audio": {
+      "writer_push_va": [
+        "0xd83794"
+      ],
+      "reader_probe_va": []
+    },
+    "BackGlowEffect": {
+      "writer_push_va": [
+        "0xd8383a"
+      ],
+      "reader_probe_va": [
+        "0xd85eb5"
+      ]
+    },
+    "BackgroundMaxFrameRate": {
+      "writer_push_va": [
+        "0xd83a41"
+      ],
+      "reader_probe_va": [
+        "0xd869e3"
+      ]
+    },
+    "BillboardRendering": {
+      "writer_push_va": [
+        "0xd83969"
+      ],
+      "reader_probe_va": [
+        "0xd863fd"
+      ]
+    },
+    "BloomQuality": {
+      "writer_push_va": [
+        "0xd83abd"
+      ],
+      "reader_probe_va": [
+        "0xd86cb0"
+      ]
+    },
+    "BlurEffect": {
+      "writer_push_va": [
+        "0xd83858"
+      ],
+      "reader_probe_va": [
+        "0xd867b3"
+      ]
+    },
+    "ClimateEffect": {
+      "writer_push_va": [
+        "0xd83876"
+      ],
+      "reader_probe_va": [
+        "0xd86871"
+      ]
+    },
+    "CustomOption": {
+      "writer_push_va": [
+        "0xd83ad2"
+      ],
+      "reader_probe_va": []
+    },
+    "DefaultOption": {
+      "writer_push_va": [
+        "0xd837c2"
+      ],
+      "reader_probe_va": [
+        "0xd857dc"
+      ]
+    },
+    "DofEffect": {
+      "writer_push_va": [
+        "0xd838cd"
+      ],
+      "reader_probe_va": [
+        "0xd85fe7"
+      ]
+    },
+    "DofFactor": {
+      "writer_push_va": [
+        "0xd8390f"
+      ],
+      "reader_probe_va": [
+        "0xd861cd"
+      ]
+    },
+    "DofRange": {
+      "writer_push_va": [
+        "0xd838ee"
+      ],
+      "reader_probe_va": [
+        "0xd86119"
+      ]
+    },
+    "DynamicLight": {
+      "writer_push_va": [
+        "0xd8394b"
+      ],
+      "reader_probe_va": [
+        "0xd8633f"
+      ]
+    },
+    "EffectPerformance": {
+      "writer_push_va": [
+        "0xd839ff"
+      ],
+      "reader_probe_va": [
+        "0xd866f5"
+      ]
+    },
+    "EnableOffScreenEffect": {
+      "writer_push_va": [
+        "0xd83a81"
+      ],
+      "reader_probe_va": [
+        "0xd86b4b"
+      ]
+    },
+    "FXAAEnable": {
+      "writer_push_va": [
+        "0xd837fe"
+      ],
+      "reader_probe_va": [
+        "0xd859f4"
+      ]
+    },
+    "ForegroundMaxFrameRate": {
+      "writer_push_va": [
+        "0xd83a20"
+      ],
+      "reader_probe_va": [
+        "0xd8692f"
+      ]
+    },
+    "Gamma": {
+      "writer_push_va": [
+        "0xd838ae"
+      ],
+      "reader_probe_va": [
+        "0xd85d8a"
+      ]
+    },
+    "LightMapQuality": {
+      "writer_push_va": [
+        "0xd83987"
+      ],
+      "reader_probe_va": [
+        "0xd864bb"
+      ]
+    },
+    "ObjectQuantity": {
+      "writer_push_va": [
+        "0xd839a5"
+      ],
+      "reader_probe_va": [
+        "0xd86579"
+      ]
+    },
+    "Option": {
+      "writer_push_va": [
+        "0xd83775"
+      ],
+      "reader_probe_va": []
+    },
+    "RefreshRateLock": {
+      "writer_push_va": [
+        "0xd839e1"
+      ],
+      "reader_probe_va": [
+        "0xd85c58"
+      ]
+    },
+    "RenderingDistance": {
+      "writer_push_va": [
+        "0xd83a62"
+      ],
+      "reader_probe_va": [
+        "0xd86a97"
+      ]
+    },
+    "Resolution": {
+      "writer_push_va": [
+        "0xd837e0"
+      ],
+      "reader_probe_va": [
+        "0xd85854"
+      ]
+    },
+    "ScreenMode": {
+      "writer_push_va": [
+        "0xd839c3"
+      ],
+      "reader_probe_va": [
+        "0xd86637"
+      ]
+    },
+    "ShadowRendering": {
+      "writer_push_va": [
+        "0xd8392d"
+      ],
+      "reader_probe_va": [
+        "0xd86281"
+      ]
+    },
+    "StarFilterQuality": {
+      "writer_push_va": [
+        "0xd83a9f"
+      ],
+      "reader_probe_va": [
+        "0xd86bfe"
+      ]
+    },
+    "TextureSize": {
+      "writer_push_va": [
+        "0xd8381c"
+      ],
+      "reader_probe_va": [
+        "0xd85b26"
+      ]
+    }
+  }
+}
