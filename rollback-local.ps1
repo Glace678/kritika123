@@ -7,7 +7,7 @@ if ([IO.Path]::GetDirectoryName($backup) -ne $backupParent) { throw 'BackupDir m
 $file=Checked-Child $backup 'manifest.json'
 $lock=$null
 try {
-    if (!$DryRun) { $lock=Open-OverlayLock $game }
+    if (!$DryRun) { $lock=Open-OverlayLock $game; Assert-ClientIdle $game }
     $journal=Get-Content -Raw -Encoding UTF8 -LiteralPath $file | ConvertFrom-Json
     if ($journal.version -ne 1 -or $journal.root -ne $game -or $journal.state -notin @('staged','installed','rolled-back')) { throw 'Unsupported or unrelated backup.' }
     $seen=@{}
@@ -28,5 +28,5 @@ try {
         else { Install-Bytes (Checked-Child $backup ('original/'+$e.path)) $dst }
         if ((File-Sha $dst) -cne $e.before) { throw ('Rollback verification failed: '+$e.path) }
     }
-    if (!$DryRun) { $journal.state='rolled-back'; Save-Journal $file $journal; Write-Output 'Rollback verified.' }
+    if (!$DryRun) { $journal.state='rolled-back'; Save-Journal $file $journal; Write-Output 'Rollback verified. Local EXE and fast_overlay_p4 were not changed; rebuild the EXE from the restored source if needed.' }
 } finally { if ($null -ne $lock) {$lock.Dispose()} }

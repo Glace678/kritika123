@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "scope": "original FX sources only; exact engine runtime/GPU output is not simulated",
+  "shader_files": {
+    "DamageFont.fx": {
+      "bytes": 1608,
+      "entry": "Normal_PS20",
+      "includes": [
+        "../Shaders/include/common.fx",
+        "../Shaders/Include/CommonShader.fx"
+      ],
+      "multiply_operators": 1,
+      "native_instruction_slots": null,
+      "pow_sites": 0,
+      "profile": "ps_2_0",
+      "sha256": "56261a04777f1232453ae5556b40c4b8310169d457e85507c3d5ee7f28b5c042",
+      "source_preserved": true,
+      "tex2d_sites": 1
+    },
+    "Silhouette.fx": {
+      "bytes": 1811,
+      "entry": "Normal_PS20",
+      "includes": [
+        "../Shaders/include/common.fx",
+        "../Shaders/Include/CommonShader.fx"
+      ],
+      "multiply_operators": 0,
+      "native_instruction_slots": null,
+      "pow_sites": 1,
+      "profile": "ps_2_0",
+      "sha256": "54bf3837ea6b16d757bfda5219683e5ccb19daabe55f73400e4f720707c09ce7",
+      "source_preserved": true,
+      "tex2d_sites": 1
+    },
+    "Texture.fx": {
+      "bytes": 1721,
+      "entry": "Normal_PS20",
+      "includes": [
+        "../Shaders/include/common.fx",
+        "../Shaders/Include/CommonShader.fx"
+      ],
+      "multiply_operators": 1,
+      "native_instruction_slots": null,
+      "pow_sites": 0,
+      "profile": "ps_2_0",
+      "sha256": "adf226ba1e8611d5e4145d492aabf0b2af244a9bda711fd71f434da4a2e9784a",
+      "source_preserved": true,
+      "tex2d_sites": 1
+    }
+  }
+}

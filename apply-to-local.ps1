@@ -36,6 +36,7 @@ if ($DryRun) {
 }
 $lock = Open-OverlayLock $game
 try {
+    Assert-ClientIdle $game
     $id = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N')
     $backup = Checked-Child $game ('overlay-backups/'+$id)
     $null = [IO.Directory]::CreateDirectory($backup)
@@ -66,4 +67,5 @@ try {
         $journal.state='installed'; Save-Journal $file $journal
     } catch { Write-Warning ('Apply stopped. To restore unchanged installed files, use rollback-local.ps1 -BackupDir "'+$backup+'".'); throw }
     Write-Output ("Applied. BackupDir: " + $backup)
+    Write-Output 'Native launcher source/profiles installed. Existing EXE, option.xml and locally generated fast_overlay_p4 were not changed.'
 } finally { $lock.Dispose() }

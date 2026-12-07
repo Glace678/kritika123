@@ -63,7 +63,7 @@ function Test-FreshCheckout([string]$Source,[string]$Work) {
  & (Join-Path $checkout 'rollback-local.ps1') -GameRoot $fixture -BackupDir $file[0].DirectoryName | Out-Null
  Verify ((Get-FileHash -LiteralPath $record -Algorithm SHA256).Hash -ceq $before) 'Fresh checkout rollback lost original bytes.'
  Verify ((Get-FileHash -LiteralPath $priorPatch).Hash -ceq $priorPatchHash) 'Patch config did not roll back byte-for-byte.'
- foreach ($restored in @('kritika_test/diagnose-local-env.ps1','Resource/Common/Script/Formula/GetDisassembleFee.lua')) {
+ foreach ($restored in @('kritika_test/diagnose-local-env.ps1','Resource/Common/Script/Formula/GetDisassembleFee.lua','kritika_test/profiles/balanced-144hz.xml','kritika_test/tools/build-native-launcher.ps1')) {
      Verify (![IO.File]::Exists((Join-Path $fixture $restored))) ('Fresh rollback left '+$restored)
  }
  Verify (![IO.File]::Exists((Join-Path $fixture 'kritika_test/start-local-game.ps1'))) 'Fresh rollback left an installed file.'
@@ -104,6 +104,18 @@ try {
  & (Join-Path $repo 'apply-to-local.ps1') -GameRoot $game | Out-Null
  $file=Get-ChildItem (Join-Path $game 'overlay-backups') -Recurse -File -Filter manifest.json | Select-Object -First 1
  Verify ($null -ne $file) 'Missing manifest'
+ foreach ($profile in @('balanced-144hz','ultra-144hz','low-latency-physx')) {
+     $profileFile=Join-Path $dir ('profiles/'+$profile+'.xml')
+     [xml]$pro=[IO.File]::ReadAllText($profileFile)
+     Verify ($pro.KritikaProfile.name -eq $profile -and $pro.KritikaProfile.Option.ForegroundMaxFrameRate.value -eq 144) ('Wrong profile: '+$profile)
+ }
+ $generated=Join-Path $dir 'fast_overlay_p4/locally-generated-only.txt'
+ Write-Test $generated 'not part of the Git installer'
+ $localNative=Join-Path $dir 'KritikaLauncher.exe'
+ Write-Test $localNative 'synthetic compiled dependency, do not replace'
+ $hostExe=(Get-Process -Id $PID).Path
+ & $hostExe -NoProfile -NonInteractive -File (Join-Path $repo 'tools/bench-client-perf.ps1') -SelfTest
+ Verify ($LASTEXITCODE -eq 0) 'Benchmark fixture failed.'
  $bdir=$file.DirectoryName; [xml]$installed=[IO.File]::ReadAllText($account)
  Verify ($installed.config.publisher_tencent.accountid.value -eq 'fixture-account' -and $installed.config.autologin.id.value -eq 'fixture-login' -and $installed.config.autologin.password.value -eq 'fixture-placeholder') 'Local login changed'
  Verify ($installed.config.logging.uilogenable.value -eq 'false' -and $installed.config.logging.debuglogenable.value -eq 'false' -and $installed.config.logging.uidebuglogenable.value -eq 'false') 'Production logging switches do not match the validated profile'
@@ -135,6 +147,9 @@ try {
  [IO.File]::WriteAllBytes($added,$old)
  & (Join-Path $repo 'rollback-local.ps1') -BackupDir $bdir -GameRoot $game | Out-Null
  Verify ((Get-FileHash $account).Hash -eq $before -and ![IO.File]::Exists($added)) 'Rollback not lossless'
+ Verify ([IO.File]::ReadAllText($generated) -ceq 'not part of the Git installer') 'Rollback touched generated overlay'
+ Verify ([IO.File]::ReadAllText($localNative) -ceq 'synthetic compiled dependency, do not replace') 'Rollback touched native binary'
+ Verify (![IO.File]::Exists((Join-Path $dir 'profiles/low-latency-physx.xml'))) 'Rollback left a Phase 4 profile'
  & (Join-Path $repo 'rollback-local.ps1') -BackupDir $bdir -GameRoot $game | Out-Null
  $option=Join-Path $dir 'option.xml'
  $struct='<allm><Option type="Option"><Audio/><Unrelated value="unchanged"/><!--'+('settings' * 15500)+'--></Option></allm>'

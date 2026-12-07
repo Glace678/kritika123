@@ -1,5 +1,8 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Drawing;
 using System.IO;
 using System.Net.Sockets;
@@ -14,8 +17,8 @@ using System.Xml;
 [assembly: AssemblyTitle("疾风之刃 单机版")]
 [assembly: AssemblyDescription("《疾风之刃》本地单机版一键启动程序")]
 [assembly: AssemblyProduct("疾风之刃")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.0")]
+[assembly: AssemblyVersion("4.0.0.0")]
+[assembly: AssemblyFileVersion("4.0.0.0")]
 
 namespace KritikaOfflineLauncher
 {
@@ -151,6 +154,507 @@ namespace KritikaOfflineLauncher
         }
     }
 
+    internal sealed class LaunchOptions
+    {
+        public const string Baseline = "baseline";
+        public const string Existing = "existing";
+        public static readonly string[] Names = { "balanced-144hz", "ultra-144hz", "low-latency-physx" };
+        public bool SelfTest;
+        public bool RepairOnly;
+        public bool UseFastOverlay;
+        public bool Diagnostic;
+        public string Profile = Existing;
+        public string SelfTestOut;
+        public string TracePath;
+        public string DiagnosticFile = "Client.p4-session.log";
+        public string Fps;
+        public string RefreshLock;
+
+        public static LaunchOptions Parse(string[] args, string root)
+        {
+            LaunchOptions options = new LaunchOptions();
+            string pref = Path.Combine(root, "launcher-profile.txt");
+            if (File.Exists(pref) && new FileInfo(pref).Length < 80)
+            {
+                string value = File.ReadAllText(pref).Trim();
+                if (IsNamedProfile(value)) options.Profile = value;
+            }
+            for (int i = 0; i < args.Length; i++)
+            {
+                switch (args[i].ToLowerInvariant())
+                {
+                    case "--self-test": options.SelfTest = true; break;
+                    case "--repair-option": options.RepairOnly = true; break;
+                    case "--fast-overlay": options.UseFastOverlay = true; break;
+                    case "--diagnostic": options.Diagnostic = true; break;
+                    case "--diagnostic-log":
+                        options.DiagnosticFile = Next(args, ref i);
+                        options.Diagnostic = true;
+                        break;
+                    case "--profile": options.Profile = Next(args, ref i).ToLowerInvariant(); break;
+                    case "--self-test-out": options.SelfTestOut = Next(args, ref i); break;
+                    case "--perf-trace": options.TracePath = Next(args, ref i); break;
+                    case "--foreground-fps": options.Fps = Next(args, ref i); break;
+                    case "--refresh-lock": options.RefreshLock = Next(args, ref i); break;
+                    default: throw new ArgumentException("不支持的启动参数。");
+                }
+            }
+            if (!Regex.IsMatch(options.DiagnosticFile, @"^Client\.p4-[a-z0-9-]{1,50}\.log$",
+                RegexOptions.CultureInvariant)) throw new ArgumentException("诊断文件名不符合本地命名规则。");
+            if (options.Profile != Existing && options.Profile != Baseline && !IsNamedProfile(options.Profile))
+                throw new ArgumentException("未知画质档位。");
+            if (options.Fps != null && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144")
+                throw new ArgumentException("帧率仅允许 60 / 100 / 120 / 144。");
+            if (options.RefreshLock != null && options.RefreshLock != "0" && options.RefreshLock != "1")
+                throw new ArgumentException("同步开关仅允许 0 或 1。");
+            if (options.Profile == Baseline && (options.UseFastOverlay || options.Fps != null || options.RefreshLock != null))
+                throw new ArgumentException("基线不能同时启用优化覆盖层或帧率改写。");
+            return options;
+        }
+
+        public static bool IsNamedProfile(string value)
+        {
+            return Array.IndexOf(Names, value) >= 0;
+        }
+
+        private static string Next(string[] args, ref int index)
+        {
+            if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+                throw new ArgumentException("启动参数缺少值。");
+            return args[++index];
+        }
+
+        public static void SaveChoice(string root, string profile)
+        {
+            if (profile != Existing && !IsNamedProfile(profile)) return;
+            string target = Path.Combine(root, "launcher-profile.txt");
+            string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, profile + "\r\n", new UTF8Encoding(false));
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+    }
+
+    internal sealed class LaunchTrace : IDisposable
+    {
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private readonly StreamWriter writer;
+        public LaunchTrace(string path)
+        {
+            if (path != null)
+                writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read), Encoding.ASCII);
+        }
+        public long Milliseconds { get { return clock.ElapsedMilliseconds; } }
+        public void Mark(string stage, long data)
+        {
+            if (writer == null) return;
+            // The public schema permits only internal stage IDs and integers, not paths or log content.
+            writer.WriteLine("{0},{1},{2}", Milliseconds, stage, data);
+            writer.Flush();
+        }
+        public void Mark(string stage) { Mark(stage, 0); }
+        public void Status(SplashForm form, string text)
+        {
+            if (form != null && !form.IsDisposed)
+                form.SetStatus(string.Format("{0}（{1:F1} 秒）", text, Milliseconds / 1000.0));
+        }
+        public void Dispose() { if (writer != null) writer.Dispose(); }
+    }
+
+    internal sealed class ProfileSettings
+    {
+        private const int MiB = 1024 * 1024;
+        private const string FastDirectory = "fast_overlay_p4";
+        private static readonly HashSet<string> SupportedFastPaths = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "PerformanceStateReferenceTable.xml", "DefaultHigh.xml", "DefaultMedium.xml", "DefaultLow.xml",
+            "Database/FontConfig.txt", "Database/FontConfig_zh-Hans.txt", "Database/GlobalPreloading.xml",
+            "Database/MapRenderTimeInfo.xml"
+        };
+
+        public XmlElement System;
+        public XmlElement Option;
+        public int WarmupMiB = 64;
+
+        public static ProfileSettings Read(string root, LaunchOptions options)
+        {
+            ProfileSettings result = new ProfileSettings();
+            if (options.Profile == LaunchOptions.Baseline) result.WarmupMiB = 0;
+            if (LaunchOptions.IsNamedProfile(options.Profile))
+            {
+                string file = Path.Combine(root, "profiles", options.Profile + ".xml");
+                XmlElement spec = ReadXml(file, 65536).DocumentElement;
+                if (spec == null || spec.Name != "KritikaProfile" || spec.GetAttribute("name") != options.Profile)
+                    throw new FormatException("配置档与名称不匹配。");
+                result.System = RequiredChild(spec, "System");
+                result.Option = RequiredChild(spec, "Option");
+                if (!int.TryParse(spec.GetAttribute("warmupMiB"), out result.WarmupMiB) ||
+                    result.WarmupMiB < 0 || result.WarmupMiB > 128)
+                    throw new FormatException("配置档预热预算超界。");
+                ValidateSystem(result.System);
+                ValidateOption(result.Option);
+            }
+            if (options.UseFastOverlay) VerifyFastOverlay(root);
+            return result;
+        }
+
+        private static XmlElement RequiredChild(XmlElement e, string name)
+        {
+            XmlNodeList nodes = e.SelectNodes(name);
+            if (nodes.Count != 1) throw new FormatException("预设节点缺失或有重复：" + name);
+            return (XmlElement)nodes[0];
+        }
+
+        public static XmlDocument ReadXml(string path, long limit)
+        {
+            if (new FileInfo(path).Length > limit) throw new FormatException("XML 大小超限。");
+            XmlReaderSettings settings = new XmlReaderSettings();
+            settings.DtdProcessing = DtdProcessing.Prohibit;
+            settings.XmlResolver = null;
+            settings.MaxCharactersInDocument = limit;
+            XmlDocument doc = new XmlDocument();
+            doc.PreserveWhitespace = true;
+            doc.XmlResolver = null;
+            using (XmlReader reader = XmlReader.Create(path, settings)) doc.Load(reader);
+            return doc;
+        }
+
+        private static bool OneOf(string input, params string[] values)
+        {
+            return Array.IndexOf(values, input) >= 0;
+        }
+
+        private static void ValidateSystem(XmlElement e)
+        {
+            long caches = 0;
+            HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (XmlElement section in Elements(e))
+                foreach (XmlElement prop in Elements(section))
+                {
+                    string k = section.Name + "/" + prop.Name;
+                    string v = prop.GetAttribute("value");
+                    if (!used.Add(k) || prop.HasChildNodes || prop.Attributes.Count != 1)
+                        throw new FormatException("配置档包含重复或非叶子值。");
+                    switch (k)
+                    {
+                        case "Cache/AnimationFormatCacheMemory":
+                        case "Cache/SharedTextureCacheMemory":
+                        case "Cache/SharedEffectTextureCacheMemory":
+                        case "Cache/SharedMapObjectTextureCacheMemory":
+                            int n;
+                            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out n) ||
+                                n < 16 * MiB || n > 128 * MiB || n % MiB != 0)
+                                throw new FormatException("单项缓存超界。");
+                            caches += n;
+                            break;
+                        case "Graphics/BackgroundLoadMipmap":
+                        case "preload/usemappreload":
+                        case "Physx/loadstaticobject":
+                            if (!OneOf(v, "true")) throw new FormatException("布尔值不符合配置档规范。");
+                            break;
+                        case "dev/emptyworkingset":
+                        case "Physx/enablevisualization":
+                            if (!OneOf(v, "false")) throw new FormatException("布尔值不符合配置档规范。");
+                            break;
+                        case "Physx/timestepinverse": if (!OneOf(v, "60", "120")) throw new FormatException(k); break;
+                        case "Physx/interation": if (!OneOf(v, "8", "10")) throw new FormatException(k); break;
+                        case "Physx/gpuHeapSize": if (!OneOf(v, "32")) throw new FormatException(k); break;
+                        case "Physx/hwPageMax": if (!OneOf(v, "256")) throw new FormatException(k); break;
+                        case "Physx/hwConvexMax": if (!OneOf(v, "2048")) throw new FormatException(k); break;
+                        default: throw new FormatException("预设包含未批准的系统节点：" + k);
+                    }
+                }
+            if (caches > 256 * MiB) throw new FormatException("缓存总预算超过 256 MiB。");
+        }
+
+        private static IEnumerable<XmlElement> Elements(XmlElement node)
+        {
+            foreach (XmlNode child in node.ChildNodes)
+            {
+                XmlElement e = child as XmlElement;
+                if (e != null) yield return e;
+            }
+        }
+
+        private static void ValidateOption(XmlElement e)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (XmlElement child in Elements(e))
+            {
+                string type = child.GetAttribute("type");
+                string val = child.GetAttribute("value");
+                string expected = "uint32";
+                int min = 0, max = 1, value;
+                if (!seen.Add(child.Name) || child.HasChildNodes || child.Attributes.Count != 2)
+                    throw new FormatException("重复或无效的 Option 值。");
+                switch (child.Name)
+                {
+                    case "ForegroundMaxFrameRate": min = 20; max = 144; expected = "float"; break;
+                    case "BackgroundMaxFrameRate": min = 10; max = 60; expected = "float"; break;
+                    case "RenderingDistance": min = 100; max = 1000; expected = "float"; break;
+                    case "StarFilterQuality": case "BloomQuality": max = 3; expected = "int32"; break;
+                    case "ObjectQuantity": case "EffectPerformance": max = 2; break;
+                    case "FXAAEnable": case "ShadowRendering": case "BlurEffect": case "RefreshRateLock": break;
+                    default: throw new FormatException("未批准的 Option 节点：" + child.Name);
+                }
+                if (type != expected || !int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out value)
+                    || value < min || value > max)
+                    throw new FormatException("Option 类型或取值超界：" + child.Name);
+            }
+        }
+
+        public static XmlElement Child(XmlElement parent, string name, bool create)
+        {
+            XmlElement found = null;
+            foreach (XmlElement e in Elements(parent))
+            {
+                if (!string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found != null) throw new FormatException("原文件有重名节点：" + name);
+                found = e;
+            }
+            if (found == null && create)
+            {
+                found = parent.OwnerDocument.CreateElement(name);
+                parent.AppendChild(found);
+            }
+            return found;
+        }
+
+        public static bool SetOption(XmlElement parent, string name, string kind, string val)
+        {
+            XmlElement child = Child(parent, name, true);
+            if (child.GetAttribute("type") == kind && child.GetAttribute("value") == val) return false;
+            child.SetAttribute("type", kind);
+            child.SetAttribute("value", val);
+            return true;
+        }
+
+        public bool ApplyOption(XmlElement target, LaunchOptions flags)
+        {
+            bool changed = false;
+            if (Option != null)
+                foreach (XmlElement o in Elements(Option))
+                    changed |= SetOption(target, o.Name, o.GetAttribute("type"), o.GetAttribute("value"));
+            if (flags.Fps != null) changed |= SetOption(target, "ForegroundMaxFrameRate", "float", flags.Fps);
+            if (flags.RefreshLock != null) changed |= SetOption(target, "RefreshRateLock", "uint32", flags.RefreshLock);
+            return changed;
+        }
+
+        public string CreateSessionConfig(string source, string root, LaunchOptions flags)
+        {
+            if (System == null && flags.Profile != LaunchOptions.Baseline && !flags.UseFastOverlay && !flags.Diagnostic)
+                return null;
+            XmlDocument doc = ReadXml(source, 4 * MiB);
+            XmlElement cfg = doc.DocumentElement;
+            if (cfg == null || cfg.Name != "config") throw new FormatException("原有 systemconfig.xml 不是有效 config。");
+            if (System != null)
+                foreach (XmlElement section in Elements(System))
+                {
+                    XmlElement to = Child(cfg, section.Name, true);
+                    foreach (XmlElement val in Elements(section))
+                        Child(to, val.Name, true).SetAttribute("value", val.GetAttribute("value"));
+                }
+            XmlElement resource = Child(cfg, "resource", false);
+            if (resource != null && (flags.Profile == LaunchOptions.Baseline || flags.UseFastOverlay))
+            {
+                XmlElement previous = Child(resource, "path_6", false);
+                if (previous != null)
+                {
+                    string value = previous.GetAttribute("value");
+                    if (!OneOf(value, "", "fast_overlay", FastDirectory))
+                        throw new FormatException("path_6 已被自定义挂载占用；不会覆盖用户原有资源。");
+                    resource.RemoveChild(previous);
+                }
+                if (flags.UseFastOverlay) Child(resource, "path_6", true).SetAttribute("value", FastDirectory);
+            }
+            else if (flags.UseFastOverlay) throw new FormatException("原配置没有资源挂载区。");
+            if (flags.Diagnostic)
+            {
+                XmlElement logging = Child(cfg, "logging", true);
+                Child(logging, "enable", true).SetAttribute("value", "true");
+                Child(logging, "debuglogenable", true).SetAttribute("value", "true");
+                Child(logging, "debuglogfilebasename_client", true).SetAttribute("value", flags.DiagnosticFile);
+                // Never turn on packet or UI tracing that could include sensitive data.
+            }
+            string path = Path.Combine(root, ".p4-session-" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                using (FileStream stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    doc.Save(stream);
+                return path;
+            }
+            catch { if (File.Exists(path)) File.Delete(path); throw; }
+        }
+
+        private static void VerifyFastOverlay(string root)
+        {
+            string folder = Path.Combine(root, FastDirectory);
+            if (Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("优化覆盖层不能是重解析点。");
+            string list = Path.Combine(folder, "fast_overlay.files.sha256");
+            if (!File.Exists(list) || new FileInfo(list).Length > 16384 ||
+                (File.GetAttributes(list) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("优化覆盖层未生成或清单无效。");
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string line in File.ReadAllLines(list, Encoding.ASCII))
+            {
+                Match m = Regex.Match(line, "^([0-9a-f]{64})  (.+)$", RegexOptions.CultureInvariant);
+                if (!m.Success || !SupportedFastPaths.Contains(m.Groups[2].Value) || !seen.Add(m.Groups[2].Value))
+                    throw new FormatException("优化覆盖层清单有重复或非授权路径。");
+                string p = folder;
+                foreach (string part in m.Groups[2].Value.Split('/'))
+                {
+                    p = Path.Combine(p, part);
+                    if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("禁止链接型覆盖文件。");
+                }
+                if (new FileInfo(p).Length > 96L * MiB)
+                    throw new IOException("优化覆盖文件超过大小限制。");
+                using (SHA256 hash = SHA256.Create())
+                using (FileStream stream = File.OpenRead(p))
+                {
+                    string got = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                    if (got != m.Groups[1].Value) throw new IOException("优化覆盖文件未通过哈希校验。");
+                }
+            }
+            if (!seen.Contains("PerformanceStateReferenceTable.xml") || !seen.Contains("DefaultHigh.xml")
+                || !seen.Contains("DefaultMedium.xml") || !seen.Contains("DefaultLow.xml")
+                || seen.Contains("Database/FontConfig.txt") != seen.Contains("Database/FontConfig_zh-Hans.txt"))
+                throw new FormatException("优化覆盖层缺少配对资源或预设。");
+            // A verified list alone must not silently allow an unrelated file to win path_6 lookup.
+            foreach (string entry in Directory.GetFileSystemEntries(folder))
+            {
+                string name = Path.GetFileName(entry);
+                if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("拒绝链接型覆盖层条目。");
+                if (Directory.Exists(entry))
+                {
+                    if (name != "Database") throw new IOException("覆盖层存在未声明的目录。");
+                    foreach (string child in Directory.GetFileSystemEntries(entry))
+                        if (Directory.Exists(child) || !seen.Contains("Database/" + Path.GetFileName(child))
+                            || (File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException("覆盖层存在未声明的条目。");
+                }
+                else if (name != "fast_overlay.files.sha256" && name != "fast_overlay.manifest.json" && !seen.Contains(name))
+                    throw new IOException("覆盖层存在未声明的文件。");
+            }
+        }
+    }
+
+    internal sealed class FileCacheWarmer : IDisposable
+    {
+        private readonly Queue<Work> jobs = new Queue<Work>();
+        private readonly Thread[] threads;
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private volatile bool stopped;
+        private long readBytes;
+        private int completeFiles;
+
+        private sealed class Work
+        {
+            public string Path;
+            public long Bytes;
+        }
+
+        public FileCacheWarmer(string baseDir, bool fast, int budgetMiB)
+        {
+            string resource = Path.GetFullPath(Path.Combine(baseDir, "..", "Resource"));
+            string root = Path.GetPathRoot(resource);
+            if (budgetMiB <= 0 || string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal)
+                || new DriveInfo(root).DriveType == DriveType.Network)
+            {
+                threads = new Thread[0];
+                return;
+            }
+            string overlay = Path.Combine(baseDir, fast ? "fast_overlay_p4" : "fast_overlay");
+            string database = Path.Combine(resource, "Common", "Database");
+            string apple = Path.Combine(resource, "AppleMain");
+            string[] keys = {
+                Pick(Path.Combine(overlay, "PerformanceStateReferenceTable.xml"), Path.Combine(apple, "PerformanceStateReferenceTable.xml")),
+                Path.Combine(database, "ActionList.xml"),
+                Path.Combine(database, "ItemList.xml"),
+                Pick(Path.Combine(overlay, "Database", "FontConfig_zh-Hans.txt"), Path.Combine(database, "FontConfig_zh-Hans.txt")),
+                Pick(Path.Combine(apple, "UI2", "main.swf"), Path.Combine(apple, "main.swf"), Path.Combine(baseDir, "main.swf")),
+                Pick(Path.Combine(overlay, "Database", "FontConfig.txt"), Path.Combine(database, "FontConfig.txt")),
+                Path.Combine(database, "DBList.xml")
+            };
+            long budget = Math.Min(budgetMiB, 128) * 1024L * 1024L;
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in keys)
+            {
+                if (budget <= 0 || path == null || !seen.Add(path)) continue;
+                try
+                {
+                    FileInfo info = new FileInfo(path);
+                    if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    long n = Math.Min(budget, Math.Min(info.Length, 40L * 1024 * 1024));
+                    if (n > 0) { jobs.Enqueue(new Work { Path = path, Bytes = n }); budget -= n; }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            threads = new Thread[Math.Min(2, jobs.Count)];
+            for (int i = 0; i < threads.Length; i++)
+            {
+                threads[i] = new Thread(Run);
+                threads[i].IsBackground = true;
+                threads[i].Priority = ThreadPriority.BelowNormal;
+                threads[i].Start();
+            }
+        }
+
+        private static string Pick(params string[] paths)
+        {
+            foreach (string p in paths) if (File.Exists(p)) return p;
+            return null;
+        }
+
+        private void Run()
+        {
+            byte[] buffer = new byte[128 * 1024];
+            while (!stopped && clock.ElapsedMilliseconds < 6000)
+            {
+                Work work;
+                lock (jobs) { if (jobs.Count == 0) return; work = jobs.Dequeue(); }
+                try
+                {
+                    using (FileStream f = new FileStream(work.Path, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete, buffer.Length, FileOptions.SequentialScan))
+                    {
+                        long left = work.Bytes;
+                        while (left > 0 && !stopped && clock.ElapsedMilliseconds < 6000)
+                        {
+                            int n = f.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
+                            if (n == 0) break;
+                            left -= n;
+                            Interlocked.Add(ref readBytes, n);
+                        }
+                        if (left == 0) Interlocked.Increment(ref completeFiles);
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        public void Stop(LaunchTrace trace)
+        {
+            stopped = true;
+            trace.Mark("warmup_bytes", Interlocked.Read(ref readBytes));
+            trace.Mark("warmup_completed_files", Interlocked.CompareExchange(ref completeFiles, 0, 0));
+        }
+
+        public void Dispose()
+        {
+            stopped = true;
+            foreach (Thread t in threads) t.Join(100);
+        }
+    }
+
     internal static class Program
     {
         private static readonly int[] ServerPorts = new int[] { 3331, 3332, 3333 };
@@ -163,36 +667,31 @@ namespace KritikaOfflineLauncher
             Application.SetCompatibleTextRenderingDefault(false);
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
-            string selfTestOut = null;
-            bool selfTest = false;
-            bool repairOptionOnly = false;
-            for (int i = 0; i < args.Length; i++)
+            try
             {
-                if (string.Equals(args[i], "--self-test", StringComparison.OrdinalIgnoreCase))
-                {
-                    selfTest = true;
-                }
-                else if (string.Equals(args[i], "--self-test-out", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                {
-                    selfTestOut = args[++i];
-                }
-                else if (string.Equals(args[i], "--repair-option", StringComparison.OrdinalIgnoreCase))
-                {
-                    repairOptionOnly = true;
-                }
+                LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
+                if (flags.SelfTest) return RunSelfTest(baseDir, flags.SelfTestOut);
+                using (LaunchTrace trace = new LaunchTrace(flags.TracePath))
+                    return Launch(baseDir, flags, trace);
             }
-
-            if (repairOptionOnly)
+            catch (Exception ex)
             {
-                EnsureSafeOptionXml(Path.Combine(baseDir, "option.xml"));
+                ShowError("启动器设置或参数无效：\r\n" + ex.Message);
+                return 9;
+            }
+        }
+
+        private static int Launch(string baseDir, LaunchOptions flags, LaunchTrace trace)
+        {
+            trace.Mark("launcher_start");
+            ProfileSettings profile = ProfileSettings.Read(baseDir, flags);
+            if (flags.RepairOnly)
+            {
+                using (Process active = FindRunningGame(Path.Combine(baseDir, "JFZR.exe")))
+                    if (active != null) throw new IOException("请先关闭当前本地客户端。");
+                EnsureSafeOptionXml(Path.Combine(baseDir, "option.xml"), profile, flags);
                 return 0;
             }
-
-            if (selfTest)
-            {
-                return RunSelfTest(baseDir, selfTestOut);
-            }
-
             string gameExe = Path.Combine(baseDir, "JFZR.exe");
             string configXml = Path.Combine(baseDir, "systemconfig.xml");
             string optionXml = Path.Combine(baseDir, "option.xml");
@@ -219,7 +718,8 @@ namespace KritikaOfflineLauncher
             Process existingGame = FindRunningGame(gameExe);
             if (existingGame != null)
             {
-                FocusProcessWindow(existingGame);
+                using (existingGame) FocusProcessWindow(existingGame);
+                trace.Mark("existing_client");
                 return 0;
             }
 
@@ -236,14 +736,22 @@ namespace KritikaOfflineLauncher
                 StreamWriter consoleOut = null;
                 StreamWriter consoleErr = null;
                 SplashForm splash = null;
+                FileCacheWarmer warmer = null;
+                NotifyIcon tray = null;
+                string sessionConfig = null;
+                Process gameProc = null;
 
                 try
                 {
                     // Show official splash immediately (<50ms) so double-clicking .lnk/.exe gives instant visual feedback.
                     splash = new SplashForm(splashPng, iconIco);
-                    splash.SetStatus("正在检测本地服务端状态...");
+                    trace.Status(splash, "正在检测本地服务端状态");
                     splash.Show();
                     Application.DoEvents();
+                    trace.Mark("server_probe");
+                    try { warmer = new FileCacheWarmer(baseDir, flags.UseFastOverlay, profile.WarmupMiB); }
+                    catch (IOException) { trace.Mark("warmup_unavailable"); }
+                    catch (UnauthorizedAccessException) { trace.Mark("warmup_unavailable"); }
 
                     if (!IsServerReady())
                     {
@@ -254,7 +762,8 @@ namespace KritikaOfflineLauncher
                             return 2;
                         }
 
-                        splash.SetStatus("正在启动《疾风之刃》本地服务端，请稍候...");
+                        trace.Mark("server_start");
+                        trace.Status(splash, "正在启动《疾风之刃》本地服务端");
                         Application.DoEvents();
 
                         Directory.CreateDirectory(logDir);
@@ -296,13 +805,14 @@ namespace KritikaOfflineLauncher
                             }
                         };
 
-                        serverProc.Start();
+                        if (!serverProc.Start()) throw new IOException("无法启动本地服务端。");
+                        startedServerByMe = true;
                         serverProc.BeginOutputReadLine();
                         serverProc.BeginErrorReadLine();
-                        startedServerByMe = true;
 
                         DateTime deadline = DateTime.UtcNow.AddSeconds(90);
                         bool ready = false;
+                        int lastTick = -1;
                         while (DateTime.UtcNow < deadline)
                         {
                             Application.DoEvents();
@@ -317,98 +827,179 @@ namespace KritikaOfflineLauncher
                                 ready = true;
                                 break;
                             }
+                            int seconds = (int)(trace.Milliseconds / 1000);
+                            if (seconds != lastTick)
+                            {
+                                lastTick = seconds;
+                                trace.Status(splash, "等待本机服务端端口");
+                            }
                             Thread.Sleep(200);
                         }
 
                         if (!ready)
                         {
                             CloseSplash(splash);
-                            TryGracefulStopServer(controlJson, serverProc);
                             ShowError("本地服务端在 90 秒内未完成端口 3331/3332/3333 就绪。\r\n请查看日志：" + Path.Combine(logDir, "server.log"));
                             return 4;
                         }
                     }
 
-                    EnsureSafeOptionXml(optionXml);
-
-                    if (splash != null)
-                    {
-                        splash.SetStatus("服务端已就绪，正在加载《疾风之刃》客户端资源...");
-                        Application.DoEvents();
-                    }
+                    trace.Mark("server_ports_ready");
+                    sessionConfig = profile.CreateSessionConfig(configXml, baseDir, flags);
+                    EnsureSafeOptionXml(optionXml, profile, flags);
+                    trace.Mark("display_option_prepared");
+                    trace.Mark("desktop_refresh_hz", DesktopRefreshRate());
+                    trace.Status(splash, "服务端已就绪，正在启动客户端");
+                    Application.DoEvents();
 
                     ProcessStartInfo gamePsi = new ProcessStartInfo();
                     gamePsi.FileName = gameExe;
-                    gamePsi.Arguments = "--config systemconfig.xml";
+                    gamePsi.Arguments = "--config " + (sessionConfig == null ? "systemconfig.xml" : Path.GetFileName(sessionConfig));
                     gamePsi.WorkingDirectory = baseDir;
                     gamePsi.UseShellExecute = false;
-
-                    Process gameProc = Process.Start(gamePsi);
+                    trace.Mark("client_launch_requested");
+                    gameProc = Process.Start(gamePsi);
                     if (gameProc == null)
                     {
-                        CloseSplash(splash);
-                        if (startedServerByMe) TryGracefulStopServer(controlJson, serverProc);
                         ShowError("无法拉起游戏主程序 JFZR.exe。");
                         return 5;
                     }
-
-                    // Give JFZR.exe High priority while it parses its XML database at startup, then restore Normal once the window opens.
-                    try { gameProc.PriorityClass = ProcessPriorityClass.High; } catch { }
-
-                    if (splash != null)
+                    trace.Mark("client_started", gameProc.Id);
+                    long hideDeadline = trace.Milliseconds + 120000;
+                    int lastShown = -1;
+                    bool shown = false;
+                    while (trace.Milliseconds < hideDeadline && !gameProc.HasExited)
                     {
-                        DateTime launchStarted = DateTime.UtcNow;
-                        DateTime hideDeadline = launchStarted.AddSeconds(120);
-                        int lastShownSec = -1;
-                        while (DateTime.UtcNow < hideDeadline && !gameProc.HasExited)
+                        Application.DoEvents();
+                        if (VisibleClientWindow(gameProc))
                         {
-                            Application.DoEvents();
-                            try
-                            {
-                                gameProc.Refresh();
-                                IntPtr hWnd = gameProc.MainWindowHandle;
-                                if (hWnd != IntPtr.Zero && NativeMethods.IsWindowVisible(hWnd))
-                                {
-                                    break;
-                                }
-                            }
-                            catch { }
-                            int elapsed = (int)(DateTime.UtcNow - launchStarted).TotalSeconds;
-                            if (elapsed != lastShownSec && elapsed >= 1)
-                            {
-                                lastShownSec = elapsed;
-                                splash.SetStatus(string.Format("正在加载《疾风之刃》客户端资源（已用时 {0} 秒，请稍候）...", elapsed));
-                            }
-                            Thread.Sleep(150);
+                            trace.Mark("window_visible");
+                            shown = true;
+                            break;
                         }
-                        try { if (!gameProc.HasExited) gameProc.PriorityClass = ProcessPriorityClass.Normal; } catch { }
-                        CloseSplash(splash);
-                        splash = null;
+                        int seconds = (int)(trace.Milliseconds / 1000);
+                        if (seconds != lastShown)
+                        {
+                            lastShown = seconds;
+                            trace.Status(splash, "正在加载《疾风之刃》客户端资源");
+                        }
+                        Thread.Sleep(75);
                     }
+                    if (!shown && !gameProc.HasExited) trace.Mark("window_timeout");
+                    if (warmer != null) warmer.Stop(trace);
+                    CloseSplash(splash);
+                    splash = null;
 
-                    if (startedServerByMe)
+                    if (!gameProc.HasExited && flags.TracePath == null)
                     {
-                        gameProc.WaitForExit();
-                        TryGracefulStopServer(controlJson, serverProc);
+                        try { tray = CreateTray(baseDir); }
+                        catch (InvalidOperationException) { }
                     }
 
-                    return 0;
+                    // Keep only this session's launcher alive to clean up resources it owns.
+                    while (!gameProc.WaitForExit(150)) Application.DoEvents();
+                    int exitCode = gameProc.ExitCode;
+                    trace.Mark("client_exit", exitCode);
+                    if (exitCode != 0 || !shown)
+                    {
+                        RecordCrashHint(baseDir, exitCode);
+                        trace.Mark("check_local_crash_record");
+                    }
+                    return exitCode;
                 }
                 catch (Exception ex)
                 {
                     CloseSplash(splash);
-                    if (startedServerByMe) TryGracefulStopServer(controlJson, serverProc);
                     ShowError("启动《疾风之刃》时发生异常：\r\n" + ex.Message);
                     return 9;
                 }
                 finally
                 {
                     CloseSplash(splash);
+                    if (warmer != null) warmer.Dispose();
+                    if (tray != null) { tray.Visible = false; tray.ContextMenu.Dispose(); tray.Dispose(); }
+                    if (gameProc != null) gameProc.Dispose();
+                    if (sessionConfig != null)
+                    {
+                        try { File.Delete(sessionConfig); } catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    if (startedServerByMe) TryGracefulStopServer(controlJson, serverProc);
                     if (consoleOut != null) { try { consoleOut.Dispose(); } catch { } }
                     if (consoleErr != null) { try { consoleErr.Dispose(); } catch { } }
                     if (serverProc != null) { try { serverProc.Dispose(); } catch { } }
                 }
             }
+        }
+
+        private static bool VisibleClientWindow(Process process)
+        {
+            try
+            {
+                process.Refresh();
+                IntPtr handle = process.MainWindowHandle;
+                return handle != IntPtr.Zero && NativeMethods.IsWindowVisible(handle);
+            }
+            catch (InvalidOperationException) { return false; }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+        }
+
+        private static int DesktopRefreshRate()
+        {
+            try
+            {
+                NativeMethods.DEVMODE mode = new NativeMethods.DEVMODE();
+                mode.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
+                return NativeMethods.EnumDisplaySettings(null, -1, ref mode) && mode.dmDisplayFrequency > 1
+                    ? mode.dmDisplayFrequency : 0;
+            }
+            catch { return 0; }
+        }
+
+        private static NotifyIcon CreateTray(string root)
+        {
+            NotifyIcon tray = new NotifyIcon();
+            tray.Text = "疾风之刃本地启动器：下次启动档位";
+            tray.Icon = SystemIcons.Application;
+            tray.ContextMenu = new ContextMenu();
+            tray.ContextMenu.MenuItems.Add("下次启动：保留原设置", delegate { SaveTrayChoice(root, LaunchOptions.Existing, tray); });
+            foreach (string name in LaunchOptions.Names)
+            {
+                string captured = name;
+                tray.ContextMenu.MenuItems.Add("下次启动：" + captured, delegate { SaveTrayChoice(root, captured, tray); });
+            }
+            tray.ContextMenu.MenuItems.Add("诊断：本机日志与转储位置", delegate
+            {
+                try { Process.Start("explorer.exe", "\"" + root + "\""); } catch { }
+            });
+            tray.Visible = true;
+            return tray;
+        }
+
+        private static void SaveTrayChoice(string root, string choice, NotifyIcon tray)
+        {
+            try
+            {
+                LaunchOptions.SaveChoice(root, choice);
+                tray.ShowBalloonTip(2000, "下次启动生效", choice, ToolTipIcon.Info);
+            }
+            catch (IOException) { tray.ShowBalloonTip(2000, "未能保存档位", "请检查本地文件。", ToolTipIcon.Warning); }
+            catch (UnauthorizedAccessException) { tray.ShowBalloonTip(2000, "未能保存档位", "请检查目录权限。", ToolTipIcon.Warning); }
+        }
+
+        private static void RecordCrashHint(string root, int code)
+        {
+            try
+            {
+                string log = Path.Combine(root, "launcher-p4-last-crash.txt");
+                // Do not move dumps (they may contain sensitive in-memory data).
+                File.WriteAllText(log,
+                    DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + " ExitCode=" + code +
+                    "\r\n检查本机 Client.p4-session.log、客户端目录及 Windows 错误报告/LocalDumps；转储不要上传。\r\n",
+                    new UTF8Encoding(false));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static int RunSelfTest(string baseDir, string outPath)
@@ -427,7 +1018,8 @@ namespace KritikaOfflineLauncher
             bool portsReady = IsServerReady();
             bool pingOk = SendControlVerb(controlJson, "PING");
             string optionStatus = CheckOptionXmlReadOnly(optionXml);
-            bool gameRunning = FindRunningGame(gameExe) != null;
+            bool gameRunning;
+            using (Process existing = FindRunningGame(gameExe)) gameRunning = existing != null;
 
             string report = string.Format(
                 "{{\r\n" +
@@ -445,7 +1037,7 @@ namespace KritikaOfflineLauncher
                 File.Exists(iconIco) ? "true" : "false",
                 portsReady ? "true" : "false",
                 pingOk ? "true" : "false",
-                optionStatus,
+                Regex.Replace(optionStatus, "[^a-zA-Z0-9_(), :.=+-]", ""),
                 gameRunning ? "true" : "false");
 
             if (!string.IsNullOrEmpty(outPath))
@@ -460,12 +1052,9 @@ namespace KritikaOfflineLauncher
             if (!File.Exists(path)) return "missing";
             try
             {
-                byte[] bytes = File.ReadAllBytes(path);
-                if (bytes.Length < 2 || bytes[0] != 0xFF || bytes[1] != 0xFE) return "non_utf16le_bom";
-                string text = Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
-                XmlDocument doc = new XmlDocument();
-                doc.XmlResolver = null;
-                doc.LoadXml(text);
+                using (FileStream fs = File.OpenRead(path))
+                    if (fs.ReadByte() != 0xFF || fs.ReadByte() != 0xFE) return "non_utf16le_bom";
+                XmlDocument doc = ProfileSettings.ReadXml(path, 32L * 1024 * 1024);
                 XmlNode opt = doc.SelectSingleNode("/allm/Option");
                 if (opt == null) return "missing_option_node";
                 XmlElement res = opt.SelectSingleNode("Resolution") as XmlElement;
@@ -515,7 +1104,7 @@ namespace KritikaOfflineLauncher
                 for (int modeIdx = 0; NativeMethods.EnumDisplaySettings(null, modeIdx, ref dm); modeIdx++)
                 {
                     if (dm.dmBitsPerPel == 32 &&
-                        dm.dmPelsWidth >= 1024 && dm.dmPelsHeight >= 700 &&
+                        dm.dmPelsWidth >= 640 && dm.dmPelsHeight >= 480 &&
                         dm.dmPelsWidth <= logicalWorkW && dm.dmPelsHeight <= logicalWorkH)
                     {
                         long area = (long)dm.dmPelsWidth * (long)dm.dmPelsHeight;
@@ -530,14 +1119,14 @@ namespace KritikaOfflineLauncher
             }
             catch { }
 
-            if (bestW >= 1024 && bestH >= 700)
+            if (bestW >= 640 && bestH >= 480)
             {
                 safeW = bestW;
                 safeH = bestH;
                 return;
             }
-            safeW = Math.Max(1024, Math.Min(1280, logicalWorkW - 16));
-            safeH = Math.Max(700, Math.Min(720, logicalWorkH - 40));
+            // Do not fabricate a driver mode when enumeration is unavailable.
+            throw new InvalidOperationException("找不到能显示在桌面内的 32 位 D3D9 分辨率。");
         }
 
         private static bool IsEnumeratedDisplayMode(int w, int h)
@@ -558,83 +1147,73 @@ namespace KritikaOfflineLauncher
             return false;
         }
 
-        private static void EnsureSafeOptionXml(string path)
+        private static XmlElement OptionTree(XmlDocument doc)
         {
-            int logicalBoundsW, logicalBoundsH, logicalWorkW, logicalWorkH;
-            GetLogicalScreenMetrics(out logicalBoundsW, out logicalBoundsH, out logicalWorkW, out logicalWorkH);
-            int safeW, safeH;
-            PickStandardSafeResolution(logicalWorkW, logicalWorkH, out safeW, out safeH);
+            if (doc.DocumentElement == null || doc.DocumentElement.Name != "allm")
+                throw new FormatException("option.xml 根节点不正确。");
+            XmlElement options = ProfileSettings.Child(doc.DocumentElement, "Option", false);
+            if (options == null) throw new FormatException("option.xml 缺少唯一 Option 节点。");
+            return options;
+        }
 
+        private static void EnsureSafeOptionXml(string path, ProfileSettings profile, LaunchOptions flags)
+        {
+            int boundW, boundH, workW, workH;
+            GetLogicalScreenMetrics(out boundW, out boundH, out workW, out workH);
+            XmlDocument doc = null;
+            bool forceWrite = false;
             if (File.Exists(path))
             {
                 try
                 {
-                    byte[] raw = File.ReadAllBytes(path);
-                    if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
-                    {
-                        string text = Encoding.Unicode.GetString(raw, 2, raw.Length - 2);
-                        XmlDocument doc = new XmlDocument();
-                        doc.PreserveWhitespace = true;
-                        doc.XmlResolver = null;
-                        XmlReaderSettings rs = new XmlReaderSettings();
-                        rs.DtdProcessing = DtdProcessing.Prohibit;
-                        rs.XmlResolver = null;
-                        rs.MaxCharactersInDocument = 33554432;
-                        using (StringReader sr = new StringReader(text))
-                        using (XmlReader xr = XmlReader.Create(sr, rs))
-                        {
-                            doc.Load(xr);
-                        }
-                        XmlNode opt = doc.SelectSingleNode("/allm/Option");
-                        if (opt != null)
-                        {
-                            XmlElement res = opt.SelectSingleNode("Resolution") as XmlElement;
-                            XmlElement mode = opt.SelectSingleNode("ScreenMode") as XmlElement;
-                            if (res != null && mode != null &&
-                                string.Equals(res.GetAttribute("type"), "int2", StringComparison.Ordinal) &&
-                                string.Equals(mode.GetAttribute("type"), "uint32", StringComparison.Ordinal))
-                            {
-                                Match m = Regex.Match(res.GetAttribute("value"), @"\(\s*(\d+)\s*,\s*(\d+)\s*\)");
-                                int w, h;
-                                if (m.Success && int.TryParse(m.Groups[1].Value, out w) && int.TryParse(m.Groups[2].Value, out h))
-                                {
-                                    if (w >= 1024 && h >= 700 && w <= logicalBoundsW && h <= logicalBoundsH && IsEnumeratedDisplayMode(w, h))
-                                    {
-                                        return; // Already valid standard D3D9 resolution within logical desktop bounds.
-                                    }
-                                }
-                            }
-                            if (res == null)
-                            {
-                                res = doc.CreateElement("Resolution");
-                                opt.AppendChild(res);
-                            }
-                            if (mode == null)
-                            {
-                                mode = doc.CreateElement("ScreenMode");
-                                opt.AppendChild(mode);
-                            }
-                            res.SetAttribute("type", "int2");
-                            res.SetAttribute("value", string.Format("({0}, {1} )", safeW, safeH));
-                            mode.SetAttribute("type", "uint32");
-                            mode.SetAttribute("value", "0");
-                            WriteUtf16LeXml(path, doc);
-                            return;
-                        }
-                    }
+                    doc = ProfileSettings.ReadXml(path, 32L * 1024 * 1024);
+                    OptionTree(doc);
+                    using (FileStream f = File.OpenRead(path))
+                        forceWrite = f.ReadByte() != 0xFF || f.ReadByte() != 0xFE;
                 }
-                catch { }
+                catch (XmlException) { doc = null; }
+                catch (FormatException) { doc = null; }
+                if (doc == null)
+                {
+                    string backup = Path.Combine(Path.GetDirectoryName(path), "option.sm1.bak");
+                    if (!File.Exists(backup)) throw new IOException("原 option.xml 损坏，没有可解析备份；原文件未改。");
+                    doc = ProfileSettings.ReadXml(backup, 32L * 1024 * 1024);
+                    OptionTree(doc);
+                    string saved = path + ".invalid-" + Guid.NewGuid().ToString("N") + ".bak";
+                    File.Copy(path, saved, false);
+                    forceWrite = true;
+                }
+            }
+            else
+            {
+                doc = new XmlDocument();
+                doc.XmlResolver = null;
+                doc.LoadXml("<allm version=\"(0,0)\"><Option type=\"Option\" version=\"(1,0)\" /></allm>");
+                forceWrite = true;
             }
 
-            // Missing or unparseable option.xml: create minimal safe windowed UTF-16LE option.xml
-            string minimal = string.Format(
-                "<allm version=\"(0,0)\">\r\n" +
-                "    <Option type=\"Option\" version=\"(1,0)\">\r\n" +
-                "        <Resolution type=\"int2\" value=\"({0}, {1} )\" />\r\n" +
-                "        <ScreenMode type=\"uint32\" value=\"0\" />\r\n" +
-                "    </Option>\r\n" +
-                "</allm>\r\n", safeW, safeH);
-            File.WriteAllText(path, minimal, new UnicodeEncoding(false, true));
+            XmlElement opt = OptionTree(doc);
+            XmlElement res = ProfileSettings.Child(opt, "Resolution", false);
+            XmlElement mode = ProfileSettings.Child(opt, "ScreenMode", false);
+            bool validMode = mode != null && mode.GetAttribute("type") == "uint32" &&
+                Array.IndexOf(new string[] { "0", "1", "2" }, mode.GetAttribute("value")) >= 0;
+            int w, h;
+            Match m = Regex.Match(res == null ? "" : res.GetAttribute("value"), @"^\(\s*(\d+)\s*,\s*(\d+)\s*\)$");
+            int maxW = validMode && mode.GetAttribute("value") != "0" ? boundW : workW;
+            int maxH = validMode && mode.GetAttribute("value") != "0" ? boundH : workH;
+            bool validRes = res != null && res.GetAttribute("type") == "int2" && m.Success &&
+                int.TryParse(m.Groups[1].Value, out w) && int.TryParse(m.Groups[2].Value, out h) &&
+                w >= 640 && h >= 480 && w <= maxW && h <= maxH && IsEnumeratedDisplayMode(w, h);
+            if (!validRes)
+            {
+                int safeW, safeH;
+                PickStandardSafeResolution(workW, workH, out safeW, out safeH);
+                forceWrite |= ProfileSettings.SetOption(opt, "Resolution", "int2", string.Format("({0}, {1} )", safeW, safeH));
+            }
+            if (!validRes || !validMode)
+                forceWrite |= ProfileSettings.SetOption(opt, "ScreenMode", "uint32", "0");
+            forceWrite |= profile.ApplyOption(opt, flags);
+            if (forceWrite) WriteUtf16LeXml(path, doc);
         }
 
         private static void WriteUtf16LeXml(string path, XmlDocument doc)
@@ -673,7 +1252,8 @@ namespace KritikaOfflineLauncher
                 using (TcpClient tcp = new TcpClient())
                 {
                     IAsyncResult ar = tcp.BeginConnect("127.0.0.1", port, null, null);
-                    if (!ar.AsyncWaitHandle.WaitOne(250, false)) return false;
+                    using (WaitHandle wait = ar.AsyncWaitHandle)
+                        if (!wait.WaitOne(250, false)) return false;
                     tcp.EndConnect(ar);
                     return tcp.Connected;
                 }
@@ -693,7 +1273,7 @@ namespace KritikaOfflineLauncher
             return true;
         }
 
-        private static bool SendControlVerb(string controlJsonPath, string verb)
+        private static bool SendControlVerb(string controlJsonPath, string verb, int? ownPid = null)
         {
             if (!File.Exists(controlJsonPath)) return false;
             try
@@ -703,14 +1283,19 @@ namespace KritikaOfflineLauncher
                 Match tm = Regex.Match(json, "\"token\"\\s*:\\s*\"([^\"]+)\"");
                 Match idm = Regex.Match(json, "\"pid\"\\s*:\\s*(\\d+)");
                 if (!pm.Success || !tm.Success || !idm.Success) return false;
-                int port = int.Parse(pm.Groups[1].Value);
+                int port;
+                int pidNumber;
+                if (!int.TryParse(pm.Groups[1].Value, out port) || port < 1 || port > 65535 ||
+                    !int.TryParse(idm.Groups[1].Value, out pidNumber) || (ownPid.HasValue && ownPid.Value != pidNumber))
+                    return false;
                 string token = tm.Groups[1].Value;
                 string pid = idm.Groups[1].Value;
 
                 using (TcpClient tcp = new TcpClient())
                 {
                     IAsyncResult ar = tcp.BeginConnect("127.0.0.1", port, null, null);
-                    if (!ar.AsyncWaitHandle.WaitOne(1500, false)) return false;
+                    using (WaitHandle wait = ar.AsyncWaitHandle)
+                        if (!wait.WaitOne(1500, false)) return false;
                     tcp.EndConnect(ar);
                     using (NetworkStream ns = tcp.GetStream())
                     {
@@ -733,18 +1318,14 @@ namespace KritikaOfflineLauncher
 
         private static void TryGracefulStopServer(string controlJsonPath, Process serverProc)
         {
-            SendControlVerb(controlJsonPath, "STOP");
-            if (serverProc != null)
+            if (serverProc == null) return;
+            try
             {
-                try
-                {
-                    if (!serverProc.HasExited)
-                    {
-                        serverProc.WaitForExit(15000);
-                    }
-                }
-                catch { }
+                if (!serverProc.HasExited && SendControlVerb(controlJsonPath, "STOP", serverProc.Id))
+                    serverProc.WaitForExit(15000);
             }
+            catch (InvalidOperationException) { }
+            // Never force-kill a database-owning server merely because it did not acknowledge STOP.
         }
 
         private static Process FindRunningGame(string expectedExePath)

@@ -74,3 +74,16 @@ function Open-OverlayLock([string]$Game) {
     $lock = Checked-Child $parent '.overlay.lock'
     return [IO.File]::Open($lock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 }
+
+function Assert-ClientIdle([string]$Root) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {return}
+    $client=Checked-Child $Root 'kritika_test/JFZR.exe'
+    $launcher=Checked-Child $Root 'kritika_test/KritikaLauncher.exe'
+    foreach ($p in @(Get-Process -Name 'JFZR','KritikaLauncher' -ErrorAction SilentlyContinue)) {
+        try {
+            if ($p.Path -in @($client,$launcher) -and !$p.HasExited) {
+                throw 'Close the local client and launcher before modifying installed sources.'
+            }
+        } finally {$p.Dispose()}
+    }
+}

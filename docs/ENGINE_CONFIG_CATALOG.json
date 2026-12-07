@@ -1,0 +1,4361 @@
+{
+  "build_sha256": "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9",
+  "nonregistrar_reader_evidence": [
+    {
+      "key": "AnimationFormatCacheMemory",
+      "native_reader_vas": [
+        "0xd6b198",
+        "0xd6b1b3"
+      ],
+      "profile_writable": true,
+      "section": "Cache"
+    },
+    {
+      "key": "SharedEffectTextureCacheMemory",
+      "native_reader_vas": [
+        "0xe6e558",
+        "0xe6e573"
+      ],
+      "profile_writable": true,
+      "section": "Cache"
+    },
+    {
+      "key": "SharedMapObjectTextureCacheMemory",
+      "native_reader_vas": [
+        "0xe6e6b8",
+        "0xe6e6d3"
+      ],
+      "profile_writable": true,
+      "section": "Cache"
+    },
+    {
+      "key": "BatchRendering",
+      "native_reader_vas": [
+        "0x424594",
+        "0x4245a1",
+        "0xe7362d"
+      ],
+      "profile_writable": false,
+      "section": "D3D9Device"
+    },
+    {
+      "key": "BackBufferCount",
+      "native_reader_vas": [
+        "0x4245d9"
+      ],
+      "profile_writable": false,
+      "section": "D3D9Device"
+    },
+    {
+      "key": "RefreshRateLock",
+      "native_reader_vas": [
+        "0x4245bd",
+        "0x4246be"
+      ],
+      "profile_writable": false,
+      "section": "D3D9Device"
+    },
+    {
+      "key": "MultiThreaded",
+      "native_reader_vas": [
+        "0x42465a"
+      ],
+      "profile_writable": false,
+      "section": "D3D9Device"
+    }
+  ],
+  "option_reader_evidence": {
+    "Audio": {
+      "profile_writable": false,
+      "reader_probe_va": [],
+      "writer_push_va": [
+        "0xd83794"
+      ]
+    },
+    "BackGlowEffect": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd85eb5"
+      ],
+      "writer_push_va": [
+        "0xd8383a"
+      ]
+    },
+    "BackgroundMaxFrameRate": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd869e3"
+      ],
+      "writer_push_va": [
+        "0xd83a41"
+      ]
+    },
+    "BillboardRendering": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd863fd"
+      ],
+      "writer_push_va": [
+        "0xd83969"
+      ]
+    },
+    "BloomQuality": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd86cb0"
+      ],
+      "writer_push_va": [
+        "0xd83abd"
+      ]
+    },
+    "BlurEffect": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd867b3"
+      ],
+      "writer_push_va": [
+        "0xd83858"
+      ]
+    },
+    "ClimateEffect": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd86871"
+      ],
+      "writer_push_va": [
+        "0xd83876"
+      ]
+    },
+    "CustomOption": {
+      "profile_writable": false,
+      "reader_probe_va": [],
+      "writer_push_va": [
+        "0xd83ad2"
+      ]
+    },
+    "DefaultOption": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd857dc"
+      ],
+      "writer_push_va": [
+        "0xd837c2"
+      ]
+    },
+    "DofEffect": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd85fe7"
+      ],
+      "writer_push_va": [
+        "0xd838cd"
+      ]
+    },
+    "DofFactor": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd861cd"
+      ],
+      "writer_push_va": [
+        "0xd8390f"
+      ]
+    },
+    "DofRange": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd86119"
+      ],
+      "writer_push_va": [
+        "0xd838ee"
+      ]
+    },
+    "DynamicLight": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd8633f"
+      ],
+      "writer_push_va": [
+        "0xd8394b"
+      ]
+    },
+    "EffectPerformance": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd866f5"
+      ],
+      "writer_push_va": [
+        "0xd839ff"
+      ]
+    },
+    "EnableOffScreenEffect": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd86b4b"
+      ],
+      "writer_push_va": [
+        "0xd83a81"
+      ]
+    },
+    "FXAAEnable": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd859f4"
+      ],
+      "writer_push_va": [
+        "0xd837fe"
+      ]
+    },
+    "ForegroundMaxFrameRate": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd8692f"
+      ],
+      "writer_push_va": [
+        "0xd83a20"
+      ]
+    },
+    "Gamma": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd85d8a"
+      ],
+      "writer_push_va": [
+        "0xd838ae"
+      ]
+    },
+    "LightMapQuality": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd864bb"
+      ],
+      "writer_push_va": [
+        "0xd83987"
+      ]
+    },
+    "ObjectQuantity": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd86579"
+      ],
+      "writer_push_va": [
+        "0xd839a5"
+      ]
+    },
+    "Option": {
+      "profile_writable": false,
+      "reader_probe_va": [],
+      "writer_push_va": [
+        "0xd83775"
+      ]
+    },
+    "RefreshRateLock": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd85c58"
+      ],
+      "writer_push_va": [
+        "0xd839e1"
+      ]
+    },
+    "RenderingDistance": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd86a97"
+      ],
+      "writer_push_va": [
+        "0xd83a62"
+      ]
+    },
+    "Resolution": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd85854"
+      ],
+      "writer_push_va": [
+        "0xd837e0"
+      ]
+    },
+    "ScreenMode": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd86637"
+      ],
+      "writer_push_va": [
+        "0xd839c3"
+      ]
+    },
+    "ShadowRendering": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd86281"
+      ],
+      "writer_push_va": [
+        "0xd8392d"
+      ]
+    },
+    "StarFilterQuality": {
+      "profile_writable": true,
+      "reader_probe_va": [
+        "0xd86bfe"
+      ],
+      "writer_push_va": [
+        "0xd83a9f"
+      ]
+    },
+    "TextureSize": {
+      "profile_writable": false,
+      "reader_probe_va": [
+        "0xd85b26"
+      ],
+      "writer_push_va": [
+        "0xd8381c"
+      ]
+    }
+  },
+  "profile_effects_windows_verified": false,
+  "registered_count": 490,
+  "registrar_va": "0x4495d0",
+  "registrations": [
+    {
+      "classification": "client-native-reader",
+      "key": "SharedTextureCacheMemory",
+      "native_reader_vas": [
+        "0xe6e038",
+        "0xe6e053"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44e95f",
+      "registration_default": "20971520",
+      "section": "Cache"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450b68",
+      "section": "Gamepad"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "maxqueuelimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4509d6",
+      "section": "GoogleAnalytics"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "gapushinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450a5c",
+      "section": "GoogleAnalytics"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "gapushcount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450ae2",
+      "section": "GoogleAnalytics"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457968",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "heartbeatinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4579ee",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "ip",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457a74",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457afa",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "test",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457b80",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "test_userId",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457c06",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "tencentaas_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457c8c",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "tencentaas_appid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457d12",
+      "section": "aas"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "tencentaas_secret",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457d98",
+      "section": "aas"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450e8c",
+      "section": "admin"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b3f9",
+      "section": "antihacking"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servicemode",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b505",
+      "section": "antihacking"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "whitelist_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b58b",
+      "section": "antihacking"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "kicktotown_msg_interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b611",
+      "section": "antihacking"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e7cd",
+      "section": "audio"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dccf",
+      "section": "autologin"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "id",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dd55",
+      "section": "autologin"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "password",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dddb",
+      "section": "autologin"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "playername",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44de61",
+      "section": "autologin"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "secondarypassword",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dee7",
+      "section": "autologin"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44df6d",
+      "section": "bankrearrangeinterval"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4500f0",
+      "section": "banner"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "billingmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b384",
+      "section": "billing"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dc49",
+      "section": "billingtest"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45abaa",
+      "section": "billingtest"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450176",
+      "section": "bireporting"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45746b",
+      "section": "blockchainservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "serverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4574f1",
+      "section": "blockchainservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "listeningport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457686",
+      "section": "blockchainservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45785c",
+      "section": "blockchainservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "title",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4578e2",
+      "section": "blockchainservice"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "fov",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e8d9",
+      "section": "camera"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "captcha_image_filename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e0ff",
+      "section": "captcha"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452599",
+      "section": "ccu"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "default",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c5c5",
+      "section": "config"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "AutoReload",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c64b",
+      "section": "config"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "marketSearch",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45af54",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "mailSend",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45afda",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "updateitem",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b060",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "rearrangeitem",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b0e6",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "ranklist",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b16c",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "fishing",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b1f2",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "petition",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b278",
+      "section": "cooldown"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "openItemPackage",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b2fe",
+      "section": "cooldown"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "reporturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450d80",
+      "section": "damagereport"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "dumptype",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x449b30",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "dumpHistory",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x449c2c",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawlocale",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c757",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enablevmmaprefresh",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c7dd",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "vmmaprefreshinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c863",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawcollisionspherenpc",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c8e9",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawcollisionsphereplayer",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c96f",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawcollisionsphereprojectile",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c9f5",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawminmaxfps",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ca7b",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawlargestblocksize",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cb01",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "memorycheck",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cb87",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "memoryprofileterm",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cc0d",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enablefreesizedebug",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cc93",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "uidebug_displaymemory",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cd19",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "alertuimemsize",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cd9f",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enableuidebug",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ce25",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "errormessagepath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e747",
+      "section": "debug"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "disableclient",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a103",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "disableserver",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a1fb",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "httptimeoutsecs",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a2f3",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "bannerlisturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a3eb",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "bannerlistdownloadattemptslimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a4e3",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "bannerimagedownloadattemptslimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a5db",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "pvplooseplayercount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a6d3",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "useSendBackgroundThread",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a7cb",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "handlesuspectenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a8c3",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "bannertimeoutsecs",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a9bb",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "packet_delay_check",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44aa8d",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "CheckSpQueueCount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ab13",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "SpQueueCountTimeOutSecond",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ab99",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "useAsyncBackgroundSender",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ac1f",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "TestEnableMileage",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ceae",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "TestEnableMileageForCS",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cf34",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "TestEnableMileageSystemForReturnee",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44cfb9",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "TestMileageSeasonBeginDateTime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d03f",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "TestMileageSeasonEndDateTime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d0c5",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "actionbubble",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d14b",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "NoArgumentRedirectionUrl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d1d1",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "IgnoreServerTime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d257",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "checkinvaliddamage",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d9ab",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "allowDuplication",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44da31",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "useGfxWriter2",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dab7",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "maxupdatedistance",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44db3d",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "botcheckinfointerval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dbc3",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "worldlisturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e9e5",
+      "section": "dev"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "emptyworkingset",
+      "native_reader_vas": [
+        "0x1f6a2f2",
+        "0x1f6a315"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44ea6b",
+      "registration_default": "false",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "expirationCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44eaf1",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "eventcheckinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44eb77",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "connectiontimecheckinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ebfd",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "connectiontimesaveinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ec83",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "contractexpirenoticeinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ed09",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "contractremaintimeinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ed8f",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "stageClearTimeCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ee15",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "navigationTimeCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ee9b",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "questNavigationCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ef21",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "dpsCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44efa7",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "npcHpBarUpdateIntervalConfigValue",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f02d",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "startSlowDestoryTimeCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f0b3",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "dueDayCheckIntervalConfigValue",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f139",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "autoHuntingUpdateIntervalConfigValue",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f1bf",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "attackPowerForSecondsCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f245",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "cashShopCouponCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f2cb",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "ignoreDamageFloatingByHitRating",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f351",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "servertimecheckinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450cfa",
+      "section": "dev"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "emetesttoken",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c91c",
+      "section": "dummyclienttest"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "accounts",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457e1e",
+      "section": "dummyrdb"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "blocklist",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457ea4",
+      "section": "dummyrdb"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "errorreporter",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x449d23",
+      "section": "errorReportingSystem"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "reporturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x449e1b",
+      "section": "errorReportingSystem"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "reportexpire",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x449f13",
+      "section": "errorReportingSystem"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "reportingPercentage",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44a00b",
+      "section": "errorReportingSystem"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457f2a",
+      "section": "filtering"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "retryterm",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457fb0",
+      "section": "filtering"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "totalwaittime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458036",
+      "section": "filtering"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "fisherLimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b40a",
+      "section": "fishing"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "tid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e853",
+      "section": "ga"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "timeout",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45006a",
+      "section": "gameserverpingtest"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "selectWorldNumber",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450520",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4544b3",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "serverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4545ab",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "channelnumber",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4548bc",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "listeningport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4549b4",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x454d2c",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "title",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x454e24",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "minimalNumberOfBroadcastingTargets",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x454f16",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "numberOfVillagePacketLimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x454ff9",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "lengthOfBroadcastingTarget",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4550e2",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "AllowableServerClientDistanceSecond",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4551da",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "channelpropertyid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4552d2",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "kicklistcheckclock",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4553ca",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "joinVillageQueueSize",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4554c2",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "preventitemduplicationstartserial",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4555ba",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "CalculateRankInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4556b2",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "DpsRankCountingCheckInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4557aa",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "guildbossupdatecheckinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4558a2",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "intraguildsystemtimerinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45599a",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "isautobattlechannel",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x455d0c",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "connectiontag_statistics_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a800",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "sender_statistics_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a886",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "sender_statistics_report_count",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a90c",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "performance_report_interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a992",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "floodCheckerCollectingPeriod",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45aa18",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "floodCheckerLimitCount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45aa9e",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "BlockCheckIntervalMinutes",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45ab24",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b516",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "latestguildbossdatasresetdate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bcf0",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "latestguildbossrankrewardgivendate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bd76",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "latestguildsiegeweeklyreset",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bdfc",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "latestmonsterwavefreezeseason",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45be82",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "latestchaostowerfreezeseason",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bf08",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "latestarenafreezeseason",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bf8e",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "lastestpowerrankingeventdbupdatedate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c014",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "lastguildcompetitionprogressupdatedate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c09a",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "guildcompetitionstages",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c120",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "pvptournamentpreliminaryresetplaylimitdate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c1a9",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "pvptournamentresetdate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c22f",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "pvptournamentsetfinalsresultdate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c2b5",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "isneedtosetguildcompetitionbettingreward",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c33b",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "pvptournamentbettingresetdate",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c3c1",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "iscurrentguildcompetitionbettingrefund",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c447",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "iscurrentpvptournamentbettingrefund",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c4cd",
+      "section": "gameservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "pvptournamenthackusersreservedbettingrefundlist",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c5f8",
+      "section": "gameservice"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "backgroundloadmipmap",
+      "native_reader_vas": [
+        "0xf34bdb",
+        "0xf34bf6"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f999",
+      "section": "graphics"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "filename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b490",
+      "section": "localdatabase"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "languageCode",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44aca5",
+      "section": "locale"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "localefilename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ad2b",
+      "section": "locale"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debugginglevel",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44adb1",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "loggingLimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ae37",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "useBackgroundThread",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44aebd",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debugStringEnable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44af43",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44afc9",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "tlogHeartbeatInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b04f",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "packetLogging",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b0d5",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "showuimethod",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d2dd",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "uiprofilefilename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d363",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "actionCrashTraceLog",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d3e9",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e185",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogseparator",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e20b",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfilebasename_client",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e291",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfilechangestandarddatetime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e317",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfilechangeintervalminutes_client",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e39d",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfileheader",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e423",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfilechangeappend",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e4a9",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "uilogenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e52f",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "uidebuglogenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e5b5",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "uilogfilebasename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e63b",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "soundcountlogenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e6c1",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "playereventlogurl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450e06",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfilebasename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4529c8",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "debuglogfilechangeintervalminutes",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452a4e",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "patternlevel",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452ad4",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "serverconsole",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452b5a",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicelogenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452be0",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicelogseparator",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452c66",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicelogparammaxcount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452cec",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicelogfilebasename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452d72",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicesublogseparator",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452df8",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicesublogfilebasename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452e7e",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicelogfilechangestandarddatetime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452f04",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "servicelogfilechangeintervalminutes",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452f8a",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "chatlogenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453096",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "chatlogseparator",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45311c",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "chatlogfilebasename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4531a2",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "chatlogfilechangestandarddatetime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453228",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "chatlogfilechangeintervalminutes",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4532ae",
+      "section": "logging"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "chatlogfileheader",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453334",
+      "section": "logging"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "login_retry_count",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44dff3",
+      "section": "login"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "login_timeout_duration",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44e079",
+      "section": "login"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f3d7",
+      "section": "login"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x455e04",
+      "section": "loginservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "serverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x455efc",
+      "section": "loginservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "listeningport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45620d",
+      "section": "loginservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456585",
+      "section": "loginservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "title",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45667d",
+      "section": "loginservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b59c",
+      "section": "loginservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "config",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b15b",
+      "section": "lua"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "naver_captcha_key_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bac7",
+      "section": "naver_captcha"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "naver_captcha_image_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bb4d",
+      "section": "naver_captcha"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "naver_captcha_client_id",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bbd3",
+      "section": "naver_captcha"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "naver_captcha_client_secret",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bc59",
+      "section": "naver_captcha"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "enablevisualization",
+      "native_reader_vas": [
+        "0xcade5d"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44d4f5",
+      "registration_default": "false",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "interation",
+      "native_reader_vas": [
+        "0xcae101"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f45d",
+      "registration_default": "8",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "loadstaticobject",
+      "native_reader_vas": [
+        "0xa1c586"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f4e3",
+      "registration_default": "true",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "timestepinverse",
+      "native_reader_vas": [
+        "0xcae086"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f569",
+      "registration_default": "60",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "hwConvexMax",
+      "native_reader_vas": [
+        "0xcada2e"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f5ef",
+      "registration_default": "2048",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "hwPageMax",
+      "native_reader_vas": [
+        "0xcadaca"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f675",
+      "registration_default": "256",
+      "section": "physx"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "flags",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f6fb",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "gpuHeapSize",
+      "native_reader_vas": [
+        "0xcad996"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f781",
+      "registration_default": "32",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "meshCacheSize",
+      "native_reader_vas": [
+        "0xcadb6a"
+      ],
+      "profile_writable": false,
+      "register_va": "0x44f807",
+      "registration_default": "4294967295",
+      "section": "physx"
+    },
+    {
+      "classification": "client-native-reader",
+      "key": "usemappreload",
+      "native_reader_vas": [
+        "0x1f7d703"
+      ],
+      "profile_writable": true,
+      "register_va": "0x44f88d",
+      "registration_default": "true",
+      "section": "preload"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "dbpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c6d1",
+      "section": "preloading"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44f913",
+      "section": "preloading"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enabledpprofile",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d793",
+      "section": "profile"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "drawprofile",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d819",
+      "section": "profile"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "logging",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d89f",
+      "section": "profile"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "realtimeprofile",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d925",
+      "section": "profile"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "lagreporturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4501fc",
+      "section": "profile"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "name",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b47f",
+      "section": "publisher"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "channelType",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450c74",
+      "section": "publisher"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "use_cash_trade",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b697",
+      "section": "publisher_allm"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45824e",
+      "section": "publisher_allm"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "isalphazone",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450282",
+      "section": "publisher_eme"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45835a",
+      "section": "publisher_eme"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "login_retry_count",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45038e",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "login_timeout_duration",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450414",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "wrong_second_password_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45049a",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameflier_authserverip",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459e94",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameflier_authserver_start_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459f1a",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameflier_authserver_end_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459fa0",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameflierstandalonelogin",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a026",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameflierid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a0ac",
+      "section": "publisher_gameflier"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4594a0",
+      "section": "publisher_gameon"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameonstandalonelogin",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459529",
+      "section": "publisher_gameon"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameonid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4595af",
+      "section": "publisher_gameon"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameon_login_key",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459634",
+      "section": "publisher_gameon"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameon_wicmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4596ba",
+      "section": "publisher_gameon"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "gameon_xigncodedump_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459740",
+      "section": "publisher_gameon"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "global_standalone_login",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bcdf",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "global_standalone_accountid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bd65",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "global_xigncodedump_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bdeb",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "global_validate_token_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44be71",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "isalphazone",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bef7",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "steam_callback_interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44bf7d",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "steam_web_api_key",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c003",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "steam_inittxn_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c089",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "steam_finalizetxn_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c10f",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "steam_transactionclient_timeout_sec",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c195",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_steam_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c21b",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_game_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c2a1",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_query_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c327",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_pch_version_string",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c3ad",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_mod_dir",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c433",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_product",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c4b9",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "server_game_description",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44c53f",
+      "section": "publisher_global"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4597c6",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytukstandalonelogin",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45984c",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_servicecode",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4598d2",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_clientaccountlogin_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459958",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_webauthenticationlogin_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4599de",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_requestauthkey_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459a64",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_validateotp_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459aea",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_requestuserwallet_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459b70",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_requestpurchaseitem_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459bf6",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_usingDbLocale",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459c7c",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "happytuk_xigncodedump_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459d02",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "avoid_otp_auth",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459d88",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "isalphazone",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459e0e",
+      "section": "publisher_happytuk"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a1b8",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "isalphazone",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a23e",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "token_validate_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a2c4",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "webzen_module_enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a34a",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "webzen_billing_server_ip",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a3d0",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "webzen_billing_server_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a456",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "webserver_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a4dc",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "webserver_url_alpha",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a562",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_domainsn",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a5e8",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_domainname",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a66e",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "standalonelogin",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a6f4",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "accountid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a77a",
+      "section": "publisher_kor"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servicecode",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b71d",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "pag_moduletest",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b7a3",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_ip",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b829",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b8af",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_gamesn",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b935",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_domainsn",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b9bb",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonsession_domainname",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ba41",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexon_charge_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450308",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "adminmodule_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450f12",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "adminmodule_timeout",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450f98",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4582d4",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servicemonitor_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4583e0",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servicemonitor_interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458466",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servicemonitor_gameid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4584ec",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servicemonitor_servername",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458572",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "bireporting_clientcrashreportingurl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4585f8",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexon_api_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45867e",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexon_querycoin_suburl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458704",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexon_usecoin_suburl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45878a",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexon_cancelcoin_suburl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458810",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexon_clientsecret_header",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458896",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "nexonBillingPoolSize",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45891c",
+      "section": "publisher_nhn"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "test_accountid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450bee",
+      "section": "publisher_steam"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "steam_sandbox_transaction",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45a132",
+      "section": "publisher_steam"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "CS_Gate_url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4505a6",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "user_discussion_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45062c",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "user_block_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4506b2",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "user_penalty_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450738",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "close_handle_suspect_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4507be",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "connect_failed_server_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450844",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "wrong_second_password_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4508ca",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "trade_block_URL",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x450950",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "adminmodule_port",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45101e",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "adminmodule_timeout",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4510a4",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "worldmonitor_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45112a",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "worldmonitor_interval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4511b0",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "worldmonitor_gameserverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451236",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "worldmonitor_mainserver",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4512bc",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "worldmonitor_backupserver",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451342",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "standalone",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4513c8",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "accountid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45144e",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "serverip",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4514d4",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "serverport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45155a",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4589a2",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "loginmodule_config_path",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458a28",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servertloglocalconfigpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458aae",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "servertlognetworkconfigpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458b34",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "itcAddresses",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458bba",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "itcUserId",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458c40",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "itcSecretKey",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458cc6",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "itcArea",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458d4c",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_gameid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458dd2",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_auth_token",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458e58",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_use_tencent_internal_uic",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458ede",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_use_experimental_uic",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458f64",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_test_log",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458fea",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_data_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459070",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_busi_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4590f6",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_test_data_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45917c",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_test_busi_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459202",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_internal_data_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459288",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_internal_busi_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45930e",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_internal_test_data_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x459394",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "tss_internal_test_busi_proxy_domain",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45941a",
+      "section": "publisher_tencent"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456775",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "serverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45686d",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "channelnumber",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456a74",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "listeningport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456afa",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456cd0",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "title",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456d56",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "minpvppoint",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456ddc",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxpvppoint",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456e62",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "istournamentchannel",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456ee8",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b622",
+      "section": "pvpservice"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fa1f",
+      "section": "qualityindicator"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "reportTime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44faa5",
+      "section": "qualityindicator"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "globaldbconnectionstring",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4515e0",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "AdminPlayerDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451666",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "AdminGlobalDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4516ec",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "AdminRankDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451772",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "AdminShopDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4517f8",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfSpThreadForGlobalConnectionDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45187e",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "channelconfigupdateinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451904",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "checkItemSerial",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45198a",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "playerdbconnectionstring",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4533ba",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "shopDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453440",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "rankDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4534c6",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "cashDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45354c",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "memoryDbConnectionString",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4535d2",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfSpThreadForPlayerDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453658",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfSpThreadForShopDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4536de",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfSpThreadForRankDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453764",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfSpThreadForCashDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4537ea",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "printStoredProcedure",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453870",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxMarketThreadQueueSize",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4538f6",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfDetailPlayerDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45397c",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "numberOfDetailGlobalDB",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453a02",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "sectorInfoUpdateCacheFileName",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453a88",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "useDbCache",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x453b0e",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "billingdbconnectionstring",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4541cb",
+      "section": "rdb"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxRetryCount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4542c3",
+      "section": "rdb"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "optionfile",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fb2e",
+      "section": "resource"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "localoptionfile",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fbb4",
+      "section": "resource"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "usemypicturesdirectorypath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fed8",
+      "section": "screenshot"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "customdirectorypath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ff5e",
+      "section": "screenshot"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "dblist",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b1e1",
+      "section": "sdb"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "isxml",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b267",
+      "section": "sdb"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "preloading",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b2ed",
+      "section": "sdb"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "dbpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44b373",
+      "section": "sdb"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "hashfilename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4580bc",
+      "section": "security"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "resourcehashfilename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x458142",
+      "section": "security"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "difficulty",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d57b",
+      "section": "selectstagefocus"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d601",
+      "section": "selectstagefocus"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "sector",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d687",
+      "section": "selectstagefocus"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "stage",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d70d",
+      "section": "selectstagefocus"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "reconnectsessionserviceinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4543bb",
+      "section": "service"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "bitvalue",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b6a8",
+      "section": "serviceblock"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "byidvalues",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b72e",
+      "section": "serviceblock"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "blockstagebyidwithduration",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b7b4",
+      "section": "serviceblock"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "blocktrade",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b83a",
+      "section": "serviceblock"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451a10",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "whitelistenable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451a96",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "serverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451b1c",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "listeningport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451ba2",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "worldnumber",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451c28",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "worldsortingnumber",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451cae",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "PaymentsUrl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451d34",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "title",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451dba",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "randomquestidproviderpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451e40",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "randompvpmissionidproviderpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451ec6",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "rankinforesettime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451f4c",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "resetdailytime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x451fd2",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "linkeditemmaxcachecount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45205d",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "CrmServiceAddress",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4520e3",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "enabledailycrmreport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452169",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "dailycrmtime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4521ef",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "CalculateRankInterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452275",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "popupcashshopproductlistpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4522fb",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "randomsubmissionidproviderpath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452381",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "blocktradefilename",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452407",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "worldbannerlisturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45248d",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "worlderrorreporturl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452513",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "clientversion",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b946",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "client_sha1_database.alp",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b9cc",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "client_sha1_script.alp",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45ba52",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "disablecreateplayer",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bad8",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "worldstatus",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bb5e",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "accountgarbagecollectinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bbe4",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "disableditemtaglist",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45bc6a",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "latestlevelreserveeventstarttime",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c67e",
+      "section": "sessionservice"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "maximumpendingcount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45261f",
+      "section": "snet"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "maximumpendingbytes",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4526a5",
+      "section": "snet"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "compressdatasize",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45272b",
+      "section": "snet"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "numberofiothreads",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4527b1",
+      "section": "snet"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "numberofasyncthreads",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452837",
+      "section": "snet"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "numberofplayerstoparallelsend",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4528bd",
+      "section": "snet"
+    },
+    {
+      "classification": "dangerous-no-write",
+      "key": "reserveiocontextbuffer",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x452942",
+      "section": "snet"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "disablesns",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45ac30",
+      "section": "sns"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45acb6",
+      "section": "sns"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "suburl",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45ad3c",
+      "section": "sns"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "maxqueuelimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45adc2",
+      "section": "sns"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "snspushinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45ae48",
+      "section": "sns"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "snspushcount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45aece",
+      "section": "sns"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44d46f",
+      "section": "ui"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "entry",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fc3a",
+      "section": "ui"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "floatingheader",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fcc0",
+      "section": "ui"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "headstamp",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fd46",
+      "section": "ui"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "uifont",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fdcc",
+      "section": "ui"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "profileport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44fe52",
+      "section": "ui"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "enable",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4581c8",
+      "section": "usefatigue"
+    },
+    {
+      "classification": "client-registration-only",
+      "key": "customdirectorypath",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x44ffe4",
+      "section": "video"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "url",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c704",
+      "section": "webevent"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "maxqueuelimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c78a",
+      "section": "webevent"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "webeventpushinterval",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c810",
+      "section": "webevent"
+    },
+    {
+      "classification": "shared-or-unverified-registration",
+      "key": "webeventpushcount",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45c896",
+      "section": "webevent"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "enabled",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456f6e",
+      "section": "worldstatusservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "serverid",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x456ff4",
+      "section": "worldstatusservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "listeningport",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x457189",
+      "section": "worldstatusservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45735f",
+      "section": "worldstatusservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "title",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x4573e5",
+      "section": "worldstatusservice"
+    },
+    {
+      "classification": "server-or-shared-registration",
+      "key": "maxuserlimit",
+      "native_reader_vas": [],
+      "profile_writable": false,
+      "register_va": "0x45b8c0",
+      "section": "worldstatusservice"
+    }
+  ],
+  "schema": 1,
+  "section_count": 71,
+  "section_counts": {
+    "Cache": 1,
+    "Gamepad": 1,
+    "GoogleAnalytics": 3,
+    "aas": 9,
+    "admin": 1,
+    "antihacking": 4,
+    "audio": 1,
+    "autologin": 5,
+    "bankrearrangeinterval": 1,
+    "banner": 1,
+    "billing": 1,
+    "billingtest": 2,
+    "bireporting": 1,
+    "blockchainservice": 5,
+    "camera": 1,
+    "captcha": 1,
+    "ccu": 1,
+    "config": 2,
+    "cooldown": 8,
+    "damagereport": 1,
+    "debug": 17,
+    "dev": 47,
+    "dummyclienttest": 1,
+    "dummyrdb": 2,
+    "errorReportingSystem": 4,
+    "filtering": 3,
+    "fishing": 1,
+    "ga": 1,
+    "gameserverpingtest": 1,
+    "gameservice": 45,
+    "graphics": 1,
+    "localdatabase": 1,
+    "locale": 2,
+    "logging": 40,
+    "login": 3,
+    "loginservice": 6,
+    "lua": 1,
+    "naver_captcha": 4,
+    "physx": 9,
+    "preload": 1,
+    "preloading": 2,
+    "profile": 5,
+    "publisher": 2,
+    "publisher_allm": 2,
+    "publisher_eme": 2,
+    "publisher_gameflier": 8,
+    "publisher_gameon": 6,
+    "publisher_global": 17,
+    "publisher_happytuk": 13,
+    "publisher_kor": 12,
+    "publisher_nhn": 22,
+    "publisher_steam": 2,
+    "publisher_tencent": 40,
+    "pvpservice": 10,
+    "qualityindicator": 2,
+    "rdb": 25,
+    "resource": 2,
+    "screenshot": 2,
+    "sdb": 4,
+    "security": 2,
+    "selectstagefocus": 4,
+    "service": 1,
+    "serviceblock": 4,
+    "sessionservice": 30,
+    "snet": 7,
+    "sns": 6,
+    "ui": 6,
+    "usefatigue": 1,
+    "video": 1,
+    "webevent": 4,
+    "worldstatusservice": 6
+  },
+  "unresolved_registration_sites": [
+    "0x453010",
+    "0x453c75",
+    "0x453d67",
+    "0x453fcc",
+    "0x4540a0",
+    "0x45cadf"
+  ]
+}

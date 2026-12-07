@@ -34,3 +34,6 @@
 - [公式对照与分解费修正](docs/OVERLAY_FORMULA_PARITY.md)：只用 Python 标准库复跑；单机商店卖价不再污染分解预览。
 - [城镇/养成 Scaleform 事件图谱](docs/SCALEFORM_UI_EVENT_GRAPH.md)：区分包装器、宿主载荷、注册回调和动态未知项。
 - [Windows 只读环境预检](docs/WINDOWS_PREFLIGHT.md)：独立运行诊断，或在启动器中显式加上 `-Preflight`。不依赖网络，不上传日志；监听检测只连接本机回环。
+
+### 客户端四期：本机性能配置与复核
+- [三档、覆盖层构建、Windows A/B 和实测边界](docs/PHASE4_ENGINE_PERF_AND_PHYSX.md)。默认安装不改系统刷新率，不安装资源原件或生成后的覆盖目录。
