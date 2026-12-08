@@ -13,3 +13,8 @@ __pycache__/
 *.py[cod]
 .DS_Store
 Thumbs.db
+
+# Track 2 generates user-owned resource output and installation journals locally.
+kritika_test/combat_feel_overlay/
+kritika_test/combat_feel_backups/
+kritika_test/.combat-feel.lock/

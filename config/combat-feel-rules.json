@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "preset": "solo-readable",
+  "camera": [
+    {"maxOriginalAmplitude": "0.03", "gain": "0.85", "maxAmplitude": "0.03", "maxHz": "12"},
+    {"maxOriginalAmplitude": "0.12", "gain": "0.8", "maxAmplitude": "0.10", "maxHz": "12"},
+    {"maxOriginalAmplitude": "0.5", "gain": "0.72", "maxAmplitude": "0.29", "maxHz": "13"},
+    {"maxOriginalAmplitude": "2", "gain": "0.63", "maxAmplitude": "0.55", "maxHz": "14"}
+  ],
+  "cancel": [
+    {"file": "Thief.xml", "action": "WolfDownAttack_End", "command": "Dash",
+     "nextAction": "FastRun", "oldSeconds": "0.7", "newSeconds": "0.67"}
+  ],
+  "freeze": {
+    "maxRetriggerCooldownSeconds": "0.06",
+    "durationCaps": [["0.045", "0.025"], ["0.09", "0.044"], ["0.155", "0.062"], ["10", "0.080"]],
+    "minimumPlaySpeed": "0.05"
+  },
+  "ai": {
+    "AI_ACTIONFAILDELAY": "0.6",
+    "AI_ATTACKINTERVALREDUCERATE": ["1", "1.07", "1.18", "1.29", "1.36"],
+    "AI_CLOSE_ACTIONDELAYBONUS": ["1.025", "1.06", "1.12", "1.20", "1.25"],
+    "AI_CLOSE_IDLEACTIONCHANCE": ["0.48", "0.55", "0.61", "0.65", "0.67"]
+  }
+}

@@ -1,0 +1,535 @@
+{
+  "actions": {
+    "Architect.xml": {
+      "commandRows": 66,
+      "nativeSentinelPairs": 356,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MAGICGUNNER",
+      "timedPairs": 361,
+      "types": {
+        "Core": 63,
+        "Dash/Evade": 4,
+        "Ultimate": 12,
+        "Unclassified": 4
+      }
+    },
+    "Assassin.xml": {
+      "commandRows": 89,
+      "nativeSentinelPairs": 478,
+      "preexistingReversedRanges": 0,
+      "rootClass": "THIEF",
+      "timedPairs": 512,
+      "types": {
+        "Core": 99,
+        "Dash/Evade": 3,
+        "Light": 4,
+        "Ultimate": 1,
+        "Unclassified": 1
+      }
+    },
+    "BlackLord.xml": {
+      "commandRows": 69,
+      "nativeSentinelPairs": 487,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MONK",
+      "timedPairs": 498,
+      "types": {
+        "Core": 69,
+        "Dash/Evade": 3,
+        "Heavy": 4,
+        "Light": 4,
+        "Unclassified": 2
+      }
+    },
+    "DarkStalker.xml": {
+      "commandRows": 58,
+      "nativeSentinelPairs": 485,
+      "preexistingReversedRanges": 2,
+      "rootClass": "MAGICGUNNER",
+      "timedPairs": 509,
+      "types": {
+        "Core": 76,
+        "Dash/Evade": 3,
+        "Light": 8,
+        "Ultimate": 6
+      }
+    },
+    "DoomBlade.xml": {
+      "commandRows": 81,
+      "nativeSentinelPairs": 375,
+      "preexistingReversedRanges": 1,
+      "rootClass": "WARRIOR",
+      "timedPairs": 426,
+      "types": {
+        "Core": 68,
+        "Dash/Evade": 4,
+        "Light": 4,
+        "Ultimate": 9
+      }
+    },
+    "F_DoomBlade.xml": {
+      "commandRows": 82,
+      "nativeSentinelPairs": 799,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_WARRIOR",
+      "timedPairs": 917,
+      "types": {
+        "Core": 96,
+        "Dash/Evade": 7,
+        "Light": 4,
+        "Ultimate": 22
+      }
+    },
+    "F_Gigongsa.xml": {
+      "commandRows": 57,
+      "nativeSentinelPairs": 339,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_WARRIOR",
+      "timedPairs": 354,
+      "types": {
+        "Core": 55,
+        "Dash/Evade": 1,
+        "Light": 4,
+        "Ultimate": 5,
+        "Unclassified": 1
+      }
+    },
+    "F_Lolita_00.xml": {
+      "commandRows": 68,
+      "nativeSentinelPairs": 354,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_LOLITA_00",
+      "timedPairs": 359,
+      "types": {
+        "Core": 60,
+        "Dash/Evade": 3,
+        "Light": 6,
+        "Ultimate": 3,
+        "Unclassified": 16
+      }
+    },
+    "F_Lolita_01.xml": {
+      "commandRows": 53,
+      "nativeSentinelPairs": 548,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_LOLITA_00",
+      "timedPairs": 577,
+      "types": {
+        "Core": 77,
+        "Dash/Evade": 2,
+        "Light": 1
+      }
+    },
+    "F_Lolita_02.xml": {
+      "commandRows": 51,
+      "nativeSentinelPairs": 458,
+      "preexistingReversedRanges": 1,
+      "rootClass": "F_LOLITA_00",
+      "timedPairs": 478,
+      "types": {
+        "Core": 86,
+        "Dash/Evade": 1,
+        "Light": 5,
+        "Unclassified": 2
+      }
+    },
+    "F_Lolita_03.xml": {
+      "commandRows": 52,
+      "nativeSentinelPairs": 455,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_LOLITA_00",
+      "timedPairs": 532,
+      "types": {
+        "Core": 70,
+        "Dash/Evade": 8,
+        "Light": 5
+      }
+    },
+    "F_SCYTHE_00.xml": {
+      "commandRows": 61,
+      "nativeSentinelPairs": 317,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_SCYTHE_00",
+      "timedPairs": 319,
+      "types": {
+        "Core": 55,
+        "Dash/Evade": 5,
+        "Light": 6,
+        "Ultimate": 3,
+        "Unclassified": 16
+      }
+    },
+    "F_SCYTHE_01.xml": {
+      "commandRows": 98,
+      "nativeSentinelPairs": 491,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_SCYTHE_00",
+      "timedPairs": 581,
+      "types": {
+        "Core": 96,
+        "Dash/Evade": 4,
+        "Light": 6,
+        "Ultimate": 8,
+        "Unclassified": 1
+      }
+    },
+    "F_SCYTHE_02.xml": {
+      "commandRows": 34,
+      "nativeSentinelPairs": 124,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_SCYTHE_00",
+      "timedPairs": 128,
+      "types": {
+        "Core": 33,
+        "Dash/Evade": 3,
+        "Light": 5,
+        "Unclassified": 2
+      }
+    },
+    "F_SCYTHE_03.xml": {
+      "commandRows": 107,
+      "nativeSentinelPairs": 646,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_SCYTHE_00",
+      "timedPairs": 689,
+      "types": {
+        "Core": 80,
+        "Dash/Evade": 10,
+        "Light": 14,
+        "Ultimate": 6,
+        "Unclassified": 3
+      }
+    },
+    "F_Warrior.xml": {
+      "commandRows": 67,
+      "nativeSentinelPairs": 405,
+      "preexistingReversedRanges": 0,
+      "rootClass": "F_WARRIOR",
+      "timedPairs": 417,
+      "types": {
+        "Core": 62,
+        "Dash/Evade": 2,
+        "Light": 4,
+        "Ultimate": 3,
+        "Unclassified": 17
+      }
+    },
+    "Fighter.xml": {
+      "commandRows": 56,
+      "nativeSentinelPairs": 336,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MONK",
+      "timedPairs": 372,
+      "types": {
+        "Core": 55,
+        "Dash/Evade": 2,
+        "Light": 4,
+        "Ultimate": 1
+      }
+    },
+    "GalaxyLord.xml": {
+      "commandRows": 32,
+      "nativeSentinelPairs": 216,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MONK",
+      "timedPairs": 230,
+      "types": {
+        "Core": 36,
+        "Dash/Evade": 1,
+        "Light": 3
+      }
+    },
+    "Gigongsa.xml": {
+      "commandRows": 91,
+      "nativeSentinelPairs": 782,
+      "preexistingReversedRanges": 2,
+      "rootClass": "WARRIOR",
+      "timedPairs": 837,
+      "types": {
+        "Core": 110,
+        "Dash/Evade": 2,
+        "Light": 4,
+        "Ultimate": 7,
+        "Unclassified": 5
+      }
+    },
+    "Gladiberserker.xml": {
+      "commandRows": 87,
+      "nativeSentinelPairs": 555,
+      "preexistingReversedRanges": 0,
+      "rootClass": "WARRIOR",
+      "timedPairs": 579,
+      "types": {
+        "Core": 90,
+        "Dash/Evade": 20,
+        "Heavy": 1,
+        "Light": 4,
+        "Ultimate": 7,
+        "Unclassified": 7
+      }
+    },
+    "IceMagician.xml": {
+      "commandRows": 56,
+      "nativeSentinelPairs": 245,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MAGICGUNNER",
+      "timedPairs": 264,
+      "types": {
+        "Core": 49,
+        "Dash/Evade": 1,
+        "Light": 6,
+        "Ultimate": 2
+      }
+    },
+    "MagicGunner.xml": {
+      "commandRows": 77,
+      "nativeSentinelPairs": 438,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MAGICGUNNER",
+      "timedPairs": 446,
+      "types": {
+        "Core": 76,
+        "Dash/Evade": 3,
+        "Light": 7,
+        "Ultimate": 3,
+        "Unclassified": 16
+      }
+    },
+    "MistressOfFenrir.xml": {
+      "commandRows": 86,
+      "nativeSentinelPairs": 476,
+      "preexistingReversedRanges": 0,
+      "rootClass": "THIEF",
+      "timedPairs": 493,
+      "types": {
+        "Core": 77,
+        "Dash/Evade": 5,
+        "Light": 7,
+        "Ultimate": 7,
+        "Unclassified": 2
+      }
+    },
+    "Monk.xml": {
+      "commandRows": 64,
+      "nativeSentinelPairs": 224,
+      "preexistingReversedRanges": 0,
+      "rootClass": "MONK",
+      "timedPairs": 232,
+      "types": {
+        "Core": 57,
+        "Dash/Evade": 3,
+        "Light": 4,
+        "Ultimate": 3,
+        "Unclassified": 15
+      }
+    },
+    "Ripper.xml": {
+      "commandRows": 105,
+      "nativeSentinelPairs": 756,
+      "preexistingReversedRanges": 0,
+      "rootClass": "THIEF",
+      "timedPairs": 792,
+      "types": {
+        "Core": 104,
+        "Dash/Evade": 5,
+        "Light": 4,
+        "Ultimate": 13,
+        "Unclassified": 4
+      }
+    },
+    "SideCharacter1.xml": {
+      "commandRows": 120,
+      "nativeSentinelPairs": 681,
+      "preexistingReversedRanges": 0,
+      "rootClass": "SIDECHARACTER1",
+      "timedPairs": 722,
+      "types": {
+        "Core": 121,
+        "Dash/Evade": 7,
+        "Ultimate": 4,
+        "Unclassified": 19
+      }
+    },
+    "SideCharacter2.xml": {
+      "commandRows": 97,
+      "nativeSentinelPairs": 606,
+      "preexistingReversedRanges": 0,
+      "rootClass": "SIDECHARACTER2",
+      "timedPairs": 638,
+      "types": {
+        "Core": 94,
+        "Dash/Evade": 2,
+        "Light": 7,
+        "Ultimate": 3,
+        "Unclassified": 23
+      }
+    },
+    "SideCharacter3.xml": {
+      "commandRows": 89,
+      "nativeSentinelPairs": 502,
+      "preexistingReversedRanges": 0,
+      "rootClass": "SIDECHARACTER3",
+      "timedPairs": 514,
+      "types": {
+        "Core": 70,
+        "Dash/Evade": 3,
+        "Heavy": 3,
+        "Light": 4,
+        "Ultimate": 3,
+        "Unclassified": 24
+      }
+    },
+    "SideCharacter4.xml": {
+      "commandRows": 78,
+      "nativeSentinelPairs": 411,
+      "preexistingReversedRanges": 0,
+      "rootClass": "SIDECHARACTER4",
+      "timedPairs": 418,
+      "types": {
+        "Core": 80,
+        "Dash/Evade": 3,
+        "Light": 5,
+        "Ultimate": 4,
+        "Unclassified": 17
+      }
+    },
+    "SideCharacter5.xml": {
+      "commandRows": 102,
+      "nativeSentinelPairs": 1001,
+      "preexistingReversedRanges": 0,
+      "rootClass": "SIDECHARACTER5",
+      "timedPairs": 1018,
+      "types": {
+        "Core": 107,
+        "Dash/Evade": 4,
+        "Light": 3,
+        "Ultimate": 3,
+        "Unclassified": 20
+      }
+    },
+    "Thief.xml": {
+      "commandRows": 94,
+      "nativeSentinelPairs": 532,
+      "preexistingReversedRanges": 0,
+      "rootClass": "THIEF",
+      "timedPairs": 544,
+      "types": {
+        "Core": 90,
+        "Dash/Evade": 4,
+        "Heavy": 2,
+        "Light": 4,
+        "Ultimate": 4,
+        "Unclassified": 17
+      }
+    },
+    "Warrior.xml": {
+      "commandRows": 86,
+      "nativeSentinelPairs": 464,
+      "preexistingReversedRanges": 0,
+      "rootClass": "WARRIOR",
+      "timedPairs": 474,
+      "types": {
+        "Core": 80,
+        "Dash/Evade": 5,
+        "Light": 4,
+        "Ultimate": 4,
+        "Unclassified": 17
+      }
+    }
+  },
+  "aiChanges": {
+    "AI_ACTIONFAILDELAY": [
+      "0.66",
+      "0.6"
+    ],
+    "AI_ATTACKINTERVALREDUCERATE_CHALLENGE": [
+      "1.1",
+      "1.07"
+    ],
+    "AI_ATTACKINTERVALREDUCERATE_HELL": [
+      "1.5",
+      "1.29"
+    ],
+    "AI_ATTACKINTERVALREDUCERATE_HERO": [
+      "1.5",
+      "1.36"
+    ],
+    "AI_ATTACKINTERVALREDUCERATE_MASTER": [
+      "1.3",
+      "1.18"
+    ],
+    "AI_ATTACKINTERVALREDUCERATE_NORMAL": [
+      "1",
+      "1"
+    ],
+    "AI_CLOSE_ACTIONDELAYBONUS_CHALLENGE": [
+      "1.05",
+      "1.06"
+    ],
+    "AI_CLOSE_ACTIONDELAYBONUS_HELL": [
+      "1.25",
+      "1.20"
+    ],
+    "AI_CLOSE_ACTIONDELAYBONUS_HERO": [
+      "1.25",
+      "1.25"
+    ],
+    "AI_CLOSE_ACTIONDELAYBONUS_MASTER": [
+      "1.1",
+      "1.12"
+    ],
+    "AI_CLOSE_ACTIONDELAYBONUS_NORMAL": [
+      "1",
+      "1.025"
+    ],
+    "AI_CLOSE_IDLEACTIONCHANCE_CHALLENGE": [
+      "0.5",
+      "0.55"
+    ],
+    "AI_CLOSE_IDLEACTIONCHANCE_HELL": [
+      "0.65",
+      "0.65"
+    ],
+    "AI_CLOSE_IDLEACTIONCHANCE_HERO": [
+      "0.65",
+      "0.67"
+    ],
+    "AI_CLOSE_IDLEACTIONCHANCE_MASTER": [
+      "0.6",
+      "0.61"
+    ],
+    "AI_CLOSE_IDLEACTIONCHANCE_NORMAL": [
+      "0.4",
+      "0.48"
+    ]
+  },
+  "cameraTiers": [
+    7,
+    9,
+    11,
+    7
+  ],
+  "commandGroups": 55,
+  "contextTableItems": {
+    "AoeVisualInfo": 22,
+    "ArmorGaugeInfo": 4,
+    "CameraEffectInfo": 0,
+    "CameraMoveInfo": 1,
+    "NpcGaugeUnitValueByLevelInfo": 149,
+    "ToughnessGaugeInfo": 5
+  },
+  "editedFiles": 37,
+  "evidence": {
+    "camera": "amplitude/frequency only; native envelope reset unverified",
+    "classification": "advisory ID clusters, not mechanically verified tags"
+  },
+  "preset": "solo-readable",
+  "version": 1,
+  "limitations": [
+    "动作名称分层为审计建议，尚非全部技能的原生语义认证",
+    "原 CameraShake 仅含幅度/频率/距离，缺少可证明终点归零的曲线证据",
+    "只精确修改了一条已核实的闪避衔接窗口，其他动作时间轴保持原字节",
+    "未进行 Windows 真机画面与操作验收"
+  ],
+  "inputZipSha256": "b07ac986660bbf7b35eb6c41def251fdf4725f257c5bd623b6b7dbaf9588771a"
+}

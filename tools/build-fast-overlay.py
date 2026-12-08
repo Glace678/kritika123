@@ -31,7 +31,14 @@ TR_KEY = re.compile(r'^\s*tr\s+"((?:[^"\\]|\\.)*)"\s*=')
 TR_UNAMBIGUOUS = re.compile(r'^\s*tr\s+"((?:[^"\\]|\\.)*)"\s*=\s*"(?:[^"\\]|\\.)*"\s*$')
 GPU_KEY = re.compile(r"[a-z0-9][a-z0-9 .-]{3,99}\Z")
 OWNED = {GPU_TABLE, *GPU_PRESETS, "Database/" + FONT, "Database/" + ZH_FONT,
-         "Database/GlobalPreloading.xml", "Database/MapRenderTimeInfo.xml"}
+         "Database/GlobalPreloading.xml", "Database/MapRenderTimeInfo.xml",
+         "Database/DropRuleInfos.xml"}
+EMPTY_DROP_RULE_XML = (
+    '<?xml version="1.0" encoding="utf-16"?>\r\n'
+    '<allm version="(0,0)">\r\n'
+    '  <DropRuleInfos type="associative_array" />\r\n'
+    '</allm>\r\n'
+)
 
 
 def xml_bytes(text, encoding, bom):
@@ -255,9 +262,17 @@ def database_evidence(path, spec_path):
             "distinct_paths": len({r["mounted_path"] for r in rows}), "entries": rows}
 
 
-def prepare(resource, spec, dest, locale, hardlink, asset_index, models=None):
-    evidence = {name: digest(source_only(spec, name)) for name in SPECS}
-    registry = json.loads((spec / SPECS[1]).read_bytes())
+def prepare(resource, spec, dest, locale, hardlink, asset_index, models=None, trim_drop_rules=False):
+    if spec is not None:
+        evidence = {name: digest(source_only(spec, name)) for name in SPECS}
+        registry = json.loads((spec / SPECS[1]).read_bytes())
+        db_spec_path = source_only(spec, SPECS[3])
+    else:
+        reg_path = BASE / "docs/ENGINE_CONFIG_REGISTRY_490.json"
+        require(reg_path.is_file(), "missing local docs/ENGINE_CONFIG_REGISTRY_490.json; pass --spec-root")
+        evidence = {"local_registry": digest(reg_path)}
+        registry = json.loads(reg_path.read_bytes())
+        db_spec_path = source_only(resource, DB + "DBList.xml")
     require(registry["build_sha256"] == BUILD and registry["identified_calls"] == 490,
             "spec is not the pinned client build")
     live_sources = {}
@@ -281,7 +296,12 @@ def prepare(resource, spec, dest, locale, hardlink, asset_index, models=None):
     write(GPU_TABLE, gpu)
     for name in GPU_PRESETS:
         write(name, tuned_preset(read("AppleMain/" + name)))
-    database = database_evidence(read(DB + "DBList.xml"), source_only(spec, SPECS[3]))
+    database = database_evidence(read(DB + "DBList.xml"), db_spec_path)
+    trim_count = 0
+    if trim_drop_rules:
+        read(DB + "DropRuleInfos.xml")
+        write("Database/DropRuleInfos.xml", xml_bytes(EMPTY_DROP_RULE_XML, "utf-16le", b"\xff\xfe"))
+        trim_count = 1
     for name, cleanup in (("GlobalPreloading.xml", dedup_preload),
                           ("MapRenderTimeInfo.xml", dedup_map_schedule)):
         updated, rec = cleanup(read(DB + name), asset_index)
@@ -311,7 +331,7 @@ def prepare(resource, spec, dest, locale, hardlink, asset_index, models=None):
         require(digest(source_only(resource, rel)) == sha, f"source changed during build: {rel}")
     spec_bytes_saved = sum(
         live_size(resource, DB + x) - (dest / "Database" / x).stat().st_size
-        for x in ("GlobalPreloading.xml", "MapRenderTimeInfo.xml", FONT)
+        for x in ("GlobalPreloading.xml", "MapRenderTimeInfo.xml", FONT, "DropRuleInfos.xml")
         if f"Database/{x}" in outputs)
     live_path = dest / LAUNCH_VERIFY
     live_path.write_text("".join(f"{v['sha256']}  {k}\n" for k, v in sorted(outputs.items())),
@@ -319,7 +339,7 @@ def prepare(resource, spec, dest, locale, hardlink, asset_index, models=None):
     manifest = {"schema": 1, "client_build_sha256": BUILD, "locale": locale,
                 "files": outputs, "launch_manifest_sha256": digest(live_path),
                 "source_hashes": live_sources, "spec_hashes": evidence, "gpu_table": counts,
-                "preloading": fmt, "database_review": database, "trim_count": 0,
+                "preloading": fmt, "database_review": database, "trim_count": trim_count,
                 "estimated_parse_input_bytes_avoided": spec_bytes_saved,
                 "overlay_payload_bytes": sum(x["bytes"] for x in outputs.values()),
                 "companion_storage": peers}
@@ -364,7 +384,7 @@ def verify(root):
     return x
 
 
-def publish_locked(resource, spec, out, locale, hardlink, asset_index, models):
+def publish_locked(resource, spec, out, locale, hardlink, asset_index, models, trim_drop_rules=False):
     old = out.with_name(out.name + ".previous")
     no_links(old)
     if out.exists():
@@ -374,7 +394,7 @@ def publish_locked(resource, spec, out, locale, hardlink, asset_index, models):
     with tempfile.TemporaryDirectory(prefix=".p4-overlay-", dir=out.parent) as temp:
         stage = Path(temp) / "candidate"
         stage.mkdir()
-        x = prepare(resource, spec, stage, locale, hardlink, asset_index, models)
+        x = prepare(resource, spec, stage, locale, hardlink, asset_index, models, trim_drop_rules=trim_drop_rules)
         if before == x:
             return x, "unchanged"
         require(not old.exists(), "previous overlay kept; use --rollback or move it yourself")
@@ -401,13 +421,15 @@ def run_locked(out, action):
         lock.unlink()
 
 
-def build(resource, spec, out, locale=None, hardlink=False, asset_index=None, models=None):
-    resource, spec, out = map(no_links, (resource, spec, out))
-    for root in (resource, spec):
+def build(resource, spec, out, locale=None, hardlink=False, asset_index=None, models=None, trim_drop_rules=False):
+    resource = no_links(resource)
+    spec = no_links(spec) if spec is not None else None
+    out = no_links(out)
+    for root in [r for r in (resource, spec) if r is not None]:
         require(root.is_dir() and not (root == out or root in out.parents or out in root.parents),
                 "output and all source trees must be disjoint")
     require(out.parent.is_dir() and not out.name.endswith(".previous"), "bad output path")
-    return run_locked(out, lambda: publish_locked(resource, spec, out, locale, hardlink, asset_index, models))
+    return run_locked(out, lambda: publish_locked(resource, spec, out, locale, hardlink, asset_index, models, trim_drop_rules=trim_drop_rules))
 
 
 def rollback(out):
@@ -516,6 +538,8 @@ def main():
     parser.add_argument("--locale", choices=("zh-Hans",))
     parser.add_argument("--font-companion", choices=("copy", "hardlink"), default="copy")
     parser.add_argument("--asset-index", type=Path)
+    parser.add_argument("--trim-drop-rules", action="store_true",
+                        help="Emit verified client-only empty DropRuleInfos.xml shell (server still reads Resource)")
     parser.add_argument("--self-test", action="store_true")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--verify", action="store_true")
@@ -529,11 +553,12 @@ def main():
         x = rollback(args.output) if args.rollback else verify(args.output)
         operation = "rolled-back" if args.rollback else "verified"
     else:
-        require(args.resource_root and args.spec_root, "supply --resource-root and --spec-root")
+        require(args.resource_root, "supply --resource-root")
         require(args.font_companion != "hardlink" or args.locale == "zh-Hans",
                 "hardlink only applies to the confirmed zh-Hans companion")
         x, operation = build(args.resource_root, args.spec_root, args.output, args.locale,
-                             args.font_companion == "hardlink", index_paths(args.asset_index))
+                             args.font_companion == "hardlink", index_paths(args.asset_index),
+                             trim_drop_rules=args.trim_drop_rules)
     print(json.dumps({"operation": operation, "files": len(x["files"]), "gpu_table": x["gpu_table"],
                       "preloading": x["preloading"], "trim_count": x["trim_count"],
                       "estimated_parse_input_bytes_avoided": x["estimated_parse_input_bytes_avoided"]},
