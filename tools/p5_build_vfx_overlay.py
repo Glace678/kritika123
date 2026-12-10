@@ -29,10 +29,33 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RULES = REPO_ROOT / "config" / "p5-vfx-rules.json"
-DEFAULT_RES = Path("/var/tmp/kritika_work/runtime/Resource")
-DEFAULT_APPLEMAIN = Path("/var/tmp/kritika_work/zero_ref/kritika_test/resource/AppleMain")
+
+
+def _discover_resource_root() -> Path:
+    candidates: list[Path] = []
+    env_res = os.environ.get("KRITIKA_RESOURCE_DIR")
+    if env_res:
+        candidates.append(Path(env_res))
+    env_root = os.environ.get("KRITIKA_GAME_ROOT")
+    if env_root:
+        candidates.append(Path(env_root) / "Resource")
+    candidates.extend([
+        REPO_ROOT / "Resource",
+        REPO_ROOT.parent / "Resource",
+        REPO_ROOT.parents[2] / "Resource" if len(REPO_ROOT.parents) > 2 else REPO_ROOT / "Resource",
+        Path(r"E:\疾风之刃\Resource"),
+    ])
+    for cand in candidates:
+        if (cand / "Common" / "Database" / "AoeVisualInfo.xml").is_file():
+            return cand
+    return Path(r"E:\疾风之刃\Resource")
+
+
+DEFAULT_RES = _discover_resource_root()
+DEFAULT_APPLEMAIN = DEFAULT_RES / "AppleMain"
 
 MANIFEST_NAME = "p5_vfx_overlay.manifest.json"
+CUSTOM_OPTION_PATCH_NAME = "CustomOptionPatch.xml"
 SHA256_LIST_NAME = "p5_vfx_overlay.sha256"
 SUITE_MANIFEST_NAME = "p5_vfx_suite.manifest.json"
 BACKUP_DIR_REL = "vfx_overlay_backups"
@@ -465,13 +488,32 @@ def resolve_source_inputs(resource_root: Path, applemain_root: Path | None) -> d
     return sources
 
 
+def build_custom_option_patch_xml(tier_id: str, custom_opts: dict[str, str]) -> bytes:
+    """Emit a clean UTF-8 XML descriptor for recommended_custom_option_infos.
+
+    Preserves player keybindings inside option.xml <CustomOption> while making the
+    tier's party/pet/alpha custom option values first-class, hash-verified bundle artifacts.
+    """
+    lines = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        f'<CustomOptionPatch schema="1" tier="{tier_id}" target="option.xml:/allm/Option/CustomOption/OptionInfos">',
+        '  <!-- Apply only under <OptionInfos> without touching <InputCommand> player keybindings. -->',
+    ]
+    for key, val in sorted(custom_opts.items()):
+        lines.append(f'  <item key="{key}" value="{val}" />')
+    lines.append("</CustomOptionPatch>")
+    payload = ("\r\n".join(lines) + "\r\n").encode("utf-8")
+    ET.fromstring(payload)
+    return payload
+
+
 def compile_tier_in_memory(
     tier_id: str,
     rules: dict[str, Any],
     rules_sha256: str,
     resource_root: Path,
     applemain_root: Path | None,
-) -> tuple[dict[str, bytes], bytes, bytes, dict[str, Any]]:
+) -> tuple[dict[str, bytes], bytes, bytes, bytes, dict[str, Any]]:
     if tier_id not in rules["tiers"]:
         raise ValueError(f"Unknown VFX tier: {tier_id!r}; choose from {TIERS}")
     invariants = verify_boss_aoe_invariants(resource_root, rules)
@@ -512,20 +554,37 @@ def compile_tier_in_memory(
             "path": rel_path,
         })
 
+    custom_opts = tcfg.get("recommended_custom_option_infos", {})
+    custom_patch_bytes = build_custom_option_patch_xml(tier_id, custom_opts)
+    custom_patch_sha = sha256_bytes(custom_patch_bytes)
+
     manifest_doc = {
         "boss_aoe_invariants": invariants,
+        "custom_option_patch": {
+            "bytes": len(custom_patch_bytes),
+            "file": CUSTOM_OPTION_PATCH_NAME,
+            "keys": sorted(custom_opts.keys()),
+            "sha256": custom_patch_sha,
+        },
         "display_name": tcfg["display_name"],
+        "fast_overlay_precedence_note": (
+            "If KritikaLauncher.exe is launched with --fast-overlay, kritika_test/fast_overlay_p4 (path_6) "
+            "shadows Resource/AppleMain/Default{High,Medium,Low}.xml. Regenerate fast_overlay_p4 after applying "
+            "this VFX tier or launch without --fast-overlay so Default*.xml changes take effect."
+        ),
         "files": manifest_rows,
         "phase": "P5-S06-VFX-Shader-Lab",
+        "recommended_custom_option_infos": custom_opts,
         "rules_sha256": rules_sha256,
         "schema": 1,
         "tier": tier_id,
     }
     manifest_bytes = canonical_json_bytes(manifest_doc)
     sha_lines = [f"{row['overlay_sha256']}  Resource/{row['path']}" for row in manifest_rows]
+    sha_lines.append(f"{custom_patch_sha}  {CUSTOM_OPTION_PATCH_NAME}")
     sha_lines.append(f"{sha256_bytes(manifest_bytes)}  {MANIFEST_NAME}")
     sha_list_bytes = ("\n".join(sha_lines) + "\n").encode("utf-8")
-    return compiled_files, manifest_bytes, sha_list_bytes, manifest_doc
+    return compiled_files, custom_patch_bytes, manifest_bytes, sha_list_bytes, manifest_doc
 
 
 def verify_overlay_dir(overlay_dir: Path) -> dict[str, Any]:
@@ -558,6 +617,18 @@ def verify_overlay_dir(overlay_dir: Path) -> dict[str, Any]:
             raise ValueError(f"Encoding drift on Resource/{rel}: expected {row['encoding']}, got {ed.encoding_label}")
         expected_sha_lines.append(f"{row['overlay_sha256']}  Resource/{rel}")
 
+    custom_patch_meta = manifest.get("custom_option_patch")
+    if isinstance(custom_patch_meta, dict):
+        patch_name = custom_patch_meta.get("file", CUSTOM_OPTION_PATCH_NAME)
+        patch_path = checked_rel_child(overlay_dir, patch_name)
+        if not patch_path.is_file():
+            raise ValueError(f"Missing CustomOption patch file: {patch_name}")
+        patch_raw = patch_path.read_bytes()
+        if len(patch_raw) != custom_patch_meta.get("bytes") or sha256_bytes(patch_raw) != custom_patch_meta.get("sha256"):
+            raise ValueError(f"SHA-256 or byte length mismatch on {patch_name}")
+        ET.fromstring(patch_raw)
+        expected_sha_lines.append(f"{custom_patch_meta['sha256']}  {patch_name}")
+
     expected_sha_lines.append(f"{sha256_bytes(manifest_raw)}  {MANIFEST_NAME}")
     actual_sha_text = sha_path.read_bytes().decode("utf-8")
     if actual_sha_text != "\n".join(expected_sha_lines) + "\n":
@@ -584,7 +655,7 @@ def write_tier_overlay(
     if output_dir == res_check or res_check in output_dir.parents or output_dir in res_check.parents:
         raise ValueError("Overlay output directory must be disjoint from Resource input tree")
 
-    compiled_files, manifest_bytes, sha_list_bytes, manifest_doc = compile_tier_in_memory(
+    compiled_files, custom_patch_bytes, manifest_bytes, sha_list_bytes, manifest_doc = compile_tier_in_memory(
         tier_id, rules, rules_sha256, resource_root, applemain_root
     )
 
@@ -611,6 +682,7 @@ def write_tier_overlay(
         for rel_path, payload in sorted(compiled_files.items()):
             dst = checked_rel_child(stage_dir, f"Resource/{rel_path}")
             atomic_write_bytes(dst, payload)
+        atomic_write_bytes(checked_rel_child(stage_dir, CUSTOM_OPTION_PATCH_NAME), custom_patch_bytes)
         atomic_write_bytes(checked_rel_child(stage_dir, MANIFEST_NAME), manifest_bytes)
         atomic_write_bytes(checked_rel_child(stage_dir, SHA256_LIST_NAME), sha_list_bytes)
         verify_overlay_dir(stage_dir)
@@ -719,12 +791,26 @@ def apply_overlay_to_game(game_root: Path, overlay_dir: Path) -> dict[str, Any]:
         }
         atomic_write_bytes(journal_path, canonical_json_bytes(journal_doc))
 
+    fast_overlay_p4_dir = game_root / "kritika_test" / "fast_overlay_p4"
+    fast_overlay_shadowing = fast_overlay_p4_dir.is_dir() and any(
+        (fast_overlay_p4_dir / name).is_file() for name in ("DefaultHigh.xml", "DefaultMedium.xml", "DefaultLow.xml")
+    )
+    precedence_warning = (
+        "WARNING: kritika_test/fast_overlay_p4 contains Default{High,Medium,Low}.xml which overrides Resource/AppleMain/Default*.xml "
+        "when KritikaLauncher.exe is started with --fast-overlay (path_6 precedence). Rebuild fast_overlay_p4 or launch without --fast-overlay."
+        if fast_overlay_shadowing
+        else "Note: When using KritikaLauncher.exe --fast-overlay, path_6 (kritika_test/fast_overlay_p4) takes precedence over Resource/AppleMain/Default*.xml."
+    )
+
     return {
         "action": "idempotent-already-applied" if written == 0 else "applied",
         "active_tier": manifest["tier"],
+        "custom_option_patch_file": str(overlay_dir / CUSTOM_OPTION_PATCH_NAME) if (overlay_dir / CUSTOM_OPTION_PATCH_NAME).is_file() else None,
+        "fast_overlay_p4_shadowing_detected": fast_overlay_shadowing,
         "files_updated": written,
         "files_verified": len(rows),
         "game_root": str(game_root),
+        "precedence_note": precedence_warning,
     }
 
 

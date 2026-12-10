@@ -21,6 +21,8 @@ param(
     [ValidateRange(100, 2000)]
     [int]$MemoryPollMs = 500,
     [string]$PresentMonExe = '',
+    [ValidateSet('auto', '1.x', '2.x')]
+    [string]$PresentMonVersion = 'auto',
     [string]$OutputDir = '',
     [switch]$AttachRunning,
     [switch]$UseFastOverlay,
@@ -155,6 +157,51 @@ function Get-PresentMonSummary {
     }
 }
 
+function Format-ProcessArg {
+    param(
+        [string]$Value
+    )
+    if ($null -eq $Value) {
+        return '""'
+    }
+    if ($Value -match '[\s"]') {
+        return '"' + ($Value -replace '"', '\"') + '"'
+    }
+    return $Value
+}
+
+function Resolve-PresentMonStyle {
+    param(
+        [string]$ExePath,
+        [string]$RequestedVersion
+    )
+    if ($RequestedVersion -eq '1.x' -or $RequestedVersion -eq '2.x') {
+        return $RequestedVersion
+    }
+    try {
+        $verInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath)
+        if ($null -ne $verInfo -and $verInfo.FileMajorPart -ge 2) {
+            return '2.x'
+        }
+        if ($null -ne $verInfo -and $verInfo.FileMajorPart -eq 1) {
+            return '1.x'
+        }
+    } catch {
+    }
+    $leaf = [IO.Path]::GetFileName($ExePath)
+    if ($leaf -match '2\.\d+') {
+        return '2.x'
+    }
+    try {
+        $helpOut = (& $ExePath --help 2>&1) -join "`n"
+        if ($helpOut -match '--process_id') {
+            return '2.x'
+        }
+    } catch {
+    }
+    return '1.x'
+}
+
 function Resolve-PresentMonPath {
     param(
         [string]$ExplicitPath,
@@ -272,7 +319,6 @@ function Sample-Process32Memory {
     $peakVirtualMiB = [Math]::Round(($peakVirtualBytes / [double]$MiB), 2)
     $peakWsMiB = [Math]::Round(($peakWorkingSetBytes / [double]$MiB), 2)
     $peakPrivMiB = [Math]::Round(($peakPrivateBytes / [double]$MiB), 2)
-    $maxResidentOrCommitMiB = [Math]::Max($peakWsMiB, $peakPrivMiB)
 
     return [ordered]@{
         memory_samples_count         = $samples.Count
@@ -284,7 +330,7 @@ function Sample-Process32Memory {
         peak_working_set_mib         = $peakWsMiB
         peak_private_bytes           = $peakPrivateBytes
         peak_private_mib             = $peakPrivMiB
-        crossed_3_4_gib_watermark    = ($maxResidentOrCommitMiB -ge $Watermark34GiBMiB)
+        crossed_3_4_gib_watermark    = ($peakVirtualMiB -ge $Watermark34GiBMiB)
     }
 }
 
@@ -477,23 +523,33 @@ if ($AttachRunning) {
     }
     $traceCsv = Join-Path $OutputDir 'launcher_trace.csv'
     $argList.Add('--perf-trace')
-    $argList.Add($traceCsv)
+    $argList.Add((Format-ProcessArg -Value $traceCsv))
 
-    $launcherProc = Start-Process -FilePath $launcherExe -ArgumentList $argList.ToArray() -WorkingDirectory $clientDir -PassThru
+    $launcherArgString = ($argList.ToArray() -join ' ')
+    $launcherProc = Start-Process -FilePath $launcherExe -ArgumentList $launcherArgString -WorkingDirectory $clientDir -PassThru
     $launchedByScript = $true
 
     $waitSw = [System.Diagnostics.Stopwatch]::StartNew()
     while ($waitSw.Elapsed.TotalSeconds -lt 120) {
-        $gameProc = Get-RunningJfzrProcess -ExpectedExePath $jfzrExe
-        if ($null -ne $gameProc -and $gameProc.MainWindowHandle -ne [IntPtr]::Zero) {
-            break
+        $probeProc = Get-RunningJfzrProcess -ExpectedExePath $jfzrExe
+        if ($null -ne $probeProc) {
+            if ($probeProc.MainWindowHandle -ne [IntPtr]::Zero) {
+                $gameProc = $probeProc
+                break
+            }
+            $probeProc.Dispose()
+            $probeProc = $null
         }
         if ($null -ne $launcherProc -and $launcherProc.HasExited -and $null -eq $gameProc) {
             throw ('KritikaLauncher.exe exited prematurely with code ' + $launcherProc.ExitCode)
         }
         Start-Sleep -Milliseconds 250
     }
-    if ($null -eq $gameProc) {
+    if ($null -eq $gameProc -or $gameProc.MainWindowHandle -eq [IntPtr]::Zero) {
+        if ($null -ne $gameProc) {
+            $gameProc.Dispose()
+            $gameProc = $null
+        }
         throw 'Timed out waiting 120s for JFZR.exe visible window.'
     }
 }
@@ -501,22 +557,34 @@ if ($AttachRunning) {
 $pmResolved = Resolve-PresentMonPath -ExplicitPath $PresentMonExe -RepoRoot $repoRoot
 $pmCsv = Join-Path $OutputDir 'presentmon_raw.csv'
 $memTimelineCsv = Join-Path $OutputDir 'memory_32bit_timeline.csv'
-$captureBackend = 'Windows-ProcessMemoryAndPerfCounter-Fallback'
+$captureBackend = 'Windows-ProcessMemory-Fallback'
 $pmProc = $null
 
 try {
     if (![string]::IsNullOrEmpty($pmResolved)) {
-        $captureBackend = 'PresentMon-ETW'
-        $pmArgs = @(
-            '-process_id', [string]$gameProc.Id,
-            '-output_file', $pmCsv,
-            '-timed', [string]$SampleSeconds,
-            '-terminate_after_timed',
-            '-no_console_stats'
-        )
-        $pmProc = Start-Process -FilePath $pmResolved -ArgumentList $pmArgs -WorkingDirectory $OutputDir -NoNewWindow -PassThru
+        $pmStyle = Resolve-PresentMonStyle -ExePath $pmResolved -RequestedVersion $PresentMonVersion
+        $captureBackend = 'PresentMon-ETW-' + $pmStyle
+        $quotedCsv = Format-ProcessArg -Value $pmCsv
+        if ($pmStyle -eq '2.x') {
+            $pmArgString = (@(
+                '--process_id', [string]$gameProc.Id,
+                '--output_file', $quotedCsv,
+                '--timed', [string]$SampleSeconds,
+                '--terminate_after_timed',
+                '--no_console_stdout'
+            ) -join ' ')
+        } else {
+            $pmArgString = (@(
+                '-process_id', [string]$gameProc.Id,
+                '-output_file', $quotedCsv,
+                '-timed', [string]$SampleSeconds,
+                '-terminate_after_timed',
+                '-no_console_stats'
+            ) -join ' ')
+        }
+        $pmProc = Start-Process -FilePath $pmResolved -ArgumentList $pmArgString -WorkingDirectory $OutputDir -NoNewWindow -PassThru
     } else {
-        Write-Warning 'PresentMon.exe not found; capturing 32-bit VAS/WorkingSet/PrivateBytes timeline and Windows PerfCounter fallback. Supply -PresentMonExe for ETW MsBetweenPresents.'
+        Write-Warning 'PresentMon.exe not found; capturing 32-bit VAS/WorkingSet/PrivateBytes timeline via Windows Process Memory fallback. Supply -PresentMonExe for ETW MsBetweenPresents.'
     }
 
     $memSummary = Sample-Process32Memory -TargetProcess $gameProc -DurationSeconds $SampleSeconds -PollIntervalMs $MemoryPollMs -TimelineCsvPath $memTimelineCsv

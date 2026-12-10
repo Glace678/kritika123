@@ -3,9 +3,9 @@
 - **子代理编号与角色**：`S09`（`GKPA-Asset-Bridge`）
 - **交付基准日期**：`2026-12-09`
 - **交付脚本与组件清单**：
-  - `tools/p5_gkpa_inspector.py`：零 OOM 流式 `GKPA`（`.alph` `v0..v4` + `.alp` `v3`）归档解析、单文件通配提取与往返自测引擎（64 KiB 分块流式 I/O，实测峰值内存 `2.127 MiB < 32.0 MiB`）
-  - `tools/p5_sdb_blob_decoder.py`：148 个 KRITIKA Zero 未加密 SQLite3 SDB（`945` 张表、`258,561` 条记录）只读流式全量解码器与五大核心业务库结构化 Schema 导出器
-  - `tools/p5_zero_vs_jfzr_diff.py`：基于 `JFZR.exe` + `allmCommonDLL_NoOpt.dll` 真实 VA 反汇编检查点、`jfzr.db`（只读）与 `DBList.xml` 的跨版本二进制溢出（含 `MarketInfo::Deserialize MaxNameSize OverFlow.`）根因定位及降级清洗引擎
+  - `tools/p5_gkpa_inspector.py`：零 OOM 单遍流式 `GKPA`（`.alph` `v0..v4` + `.alp` `v3`）归档解析、单文件通配提取与往返自测引擎（64 KiB 分块单遍解压 + IEEE CRC-32 校验，实测峰值内存 `2.131 MiB < 32.0 MiB`；并在 Windows 11 真机上完成真实 `ClientShaders.alph` `8/8`、`Fan.alph` `5/5`、`Comm.alph` `153/153` 零错误提取验证）
+  - `tools/p5_sdb_blob_decoder.py`：KRITIKA Zero / REBOOT 未加密 SQLite3 SDB 只读流式容器完整性与 UTF-16LE 令牌扫描器 + 五大核心业务库类型化头部 Schema 导出器（显式区分 `container_integrity_ok` / `utf16le_token_scan` 与 `typed_header_bytes_parsed` / `typed_byte_coverage_pct`）
+  - `tools/p5_zero_vs_jfzr_diff.py`：基于 `JFZR.exe` + `allmCommonDLL_NoOpt.dll` 真实 `cmp` 指令 VA 反汇编检查点、`jfzr.db`（只读）与 `DBList.xml` 的跨版本二进制溢出（含 `MarketInfo::Deserialize MaxNameSize OverFlow.`）根因定位及降级清洗引擎
 
 ## 一、二进制基准资产与沙盒磁盘红线审计说明
 
@@ -78,10 +78,20 @@
      - `uint32 extra_u32` (4 B，当 `record_version >= 1` 存在)
      - `uint16 name_len` (2 B) + `char16_t name[name_len]` (`2 * name_len` B，UTF-16LE 文件名)
 
-### 2.3 `tools/p5_gkpa_inspector.py` 流式架构与自测指标
+### 2.3 `tools/p5_gkpa_inspector.py` 流式架构与真机/自测实证指标
 
-- **两阶段 `64 KiB` 流式零 OOM 提取**：第一阶段以 `64 KiB` 固定块流式读取 `.alp` 切片并按 4 字节对齐状态在线解混淆 + 增量计算 `zlib.crc32`，在进入解压器前先行完成 `FGKP.crc32` 完整性核验（与引擎 `VA 0x10076450` 完全一致，杜绝损坏压缩流污染解压器）；第二阶段以 `64 KiB` 分块流式写入目标 `.gkpa_part` 临时文件（`STORED` 直写、`LZMA1` 采用 `lzma.LZMADecompressor(..., max_length=65536)` 限流解压、`LZ4` 采用 `64 KiB` 环形滑动字典流式解码），校验长度一致后原子重命名。
-- **`--self-test` 实测结果**：9 项正负向测试全部 `PASS`，`tracemalloc` 实测峰值内存仅 **`2.127 MiB`**（远低于 `32.0 MiB` 红线）。
+- **单遍 `64 KiB` 流式零 OOM 提取与原始 LZMA1 精确限长**：以单次顺序读取（无双遍重读）按 `64 KiB` 分块从 `.alp` 读取切片，在线按 4 字节对齐状态执行 `XOR 0x036F97DF` 解混淆并增量累加 `zlib.crc32`，同时写入 `.gkpa_part` 临时文件：
+  - `STORED` 直写；
+  - `LZMA1` 对原始无 EOS 标记流在每次 `decomp.decompress(..., max_length=min(CHUNK_SIZE, uncompressed_size - written))` 时严格按剩余未解压字节截顶，达到 `uncompressed_size` 即停止送入解压器并继续耗尽剩余压缩块以完成全量 CRC-32 核算；
+  - `LZ4` 采用 `64 KiB` 环形滑动字典流式解码。
+  - 若解压中途抛错，先耗尽剩余存储块计算 CRC-32 以便准确抛出 `MismatchCRCException`；校验 CRC-32 与输出长度全部一致后方执行 `part_file.replace(dest_file)` 原子替换，任何异常立即 `unlink()` `.gkpa_part`。
+- **`FGKP` 版本布局对齐**：严格按 `allmCommonDLL_NoOpt.dll` `PackageFileHeader::Read`（`0x1008791B..0x100879F7`）处理：所有版本先读 16B 基础字段 + 4B `+0x18` 槽位，`rec_ver >= 1` 续读 4B `+0x1C` 槽位，`rec_ver < 2` 按 DLL `cmp word [edi], 2; jae` 显式清零 `crc32` 与 `extra_u32`；并在 `mmap.mmap` 前拦截 0 字节 `.alph` 抛出 `GkpaError`。
+- **真机与 `--self-test` 实测结果**：
+  - `--self-test`：10 项正负向测试（含 0 字节文件防崩溃、坏 CRC 拦截、`pair_id` 失配拦截）全部 `PASS`，`tracemalloc` 实测峰值内存 **`2.131 MiB`**（`< 32.0 MiB`）。
+  - Windows 11 真机提取真实 CN 客户端 `.alph`/`.alp` 零错误实测：
+    - `kritika_test/resource/AppleMain/ClientShaders.alph`：`8 / 8` 文件提取成功（`6,425 B`，含 `DamageFont.xml`，0 错误；与解包目录 `7/8` 字节级一致）
+    - `kritika_test/resource/AppleMain/Background/AnimationObject/Fan.alph`：`5 / 5` 文件提取成功（`53,658 B`，0 错误）
+    - `kritika_test/resource/AppleMain/Background/AnimationObject/Comm.alph`：`153 / 153` 文件全量提取成功（`14,581,736 B`，0 错误）
 
 ## 三、148 个 KRITIKA Zero SDB（`258,561` 条记录）全量解码与核心库结构规范
 
@@ -99,16 +109,20 @@
    - 普通单主键表：`Hash == X65599(Id)`（五大核心库 `33,753 / 33,753` 条 **100.00% 精确命中**）。
    - 带 `ClassId` 列的复合动作表（`ActionList.db` `125,210` 条、`ActionCommandList.db` `3,023` 条）：`Hash == X65599(ClassId + ActionId)`（直接无分隔符拼接，全量 `212,601` 条 BLOB 中共 **`211,903` 条（`99.67%`）** 由首字段/复合键直接通过 `X65599` 校验，其余 `698` 条为整数主键或嵌套容器表）。
 
-### 3.2 全部 148 个 SQLite3 SDB 分类汇总指标
+### 3.2 全部 148 个 SQLite3 SDB 分类汇总指标与扫描深度诚实边界
 
-| 分类分组 | 文件数 | SQLite 表数 | 记录总数 | `SerializedBinary` 记录数 | 原始 BLOB 总字节 | 有效载荷总字节 | 解码成功率 |
+> **扫描深度透明声明（`container_integrity_ok` vs `typed_header_bytes_parsed`）**：
+> 1. 下表全量 148 库（Zero 基线）指标的 `100.00%` 对应 **`container_integrity_ok` + `utf16le_token_scan`**（即 SQLite 只读完整性、BLOB 帧长 `>= 4`、2 的幂次桶对齐、首部 UTF-16LE 帧模式、X65599 主键哈希校验与 UTF-16LE 令牌扫描），**绝不等同于全部 137 个非核心表的完整 C++ 结构体字段级反序列化**。
+> 2. 真正的强类型位置解码（`typed_header_bytes_parsed`）覆盖第 3.3 节的五大核心业务库头部字段（其余嵌套子向量/尾部采用 UTF-16LE 令牌扫描），`p5_sdb_blob_decoder.py` 现已逐库如实输出 `typed_header_bytes_parsed` 与 `typed_byte_coverage_pct`（例如在本地 Windows 11 真机 `REBOOT/Kritika/resource/Common/database/sdb/StageList.db` 实测 `439` 行：`container_integrity_ok = true`、`x65599_hash_match_percent = 100.0%`、`typed_header_bytes_parsed = 72,724 B`、`typed_byte_coverage_pct = 1.47%` / `4,951,350 B` 有效载荷）。
+
+| 分类分组 | 文件数 | SQLite 表数 | 记录总数 | `SerializedBinary` 记录数 | 原始 BLOB 总字节 | 有效载荷总字节 | 容器完整性 / 帧扫描通过率 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Sdb/*.db` 标准单主键 BLOB 表 `(Hash, SerializedBinary)` | `135` | `135` | `84,154` | `84,154` | `174,235,648` | `111,769,482` | `100.00%` |
 | `Sdb/Action*.db` 复合职业动作表 `(Hash, SerializedBinary, ClassId)` | `2` | `2` | `128,233` | `128,233` | `214,827,008` | `149,990,743` | `100.00%` |
 | `Preload.db` 预加载多表 BLOB 库（3 张表） | `1` | `3` | `214` | `214` | `84,640,768` | `60,405,046` | `100.00%` |
 | `ItemDictionary_{en-en,ja-jp,ko-kr,zh-hans,zh-hant}` | `5` | `5` | `0` | `0` | `0` | `0` | `100.00%` |
 | `ItemName_{en-en,ja-jp,ko-kr,zh-hans,zh-hant}`（各含 `tblCategory` + 159 张分类检索表） | `5` | `800` | `45,960` | `0` | `0` | `0` | `100.00%` |
-| **全量合计** | **`148`** | **`945`** | **`258,561`** | **`212,601`** | **`473,703,424`** | **`322,165,271`** | **`100.00%` (`0` 错误)** |
+| **全量合计（Zero 148-SDB 基线）** | **`148`** | **`945`** | **`258,561`** | **`212,601`** | **`473,703,424`** | **`322,165,271`** | **`100.00%` (`0` 错误)** |
 
 ### 3.3 五大核心业务库 VA 级 Schema 与代表性解码实体校验
 
@@ -166,14 +180,14 @@
 
 ### 4.2 同类硬编码反序列化上限、字节偏移错位与实测触发记录清单
 
-| 检查点组件 | 模块与真实函数 / 检查点 VA | 源码定位 | 硬编码阈值 / 布局约束 | KRITIKA Zero 148-SDB 实测触发记录与风险评估 |
+| 检查点组件 | 模块与真实函数 / `cmp` 检查点 VA（及日志 `call` VA） | 源码定位 | 硬编码阈值 / 布局约束 | KRITIKA Zero / REBOOT 实测触发记录与风险评估 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ForceInfo::Deserialize`** | `JFZR.exe` `0x0083DE90` / 检查 `0x0083E010` (`cmp edi, 5; jbe`) | `Sdb\ForceInfo.cpp:98` | 1. 要求顺序：`IconPath -> bool UseEventIcon -> QuestOpenCondition -> ForceStatuses`<br>2. 状态数上限：`ForceStatuses.size() <= 5` | **【高危直接触发】** `ForceInfo_KR.db` 全部 **`9/9` 条记录**（`Force01`..`Force09`，`Hash = -1672703028..-1672703020`）删除了 `UseEventIcon` 并将 `ForceStatuses`（5 项：`Armor`/`ArmorPierce`/`AttackPower`/`Aura`/`MaxHp`）前移至偏移 `128`（位于 `QuestOpenCondition` 偏移 `636` 之前），导入原版 `BinaryStreamReader` 会因结构体字节错位直接把 UTF-16 字符当成 `edi > 5` 触发异常与解码崩溃！ |
-| **`BinaryStreamReader::Read(wchar_t*, size_t)`** | `allmCommonDLL` `0x1005C5A0` (`char*` 版 `0x1005C7E0`) | `BinaryStreamReader.cpp` | 定长缓冲区 `wcsncpy_s(dst, max_chars, src, _TRUNCATE)` | **【静默截断风险】** 全量扫描 137 个 `Sdb/*.db` 首部字符串发现 **7 个库共 `968` 处字符串超过 `100` 个 UTF-16 码元**：`ActionList.db`（`906` 处，最长如 `Hash=-2084233419` `FastDownStart` 音效路径达 `115` 字符）、`ProjectileList.db`（`24` 处）、`GeneralEffectList.db`（`14` 处）、`NpcList.db`（`11` 处）、`BuffList.db`（`6` 处）、`VisualRuntimeEffects.db`（`6` 处）、`BuffFloorInfo.db`（`1` 处）。任何使用 `< 128` 定长栈缓冲区的旧版加载器均会发生尾部路径截断。 |
-| **`ParallelMazeInfo::Ability::Deserialize`** | `JFZR.exe` `0x0085E1E0` / 检查 `0x0085E373` (`cmp eax, 0x32`) | `Sdb\ParallelMazeInfo.cpp:321` | `effect_id.length() <= 50` -> `L"effect id is too long."`（且主表 `0x0086088A` 要求 `NpcRankInfos.size() == 6`） | Zero 未随 `Sdb/` 分发独立 `ParallelMazeInfo.db`（封入 `Database.alp`）；注意 `ItemList.db` 最长 `Id` 恰好卡在 `50` 字符边界（`Jewel_Yellow_MiddlePlus_EvadeCriticalDamageRate_01`，`Hash=-1751768638`）。 |
-| **`BuildingEventInfo::Deserialize`** | `JFZR.exe` `0x016D3C40` / 检查 `0x016D3E29` (`cmp ..., 0x1E`) | `Sdb\BuildingEventInfo.cpp:79` | `MaxFloor <= 30` -> `L"UpdateBuildingEventReward overflow MaxFloor length 30."` | 活动塔层数硬上限 `30` 层；跨服活动配置超过 30 层即触发数组越界保护报错。 |
-| **`RaidInfo::Deserialize`** | `JFZR.exe` `0x008C07C0` / 检查 `0x008C09D7` (`cmp eax, 0x14`) | `Sdb\RaidInfo.cpp:354` | `region_id.length() <= 20` | 区域 ID（如 `StageList.db` 中 `RgRd_P3_Ep05Stage01_Sub1` 达 `24` 字符）若误填入 `RaidInfo.DefaultRegionId`（原版 `RgRd01` 仅 6 字符）将直接越过 `20` 字符上限。 |
-| **`SkillInfo::Deserialize`** | `JFZR.exe` `0x0059C930` / 检查 `0x0059D93C` | `Sdb\SkillInfo.cpp:395` | 公会技能强制 `SkillType == PASSIVE` -> `L"GuildSkill Must PASSIVE."` | Zero `SkillList.db` 中含 `12` 条 `Skill.Guild.*` 技能，向原版迁移时必须保持 `PASSIVE` 属性。 |
+| **`ForceInfo::Deserialize`** | `JFZR.exe` `0x0083DE90` / `cmp` **`0x0083E010`** (`83 ff 05`: `cmp edi, 5; jbe`；日志 `call 0x0083E02D`) | `Sdb\ForceInfo.cpp:98` | 1. 要求顺序：`IconPath -> bool UseEventIcon -> QuestOpenCondition -> ForceStatuses`<br>2. 状态数上限：`ForceStatuses.size() <= 5`（**`5` 本身合法，仅 `> 5` 触发报错**） | **【高危直接触发】** `ForceInfo_KR.db` 全部 **`9/9` 条记录**（`Force01`..`Force09`）删除了 `UseEventIcon` 并将 `ForceStatuses`（5 项，恰好卡在 `<= 5` 边界）前移至 `QuestOpenCondition` 之前，导入原版 `BinaryStreamReader` 会因位置流错位直接把 UTF-16 字符读入 `edi > 5` 触发异常与解码崩溃！ |
+| **`BinaryStreamReader::Read(wchar_t*, size_t)`** | `allmCommonDLL` `0x1005C5A0` (`char*` 版 `0x1005C7E0`) | `BinaryStreamReader.cpp` | 定长缓冲区 `wcsncpy_s(dst, max_chars, src, _TRUNCATE)` | **【静默截断风险】** 全量扫描 `Sdb/*.db` 首部字符串发现 **7 个库共 `968` 处字符串超过 `100` 个 UTF-16 码元**：`ActionList.db`（`906` 处）、`ProjectileList.db`（`24` 处）、`GeneralEffectList.db`（`14` 处）、`NpcList.db`（`11` 处）、`BuffList.db`（`6` 处）、`VisualRuntimeEffects.db`（`6` 处）、`BuffFloorInfo.db`（`1` 处）。任何使用 `< 128` 定长栈缓冲区的旧版加载器均会发生尾部路径截断。 |
+| **`ParallelMazeInfo::Ability::Deserialize`** | `JFZR.exe` `0x0085E1E0` / `cmp` **`0x0085E352`** (`83 7e 1c 32`: `cmp dword [esi+0x1c], 0x32; jb`；日志 `call 0x0085E373`) | `Sdb\ParallelMazeInfo.cpp:321` | `effect_id.length() < 50`（`>= 50` 触发 `L"effect id is too long."`；主表 `0x0086086A` `cmp esi, 6; je` 要求 `NpcRankInfos.size() == 6`，日志 `call 0x0086088A`） | Zero 未随 `Sdb/` 分发独立 `ParallelMazeInfo.db`（封入 `Database.alp`）；注意 `ItemList.db` 最长 `Id` 恰好卡在 `50` 字符边界（`Jewel_Yellow_MiddlePlus_EvadeCriticalDamageRate_01`）。 |
+| **`BuildingEventInfo::Deserialize`** | `JFZR.exe` `0x016D3C40` / `cmp` **`0x016D3E0A`** (`83 f8 1e`: `cmp eax, 0x1e; jbe`；日志 `call 0x016D3E29`) | `Sdb\BuildingEventInfo.cpp:79` | `MaxFloor <= 30`（`> 30` 触发 `L"UpdateBuildingEventReward overflow MaxFloor length 30."`） | 活动塔层数硬上限 `30` 层；跨服活动配置超过 30 层即触发数组越界保护报错。 |
+| **`RaidInfo::Deserialize`** | `JFZR.exe` `0x008C07C0` / `cmp` **`0x008C09B7`** (`83 f8 14`: `cmp eax, 0x14; jbe` 前置 `test eax, eax; je`；日志 `call 0x008C09D7`) | `Sdb\RaidInfo.cpp:354` | `1 <= region_id.length() <= 20`（为 `0` 或 `> 20` 报错） | 区域 ID（如 `StageList.db` 中 `RgRd_P3_Ep05Stage01_Sub1` 达 `24` 字符）若误填入 `RaidInfo.DefaultRegionId`（原版 `RgRd01` 仅 6 字符）将直接越过 `20` 字符上限。 |
+| **`SkillInfo::Deserialize`** | `JFZR.exe` `0x0059C930` / `cmp` **`0x0059D91B`** (`83 7f 6c 01`: `cmp dword [edi+0x6c], 1; je`；日志 `call 0x0059D93C`) | `Sdb\SkillInfo.cpp:395` | 当 `SkillLearnCategory == 1`（公会技能）时强制 `SkillType == 1 (PASSIVE)` -> `L"GuildSkill Must PASSIVE."` | Zero `SkillList.db` 中含 `12` 条 `Skill.Guild.*` 技能，向原版迁移时必须保持 `PASSIVE` 属性。 |
 
 ### 4.3 跨版本表增删、物理拆分与核心库扩缩容清单（KRITIKA Zero vs 原版 `DBList.xml` + `jfzr.db`）
 
@@ -200,22 +214,22 @@
 | **`SAN-03`** | `EventOptionGroupInfoList.db` | 原版 `DBList.xml` 未注册表 | 降级导出时剔除 `EventOptionGroupInfoList.db`（`836` 条），或将其组内属性条目展开内联回 `EventOptionInfoList` 对应 ID。 |
 | **`SAN-04`** | 复合拆分表回写合并 | `ActionList.xml` / `ItemList.xml` | 若目标运行在 `sdb.isxml = 1` 模式，须将 `ActionCommandList.db`、`OverrideCommandList.db` 重新合并回 `ActionList.xml`，并将 `ItemCooldownList.db`、`ItemOptionList.db` 合并回 `ItemList.xml`。 |
 | **`SAN-05`** | 发行商专属资产与新职业外键 | `jfzr.db` `sdb_relation` / `character_template` | 对 `ItemList.db` 中 `161` 条 `*Valofe*` 道具及 `StageList.db` 中 `Valofe_*` 关卡加装特性开关或映射至国服等价礼盒 ID；在导入含 `SIDECHARACTER1..5`、`MONK`、`F_WARRIOR` 的 `SkillList.db` / `QuestList.db` 前，先行向 `jfzr.db` 补齐 `ClassInfo` 与 `character_template` 基础行。 |
-| **`SAN-06`** | 副本/活动/公会技能硬阈值 | `VAs` `0x0085E373` / `0x008C09D7` / `0x016D3E29` / `0x0059D93C` | 强制校验 `ParallelMazeInfo::Ability.id <= 50` 字符、`NpcRankInfos.size() == 6`、`RaidInfo.region_id <= 20` 字符、`BuildingEventInfo.MaxFloor <= 30`、`Skill.Guild.*` 的 `SkillType == "PASSIVE"`，以及超 `100` 字符资源路径（`ActionList.db` 等 `968` 处）在定长栈缓冲区的长度边界。 |
+| **`SAN-06`** | 副本/活动/公会技能硬阈值 | `cmp` `VAs` `0x0085E352` / `0x0086086A` / `0x008C09B7` / `0x016D3E0A` / `0x0059D91B` | 强制校验 `ParallelMazeInfo::Ability.id < 50` 字符、`NpcRankInfos.size() == 6`、`1 <= RaidInfo.region_id <= 20` 字符、`BuildingEventInfo.MaxFloor <= 30`、`Skill.Guild.*` 的 `SkillType == "PASSIVE"`，以及超 `100` 字符资源路径（`ActionList.db` 等 `968` 处）在定长栈缓冲区的长度边界。 |
 | **`SAN-07`** | `ItemInfo` 位掩码与 `X65599` 重哈希 | `JFZR.exe` `VA 0x005411C5` & `VA 0x00484090` | 二进制回写 `ItemList.db` 时必须保留偏移 `0` 的 `uint16` 子结构存在位掩码；任何 `Id` 或 `ClassId` 重命名后，必须按 `int32(X65599_UTF16LE(key))`（动作表用 `ClassId + ActionId`）重算 SQLite `Hash` 主键。 |
 
-## 五、工具链命令行复现指南
+## 五、工具链命令行复现指南（跨平台自动发现路径）
 
 ```bash
-# 1. GKPA (.alph/.alp) 流式解析器：执行全闭环合成归档往返自测（峰值内存 ~2.13 MiB < 32 MiB）与客户端归档分布统计
-python3 tools/p5_gkpa_inspector.py --self-test
-python3 tools/p5_gkpa_inspector.py --filelist-stats /var/tmp/kritika_shards/FULL_TAR_FILELIST.txt
+# 1. GKPA (.alph/.alp) 单遍流式解析器：合成自测（峰值 ~2.13 MiB < 32 MiB）与真实客户端 .alph 提取
+python tools/p5_gkpa_inspector.py --self-test
+python tools/p5_gkpa_inspector.py "E:\疾风之刃\kritika_test\resource\AppleMain\ClientShaders.alph" --list
 
-# 2. 148 个 KRITIKA Zero SDB（258,561 条记录）只读流式全量解码审计与五大核心库（支持 StageInfo.db / QuestInfo.db 别名）提取
-flock /var/tmp/kritika_work/.heavy.lock python3 tools/p5_sdb_blob_decoder.py
-flock /var/tmp/kritika_work/.heavy.lock python3 tools/p5_sdb_blob_decoder.py --core-only --core-db StageInfo.db --core-db QuestInfo.db
+# 2. KRITIKA Zero / REBOOT SQLite3 SDB 只读流式审计与五大核心库（支持 StageInfo.db / QuestInfo.db 别名）提取
+python tools/p5_sdb_blob_decoder.py --core-only --core-db StageList.db
+python tools/p5_sdb_blob_decoder.py --core-only --core-db StageInfo.db --core-db QuestInfo.db
 
-# 3. 跨版本二进制反汇编检查点验证（MarketInfo MaxNameSize OverFlow 等）与 Zero vs JFZR 全量差异对比
-PYTHONPATH=/var/tmp/kritika_work/pydeps flock /var/tmp/kritika_work/.heavy.lock python3 tools/p5_zero_vs_jfzr_diff.py
+# 3. 跨版本二进制 cmp 反汇编检查点验证（MarketInfo MaxNameSize OverFlow 等）与全量差异对比
+python tools/p5_zero_vs_jfzr_diff.py
 ```
 
 ## 附录：148 个 KRITIKA Zero SQLite3 SDB 全量实测清点总表（`258,561` 条记录）

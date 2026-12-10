@@ -21,16 +21,35 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_PYDEPS = Path("/var/tmp/kritika_work/pydeps")
-if DEFAULT_PYDEPS.is_dir() and str(DEFAULT_PYDEPS) not in sys.path:
-    sys.path.insert(0, str(DEFAULT_PYDEPS))
-
 import pefile  # type: ignore
 from capstone import CS_ARCH_X86, CS_MODE_32, Cs  # type: ignore
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_IMAGE_BASE = 0x00400000
 EXPECTED_SHA256 = "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9"
-DEFAULT_EXE = Path("/var/tmp/kritika_work/runtime/client_ref/JFZR.exe")
+
+
+def _discover_jfzr_exe() -> Path:
+    cands: list[Path] = []
+    if os.environ.get("JFZR_EXE"):
+        cands.append(Path(os.environ["JFZR_EXE"]))
+    if os.environ.get("KRITIKA_CLIENT_DIR"):
+        cands.append(Path(os.environ["KRITIKA_CLIENT_DIR"]) / "JFZR.exe")
+    if os.environ.get("KRITIKA_GAME_ROOT"):
+        cands.append(Path(os.environ["KRITIKA_GAME_ROOT"]) / "kritika_test" / "JFZR.exe")
+    cands.extend([
+        REPO_ROOT / "kritika_test" / "JFZR.exe",
+        REPO_ROOT.parent / "kritika_test" / "JFZR.exe",
+        REPO_ROOT.parents[2] / "kritika_test" / "JFZR.exe" if len(REPO_ROOT.parents) > 2 else REPO_ROOT / "kritika_test" / "JFZR.exe",
+        Path(r"E:\疾风之刃\kritika_test\JFZR.exe"),
+    ])
+    for c in cands:
+        if c.is_file():
+            return c
+    return Path(r"E:\疾风之刃\kritika_test\JFZR.exe")
+
+
+DEFAULT_EXE = _discover_jfzr_exe()
 
 RTTI_TARGETS = {
     "CameraShake": b".?AVCameraShake@Camera@Effect@Scene@AllM@@\x00",

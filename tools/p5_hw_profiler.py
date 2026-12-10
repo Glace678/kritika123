@@ -22,7 +22,29 @@ DEFAULT_REGISTRY = REPO_ROOT / "docs" / "ENGINE_CONFIG_REGISTRY_490.json"
 DEFAULT_CATALOG = REPO_ROOT / "docs" / "ENGINE_CONFIG_CATALOG.json"
 DEFAULT_GPU_MODELS = REPO_ROOT / "tools" / "p4-gpu-models.json"
 DEFAULT_P5_DIR = REPO_ROOT / "kritika_test" / "profiles" / "p5"
-DEFAULT_APPLE_HIGH = Path("/var/tmp/kritika_work/zero_ref/kritika_test/resource/AppleMain/DefaultHigh.xml")
+
+
+def discover_apple_high() -> Path | None:
+    candidates: list[Path] = []
+    env_res = os.environ.get("KRITIKA_RESOURCE_DIR")
+    if env_res:
+        candidates.append(Path(env_res) / "AppleMain" / "DefaultHigh.xml")
+    env_root = os.environ.get("KRITIKA_GAME_ROOT")
+    if env_root:
+        candidates.append(Path(env_root) / "Resource" / "AppleMain" / "DefaultHigh.xml")
+    candidates.extend([
+        REPO_ROOT / "Resource" / "AppleMain" / "DefaultHigh.xml",
+        REPO_ROOT.parent / "Resource" / "AppleMain" / "DefaultHigh.xml",
+        REPO_ROOT.parents[2] / "Resource" / "AppleMain" / "DefaultHigh.xml" if len(REPO_ROOT.parents) > 2 else REPO_ROOT,
+        Path(r"E:\疾风之刃\Resource\AppleMain\DefaultHigh.xml"),
+    ])
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+DEFAULT_APPLE_HIGH = discover_apple_high()
 
 MIB = 1024 * 1024
 
@@ -339,12 +361,47 @@ def compute_pcore_affinity_mask(p_cores: int, e_cores: int, smt_on_pcores: bool 
     }
 
 
+def _normalize_gpu_key(raw: str) -> str:
+    s = raw.strip().lower()
+    s = re.sub(r"\((?:r|tm|c)\)", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
 def lookup_gpu_score(gpu_model: str | None) -> int | None:
     if not gpu_model or not DEFAULT_GPU_MODELS.is_file():
         return None
     data = json.loads(DEFAULT_GPU_MODELS.read_text(encoding="utf-8"))
-    key = re.sub(r"\s+", " ", gpu_model.strip().lower())
-    entries = data.get("models", data) if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return None
+    key = _normalize_gpu_key(gpu_model)
+    stripped = re.sub(r"^(?:nvidia|amd|ati)\s+", "", key).strip()
+    ref_score = data.get("reference_score")
+
+    # Real schema in tools/p4-gpu-models.json: {"reference_score": 5501, "vendors": {"Nvidia": [...], "AMD": [...], "Etc": [...]}}
+    vendors = data.get("vendors")
+    if isinstance(vendors, dict) and isinstance(ref_score, int):
+        all_models: list[str] = []
+        for vendor_models in vendors.values():
+            if isinstance(vendor_models, list):
+                for m in vendor_models:
+                    if isinstance(m, str) and m.strip():
+                        all_models.append(_normalize_gpu_key(m))
+        # Exact match first
+        for cand in (key, stripped):
+            if cand in all_models:
+                return ref_score
+        # Longest substring match (so "geforce rtx 5060 ti" beats "geforce rtx 5060")
+        best_len = 0
+        for m in all_models:
+            m_no_gfx = re.sub(r"\s+graphics$", "", m)
+            if (m in key or m in stripped or m_no_gfx in stripped) and len(m) > best_len:
+                best_len = len(m)
+        if best_len > 0:
+            return ref_score
+
+    # Legacy dict fallback if ever provided
+    entries = data.get("models", data)
     if isinstance(entries, dict):
         if key in entries and isinstance(entries[key], int):
             return entries[key]
@@ -370,36 +427,46 @@ def recommend_hardware_profile(
     gpu_score = lookup_gpu_score(gpu_model)
 
     gpu_low = (gpu_model or "").lower()
+    is_vega_igpu = (
+        bool(re.search(r"\bvega\s*(3|6|7|8|10|11)\b", gpu_low))
+        or "radeon(tm) graphics" in gpu_low
+        or "radeon graphics" in gpu_low
+    )
     is_igpu = (
         handheld
-        or vram_gb <= 2.5
-        or any(tok in gpu_low for tok in ("uhd", "iris", "vega", "radeon 680m", "radeon 780m", "steam deck", "apu"))
+        or (vram_gb > 0.0 and vram_gb <= 2.5)
+        or is_vega_igpu
+        or any(tok in gpu_low for tok in ("uhd", "iris", "680m", "780m", "890m", "steam deck", "apu"))
     )
+    is_high_tier_rtx = bool(re.search(r"\brtx\s*(30|40|50)(60|70|80|90)\b", gpu_low))
+    is_intel_arc = bool(re.search(r"\barc(?:\(tm\))?\s", gpu_low))
+    min_vram_tier3_gb = 7500.0 / 1024.0
+    min_vram_tier5_gb = (7500.0 / 1024.0) if is_high_tier_rtx else 9.57
 
     reasons: list[str] = []
     if is_igpu or ram_gb < 12.0 or refresh_hz < 90.0:
         tier = "tier1-handheld-60hz"
         target_fps = 60
         reasons.append("Handheld/iGPU, <12 GiB RAM, or <=60-75Hz display detected -> 128 MiB cache + VSync ON to stop QPC spin power drain.")
-    elif refresh_hz < 138.0 or vram_gb < 6.0 or pc < 4:
+    elif refresh_hz < 138.0 or (vram_gb > 0.0 and vram_gb < 5.66) or pc < 4:
         tier = "tier2-mainstream-120hz"
         target_fps = 120
         reasons.append("120Hz display class or 4-5 GiB mainstream dGPU -> 192 MiB cache + 120Hz unlocked immediate present.")
-    elif refresh_hz < 160.0 or vram_gb < 8.0 or pc < 6:
+    elif refresh_hz < 160.0 or (vram_gb > 0.0 and vram_gb < min_vram_tier3_gb) or pc < 6:
         tier = "tier3-esports-144hz"
         target_fps = 144
         reasons.append("144Hz class or 6-8 GiB esports dGPU -> 192 MiB cache + 120Hz PhysX substep + zero-blur low-latency preset.")
-    elif refresh_hz < 220.0 or vram_gb < 10.0 or ram_gb < 24.0 or pc < 8:
+    elif refresh_hz < 220.0 or (vram_gb > 0.0 and vram_gb < min_vram_tier5_gb) or ram_gb < 23.0 or pc < 8:
         tier = "tier4-highrefresh-165hz"
         target_fps = 165
         reasons.append("165Hz enthusiast display with >=8 GiB VRAM & >=6 P-Cores -> 224 MiB cache + 165Hz high-detail preset.")
     else:
         tier = "tier5-flagship-240hz"
         target_fps = 240
-        reasons.append("240Hz+ flagship display with >=8 P-Cores, >=24 GiB RAM & >=10 GiB VRAM -> 256 MiB max safe 32-bit cache + 240Hz anti-jitter preset.")
+        reasons.append("240Hz+ flagship display with >=8 P-Cores, >=24 GiB RAM & flagship/high-tier RTX VRAM -> 256 MiB max safe 32-bit cache + 240Hz anti-jitter preset.")
 
-    # DXVK recommendation: beneficial for Vulkan-capable modern dGPUs at >=144Hz or Intel Arc / AMD RDNA to bypass D3D9 draw-call bottleneck
-    dxvk_recommended = (not is_igpu and vram_gb >= 6.0 and target_fps >= 144) or ("arc " in gpu_low)
+    # DXVK recommendation: beneficial for Vulkan-capable modern dGPUs at >=144Hz or Intel Arc to bypass D3D9 draw-call bottleneck
+    dxvk_recommended = (not is_igpu and vram_gb >= 5.66 and target_fps >= 144) or is_intel_arc
     renderer_flag = "dxvk" if dxvk_recommended else "native"
 
     cli_parts = [
@@ -409,7 +476,7 @@ def recommend_hardware_profile(
     ]
     if affinity["bind_pcores_recommended"]:
         cli_parts.append("--pcore-affinity")
-    cli_parts.append("--mem-guard 3400")
+    cli_parts.append("--mem-guard 3481")
     if dxvk_recommended:
         cli_parts.append("--renderer dxvk")
 
@@ -455,6 +522,9 @@ def run_self_test() -> dict[str, object]:
         ("esports_144hz", dict(cpu_model="Intel Core i5-13400F", p_cores=6, e_cores=4, ram_gb=16, vram_gb=8, refresh_hz=144, gpu_model="GeForce RTX 4060"), "tier3-esports-144hz"),
         ("highrefresh_165hz", dict(cpu_model="Intel Core i7-13700K", p_cores=8, e_cores=8, ram_gb=32, vram_gb=12, refresh_hz=165, gpu_model="GeForce RTX 4070"), "tier4-highrefresh-165hz"),
         ("flagship_240hz", dict(cpu_model="Intel Core i9-14900K", p_cores=8, e_cores=16, ram_gb=64, vram_gb=24, refresh_hz=240, gpu_model="GeForce RTX 4090"), "tier5-flagship-240hz"),
+        ("rtx5060ti_8gb_240hz", dict(cpu_model="Intel Core i7-14700K", p_cores=8, e_cores=12, ram_gb=32, vram_gb=8, refresh_hz=240, gpu_model="NVIDIA GeForce RTX 5060 Ti"), "tier5-flagship-240hz"),
+        ("discrete_rx_vega64_144hz", dict(cpu_model="AMD Ryzen 7 5800X", p_cores=8, e_cores=0, ram_gb=16, vram_gb=8, refresh_hz=144, gpu_model="AMD Radeon RX Vega 64"), "tier3-esports-144hz"),
+        ("intel_arc_tm_120hz", dict(cpu_model="Intel Core i5-13400F", p_cores=6, e_cores=4, ram_gb=16, vram_gb=12, refresh_hz=120, gpu_model="Intel(R) Arc(TM) B580 Graphics"), "tier2-mainstream-120hz"),
         ("low_ram_safety_cap", dict(cpu_model="Intel Core i7-12700K", p_cores=8, e_cores=4, ram_gb=8, vram_gb=8, refresh_hz=240, gpu_model="GeForce RTX 3070"), "tier1-handheld-60hz"),
     ]
     matrix_results = []
@@ -462,6 +532,12 @@ def run_self_test() -> dict[str, object]:
         rec = recommend_hardware_profile(**kwargs)
         if rec["recommended_profile"] != expected_tier:
             raise AssertionError(f"Self-test {label} expected {expected_tier}, got {rec['recommended_profile']}")
+        if label == "rtx5060ti_8gb_240hz" and rec["input_hardware"]["gpu_catalog_score"] != 5501:
+            raise AssertionError(f"Expected RTX 5060 Ti catalog score 5501, got {rec['input_hardware']['gpu_catalog_score']}")
+        if label == "discrete_rx_vega64_144hz" and rec["input_hardware"]["handheld_or_igpu"]:
+            raise AssertionError("Discrete RX Vega 64 must NOT be classified as iGPU")
+        if label == "intel_arc_tm_120hz" and rec["renderer_recommendation"]["preferred_mode"] != "dxvk":
+            raise AssertionError("Intel(R) Arc(TM) must recommend dxvk")
         if kwargs.get("e_cores", 0) > 0 and not rec["cpu_topology_and_affinity"]["bind_pcores_recommended"]:
             raise AssertionError(f"Self-test {label} failed to enable hybrid P-Core affinity")
         matrix_results.append({

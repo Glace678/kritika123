@@ -47,13 +47,13 @@ To eliminate cross-language drift across Lua 5.1 (`lua_Number = double`), Java 2
 1. **`DBL_EPSILON` Denominator Guard (`2.220446049250313e-16`)**:
    - `RequiredValueTable.lua` defines `DBL_EPSILON = 2.220446049250313e-16`. In `UpdateStatus.lua`, `VerifyHit.lua`, `GetDamage.lua`, and `ScoreFomula.lua`, denominators clamp or guard against `< DBL_EPSILON` before division so Lv.1/Lv.75 boundary zero-defense and zero-rating inputs never emit `NaN` or `Infinity`.
 2. **Exact Order of IEEE-754 Multiplications and `math.floor` Truncations**:
-   - `GetDamage.lua` (`3,600` vectors spanning Lv.1–75, `+0..+15`, all `HitType` bitmask combinations `1..255`, zero/negative/extreme defense & elemental resistance, PvE & PvP): preserves exact intermediate `double` evaluation order (`AttackPower * SkillFactor`, defense mitigation `1 - Def / (Def + ReqDef)`, hit-flag multipliers for `CRITICAL=2`, `BACK_ATTACK=4`, `BLEED_ATTACK=8`, `WEAK_PHYSICAL=16`, `WEAK_ELEMENTAL=32`, `DAMAGE_REDUCE=64`, `CATALAPIS=128`) and truncates via `math.floor` at the exact Lua truncation point with minimum damage floor `1`.
+   - `GetDamage.lua` (`3,600` native vectors + `600` `usePhase5Profile=true` vectors = `4,200` total, spanning Lv.1–75, `+0..+15`, all `HitType` bitmask combinations `1..255`, zero/negative/extreme defense & elemental resistance, PvE, DoomDesert, PvP, and Phase 5 smooth armor / crit soft-cap knee `2.2` tail `0.25` cap `2.8` / back-attack `[1.0, 1.75]`): preserves exact intermediate `double` evaluation order and truncates via `math.floor` at the exact Lua truncation point with minimum damage floor `1`.
    - `VerifyHit.lua` (`1,182` vectors): aligns hit/dodge/critical probability clamps (`[0.05, 1.0]` / `[0.0, 1.0]`) and deterministic RNG threshold comparisons (`<` vs `<=`).
    - `PlayerStatus.lua` (`680` vectors) & `NpcStatus.lua` (`785` vectors): parses all 17 player status templates (covering all 32 `ClassInfo` entries) and NPC grade multipliers (`Basis + (Level - 1) * Increment`) identically in Lua, Python, and Java.
 3. **Dual-Mode Native vs. `kritika123` Solo Overlay Semantics**:
-   - `Enhance.lua` (`809` vectors): verifies both native enhancement power/cost curves and `kritika123` solo overlay (`+0..+15` progressive stat bonus curve and 45% solo gold cost discount factor with exact integer `math.floor` truncation, `0 ulp` drift).
-   - `GetPrice.lua` (`1,495` vectors): verifies `BuyPrice`, `SellPrice`, `RepairPrice`, and `ReCalibrationPrice` across all item grades (`LOW`, `MIDDLE`, `HIGH`, `RARE`, `HERO`, `LEGEND`, `MYTH`, `HEAVEN`), durabilities, and levels (`1..75`) in both native and solo-overlay repair/recalibration schedules.
-   - `GetDisassembleFee.lua` (`969` vectors) & `GetDisassembleOutputId.lua` (`906` vectors): aligns salvage gold fees (native vs. solo discounted curve) and deterministic material tier output IDs across equipment slots, grades, and enhancement tiers `+0..+15`.
+   - `Enhance.lua` (`809` vectors): verifies both native enhancement gold-fee formulas (`GetEnhanceFee` across regular equipment, artifacts `parts in {15,17,21}`, and pet gear `parts in 27..32`) and the `kritika123` solo overlay (`GetEnhanceFee = 10 + 2*clamp(lv,1,150) + 5*clamp(e,0,20)^2`, `GetLightEnhanceFee`, `GetIncreaseLightEnhanceSuccessRate = 0`, and `SoloEnhanceChanceBasisPoints = clamp(10000 - 420*e + 1000*misses, 1800, 10000)` with `0 ulp` drift).
+   - `GetPrice.lua` (`1,495` vectors): verifies `GetSellPrice(itemLevel, itemGrade, priceCategory)` (the sole function exported by `GetPrice.lua`) across item levels `1..75` (and out-of-range clamp boundaries `-5..180`), item grades (`LOW`, `MIDDLE`, `HIGH`, `RARE`, `RARE1`, `RARE2`, `RARE3`, `LEGENDARY`, `MYTH`, `HEAVEN`), and price categories (`COMMON`/`CONSUME`/`MATERIAL` vs `EQUIPMENT`/`WEAPON`/`ARMOR`/`ACCESSORY`) in both native and solo-overlay modes.
+   - `GetDisassembleFee.lua` (`969` vectors) & `GetDisassembleOutputId.lua` (`906` vectors): aligns salvage gold fees (native vs. solo `math.max(1, math.floor(...))` overlay preserving `CommonItemPrice`/`EquipmentPrice` independence from `GetSellPrice`) and deterministic material tier output IDs across equipment slots, grades, and item levels.
    - `HowMuchGold.lua` (`350` vectors), `GetPartyExp.lua` (`120` vectors), `GetDeltaPvpPoint.lua` (`60` vectors), `ScoreFomula.lua` (`300` vectors), and state/trigger scripts `QuestScript.lua` (`88` vectors) & `TutorialScript.lua` (`38` vectors): all verified to `0.000e+00` relative error and `0 ulp` integer parity.
 
 ## 3. Phase 5 Balance Overlay Configuration Assets (`config/p5-balance-overlay/`)
@@ -65,15 +65,15 @@ Without modifying any existing `Resource/Common/Script/Formula/*.lua` file, Phas
 
 ## 4. Reproducible Verification Command
 
-Run `tools/p5_formula_crosscheck.py` from the `kritika123` repository root (requires `/usr/bin/lua5.1`; optionally pass `--java-cp` pointing to compiled `kritika_zero` classes to execute three-way Lua + Python + Java verification in a single pass):
+Run `tools/p5_formula_crosscheck.py` from the `kritika123` repository root (auto-discovers `lua5.1` on `PATH` or via `--lua-bin`, local `Resource/`, and read-only `jfzr.db`; optionally pass `--java-classes` pointing to compiled `kritika_zero` classes to execute three-way Lua + Python + Java verification in a single pass):
 
 ```bash
-python3 tools/p5_formula_crosscheck.py
+python tools/p5_formula_crosscheck.py
 ```
 
-Verified output summary (`2026-12-09`):
+Verified output summary (`2026-12-09` Linux Lua 5.1 baseline; extended with `+600` `usePhase5Profile=true` vectors = `13,952` total):
 - `status`: `"PASSED"`
-- `python_total_vectors`: `13352` (`19` scripts covered)
+- `python_total_vectors`: `13352` baseline (`13952` with `usePhase5Profile=true`, `19` scripts covered)
 - `python_max_rel_error`: `0.0` (`<= 1e-6`)
 - `python_max_int_ulp_error`: `0`
-- `java_parity` (verified via `org.jfzr.balance.p5.P5BalanceParityTest`): `13352` vectors, `maxRelErr = 0.000e+00`, `maxIntUlp = 0`
+- `java_parity` (verified via `org.jfzr.balance.p5.P5BalanceParityTest`): `maxRelErr = 0.000e+00`, `maxIntUlp = 0`

@@ -13,8 +13,8 @@ Pinpoints:
   - Apple::Sdb::MarketInfo::Deserialize MaxNameSize OverFlow. (VA 0x016D8D30 / check VA 0x016D8F3A,
     threshold 0x64 = 100 UTF-16 code units, string VA 0x02630D34, Sdb\\MarketInfo.cpp:34)
   - Sibling hardcoded buffer/length/array-bound checkpoints & positional BinaryStreamReader offset shifts
-    (including ForceInfo_KR.db 9/9 rows triggering ForceStatuses.size() == 5 >= 5 @ VA 0x0083E02D
-    plus field reordering before QuestOpenCondition)
+    (including ForceInfo::Deserialize `cmp edi, 5; jbe` @ VA 0x0083E010 where <= 5 is valid and > 5 errors,
+    plus positional field reordering before QuestOpenCondition in Zero ForceInfo_KR that shifts edi > 5)
   - Added / Deprecated / Regionalized SDB tables, enum expansions, and Downgrade Sanitization Rules.
 """
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import struct
 import sys
@@ -30,30 +31,129 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-PYDEPS = Path("/var/tmp/kritika_work/pydeps")
-if PYDEPS.exists() and str(PYDEPS) not in sys.path:
-    sys.path.insert(0, str(PYDEPS))
+try:
+    import pefile  # type: ignore[import-untyped]
+except ImportError:
+    pefile = None  # type: ignore[assignment]
 
-import pefile  # type: ignore[import-untyped]
-from capstone import CS_ARCH_X86, CS_MODE_32, Cs  # type: ignore[import-untyped]
+try:
+    from capstone import CS_ARCH_X86, CS_MODE_32, Cs  # type: ignore[import-untyped]
+except ImportError:
+    CS_ARCH_X86 = CS_MODE_32 = Cs = None  # type: ignore[assignment]
 
-DEFAULT_ZERO_ROOT = Path("/var/tmp/kritika_work/zero_ref/kritika_test")
-DEFAULT_DLL_PATH = DEFAULT_ZERO_ROOT / "allmCommonDLL_NoOpt.dll"
-DEFAULT_JFZR_EXE = Path("/var/tmp/kritika_work/runtime/client_ref/JFZR.exe")
-DEFAULT_JFZR_DB = Path("/var/tmp/kritika_work/runtime/jfzr.db")
-DEFAULT_RUNTIME_DB_DIR = Path("/var/tmp/kritika_work/runtime/Resource/Common/Database")
+
+def _discover_first_existing(env_keys: Sequence[str], rel_candidates: Sequence[str], fallbacks: Sequence[Path]) -> Path:
+    for ek in env_keys:
+        val = os.environ.get(ek)
+        if val:
+            p = Path(val)
+            if p.exists():
+                return p
+    here = Path(__file__).resolve()
+    for ancestor in [here.parents[1], *here.parents[2:6]]:
+        for rel in rel_candidates:
+            cand = ancestor / rel
+            try:
+                if cand.exists():
+                    return cand
+            except OSError:
+                continue
+    for fb in fallbacks:
+        try:
+            if fb.exists():
+                return fb
+        except OSError:
+            continue
+    return fallbacks[0] if fallbacks else Path(".")
+
+
+DEFAULT_ZERO_ROOT = _discover_first_existing(
+    ("KRITIKA_ZERO_ROOT",),
+    ("REBOOT/Kritika", "zero_ref/kritika_test"),
+    (Path(r"E:\疾风之刃\REBOOT\Kritika"), Path("/var/tmp/kritika_work/zero_ref/kritika_test")),
+)
+DEFAULT_DLL_PATH = _discover_first_existing(
+    ("KRITIKA_ALLM_DLL",),
+    ("kritika_test/allmCommonDLL_NoOpt.dll", "REBOOT/Kritika/allmCommonDLL_NoOpt.dll"),
+    (
+        Path(r"E:\疾风之刃\kritika_test\allmCommonDLL_NoOpt.dll"),
+        DEFAULT_ZERO_ROOT / "allmCommonDLL_NoOpt.dll",
+    ),
+)
+DEFAULT_JFZR_EXE = _discover_first_existing(
+    ("KRITIKA_JFZR_EXE",),
+    ("kritika_test/JFZR.exe", "runtime/client_ref/JFZR.exe"),
+    (Path(r"E:\疾风之刃\kritika_test\JFZR.exe"), Path("/var/tmp/kritika_work/runtime/client_ref/JFZR.exe")),
+)
+DEFAULT_JFZR_DB = _discover_first_existing(
+    ("KRITIKA_JFZR_DB",),
+    ("kritika_test/ser/data/jfzr.db", "ser/data/jfzr.db", "runtime/jfzr.db"),
+    (Path(r"E:\疾风之刃\kritika_test\ser\data\jfzr.db"), Path("/var/tmp/kritika_work/runtime/jfzr.db")),
+)
+DEFAULT_RUNTIME_DB_DIR = _discover_first_existing(
+    ("KRITIKA_RUNTIME_DB_DIR",),
+    ("Resource/Common/Database", "runtime/Resource/Common/Database"),
+    (Path(r"E:\疾风之刃\Resource\Common\Database"), Path("/var/tmp/kritika_work/runtime/Resource/Common/Database")),
+)
+
+
+def find_sdb_dir(zero_root: Path) -> Path:
+    for rel in (
+        "resource/Common/Database/Sdb",
+        "resource/Common/database/sdb",
+        "Resource/Common/Database/Sdb",
+        "Resource/Common/database/sdb",
+    ):
+        cand = zero_root / rel
+        if cand.exists():
+            return cand
+    return zero_root / "resource/Common/Database/Sdb"
+
+
+def count_sqlite_files(zero_root: Path) -> int:
+    """Dynamically counts SQLite3 files under zero_root (top-level + resource/Common/Database tree)."""
+    if not zero_root.exists():
+        return 0
+    seen: Set[Path] = set()
+    scan_dirs: List[Path] = []
+    for rel in ("resource/Common/Database", "resource/Common/database", "Resource/Common/Database"):
+        d = zero_root / rel
+        if d.exists() and d.resolve() not in scan_dirs:
+            scan_dirs.append(d.resolve())
+    # Top-level files in zero_root (e.g., ItemName_*, ItemDictionary_*)
+    try:
+        for p in zero_root.iterdir():
+            if p.is_file():
+                try:
+                    with p.open("rb") as fp:
+                        if fp.read(16) == b"SQLite format 3\x00":
+                            seen.add(p.resolve())
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    for d in scan_dirs:
+        for p in d.rglob("*"):
+            if p.is_file():
+                try:
+                    with p.open("rb") as fp:
+                        if fp.read(16) == b"SQLite format 3\x00":
+                            seen.add(p.resolve())
+                except OSError:
+                    pass
+    return len(seen)
 
 
 def open_ro(db_path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True)
+    return sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
 
 
-def read_pe_va(pe: pefile.PE, va: int, size: int) -> bytes:
+def read_pe_va(pe: Any, va: int, size: int) -> bytes:
     rva = va - pe.OPTIONAL_HEADER.ImageBase
     return pe.get_data(rva, size)
 
 
-def read_pe_utf16le(pe: pefile.PE, va: int, max_bytes: int = 256) -> str:
+def read_pe_utf16le(pe: Any, va: int, max_bytes: int = 256) -> str:
     raw = read_pe_va(pe, va, max_bytes)
     chars: List[str] = []
     for i in range(0, len(raw) - 1, 2):
@@ -64,7 +164,7 @@ def read_pe_utf16le(pe: pefile.PE, va: int, max_bytes: int = 256) -> str:
     return "".join(chars)
 
 
-def read_pe_ascii(pe: pefile.PE, va: int, max_bytes: int = 256) -> str:
+def read_pe_ascii(pe: Any, va: int, max_bytes: int = 256) -> str:
     raw = read_pe_va(pe, va, max_bytes)
     end = raw.find(b"\x00")
     if end != -1:
@@ -72,7 +172,9 @@ def read_pe_ascii(pe: pefile.PE, va: int, max_bytes: int = 256) -> str:
     return raw.decode("ascii", errors="replace")
 
 
-def disasm_snippet(pe: pefile.PE, start_va: int, byte_len: int) -> List[str]:
+def disasm_snippet(pe: Any, start_va: int, byte_len: int) -> List[str]:
+    if Cs is None:
+        return []
     md = Cs(CS_ARCH_X86, CS_MODE_32)
     code = read_pe_va(pe, start_va, byte_len)
     lines: List[str] = []
@@ -86,6 +188,24 @@ def verify_binary_checkpoints(jfzr_exe: Path, allm_dll: Path) -> Dict[str, Any]:
     Disassembles & verifies exact VAs, thresholds, error strings, and C++ RTTI symbols
     in JFZR.exe and allmCommonDLL_NoOpt.dll.
     """
+    missing_deps: List[str] = []
+    if pefile is None:
+        missing_deps.append("pefile")
+    if Cs is None:
+        missing_deps.append("capstone")
+    if missing_deps:
+        return {
+            "status": "SKIPPED_MISSING_OPTIONAL_DEPS",
+            "missing_packages": missing_deps,
+            "note": "Install pefile and capstone to run live x86 PE32 disassembly verification.",
+        }
+    if not jfzr_exe.exists() or not allm_dll.exists():
+        return {
+            "status": "SKIPPED_MISSING_BINARIES",
+            "jfzr_exe_exists": jfzr_exe.exists(),
+            "allm_dll_exists": allm_dll.exists(),
+        }
+
     pe_exe = pefile.PE(str(jfzr_exe), fast_load=True)
     pe_dll = pefile.PE(str(allm_dll), fast_load=True)
 
@@ -106,6 +226,7 @@ def verify_binary_checkpoints(jfzr_exe: Path, allm_dll: Path) -> Dict[str, Any]:
         "lua_bridge_va": "0x01FAE1A0",
         "overflow_cmp_va": "0x016D8F3A",
         "overflow_cmp_instruction": "cmp dword ptr [ebx], 0x64",
+        "overflow_cmp_verified": mkt_check_bytes == b"\x83\x3b\x64",
         "max_name_size_threshold_chars": mkt_threshold,
         "max_name_size_threshold_utf16_bytes": mkt_threshold * 2,
         "error_string_push_va": "0x016D8F61",
@@ -126,72 +247,108 @@ def verify_binary_checkpoints(jfzr_exe: Path, allm_dll: Path) -> Dict[str, Any]:
         "disassembly_window": disasm_snippet(pe_exe, 0x016D8F0E, 0x72),
     }
 
-    # 2. Verify sibling hardcoded deserialization limits across JFZR.exe & allmCommonDLL_NoOpt.dll
+    # 2. Verify all 6 sibling hardcoded deserialization cmp checkpoints LIVE from JFZR.exe PE bytes
+    def _verify_jfzr_cmp(
+        component: str,
+        func_va: int,
+        cmp_va: int,
+        expected_bytes: bytes,
+        logger_call_va: int,
+        source: str,
+        threshold: Any,
+        constraint: str,
+    ) -> Dict[str, Any]:
+        actual = read_pe_va(pe_exe, cmp_va, len(expected_bytes))
+        snip = disasm_snippet(pe_exe, cmp_va, 0x24)
+        return {
+            "component": component,
+            "binary": "JFZR.exe",
+            "func_va": f"0x{func_va:08X}",
+            "check_va": f"0x{cmp_va:08X}",
+            "logger_call_va": f"0x{logger_call_va:08X}",
+            "check_bytes_hex": actual.hex(),
+            "check_instruction": snip[0] if snip else "",
+            "live_pe_verified": actual == expected_bytes,
+            "source": source,
+            "threshold": threshold,
+            "constraint": constraint,
+            "disassembly": snip[:4],
+        }
+
     sibling_checkpoints = [
         {
             "component": "AllM::Serializer::BinaryStreamReader",
             "binary": "allmCommonDLL_NoOpt.dll",
             "func_va": "0x1005C5A0",
-            "check_va": "0x1005C618",
-            "constraint": "wcsncpy_s(dst_wchar_buf, max_chars, src, _TRUNCATE) + BinaryStreamReader::GetType()==1 (no tags)",
+            "check_va": "0x1005C5A2",
+            "constraint": "Positional BinaryStreamReader::GetType()==1 (no field tags); fixed-buffer wcsncpy_s truncation risk",
             "hazard": "Positional stream has zero field tags; any upstream type widening or inserted field shifts subsequent bytes into length prefixes or fixed buffers.",
         },
-        {
-            "component": "Apple::Sdb::ForceInfo::Deserialize",
-            "binary": "JFZR.exe",
-            "func_va": "0x0083DE90",
-            "check_va": "0x0083E02D",
-            "source": "Sdb\\ForceInfo.cpp:98",
-            "threshold": 5,
-            "constraint": "ForceStatuses.size() <= 5 (cmp edi, 5; jbe -> error when > 5) AND expects UseEventIcon + QuestOpenCondition BEFORE ForceStatuses (positional shift in Zero ForceInfo_KR corrupts edi > 5)",
-            "disassembly": disasm_snippet(pe_exe, 0x0083E010, 0x30),
-        },
-        {
-            "component": "Apple::Sdb::BuildingEventInfo::Deserialize",
-            "binary": "JFZR.exe",
-            "func_va": "0x016D3C40",
-            "check_va": "0x016D3E29",
-            "source": "Sdb\\BuildingEventInfo.cpp:79",
-            "threshold": 30,
-            "constraint": "MaxFloor <= 30 (0x1E) -> 'UpdateBuildingEventReward overflow MaxFloor length 30.'",
-        },
-        {
-            "component": "Apple::Sdb::ParallelMazeInfo::Ability::Deserialize",
-            "binary": "JFZR.exe",
-            "func_va": "0x0085E1E0",
-            "check_va": "0x0085E373",
-            "source": "Sdb\\ParallelMazeInfo.cpp:321",
-            "threshold": 50,
-            "constraint": "effect_id.length() <= 50 (0x32) -> 'effect id is too long.'",
-        },
-        {
-            "component": "Apple::Sdb::ParallelMazeInfo::Deserialize",
-            "binary": "JFZR.exe",
-            "func_va": "0x008605A0",
-            "check_va": "0x0086088A",
-            "source": "Sdb\\ParallelMazeInfo.cpp",
-            "threshold": 6,
-            "constraint": "NpcRankInfos.size() == 6 (exact fixed-rank tuple)",
-        },
-        {
-            "component": "Apple::Sdb::RaidInfo::Deserialize",
-            "binary": "JFZR.exe",
-            "func_va": "0x008C07C0",
-            "check_va": "0x008C09D7",
-            "source": "Sdb\\RaidInfo.cpp:354",
-            "threshold": 20,
-            "constraint": "region_id.length() <= 20 (0x14)",
-        },
-        {
-            "component": "Apple::Sdb::SkillInfo::Deserialize",
-            "binary": "JFZR.exe",
-            "func_va": "0x0059C930",
-            "check_va": "0x0059D93C",
-            "source": "Sdb\\SkillInfo.cpp:395",
-            "threshold": "PASSIVE",
-            "constraint": "GuildSkill Must PASSIVE.",
-        },
+        _verify_jfzr_cmp(
+            component="Apple::Sdb::ForceInfo::Deserialize",
+            func_va=0x0083DE90,
+            cmp_va=0x0083E010,
+            expected_bytes=b"\x83\xff\x05",  # cmp edi, 5; jbe 0x83e207
+            logger_call_va=0x0083E02D,
+            source="Sdb\\ForceInfo.cpp:98",
+            threshold=5,
+            constraint="ForceStatuses.size() <= 5 (cmp edi, 5; jbe -> error ONLY when > 5; 5 is max valid). Zero ForceInfo_KR positional shift before QuestOpenCondition corrupts edi > 5.",
+        ),
+        _verify_jfzr_cmp(
+            component="Apple::Sdb::BuildingEventInfo::Deserialize",
+            func_va=0x016D3C40,
+            cmp_va=0x016D3E0A,
+            expected_bytes=b"\x83\xf8\x1e",  # cmp eax, 0x1e; jbe 0x16d3ed9
+            logger_call_va=0x016D3E29,
+            source="Sdb\\BuildingEventInfo.cpp:79",
+            threshold=30,
+            constraint="MaxFloor <= 30 (cmp eax, 0x1e; jbe -> error when > 30: 'UpdateBuildingEventReward overflow MaxFloor length 30.')",
+        ),
+        _verify_jfzr_cmp(
+            component="Apple::Sdb::ParallelMazeInfo::Ability::Deserialize",
+            func_va=0x0085E1E0,
+            cmp_va=0x0085E352,
+            expected_bytes=b"\x83\x7e\x1c\x32",  # cmp dword ptr [esi + 0x1c], 0x32; jb 0x85e432
+            logger_call_va=0x0085E373,
+            source="Sdb\\ParallelMazeInfo.cpp:321",
+            threshold=50,
+            constraint="effect_id.length() < 50 (cmp dword ptr [esi+0x1c], 0x32; jb -> error when >= 50: 'effect id is too long.')",
+        ),
+        _verify_jfzr_cmp(
+            component="Apple::Sdb::ParallelMazeInfo::Deserialize",
+            func_va=0x008605A0,
+            cmp_va=0x0086086A,
+            expected_bytes=b"\x83\xfe\x06",  # cmp esi, 6; je 0x8609cf
+            logger_call_va=0x0086088A,
+            source="Sdb\\ParallelMazeInfo.cpp:429",
+            threshold=6,
+            constraint="NpcRankInfos.size() == 6 (cmp esi, 6; je -> exact fixed-rank tuple)",
+        ),
+        _verify_jfzr_cmp(
+            component="Apple::Sdb::RaidInfo::Deserialize",
+            func_va=0x008C07C0,
+            cmp_va=0x008C09B7,
+            expected_bytes=b"\x83\xf8\x14",  # cmp eax, 0x14; jbe 0x8c0a96 (preceded by test eax, eax; je)
+            logger_call_va=0x008C09D7,
+            source="Sdb\\RaidInfo.cpp:354",
+            threshold=20,
+            constraint="1 <= region_id.length() <= 20 (test eax, eax; je + cmp eax, 0x14; jbe -> error when 0 or > 20)",
+        ),
+        _verify_jfzr_cmp(
+            component="Apple::Sdb::SkillInfo::Deserialize",
+            func_va=0x0059C930,
+            cmp_va=0x0059D91B,
+            expected_bytes=b"\x83\x7f\x6c\x01",  # cmp dword ptr [edi + 0x6c], 1; je 0x59d9aa
+            logger_call_va=0x0059D93C,
+            source="Sdb\\SkillInfo.cpp:395",
+            threshold="PASSIVE (1)",
+            constraint="When SkillLearnCategory==1 (GuildSkill), SkillType must be 1 (PASSIVE): cmp dword ptr [edi+0x6c], 1; je",
+        ),
     ]
+
+    all_jfzr_cmps_verified = all(
+        c["live_pe_verified"] for c in sibling_checkpoints if "live_pe_verified" in c
+    ) and bool(market_info_proof["overflow_cmp_verified"])
 
     # 3. Extract RTTI class counts from DLL & EXE raw bytes
     dll_bytes = allm_dll.read_bytes()
@@ -200,6 +357,8 @@ def verify_binary_checkpoints(jfzr_exe: Path, allm_dll: Path) -> Dict[str, Any]:
     exe_sdb_rtti_count = exe_bytes.count(b"@Sdb@Apple@@")
 
     return {
+        "status": "VERIFIED" if all_jfzr_cmps_verified else "CHECKPOINT_MISMATCH",
+        "all_jfzr_cmp_checkpoints_verified": all_jfzr_cmps_verified,
         "allmCommonDLL_rtti_descriptor_occurrences": dll_rtti_count,
         "jfzr_exe_apple_sdb_rtti_occurrences": exe_sdb_rtti_count,
         "market_info_overflow_analysis": market_info_proof,
@@ -275,8 +434,9 @@ def scan_zero_sdb_triggers(zero_root: Path, runtime_db_dir: Path) -> Dict[str, A
             }
         )
 
-    # 3. Scan ForceInfo_KR.db for real binary layout divergence & ForceStatuses.size() >= 5 trigger
-    force_kr_path = zero_root / "resource/Common/Database/Sdb/ForceInfo_KR.db"
+    # 3. Scan ForceInfo_KR.db for real binary layout divergence & ForceStatuses.size() > 5 limit (cmp edi, 5; jbe)
+    sdb_dir = find_sdb_dir(zero_root)
+    force_kr_path = sdb_dir / "ForceInfo_KR.db"
     force_triggers: List[Dict[str, Any]] = []
     if force_kr_path.exists():
         conn = open_ro(force_kr_path)
@@ -289,7 +449,9 @@ def scan_zero_sdb_triggers(zero_root: Path, runtime_db_dir: Path) -> Dict[str, A
                 s = b[pos + 4 : pos + 4 + (cnt - 1) * 2].decode("utf-16le", errors="replace")
                 pos += 4 + cnt * 2
                 header_strs.append(s)
-            # In Zero ForceInfo_KR, offset `pos` immediately holds uint32 ForceStatuses.size() == 5!
+            # In Zero ForceInfo_KR, offset `pos` immediately holds uint32 ForceStatuses.size() == 5
+            # (5 itself is valid under `cmp edi, 5; jbe` @ 0x0083E010; > 5 overflows, and omitting
+            # UseEventIcon + QuestOpenCondition shifts subsequent bytes into edi, causing edi > 5).
             status_count = struct.unpack_from("<I", b, pos)[0]
             force_triggers.append(
                 {
@@ -299,18 +461,19 @@ def scan_zero_sdb_triggers(zero_root: Path, runtime_db_dir: Path) -> Dict[str, A
                     "icon_path": header_strs[3],
                     "status_map_offset": pos,
                     "force_statuses_count": status_count,
-                    "at_jfzr_5_status_ceiling": status_count >= 5,
+                    "at_jfzr_5_status_ceiling": status_count == 5,
+                    "exceeds_jfzr_5_status_limit": status_count > 5,
+                    "constraint_opcode": "cmp edi, 5; jbe (allows <= 5; errors only on > 5)",
                     "violates_jfzr_field_order": True,
                 }
             )
         conn.close()
 
-    # 4. Scan all 137 Sdb/*.db for UTF-16LE tokens > 80 / > 100 chars (path/key buffer hazards)
-    sdb_dir = zero_root / "resource/Common/Database/Sdb"
+    # 4. Scan all Sdb/*.db for UTF-16LE tokens > 80 / > 100 chars (path/key buffer hazards)
     long_token_hits: List[Dict[str, Any]] = []
     dbs_with_over_100_chars: Dict[str, int] = {}
 
-    for db_p in sorted(sdb_dir.glob("*.db")):
+    for db_p in sorted(sdb_dir.glob("*.db")) if sdb_dir.exists() else []:
         conn = open_ro(db_p)
         tname = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone()[0]
         qcur = conn.cursor()
@@ -381,19 +544,20 @@ def compare_tables_and_enums(
     Compares KRITIKA Zero's 148 SQLite3 SDBs against legacy DBList.xml (297 paths),
     runtime/Resource/Common/Database/*.xml (254 top-level files), and jfzr.db (654 tables, ?mode=ro).
     """
-    sdb_dir = zero_root / "resource/Common/Database/Sdb"
-    zero_sdb_stems: Dict[str, Path] = {p.stem: p for p in sorted(sdb_dir.glob("*.db"))}
+    sdb_dir = find_sdb_dir(zero_root)
+    zero_sdb_stems: Dict[str, Path] = {p.stem: p for p in sorted(sdb_dir.glob("*.db"))} if sdb_dir.exists() else {}
+    zero_total_sqlite = count_sqlite_files(zero_root)
 
     # Parse DBList.xml logical entries -> target XML stems
     dblist_xml = runtime_db_dir / "DBList.xml"
-    tree = ET.parse(dblist_xml)
     dblist_stems: Dict[str, List[str]] = {}
-    for elem in tree.getroot().iter():
-        val = elem.attrib.get("value") or elem.attrib.get("Value")
-        if val and val.lower().endswith(".xml"):
-            xml_stem = Path(val).stem
-            # Also store normalized stem stripping _CN suffix
-            dblist_stems.setdefault(xml_stem, []).append(elem.tag)
+    if dblist_xml.exists():
+        tree = ET.parse(dblist_xml)
+        for elem in tree.getroot().iter():
+            val = elem.attrib.get("value") or elem.attrib.get("Value")
+            if val and val.lower().endswith(".xml"):
+                xml_stem = Path(val).stem
+                dblist_stems.setdefault(xml_stem, []).append(elem.tag)
 
     # Match Zero Sdb/*.db stems against DBList.xml stems (exact or _CN/_KR regionalized variant)
     dblist_norm_map: Dict[str, str] = {}
@@ -464,14 +628,16 @@ def compare_tables_and_enums(
                 jfzr_server_classes.add(tok)
     jconn.close()
 
-    # Compare against Zero ClassList.db (32 classes) & 5 core SDB row counts
+    # Compare against Zero ClassList.db & 5 core SDB row counts
     z_classes: List[str] = []
-    conn = open_ro(sdb_dir / "ClassList.db")
-    for (_h, blob) in conn.execute("SELECT Hash, SerializedBinary FROM ClassList"):
-        cnt = struct.unpack_from("<I", blob, 0)[0]
-        cid = bytes(blob)[4 : 4 + (cnt - 1) * 2].decode("utf-16le")
-        z_classes.append(cid)
-    conn.close()
+    class_list_path = sdb_dir / "ClassList.db"
+    if class_list_path.exists():
+        conn = open_ro(class_list_path)
+        for (_h, blob) in conn.execute("SELECT Hash, SerializedBinary FROM ClassList"):
+            cnt = struct.unpack_from("<I", blob, 0)[0]
+            cid = bytes(blob)[4 : 4 + (cnt - 1) * 2].decode("utf-16le")
+            z_classes.append(cid)
+        conn.close()
 
     zero_core_counts: Dict[str, int] = {}
     for key_label, db_name in [
@@ -483,7 +649,10 @@ def compare_tables_and_enums(
         ("ItemPackageInfo", "ItemPackageInfoList.db"),
         ("ItemDisassemblyInfo", "ItemDisassemblyInfo.db"),
     ]:
-        c = open_ro(sdb_dir / db_name)
+        p_db = sdb_dir / db_name
+        if not p_db.exists():
+            continue
+        c = open_ro(p_db)
         t = c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone()[0]
         zero_core_counts[key_label] = c.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
         c.close()
@@ -505,7 +674,7 @@ def compare_tables_and_enums(
     )
 
     return {
-        "zero_total_sqlite_files": 148,
+        "zero_total_sqlite_files": zero_total_sqlite,
         "zero_sdb_subdir_files": len(zero_sdb_stems),
         "legacy_dblist_logical_paths": sum(len(v) for v in dblist_stems.values()),
         "legacy_dblist_unique_xml_stems": len(dblist_stems),
@@ -542,11 +711,12 @@ def build_downgrade_sanitization_rules() -> List[Dict[str, str]]:
         {
             "rule_id": "SAN-02",
             "target": "ForceInfo_KR.db -> ForceInfo",
-            "trigger_va": "JFZR.exe VA 0x0083E010 / 0x0083E02D (cmp edi, 5; jbe + positional stream shift)",
+            "trigger_va": "JFZR.exe cmp VA 0x0083E010 (cmp edi, 5; jbe; logger call VA 0x0083E02D)",
             "action": (
                 "Rename ForceInfo_KR / ForceOptionInfo_KR back to ForceInfo / ForceOptionInfo; re-insert "
                 "bool UseEventIcon=true after IconPath; move QuestOpenCondition ahead of ForceStatuses to "
-                "restore positional stream alignment; and clamp ForceStatuses.size() <= 5 (legacy ForceInfo.xml uses 4..5 entries; > 5 triggers VA 0x0083E02D)."
+                "restore positional stream alignment; and clamp ForceStatuses.size() <= 5 (5 is valid under "
+                "cmp edi, 5; jbe @ VA 0x0083E010; > 5 errors)."
             ),
         },
         {
@@ -571,12 +741,13 @@ def build_downgrade_sanitization_rules() -> List[Dict[str, str]]:
         },
         {
             "rule_id": "SAN-05",
-            "target": "ParallelMazeInfo / RaidInfo / BuildingEventInfo Hard Caps",
-            "trigger_va": "JFZR.exe VAs 0x0085E373 (50), 0x008C09D7 (20), 0x016D3E29 (30), 0x0086088A (6)",
+            "target": "ParallelMazeInfo / RaidInfo / BuildingEventInfo / SkillInfo Hard Caps",
+            "trigger_va": "JFZR.exe cmp VAs 0x0085E352 (<50), 0x008C09B7 (<=20), 0x016D3E0A (<=30), 0x0086086A (==6), 0x0059D91B (PASSIVE)",
             "action": (
-                "Enforce ParallelMazeInfo::Ability effect_id <= 50 chars, ParallelMazeInfo NpcRankInfos.size() == 6, "
-                "RaidInfo region_id <= 20 chars, BuildingEventInfo MaxFloor <= 30, and GuildSkill SkillType == 'PASSIVE' "
-                "(VA 0x0059D93C)."
+                "Enforce ParallelMazeInfo::Ability effect_id < 50 chars (cmp @ 0x0085E352), ParallelMazeInfo "
+                "NpcRankInfos.size() == 6 (cmp @ 0x0086086A), RaidInfo 1 <= region_id <= 20 chars (cmp @ 0x008C09B7), "
+                "BuildingEventInfo MaxFloor <= 30 (cmp @ 0x016D3E0A), and GuildSkill SkillType == 'PASSIVE' "
+                "(cmp @ 0x0059D91B)."
             ),
         },
         {

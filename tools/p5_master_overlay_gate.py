@@ -18,13 +18,17 @@ Executes 5 comprehensive client/overlay verification gates:
 from __future__ import annotations
 
 import argparse
+import base64
+import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -32,10 +36,46 @@ import xml.etree.ElementTree as ET
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
 
-DEFAULT_LUA51 = Path("/usr/bin/lua5.1")
-DEFAULT_LUAC51 = Path("/usr/bin/luac5.1")
-DEFAULT_RESOURCE_ROOT = Path("/var/tmp/kritika_work/runtime/Resource")
-DEFAULT_TEMP_ROOT = Path("/var/tmp/kritika_work/build_S10")
+
+def _discover_binary(env_keys: tuple[str, ...], names: tuple[str, ...], fallback: Path) -> Path:
+    for ek in env_keys:
+        val = os.environ.get(ek)
+        if val and Path(val).is_file():
+            return Path(val)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return fallback
+
+
+def _discover_resource_root() -> Path:
+    env_res = os.environ.get("KRITIKA_RESOURCE_ROOT")
+    if env_res and Path(env_res).is_dir():
+        return Path(env_res)
+    here = Path(__file__).resolve()
+    for ancestor in [here.parents[1], *here.parents[2:6]]:
+        for rel in ("Resource", "runtime/Resource"):
+            cand = ancestor / rel
+            try:
+                if (cand / "Common/Script/AIScripts/Constants.lua").is_file():
+                    return cand
+            except OSError:
+                continue
+    for fb in (Path(r"E:\疾风之刃\Resource"), Path("/var/tmp/kritika_work/runtime/Resource")):
+        try:
+            if fb.is_dir():
+                return fb
+        except OSError:
+            continue
+    return Path("/var/tmp/kritika_work/runtime/Resource")
+
+
+DEFAULT_LUA51 = _discover_binary(("LUA51_BIN",), ("lua5.1", "lua51"), Path("/usr/bin/lua5.1"))
+DEFAULT_LUAC51 = _discover_binary(("LUAC51_BIN",), ("luac5.1", "luac51"), Path("/usr/bin/luac5.1"))
+DEFAULT_RESOURCE_ROOT = _discover_resource_root()
+DEFAULT_TEMP_ROOT = Path(tempfile.gettempdir()) / "kritika123_p5_s10_gate"
+WINDOWS_CSC5_PATH = Path(r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe")
 
 UTF8_BOM = b"\xef\xbb\xbf"
 MAX_WORKTREE_FILE_BYTES = 10 * 1024 * 1024  # 10 MiB strict redline
@@ -311,6 +351,8 @@ def gate_1_ps51_and_cmd_scan(pending: set[str]) -> dict[str, object]:
         issues = []
         if raw.startswith(UTF8_BOM):
             issues.append("unexpected_utf8_bom_in_cmd_batch")
+        if any(b >= 0x80 for b in raw):
+            issues.append("non_ascii_byte_in_cmd_batch")
         bare_lf = len(re.findall(rb"(?<!\r)\n", raw))
         bare_cr = len(re.findall(rb"\r(?!\n)", raw))
         if bare_lf > 0 or bare_cr > 0:
@@ -324,6 +366,49 @@ def gate_1_ps51_and_cmd_scan(pending: set[str]) -> dict[str, object]:
                 }
             )
 
+    windows_ps51_ast_result: dict[str, object] = {"executed": False, "status": "SKIPPED_NON_WINDOWS"}
+    if os.name == "nt":
+        win_ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        if win_ps.is_file():
+            ast_script = (
+                "$ErrorActionPreference='Stop';"
+                "$errs=@();"
+                "foreach($f in Get-ChildItem -LiteralPath . -Filter '*.ps1' -Recurse -File){"
+                "$t=$null;$p=$null;"
+                "$ast=[Management.Automation.Language.Parser]::ParseFile($f.FullName,[ref]$t,[ref]$p);"
+                "if($p.Count -gt 0){foreach($e in $p){$errs+=($f.Name+':'+$e.Message)}};"
+                "$mod=@($t|Where-Object{@('QuestionQuestion','QuestionQuestionEquals','QuestionDot','QuestionLBracket','AndAnd','OrOr') -contains $_.Kind.ToString()});"
+                "if($mod.Count -gt 0){$errs+=($f.Name+':PS7Token')};"
+                "$tern=$ast.Find({param($n) $n.GetType().Name -eq 'TernaryExpressionAst'},$true);"
+                "if($null -ne $tern){$errs+=($f.Name+':TernaryAst')}"
+                "};"
+                "if($errs.Count -gt 0){$errs -join '; ' | Write-Error; exit 2};"
+                "Write-Output 'PS51_AST_OK'; exit 0"
+            )
+            encoded_cmd = base64.b64encode(ast_script.encode("utf-16-le")).decode("ascii")
+            r_ast = subprocess.run(
+                [str(win_ps), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded_cmd],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            ast_ok = r_ast.returncode == 0 and "PS51_AST_OK" in r_ast.stdout
+            windows_ps51_ast_result = {
+                "executed": True,
+                "status": "PASS" if ast_ok else "FAIL",
+                "powershell_exe": str(win_ps),
+                "output": (r_ast.stdout + r_ast.stderr).strip()[:400],
+            }
+            if not ast_ok:
+                ps1_violations.append(
+                    {
+                        "file": "<windows_ps51_ast_parser>",
+                        "is_pending_or_modified": True,
+                        "issues": [windows_ps51_ast_result["output"] or "native_ps51_ast_failed"],
+                    }
+                )
+
     ok = not ps1_violations and not cmd_violations
     return {
         "status": "PASS" if ok else "FAIL",
@@ -332,6 +417,7 @@ def gate_1_ps51_and_cmd_scan(pending: set[str]) -> dict[str, object]:
             1 for p in ps1_files if p.relative_to(REPO_ROOT).as_posix() in pending
         ),
         "cmd_scanned": len(cmd_files),
+        "windows_ps51_ast": windows_ps51_ast_result,
         "ps1_violations": ps1_violations,
         "cmd_violations": cmd_violations,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
@@ -618,7 +704,7 @@ def scan_csharp5_file(source: str) -> list[str]:
     return issues
 
 
-def gate_2_csharp5_scan() -> dict[str, object]:
+def gate_2_csharp5_scan(temp_dir: Path) -> dict[str, object]:
     t0 = time.perf_counter()
     cs_files = sorted(REPO_ROOT.rglob("*.cs"))
     violations: list[dict[str, object]] = []
@@ -634,6 +720,49 @@ def gate_2_csharp5_scan() -> dict[str, object]:
                     "issues": file_issues,
                 }
             )
+
+    csc5_compile: dict[str, object] = {"executed": False, "status": "SKIPPED_NON_WINDOWS"}
+    if os.name == "nt" and WINDOWS_CSC5_PATH.is_file():
+        launcher_cs = REPO_ROOT / "kritika_test/tools/KritikaLauncher.cs"
+        if launcher_cs.is_file():
+            out_exe = temp_dir / "KritikaLauncher_s10_gate.exe"
+            cmd = [
+                str(WINDOWS_CSC5_PATH),
+                "/nologo",
+                "/langversion:5",
+                "/platform:x86",
+                "/target:winexe",
+                "/optimize+",
+                "/codepage:65001",
+                "/r:System.Core.dll",
+                "/r:System.Windows.Forms.dll",
+                "/r:System.Drawing.dll",
+                "/r:System.Xml.dll",
+                f"/out:{out_exe}",
+                str(launcher_cs),
+            ]
+            r_csc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            compiled_ok = r_csc.returncode == 0 and out_exe.is_file()
+            out_exe.unlink(missing_ok=True)
+            csc5_compile = {
+                "executed": True,
+                "status": "PASS" if compiled_ok else "FAIL",
+                "compiler": str(WINDOWS_CSC5_PATH),
+                "target": launcher_cs.relative_to(REPO_ROOT).as_posix(),
+                "returncode": r_csc.returncode,
+                "output": (r_csc.stdout + r_csc.stderr).strip()[:600],
+            }
+            if not compiled_ok:
+                violations.append(
+                    {
+                        "file": launcher_cs.relative_to(REPO_ROOT).as_posix(),
+                        "lines": len(launcher_cs.read_text(encoding="utf-8-sig", errors="replace").splitlines()),
+                        "issues": [f"csc_langversion5_compile_failed:{csc5_compile['output']}"],
+                    }
+                )
+    elif os.name == "nt":
+        csc5_compile = {"executed": False, "status": "SKIPPED_CSC_NOT_FOUND"}
+
     return {
         "status": "PASS" if not violations else "FAIL",
         "cs_files_scanned": len(cs_files),
@@ -644,6 +773,7 @@ def gate_2_csharp5_scan() -> dict[str, object]:
             }
             for p in cs_files
         ],
+        "windows_csc5_compile": csc5_compile,
         "violations": violations,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
     }
@@ -711,20 +841,159 @@ end
 """
 
 
+def _strip_lua_comments_and_strings(source: str) -> str:
+    """Strip Lua 5.1 comments (-- and --[[...]]) and string literals ('...', "...", [[...]])."""
+    out: list[str] = []
+    n = len(source)
+    i = 0
+
+    def _match_long_bracket(pos: int) -> int:
+        if pos >= n or source[pos] != "[":
+            return -1
+        j = pos + 1
+        while j < n and source[j] == "=":
+            j += 1
+        if j < n and source[j] == "[":
+            return j - pos - 1
+        return -1
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if ch == "-" and nxt == "-":
+            eqs = _match_long_bracket(i + 2)
+            if eqs >= 0:
+                close = "]" + ("=" * eqs) + "]"
+                end = source.find(close, i + 4 + eqs)
+                if end == -1:
+                    out.append("\n" * source.count("\n", i))
+                    break
+                out.append("\n" * source.count("\n", i, end + len(close)))
+                i = end + len(close)
+                continue
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == "[":
+            eqs = _match_long_bracket(i)
+            if eqs >= 0:
+                close = "]" + ("=" * eqs) + "]"
+                end = source.find(close, i + 2 + eqs)
+                out.append('""')
+                if end == -1:
+                    out.append("\n" * source.count("\n", i))
+                    break
+                out.append("\n" * source.count("\n", i, end + len(close)))
+                i = end + len(close)
+                continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append('""')
+            i += 1
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    if source[i + 1] == "\n":
+                        out.append("\n")
+                    i += 2
+                    continue
+                if source[i] == quote:
+                    i += 1
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+LUA51_FORBIDDEN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("lua52_goto_keyword", re.compile(r"\bgoto\s+[A-Za-z_][A-Za-z0-9_]*\b")),
+    ("lua52_label_syntax", re.compile(r"::[A-Za-z_][A-Za-z0-9_]*::")),
+    ("lua53_floor_div_operator", re.compile(r"//")),
+    ("lua53_bitwise_and_or", re.compile(r"[&|]")),
+    ("lua52_table_unpack", re.compile(r"\btable\.unpack\b")),
+]
+
+
+def scan_lua51_static(lua_files: list[Path]) -> list[dict[str, str]]:
+    """Static Lua 5.1 compliance & bracket-balance check that works without a Lua 5.1 binary."""
+    errors: list[dict[str, str]] = []
+    matching_open = {")": "(", "]": "[", "}": "{"}
+    for lf in lua_files:
+        rel = lf.relative_to(REPO_ROOT).as_posix()
+        txt = lf.read_text(encoding="utf-8-sig", errors="replace")
+        stripped = _strip_lua_comments_and_strings(txt)
+        for ln_no, line in enumerate(stripped.splitlines(), 1):
+            for rule_name, pat in LUA51_FORBIDDEN_PATTERNS:
+                m = pat.search(line)
+                if m:
+                    errors.append({"file": rel, "error": f"L{ln_no}:{rule_name}({m.group(0)})"})
+        stack: list[tuple[str, int]] = []
+        ln = 1
+        for ch in stripped:
+            if ch == "\n":
+                ln += 1
+            elif ch in ("(", "[", "{"):
+                stack.append((ch, ln))
+            elif ch in (")", "]", "}"):
+                if not stack or stack[-1][0] != matching_open[ch]:
+                    errors.append({"file": rel, "error": f"L{ln}:unmatched_bracket('{ch}')"})
+                else:
+                    stack.pop()
+        for open_br, open_ln in stack:
+            errors.append({"file": rel, "error": f"L{open_ln}:unclosed_bracket('{open_br}')"})
+    return errors
+
+
 def gate_3_lua51_execution(
-    lua_bin: Path, luac_bin: Path, resource_root: Path, temp_dir: Path
+    lua_bin: Path,
+    luac_bin: Path,
+    resource_root: Path,
+    temp_dir: Path,
+    require_lua: bool = False,
 ) -> dict[str, object]:
     t0 = time.perf_counter()
+    lua_files = sorted(REPO_ROOT.rglob("*.lua"))
+    static_errors = scan_lua51_static(lua_files)
+
     if not lua_bin.is_file():
-        return {"status": "FAIL", "reason": f"Missing Lua 5.1 binary: {lua_bin}"}
+        if static_errors:
+            return {
+                "status": "FAIL",
+                "reason": f"Static Lua 5.1 syntax violation(s) found and Lua 5.1 binary unavailable: {lua_bin}",
+                "lua_files_static_checked": len(lua_files),
+                "static_syntax_errors": static_errors,
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+        if require_lua:
+            return {
+                "status": "FAIL",
+                "reason": f"Missing required Lua 5.1 binary (--require-lua): {lua_bin}",
+                "lua_files_static_checked": len(lua_files),
+                "static_syntax_errors": [],
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+        return {
+            "status": "SKIP_UNAVAILABLE",
+            "reason": (
+                f"Lua 5.1 binary not installed on host ({lua_bin}); "
+                f"all {len(lua_files)} repository .lua files passed static Lua 5.1 syntax checks "
+                "(pass --require-lua or --lua51 <path> to enforce live Lua 5.1 execution)."
+            ),
+            "lua_files_static_checked": len(lua_files),
+            "static_syntax_errors": [],
+            "runtime_checks": [],
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
 
     ver_proc = subprocess.run([str(lua_bin), "-v"], capture_output=True, text=True, timeout=10)
     ver_str = (ver_proc.stdout + ver_proc.stderr).strip()
     if "Lua 5.1" not in ver_str:
         return {"status": "FAIL", "reason": f"Expected Lua 5.1, got: {ver_str}"}
 
-    lua_files = sorted(REPO_ROOT.rglob("*.lua"))
-    syntax_errors: list[dict[str, str]] = []
+    syntax_errors: list[dict[str, str]] = list(static_errors)
 
     loader_script = temp_dir / "lua51_syntax_loader.lua"
     loader_script.write_text(
@@ -1078,6 +1347,42 @@ def gate_4_xml_json_and_overlay_manifest(
 
     idempotency_result = _verify_idempotent_overlay_engine(temp_dir)
 
+    wrapper_test_result: dict[str, object] = {"executed": False, "status": "SKIPPED_MISSING"}
+    wrapper_test_script = TOOLS_DIR / "test-server-wrappers.py"
+    if wrapper_test_script.is_file():
+        r_wrap = subprocess.run(
+            [sys.executable, str(wrapper_test_script)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        wrapper_test_result = {
+            "executed": True,
+            "status": "PASS" if r_wrap.returncode == 0 else "FAIL",
+            "returncode": r_wrap.returncode,
+            "output": (r_wrap.stdout + r_wrap.stderr).strip()[:400],
+        }
+
+    overlay_ps1_test_result: dict[str, object] = {"executed": False, "status": "SKIPPED_NON_WINDOWS"}
+    overlay_test_script = TOOLS_DIR / "test-overlay.ps1"
+    if os.name == "nt" and overlay_test_script.is_file():
+        win_ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        if win_ps.is_file():
+            r_ov = subprocess.run(
+                [str(win_ps), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(overlay_test_script)],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            overlay_ps1_test_result = {
+                "executed": True,
+                "status": "PASS" if r_ov.returncode == 0 else "FAIL",
+                "returncode": r_ov.returncode,
+                "output": (r_ov.stdout + r_ov.stderr).strip()[-500:],
+            }
+
     warnings: list[str] = []
     failures: list[str] = []
     if xml_errors:
@@ -1086,6 +1391,10 @@ def gate_4_xml_json_and_overlay_manifest(
         failures.append(f"{len(json_errors)} JSON well-formedness/duplicate-key error(s)")
     if manifest_format_errors:
         failures.append(f"{len(manifest_format_errors)} overlay.sha256 format error(s)")
+    if wrapper_test_result.get("status") == "FAIL":
+        failures.append("tools/test-server-wrappers.py failed")
+    if overlay_ps1_test_result.get("status") == "FAIL":
+        failures.append("tools/test-overlay.ps1 failed")
     if manifest_sha_mismatches:
         msg = f"{len(manifest_sha_mismatches)} overlay.sha256 SHA-256 mismatch(es)"
         if stage2_full or strict:
@@ -1116,6 +1425,8 @@ def gate_4_xml_json_and_overlay_manifest(
             "unlisted_overlay_files": unlisted_overlay_files,
         },
         "idempotent_apply_rollback_simulation": idempotency_result,
+        "test_server_wrappers": wrapper_test_result,
+        "test_overlay_ps1": overlay_ps1_test_result,
         "warnings": warnings,
         "failures": failures,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
@@ -1231,12 +1542,13 @@ def run_overlay_gate(args: argparse.Namespace) -> dict[str, object]:
         pending, tracked = git_pending_and_tracked(REPO_ROOT)
 
         g1 = gate_1_ps51_and_cmd_scan(pending)
-        g2 = gate_2_csharp5_scan()
+        g2 = gate_2_csharp5_scan(run_temp)
         g3 = gate_3_lua51_execution(
-            Path(args.lua).resolve(),
-            Path(args.luac).resolve(),
+            Path(args.lua),
+            Path(args.luac),
             Path(args.resource_root).resolve(),
             run_temp,
+            require_lua=bool(args.require_lua),
         )
         g4 = gate_4_xml_json_and_overlay_manifest(run_temp, stage2_full, strict)
         g5 = gate_5_redline_scan(pending, tracked)
@@ -1248,13 +1560,20 @@ def run_overlay_gate(args: argparse.Namespace) -> dict[str, object]:
             "4_xml_json_and_idempotent_overlay": g4,
             "5_git_redline_secrets_and_fake_perf": g5,
         }
-        overall_ok = all(g["status"] == "PASS" for g in gates.values())
+        skipped_gates = [name for name, g in gates.items() if g["status"] == "SKIP_UNAVAILABLE"]
+        overall_ok = all(
+            g["status"] == "PASS"
+            or (name == "3_lua51_real_execution" and g["status"] == "SKIP_UNAVAILABLE" and not args.require_lua)
+            for name, g in gates.items()
+        )
         return {
             "gate": "kritika123_p5_master_overlay_gate",
-            "date": "2026-12-09",
+            "date": datetime.date.today().isoformat(),
+            "platform": sys.platform,
             "mode": "stage2-full" if stage2_full else "stage1-baseline",
             "strict": strict,
             "overall_status": "PASS" if overall_ok else "FAIL",
+            "gates_skipped_unavailable": skipped_gates,
             "gates": gates,
             "total_elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         }
@@ -1288,6 +1607,8 @@ def main() -> int:
     )
     ap.add_argument(
         "--lua",
+        "--lua51",
+        dest="lua",
         default=str(DEFAULT_LUA51),
         help="Path to genuine Lua 5.1 interpreter",
     )
@@ -1295,6 +1616,11 @@ def main() -> int:
         "--luac",
         default=str(DEFAULT_LUAC51),
         help="Path to Lua 5.1 bytecode compiler",
+    )
+    ap.add_argument(
+        "--require-lua",
+        action="store_true",
+        help="Fail Gate 3 if a native lua5.1 binary is unavailable instead of reporting SKIP_UNAVAILABLE",
     )
     ap.add_argument(
         "--resource-root",

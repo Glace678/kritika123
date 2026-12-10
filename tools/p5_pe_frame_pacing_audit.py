@@ -8,20 +8,41 @@ from the reference x86 PE32 client without executing or modifying any binary.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
+import os
+import platform
 import struct
 import sys
 from pathlib import Path
 
-DEFAULT_PYDEPS = Path("/var/tmp/kritika_work/pydeps")
-if DEFAULT_PYDEPS.is_dir() and str(DEFAULT_PYDEPS) not in sys.path:
-    sys.path.insert(0, str(DEFAULT_PYDEPS))
-
-DEFAULT_EXE = Path("/var/tmp/kritika_work/runtime/client_ref/JFZR.exe")
-DEFAULT_COMMON_DLL = Path("/var/tmp/kritika_work/zero_ref/kritika_test/allmCommonDLL_NoOpt.dll")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = REPO_ROOT / "docs" / "ENGINE_CONFIG_REGISTRY_490.json"
+
+
+def _discover_client_file(filename: str) -> Path:
+    candidates: list[Path] = []
+    env_dir = os.environ.get("KRITIKA_CLIENT_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir) / filename)
+    env_root = os.environ.get("KRITIKA_GAME_ROOT")
+    if env_root:
+        candidates.append(Path(env_root) / "kritika_test" / filename)
+    candidates.extend([
+        REPO_ROOT / "kritika_test" / filename,
+        REPO_ROOT.parent / "kritika_test" / filename,
+        REPO_ROOT.parents[2] / "kritika_test" / filename if len(REPO_ROOT.parents) > 2 else REPO_ROOT / filename,
+        Path(r"E:\疾风之刃\kritika_test") / filename,
+    ])
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return Path(r"E:\疾风之刃\kritika_test") / filename
+
+
+DEFAULT_EXE = _discover_client_file("JFZR.exe")
+DEFAULT_COMMON_DLL = _discover_client_file("allmCommonDLL_NoOpt.dll")
 
 EXPECTED_JFZR_SHA256 = "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9"
 EXPECTED_JFZR_SIZE = 47505920
@@ -370,7 +391,7 @@ def run_audit(exe_path: Path, registry_path: Path | None = None, common_dll_path
         "estimated_fixed_overhead_mib": {
             "jfzr_exe_image": round(size_of_image / MIB, 2),
             "system_wow64_and_runtime_dlls_est": 380.0,
-            "d3d9_or_dxvk_umd_and_shader_ heaps_est": 420.0,
+            "d3d9_or_dxvk_umd_and_shader_heaps_est": 420.0,
             "thread_stacks_48_threads_x_1mib_reserve": 48.0,
             "physx_scaleform_fmod_libcef_heaps_est": 520.0,
         },
@@ -414,8 +435,8 @@ def run_audit(exe_path: Path, registry_path: Path | None = None, common_dll_path
 
     return {
         "schema_version": "p5-pe-frame-pacing-audit-v1",
-        "audit_date": "2026-12-09",
-        "execution_environment": "Linux read-only static PE32/x86 binary audit (pefile + capstone); zero Windows runtime FPS fabricated",
+        "audit_date": datetime.date.today().isoformat(),
+        "execution_environment": f"{platform.system()} read-only static PE32/x86 binary audit (pefile + capstone); zero runtime FPS fabricated",
         "pe_header": {
             "file_name": exe_path.name,
             "file_size_bytes": len(raw),

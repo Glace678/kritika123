@@ -1,1 +1,437 @@
-{"schema":"kritika.p5.s08.controller_matrix.v1","generated_by":"tools/p5_build_console_overlay.py","profile_count":6,"profiles":[{"id":"xbox-wireless","console_profile_xml":"xbox-wireless-4k-tv.xml","vdf_filename":"steam_input_xbox_wireless.vdf","display_name":"Xbox Wireless Controller (Series X|S / One)","controller_type":"controller_xboxone","usb_vid_pid":["0x045E:0x02FD","0x045E:0x0B12","0x045E:0x028E"],"transport_layer":"Native XInput 1.3 (XINPUT1_3.dll) + Steam Input Chord Layer for LB/RB/LT/RT skill chords","glyph_labels":{"south":"A","east":"B","west":"X","north":"Y","lb":"LB","rb":"RB","lt":"LT","rt":"RT","select":"View","start":"Menu"},"stick_sensor_type":"ALPS Potentiometer","deadzone":{"left_inner":0.08,"left_outer":0.94,"left_gamma":1.3,"right_inner":0.08,"right_outer":0.94,"right_gamma":1.4,"trigger_threshold_u8":24,"trigger_outer_u8":245},"display_target":{"native_width":3840,"native_height":2160,"safe_width":3840,"safe_height":2160,"aspect_label":"16:9 (4K UHD TV)","default_windows_dpi_pct":150,"requires_highdpiaware":true,"screen_mode":0,"borderless_pos":[0,0],"camera_fov_deg":45,"recommended_ui_scale":1.0,"max_fps":120,"refresh_rate_lock":0},"engine_budget":{"warmup_mib":96,"anim_cache_mib":48,"tex_cache_mib":96,"fx_cache_mib":20,"map_cache_mib":24,"physx_hz":60,"physx_iter":8,"shadow":1,"bloom":2,"effect_perf":2,"object_qty":2,"render_dist":1000},"extra_hardware_bindings":{}},{"id":"dualsense-ps5","console_profile_xml":"dualsense-ps5-4k-tv.xml","vdf_filename":"steam_input_dualsense_ps5.vdf","display_name":"Sony DualSense Wireless Controller (PS5)","controller_type":"controller_ps5","usb_vid_pid":["0x054C:0x0CE6","0x054C:0x0DF2"],"transport_layer":"Steam Input HID -> XInput Translation (required because JFZR.exe lacks JoyShockLibrary.dll/hidapi.dll)","glyph_labels":{"south":"Cross","east":"Circle","west":"Square","north":"Triangle","lb":"L1","rb":"R1","lt":"L2","rt":"R2","select":"Create","start":"Options"},"stick_sensor_type":"Potentiometer / DualSense Edge Module","deadzone":{"left_inner":0.07,"left_outer":0.95,"left_gamma":1.3,"right_inner":0.07,"right_outer":0.95,"right_gamma":1.38,"trigger_threshold_u8":20,"trigger_outer_u8":245},"display_target":{"native_width":3840,"native_height":2160,"safe_width":3840,"safe_height":2160,"aspect_label":"16:9 (4K UHD TV)","default_windows_dpi_pct":150,"requires_highdpiaware":true,"screen_mode":0,"borderless_pos":[0,0],"camera_fov_deg":45,"recommended_ui_scale":1.0,"max_fps":120,"refresh_rate_lock":0},"engine_budget":{"warmup_mib":96,"anim_cache_mib":48,"tex_cache_mib":96,"fx_cache_mib":20,"map_cache_mib":24,"physx_hz":60,"physx_iter":8,"shadow":1,"bloom":2,"effect_perf":2,"object_qty":2,"render_dist":1000},"extra_hardware_bindings":{"touchpad_left_click":"N (ShowWorldMapWindow)","touchpad_right_click":"ToggleActionSet(TownMenuCursor)","touchpad_surface_in_town":"RelativeMouseCursor","gyro_in_town_cursor":"PrecisionMouseCursor (activated while touching touchpad or holding L2)"}},{"id":"switch-pro","console_profile_xml":"switch-pro-1080p.xml","vdf_filename":"steam_input_switch_pro.vdf","display_name":"Nintendo Switch Pro Controller","controller_type":"controller_switch_pro","usb_vid_pid":["0x057E:0x2009"],"transport_layer":"Steam Input HID -> XInput Translation (positional South/East/West/North layout + digital ZL/ZR instant threshold)","glyph_labels":{"south":"B (South)","east":"A (East)","west":"Y (West)","north":"X (North)","lb":"L","rb":"R","lt":"ZL","rt":"ZR","select":"Minus (-)","start":"Plus (+)"},"stick_sensor_type":"Switch Pro Long-Throw Potentiometer (requires 10% inner deadzone for snapback filtering)","deadzone":{"left_inner":0.1,"left_outer":0.92,"left_gamma":1.28,"right_inner":0.1,"right_outer":0.92,"right_gamma":1.35,"trigger_threshold_u8":8,"trigger_outer_u8":255},"display_target":{"native_width":1920,"native_height":1080,"safe_width":1920,"safe_height":1080,"aspect_label":"16:9 (1080p Monitor / TV)","default_windows_dpi_pct":100,"requires_highdpiaware":true,"screen_mode":0,"borderless_pos":[0,0],"camera_fov_deg":45,"recommended_ui_scale":1.0,"max_fps":60,"refresh_rate_lock":0},"engine_budget":{"warmup_mib":64,"anim_cache_mib":32,"tex_cache_mib":64,"fx_cache_mib":16,"map_cache_mib":16,"physx_hz":60,"physx_iter":8,"shadow":1,"bloom":1,"effect_perf":1,"object_qty":1,"render_dist":900},"extra_hardware_bindings":{"capture_button":"F9 (ScreenShot)","abxy_positional_mode":"Physical South(B)=Jump/Confirm, East(A)=Dodge/Cancel, West(Y)=NormalAttack, North(X)=SpecialAttack"}},{"id":"steam-deck","console_profile_xml":"steam-deck-800p.xml","vdf_filename":"steam_input_steam_deck.vdf","display_name":"Valve Steam Deck / Steam Deck OLED (1280x800 16:10)","controller_type":"controller_neptune","usb_vid_pid":["0x28DE:0x1205"],"transport_layer":"Steam Input Native Neptune Controller (XInput + L4/R4/L5/R5 Paddles + Dual Trackpads)","glyph_labels":{"south":"A","east":"B","west":"X","north":"Y","lb":"L1","rb":"R1","lt":"L2","rt":"R2","select":"View","start":"Menu"},"stick_sensor_type":"Capacitive Touch Thumbsticks","deadzone":{"left_inner":0.07,"left_outer":0.95,"left_gamma":1.25,"right_inner":0.07,"right_outer":0.95,"right_gamma":1.32,"trigger_threshold_u8":20,"trigger_outer_u8":245},"display_target":{"native_width":1280,"native_height":800,"safe_width":1280,"safe_height":720,"aspect_label":"16:10 Handheld (1280x800 native / 1280x720 safe-16:9 centered @ Y+40)","default_windows_dpi_pct":100,"requires_highdpiaware":true,"screen_mode":0,"borderless_pos":[0,40],"camera_fov_deg":48,"recommended_ui_scale":1.15,"max_fps":90,"refresh_rate_lock":0},"engine_budget":{"warmup_mib":64,"anim_cache_mib":32,"tex_cache_mib":64,"fx_cache_mib":16,"map_cache_mib":16,"physx_hz":60,"physx_iter":8,"shadow":0,"bloom":1,"effect_perf":1,"object_qty":1,"render_dist":800},"extra_hardware_bindings":{"grip_l4":"Shift (Defence / Instant Dodge without releasing right thumb)","grip_r4":"Space (Jump / Aerial Cancel)","grip_l5":"Tab (DeadlySkillMode / EX Awakening)","grip_r5":"CapsLock (ExpandQuickSlotSwap)","right_trackpad":"1:1 Direct Mouse Cursor (Click = LeftMouse, Hold LT + Click = RightMouse)","left_trackpad":"Touch Menu Quick Access (I Inventory / K Skill / L Quest / N WorldMap)"}},{"id":"rog-ally","console_profile_xml":"rog-ally-1080p-120hz.xml","vdf_filename":"steam_input_rog_ally.vdf","display_name":"ASUS ROG Ally / ROG Ally X (1920x1080 120Hz)","controller_type":"controller_xboxone","usb_vid_pid":["0x0B05:0x1ABE","0x0B05:0x1B4C"],"transport_layer":"Armoury Crate SE Gamepad Mode (XInput 1.3) + Steam Input Chord Layer + M1/M2 Back Paddles","glyph_labels":{"south":"A","east":"B","west":"X","north":"Y","lb":"LB","rb":"RB","lt":"LT","rt":"RT","select":"View","start":"Menu"},"stick_sensor_type":"Handheld Low-Tension ALPS / Hall-Ready Potentiometer","deadzone":{"left_inner":0.08,"left_outer":0.93,"left_gamma":1.32,"right_inner":0.08,"right_outer":0.93,"right_gamma":1.38,"trigger_threshold_u8":22,"trigger_outer_u8":240},"display_target":{"native_width":1920,"native_height":1080,"safe_width":1920,"safe_height":1080,"aspect_label":"16:9 7-inch 120Hz VRR (Windows default 150% DPI -> requires HIGHDPIAWARE)","default_windows_dpi_pct":150,"requires_highdpiaware":true,"screen_mode":0,"borderless_pos":[0,0],"camera_fov_deg":45,"recommended_ui_scale":1.15,"max_fps":120,"refresh_rate_lock":0},"engine_budget":{"warmup_mib":96,"anim_cache_mib":48,"tex_cache_mib":80,"fx_cache_mib":20,"map_cache_mib":24,"physx_hz":60,"physx_iter":8,"shadow":1,"bloom":1,"effect_perf":1,"object_qty":1,"render_dist":900},"extra_hardware_bindings":{"macro_m1":"Tab (DeadlySkillMode / EX Awakening)","macro_m2":"Shift (Instant Dodge) or Armoury Crate Secondary Chord"}},{"id":"legion-go","console_profile_xml":"legion-go-1600p.xml","vdf_filename":"steam_input_legion_go.vdf","display_name":"Lenovo Legion Go (2560x1600 16:10 144Hz)","controller_type":"controller_xboxone","usb_vid_pid":["0x17EF:0x6182"],"transport_layer":"Legion TrueStrike XInput Mode + Steam Input Chord Layer + Built-in Right Touchpad","glyph_labels":{"south":"A","east":"B","west":"X","north":"Y","lb":"LB","rb":"RB","lt":"LT","rt":"RT","select":"Legion-L/View","start":"Legion-R/Menu"},"stick_sensor_type":"Hall-Effect Magnetic Sensor (ultra-low drift -> 5% inner deadzone)","deadzone":{"left_inner":0.05,"left_outer":0.96,"left_gamma":1.22,"right_inner":0.05,"right_outer":0.96,"right_gamma":1.28,"trigger_threshold_u8":18,"trigger_outer_u8":248},"display_target":{"native_width":2560,"native_height":1600,"safe_width":2560,"safe_height":1440,"aspect_label":"16:10 8.8-inch QHD+ 144Hz (2560x1600 native / 2560x1440 safe-16:9 centered @ Y+80; Windows 175-200% DPI -> requires HIGHDPIAWARE)","default_windows_dpi_pct":200,"requires_highdpiaware":true,"screen_mode":0,"borderless_pos":[0,80],"camera_fov_deg":48,"recommended_ui_scale":1.1,"max_fps":144,"refresh_rate_lock":0},"engine_budget":{"warmup_mib":96,"anim_cache_mib":48,"tex_cache_mib":96,"fx_cache_mib":20,"map_cache_mib":24,"physx_hz":60,"physx_iter":8,"shadow":1,"bloom":1,"effect_perf":1,"object_qty":1,"render_dist":900},"extra_hardware_bindings":{"back_y1":"Shift (Instant Dodge)","back_y2":"Space (Jump)","back_m2":"Tab (DeadlySkillMode / EX Awakening)","back_m3":"CapsLock (ExpandQuickSlotSwap)","right_touchpad":"Town UI Direct Mouse Cursor"}}]}
+{
+  "schema": "kritika.p5.s08.controller_matrix.v1",
+  "generated_by": "tools/p5_build_console_overlay.py",
+  "profile_count": 6,
+  "profiles": [
+    {
+      "id": "xbox-wireless",
+      "console_profile_xml": "xbox-wireless-4k-tv.xml",
+      "vdf_filename": "steam_input_xbox_wireless.vdf",
+      "display_name": "Xbox Wireless Controller (Series X|S / One)",
+      "controller_type": "controller_xboxone",
+      "usb_vid_pid": [
+        "0x045E:0x02FD",
+        "0x045E:0x0B12",
+        "0x045E:0x028E"
+      ],
+      "transport_layer": "Native XInput 1.3 (XINPUT1_3.dll) + Steam Input Chord Layer for LB/RB/LT/RT skill chords",
+      "glyph_labels": {
+        "south": "A",
+        "east": "B",
+        "west": "X",
+        "north": "Y",
+        "lb": "LB",
+        "rb": "RB",
+        "lt": "LT",
+        "rt": "RT",
+        "select": "View",
+        "start": "Menu"
+      },
+      "stick_sensor_type": "ALPS Potentiometer",
+      "deadzone": {
+        "left_inner": 0.08,
+        "left_outer": 0.94,
+        "left_gamma": 1.3,
+        "right_inner": 0.08,
+        "right_outer": 0.94,
+        "right_gamma": 1.4,
+        "trigger_threshold_u8": 24,
+        "trigger_outer_u8": 245
+      },
+      "display_target": {
+        "native_width": 3840,
+        "native_height": 2160,
+        "safe_width": 3840,
+        "safe_height": 2160,
+        "aspect_label": "16:9 (4K UHD TV)",
+        "default_windows_dpi_pct": 150,
+        "requires_highdpiaware": true,
+        "screen_mode": 0,
+        "borderless_pos": [
+          0,
+          0
+        ],
+        "camera_fov_deg": 45,
+        "recommended_ui_scale": 1.0,
+        "max_fps": 120,
+        "refresh_rate_lock": 0
+      },
+      "engine_budget": {
+        "warmup_mib": 96,
+        "anim_cache_mib": 48,
+        "tex_cache_mib": 96,
+        "fx_cache_mib": 20,
+        "map_cache_mib": 24,
+        "physx_hz": 60,
+        "physx_iter": 8,
+        "shadow": 1,
+        "bloom": 2,
+        "effect_perf": 2,
+        "object_qty": 2,
+        "render_dist": 1000
+      },
+      "extra_hardware_bindings": {}
+    },
+    {
+      "id": "dualsense-ps5",
+      "console_profile_xml": "dualsense-ps5-4k-tv.xml",
+      "vdf_filename": "steam_input_dualsense_ps5.vdf",
+      "display_name": "Sony DualSense Wireless Controller (PS5)",
+      "controller_type": "controller_ps5",
+      "usb_vid_pid": [
+        "0x054C:0x0CE6",
+        "0x054C:0x0DF2"
+      ],
+      "transport_layer": "Steam Input HID -> XInput Translation (required because JFZR.exe lacks JoyShockLibrary.dll/hidapi.dll)",
+      "glyph_labels": {
+        "south": "Cross",
+        "east": "Circle",
+        "west": "Square",
+        "north": "Triangle",
+        "lb": "L1",
+        "rb": "R1",
+        "lt": "L2",
+        "rt": "R2",
+        "select": "Create",
+        "start": "Options"
+      },
+      "stick_sensor_type": "Potentiometer / DualSense Edge Module",
+      "deadzone": {
+        "left_inner": 0.07,
+        "left_outer": 0.95,
+        "left_gamma": 1.3,
+        "right_inner": 0.07,
+        "right_outer": 0.95,
+        "right_gamma": 1.38,
+        "trigger_threshold_u8": 20,
+        "trigger_outer_u8": 245
+      },
+      "display_target": {
+        "native_width": 3840,
+        "native_height": 2160,
+        "safe_width": 3840,
+        "safe_height": 2160,
+        "aspect_label": "16:9 (4K UHD TV)",
+        "default_windows_dpi_pct": 150,
+        "requires_highdpiaware": true,
+        "screen_mode": 0,
+        "borderless_pos": [
+          0,
+          0
+        ],
+        "camera_fov_deg": 45,
+        "recommended_ui_scale": 1.0,
+        "max_fps": 120,
+        "refresh_rate_lock": 0
+      },
+      "engine_budget": {
+        "warmup_mib": 96,
+        "anim_cache_mib": 48,
+        "tex_cache_mib": 96,
+        "fx_cache_mib": 20,
+        "map_cache_mib": 24,
+        "physx_hz": 60,
+        "physx_iter": 8,
+        "shadow": 1,
+        "bloom": 2,
+        "effect_perf": 2,
+        "object_qty": 2,
+        "render_dist": 1000
+      },
+      "extra_hardware_bindings": {
+        "touchpad_left_click": "N (ShowWorldMapWindow)",
+        "touchpad_right_click": "ToggleActionSet(TownMenuCursor)",
+        "touchpad_surface_in_town": "RelativeMouseCursor",
+        "gyro_in_town_cursor": "PrecisionMouseCursor (activated while touching touchpad or holding L2)"
+      }
+    },
+    {
+      "id": "switch-pro",
+      "console_profile_xml": "switch-pro-1080p.xml",
+      "vdf_filename": "steam_input_switch_pro.vdf",
+      "display_name": "Nintendo Switch Pro Controller",
+      "controller_type": "controller_switch_pro",
+      "usb_vid_pid": [
+        "0x057E:0x2009"
+      ],
+      "transport_layer": "Steam Input HID -> XInput Translation (positional South/East/West/North layout + digital ZL/ZR instant threshold)",
+      "glyph_labels": {
+        "south": "B (South)",
+        "east": "A (East)",
+        "west": "Y (West)",
+        "north": "X (North)",
+        "lb": "L",
+        "rb": "R",
+        "lt": "ZL",
+        "rt": "ZR",
+        "select": "Minus (-)",
+        "start": "Plus (+)"
+      },
+      "stick_sensor_type": "Switch Pro Long-Throw Potentiometer (requires 10% inner deadzone for snapback filtering)",
+      "deadzone": {
+        "left_inner": 0.1,
+        "left_outer": 0.92,
+        "left_gamma": 1.28,
+        "right_inner": 0.1,
+        "right_outer": 0.92,
+        "right_gamma": 1.35,
+        "trigger_threshold_u8": 8,
+        "trigger_outer_u8": 255
+      },
+      "display_target": {
+        "native_width": 1920,
+        "native_height": 1080,
+        "safe_width": 1920,
+        "safe_height": 1080,
+        "aspect_label": "16:9 (1080p Monitor / TV)",
+        "default_windows_dpi_pct": 100,
+        "requires_highdpiaware": true,
+        "screen_mode": 0,
+        "borderless_pos": [
+          0,
+          0
+        ],
+        "camera_fov_deg": 45,
+        "recommended_ui_scale": 1.0,
+        "max_fps": 60,
+        "refresh_rate_lock": 0
+      },
+      "engine_budget": {
+        "warmup_mib": 64,
+        "anim_cache_mib": 32,
+        "tex_cache_mib": 64,
+        "fx_cache_mib": 16,
+        "map_cache_mib": 16,
+        "physx_hz": 60,
+        "physx_iter": 8,
+        "shadow": 1,
+        "bloom": 1,
+        "effect_perf": 1,
+        "object_qty": 1,
+        "render_dist": 900
+      },
+      "extra_hardware_bindings": {
+        "capture_button": "F9 (ScreenShot)",
+        "abxy_positional_mode": "Physical South(B)=Jump/Confirm, East(A)=Dodge/Cancel, West(Y)=NormalAttack, North(X)=SpecialAttack"
+      }
+    },
+    {
+      "id": "steam-deck",
+      "console_profile_xml": "steam-deck-800p.xml",
+      "vdf_filename": "steam_input_steam_deck.vdf",
+      "display_name": "Valve Steam Deck / Steam Deck OLED (1280x800 16:10)",
+      "controller_type": "controller_neptune",
+      "usb_vid_pid": [
+        "0x28DE:0x1205"
+      ],
+      "transport_layer": "Steam Input Native Neptune Controller (XInput + L4/R4/L5/R5 Paddles + Dual Trackpads)",
+      "glyph_labels": {
+        "south": "A",
+        "east": "B",
+        "west": "X",
+        "north": "Y",
+        "lb": "L1",
+        "rb": "R1",
+        "lt": "L2",
+        "rt": "R2",
+        "select": "View",
+        "start": "Menu"
+      },
+      "stick_sensor_type": "Capacitive Touch Thumbsticks",
+      "deadzone": {
+        "left_inner": 0.07,
+        "left_outer": 0.95,
+        "left_gamma": 1.25,
+        "right_inner": 0.07,
+        "right_outer": 0.95,
+        "right_gamma": 1.32,
+        "trigger_threshold_u8": 20,
+        "trigger_outer_u8": 245
+      },
+      "display_target": {
+        "native_width": 1280,
+        "native_height": 800,
+        "safe_width": 1280,
+        "safe_height": 720,
+        "aspect_label": "16:10 Handheld (1280x800 native / 1280x720 safe-16:9 centered @ Y+40)",
+        "default_windows_dpi_pct": 100,
+        "requires_highdpiaware": true,
+        "screen_mode": 0,
+        "borderless_pos": [
+          0,
+          40
+        ],
+        "camera_fov_deg": 48,
+        "recommended_ui_scale": 1.15,
+        "max_fps": 90,
+        "refresh_rate_lock": 0
+      },
+      "engine_budget": {
+        "warmup_mib": 64,
+        "anim_cache_mib": 32,
+        "tex_cache_mib": 64,
+        "fx_cache_mib": 16,
+        "map_cache_mib": 16,
+        "physx_hz": 60,
+        "physx_iter": 8,
+        "shadow": 0,
+        "bloom": 1,
+        "effect_perf": 1,
+        "object_qty": 1,
+        "render_dist": 800
+      },
+      "extra_hardware_bindings": {
+        "grip_l4": "Shift (Defence / Instant Dodge without releasing right thumb)",
+        "grip_r4": "Space (Jump / Aerial Cancel)",
+        "grip_l5": "Tab (DeadlySkillMode / EX Awakening)",
+        "grip_r5": "CapsLock (ExpandQuickSlotSwap)",
+        "right_trackpad": "1:1 Direct Mouse Cursor (Click = LeftMouse, Hold LT + Click = RightMouse)",
+        "left_trackpad": "Touch Menu Quick Access (I Inventory / K Skill / L Quest / N WorldMap)"
+      }
+    },
+    {
+      "id": "rog-ally",
+      "console_profile_xml": "rog-ally-1080p-120hz.xml",
+      "vdf_filename": "steam_input_rog_ally.vdf",
+      "display_name": "ASUS ROG Ally / ROG Ally X (1920x1080 120Hz)",
+      "controller_type": "controller_xboxone",
+      "usb_vid_pid": [
+        "0x0B05:0x1ABE",
+        "0x0B05:0x1B4C"
+      ],
+      "transport_layer": "Armoury Crate SE Gamepad Mode (XInput 1.3) + Steam Input Chord Layer + M1/M2 Back Paddles",
+      "glyph_labels": {
+        "south": "A",
+        "east": "B",
+        "west": "X",
+        "north": "Y",
+        "lb": "LB",
+        "rb": "RB",
+        "lt": "LT",
+        "rt": "RT",
+        "select": "View",
+        "start": "Menu"
+      },
+      "stick_sensor_type": "Handheld Low-Tension ALPS / Hall-Ready Potentiometer",
+      "deadzone": {
+        "left_inner": 0.08,
+        "left_outer": 0.93,
+        "left_gamma": 1.32,
+        "right_inner": 0.08,
+        "right_outer": 0.93,
+        "right_gamma": 1.38,
+        "trigger_threshold_u8": 22,
+        "trigger_outer_u8": 240
+      },
+      "display_target": {
+        "native_width": 1920,
+        "native_height": 1080,
+        "safe_width": 1920,
+        "safe_height": 1080,
+        "aspect_label": "16:9 7-inch 120Hz VRR (Windows default 150% DPI -> requires HIGHDPIAWARE)",
+        "default_windows_dpi_pct": 150,
+        "requires_highdpiaware": true,
+        "screen_mode": 0,
+        "borderless_pos": [
+          0,
+          0
+        ],
+        "camera_fov_deg": 45,
+        "recommended_ui_scale": 1.15,
+        "max_fps": 120,
+        "refresh_rate_lock": 0
+      },
+      "engine_budget": {
+        "warmup_mib": 96,
+        "anim_cache_mib": 48,
+        "tex_cache_mib": 80,
+        "fx_cache_mib": 20,
+        "map_cache_mib": 24,
+        "physx_hz": 60,
+        "physx_iter": 8,
+        "shadow": 1,
+        "bloom": 1,
+        "effect_perf": 1,
+        "object_qty": 1,
+        "render_dist": 900
+      },
+      "extra_hardware_bindings": {
+        "macro_m1": "Tab (DeadlySkillMode / EX Awakening)",
+        "macro_m2": "Shift (Instant Dodge) or Armoury Crate Secondary Chord"
+      }
+    },
+    {
+      "id": "legion-go",
+      "console_profile_xml": "legion-go-1600p.xml",
+      "vdf_filename": "steam_input_legion_go.vdf",
+      "display_name": "Lenovo Legion Go (2560x1600 16:10 144Hz)",
+      "controller_type": "controller_xboxone",
+      "usb_vid_pid": [
+        "0x17EF:0x6182"
+      ],
+      "transport_layer": "Legion TrueStrike XInput Mode + Steam Input Chord Layer + Built-in Right Touchpad",
+      "glyph_labels": {
+        "south": "A",
+        "east": "B",
+        "west": "X",
+        "north": "Y",
+        "lb": "LB",
+        "rb": "RB",
+        "lt": "LT",
+        "rt": "RT",
+        "select": "Legion-L/View",
+        "start": "Legion-R/Menu"
+      },
+      "stick_sensor_type": "Hall-Effect Magnetic Sensor (ultra-low drift -> 5% inner deadzone)",
+      "deadzone": {
+        "left_inner": 0.05,
+        "left_outer": 0.96,
+        "left_gamma": 1.22,
+        "right_inner": 0.05,
+        "right_outer": 0.96,
+        "right_gamma": 1.28,
+        "trigger_threshold_u8": 18,
+        "trigger_outer_u8": 248
+      },
+      "display_target": {
+        "native_width": 2560,
+        "native_height": 1600,
+        "safe_width": 2560,
+        "safe_height": 1440,
+        "aspect_label": "16:10 8.8-inch QHD+ 144Hz (2560x1600 native / 2560x1440 safe-16:9 centered @ Y+80; Windows 175-200% DPI -> requires HIGHDPIAWARE)",
+        "default_windows_dpi_pct": 200,
+        "requires_highdpiaware": true,
+        "screen_mode": 0,
+        "borderless_pos": [
+          0,
+          80
+        ],
+        "camera_fov_deg": 48,
+        "recommended_ui_scale": 1.1,
+        "max_fps": 144,
+        "refresh_rate_lock": 0
+      },
+      "engine_budget": {
+        "warmup_mib": 96,
+        "anim_cache_mib": 48,
+        "tex_cache_mib": 96,
+        "fx_cache_mib": 20,
+        "map_cache_mib": 24,
+        "physx_hz": 60,
+        "physx_iter": 8,
+        "shadow": 1,
+        "bloom": 1,
+        "effect_perf": 1,
+        "object_qty": 1,
+        "render_dist": 900
+      },
+      "extra_hardware_bindings": {
+        "back_y1": "Shift (Instant Dodge)",
+        "back_y2": "Space (Jump)",
+        "back_m2": "Tab (DeadlySkillMode / EX Awakening)",
+        "back_m3": "CapsLock (ExpandQuickSlotSwap)",
+        "right_touchpad": "Town UI Direct Mouse Cursor"
+      }
+    }
+  ]
+}

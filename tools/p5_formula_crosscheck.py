@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import argparse
 import collections
+import datetime
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -30,9 +32,88 @@ import tempfile
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
-K123_REPO_DEFAULT = Path("/var/tmp/kritika_work/repos/kritika123")
+K123_REPO_DEFAULT = TOOLS_DIR.parent
 K123_ROOT = TOOLS_DIR.parent if (TOOLS_DIR.parent / "Resource/Common/Script/Formula").is_dir() else K123_REPO_DEFAULT
-for _cand in (TOOLS_DIR, K123_REPO_DEFAULT / "tools"):
+
+
+def _discover_path(
+    env_keys: tuple[str, ...],
+    rel_candidates: tuple[str, ...],
+    fallbacks: tuple[Path, ...],
+    marker: str | None = None,
+) -> Path:
+    def _matches(p: Path) -> bool:
+        try:
+            return (p / marker).exists() if marker else p.exists()
+        except OSError:
+            return False
+
+    for ek in env_keys:
+        val = os.environ.get(ek)
+        if val:
+            p = Path(val)
+            if _matches(p):
+                return p
+    here = Path(__file__).resolve()
+    for ancestor in [here.parents[1], *here.parents[2:6]]:
+        for rel in rel_candidates:
+            cand = ancestor / rel
+            if _matches(cand):
+                return cand
+    for fb in fallbacks:
+        if _matches(fb):
+            return fb
+    return fallbacks[0]
+
+
+def _discover_lua51() -> Path:
+    env_lua = os.environ.get("LUA51_BIN")
+    if env_lua and Path(env_lua).is_file():
+        return Path(env_lua)
+    for name in ("lua5.1", "lua51"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return Path("/usr/bin/lua5.1")
+
+
+def _discover_java_bin() -> Path:
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        for exe in ("java.exe", "java"):
+            cand = Path(java_home) / "bin" / exe
+            if cand.is_file():
+                return cand
+    found = shutil.which("java")
+    if found:
+        return Path(found)
+    return Path("java.exe" if os.name == "nt" else "java")
+
+
+DEFAULT_LUA51 = _discover_lua51()
+DEFAULT_RESOURCE_ROOT = _discover_path(
+    ("KRITIKA_RESOURCE_ROOT",),
+    ("kritika_test/ser/resource-minimal", "runtime/Resource", "Resource"),
+    (
+        Path(r"E:\疾风之刃\kritika_test\ser\resource-minimal"),
+        Path(r"E:\疾风之刃\Resource"),
+        Path("/var/tmp/kritika_work/runtime/Resource"),
+    ),
+    marker="Common/Script/Formula/PriceTable.lua",
+)
+DEFAULT_SERVER_REPO = _discover_path(
+    ("KRITIKA_SERVER_REPO",),
+    ("kritika_test/ser", "repos/kritika_zero"),
+    (Path(r"E:\疾风之刃\kritika_test\ser"), Path("/var/tmp/kritika_work/repos/kritika_zero")),
+    marker="resource-minimal/Common/Script/Formula/PriceTable.lua",
+)
+DEFAULT_JFZR_DB = _discover_path(
+    ("KRITIKA_JFZR_DB",),
+    ("kritika_test/ser/data/jfzr.db", "ser/data/jfzr.db", "runtime/jfzr.db"),
+    (Path(r"E:\疾风之刃\kritika_test\ser\data\jfzr.db"), Path("/var/tmp/kritika_work/runtime/jfzr.db")),
+)
+
+for _cand in (TOOLS_DIR, K123_ROOT / "tools"):
     if (_cand / "formula_subset.py").is_file() and str(_cand) not in sys.path:
         sys.path.insert(0, str(_cand))
 from formula_subset import Program  # noqa: E402
@@ -697,6 +778,139 @@ for i = 1, 3600 do
        fmt(spRand), fmt(crRand), 0, dmg)
 end
 
+-- 9b. GetDamage.lua with usePhase5Profile=true (600 vectors testing P5 smooth armor >=Lv15,
+--     crit soft-cap knee=2.2/tail=0.25/cap=2.8, and back-attack clamp [1.0, 1.75])
+do
+  local origReqArmor = RequiredValuePatternArmor
+  local origCritRate = GetCriticalDamageRate
+  local origBackRate = GetBackAttackDamageRate
+
+  RequiredValuePatternArmor = function(armorVal, level)
+    local nativeRed = origReqArmor(armorVal, level)
+    if level < 15 then return nativeRed end
+    local safeArmor = (armorVal > 0.0) and armorVal or 0.0
+    local basisK = RequiredArmorList[level]
+    if basisK < 1.0 then basisK = 1.0 end
+    local denom = safeArmor + 1.25 * basisK
+    if denom <= 0.0 then return nativeRed end
+    local r = safeArmor / denom
+    if r > 0.85 then r = 0.85 end
+    return r
+  end
+  GetCriticalDamageRate = function(a, d)
+    local raw = origCritRate(a, d)
+    if raw < 1.0 then raw = 1.0 elseif raw > 25.0 then raw = 25.0 end
+    local kneePart = (raw < 2.2) and raw or 2.2
+    local tailPart = (raw > 2.2) and (raw - 2.2) or 0.0
+    local res = kneePart + 0.25 * tailPart
+    if res > 2.8 then res = 2.8 end
+    return res
+  end
+  GetBackAttackDamageRate = function(a, d)
+    local raw = origBackRate(a, d)
+    if raw < 1.0 then return 1.0 end
+    if raw > 1.75 then return 1.75 end
+    return raw
+  end
+
+  local p5_levels = {1, 10, 14, 15, 20, 35, 50, 60, 65, 70, 75}
+  local p5_arm_mults = {0.0, 0.25, 0.75, 1.25, 4.0, 20.0, 100.0}
+  for i = 1, 600 do
+    local alv = p5_levels[((i - 1) % #p5_levels) + 1]
+    local dlv = alv
+    local acls = pick(all_player_classes)
+    local drank = pick(npc_ranks)
+    local enh = i % 16
+    local baseAp = 10 + 4 * (alv - 1)
+    local ap = (baseAp + (70 + 24 * alv) * (1.0 + 0.03 * enh)) * (0.6 + next_unit() * 2.0)
+    local hr = next_int(0, 2000) * 1.0
+    local fr = 0.05
+    local reqArm = RequiredArmorList[alv]
+    local armor = reqArm * p5_arm_mults[((i - 1) % #p5_arm_mults) + 1]
+    local ht = 1
+    if i % 2 == 0 then ht = ht + 4 end
+    local apr = 0.8 + next_unit() * 4.0
+    local alwaysCrit = (i % 3 == 0)
+    local dpr = next_unit() * 0.35
+    local dprSup = next_unit() * 0.20
+    local dprBoss = next_unit() * 0.30
+    local cr = next_int(500, 9000)
+    local ecr = next_int(0, 1500)
+    local cbr = next_unit() * 0.25
+    local baseCd = 1.4 + next_unit() * 4.0
+    local cdMon = next_unit() * 0.6
+    local cdSup = next_unit() * 0.4
+    local cdBoss = next_unit() * 0.6
+    local backRate = 1.1 + next_unit() * 1.5
+    local spRand = next_unit()
+    local crRand = next_unit()
+
+    local att_st = {
+      AttackPower = ap, HitRating = hr, DamageFloatingRange = fr,
+      DamagePlusRate = dpr, DamagePlus = 0,
+      DamagePlusRateToSuperiorMonster = dprSup, DamagePlusToSuperiorMonster = 0,
+      DamagePlusRateToBossMonster = dprBoss, DamagePlusToBossMonster = 0,
+      ReflectDamage = 0, ReflectDamageRate = 0.0,
+      CriticalRating = cr, CriticalBonusRate = cbr,
+      CriticalDamageRate = baseCd, CriticalDamageRatePlusToMonster = cdMon,
+      CriticalDamageRatePlusToSuperiorMonster = cdSup, CriticalDamageRatePlusToBossMonster = cdBoss,
+      CriticalDamageRatePlusToBleedMonster = 0.0, BackAtkDmgRate = backRate
+    }
+    local def_st = {
+      Armor = armor, DefenceState = "NONE",
+      DamageMinusRate = 0.0, DamageMinus = 0, OverPowerPenaltyRate = 0.0,
+      DamageMinusRateFromSuperiorMonster = 0.0, DamageMinusFromSuperiorMonster = 0,
+      DamageMinusRateFromBossMonster = 0.0, DamageMinusFromBossMonster = 0,
+      EvadeCriticalRating = ecr, CriticalDamageRateMinusFromMonster = 0.0,
+      IceShield_RemainArmor = 0
+    }
+    local att = makeActor({
+      objType = "PLAYER", reqFromPlayer = false, classType = acls, rank = "NORMAL",
+      level = alv, basicAp = baseAp, tierAp = 0.0, draws = {spRand, crRand}, stats = att_st
+    })
+    local def = makeActor({
+      objType = "NPC", reqFromPlayer = false, race = "Human", rank = drank,
+      level = dlv, hp = 500000.0, npcFixedAp = 0.0, stats = def_st
+    })
+    local proj = makeProj({
+      fixedDamage = -1.0, reflect = false, alwaysCrit = alwaysCrit, powerRate = apr
+    })
+    local ft = {damagePlusRateToSuperArmor = 0.0, damagePlusRateForCounter = 0.0}
+    local bt = {isPvp = false, isMyAttacker = true, isHitSuperArmor = false, isCounterAttack = false}
+    local atbl = {elementalAttributes = "", physicalAttributes = ""}
+    local dmg = GetDamage(att, att, def, ft, ht, bt, proj, apr, atbl)
+    emit("GetDamage.lua", "GET_DAMAGE",
+         "PLAYER", 0, acls, alv,
+         "NPC", 0, "Human", drank, dlv, fmt(500000.0),
+         fmt(ap), fmt(baseAp), fmt(0.0), fmt(hr), fmt(fr),
+         fmt(armor), fmt(-1.0), fmt(0.0), "NONE",
+         0, 0, 1, 0, 0,
+         ht, fmt(apr), alwaysCrit and 1 or 0, 0,
+         0, "-",
+         0, fmt(0.0), fmt(0.0), fmt(0.0),
+         0, 0, "-",
+         0, 0,
+         "-", "-", "-", "-",
+         "-", "-",
+         fmt(dpr), 0, fmt(dprSup), 0,
+         fmt(dprBoss), 0,
+         fmt(0.0), 0, fmt(0.0),
+         fmt(0.0), 0,
+         fmt(0.0), 0,
+         0, fmt(0.0),
+         fmt(0.0), fmt(0.0),
+         "-", fmt(0.0), 0,
+         cr, ecr, fmt(cbr),
+         fmt(baseCd), fmt(cdMon), fmt(cdSup), fmt(cdBoss),
+         fmt(0.0), fmt(0.0), fmt(backRate),
+         fmt(spRand), fmt(crRand), 1, dmg)
+  end
+
+  RequiredValuePatternArmor = origReqArmor
+  GetCriticalDamageRate = origCritRate
+  GetBackAttackDamageRate = origBackRate
+end
+
 -- 10. Enhance.lua Native
 for _, lv in ipairs({1, 15, 30, 50, 64, 65, 70, 75}) do
   for e = 0, 15 do
@@ -1079,6 +1293,7 @@ class P5PythonFormulaEngine:
             float(c[70]), float(c[71]), float(c[72]), float(c[73]), float(c[74]), float(c[75]), float(c[76])
         )
         sp_rand, cr_rand = float(c[77]), float(c[78])
+        use_p5 = (c[79] == "1")
 
         a_team = "NPC" if (at == "NPC" and not a_req) else "PLAYER"
         d_team = "NPC" if (dt == "NPC" and not d_req) else "PLAYER"
@@ -1097,7 +1312,13 @@ class P5PythonFormulaEngine:
             ba = self.req[f"RequiredArmorList/{alv}"]
             red = (1.0 - ba / (armor + ba)) if (armor + ba) > 0 else 0.0
         else:
-            red = self.req_calc(armor, alv, "Armor")
+            native_red = self.req_calc(armor, alv, "Armor")
+            if use_p5 and alv >= 15:
+                safe_armor = max(0.0, armor)
+                denom = safe_armor + 1.25 * max(1.0, self.req[f"RequiredArmorList/{alv}"])
+                red = min(0.85, safe_armor / denom) if (math.isfinite(denom) and denom > 0.0) else native_red
+            else:
+                red = native_red
 
         tot_ap = ap + tier_ap
         if is_pvp:
@@ -1191,9 +1412,16 @@ class P5PythonFormulaEngine:
         drate = 1.0
         if is_crit:
             ht += 2
-            drate += self.crit_rate(at, a_team, dt, drank, base_cd, cd_mon, cd_sup, cd_boss, cd_bleed, bleed_st > 0, cd_min_mon) - 1.0
+            cr_mult = self.crit_rate(at, a_team, dt, drank, base_cd, cd_mon, cd_sup, cd_boss, cd_bleed, bleed_st > 0, cd_min_mon)
+            if use_p5:
+                clamped_cr = max(1.0, min(25.0, cr_mult))
+                cr_mult = min(2.8, min(clamped_cr, 2.2) + 0.25 * max(0.0, clamped_cr - 2.2))
+            drate += cr_mult - 1.0
         if self.has_hit(ht, 4):
-            drate += (1.2 if (at == "PLAYER" and dt == "PLAYER") else back_rate) - 1.0
+            ba_mult = 1.2 if (at == "PLAYER" and dt == "PLAYER") else back_rate
+            if use_p5:
+                ba_mult = max(1.0, min(1.75, ba_mult))
+            drate += ba_mult - 1.0
         if self.has_hit(ht, 64):
             drate *= 0.1
         dmg *= drate
@@ -1375,7 +1603,7 @@ class P5PythonFormulaEngine:
 
 def sample_disassemble_items(db_path: Path, limit: int = 290) -> list[tuple[str, int, str, str, str]]:
     """Reads real disassemblable item templates from read-only jfzr.db URI (?mode=ro)."""
-    uri = f"file:{db_path.resolve()}?mode=ro"
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     try:
         cur = conn.cursor()
@@ -1487,10 +1715,10 @@ def generate_lua_vectors(lua_bin: Path, formula_dir: Path, overlay_dir: Path, it
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--lua-bin", type=Path, default=Path("/usr/bin/lua5.1"))
-    ap.add_argument("--resource-root", type=Path, default=Path("/var/tmp/kritika_work/runtime/Resource"))
-    ap.add_argument("--server-repo", type=Path, default=Path("/var/tmp/kritika_work/repos/kritika_zero"))
-    ap.add_argument("--db", type=Path, default=Path("/var/tmp/kritika_work/runtime/jfzr.db"))
+    ap.add_argument("--lua-bin", type=Path, default=DEFAULT_LUA51)
+    ap.add_argument("--resource-root", type=Path, default=DEFAULT_RESOURCE_ROOT)
+    ap.add_argument("--server-repo", type=Path, default=DEFAULT_SERVER_REPO)
+    ap.add_argument("--db", type=Path, default=DEFAULT_JFZR_DB)
     ap.add_argument("--java-classes", type=Path, default=None,
                     help="Optional compiled classes dir containing server.jar + test-classes for 3-way Java check")
     ap.add_argument("--emit-tsv-only", type=Path, default=None,
@@ -1540,7 +1768,7 @@ def main() -> None:
             test_classes = build_dir / "test-classes"
             lib_jars = sorted((args.server_repo / "app/lib").glob("*.jar"))
             cp = os.pathsep.join([str(test_classes), str(server_jar), *[str(j) for j in lib_jars]])
-            java_bin = Path(os.environ.get("JAVA_HOME", "/var/tmp/kritika_work/jdk25/jdk4py/java-runtime")) / "bin/java"
+            java_bin = _discover_java_bin()
             java_json = td_path / "java_report.json"
             subprocess.run(
                 [
@@ -1554,7 +1782,7 @@ def main() -> None:
 
     result = {
         "status": "PASSED",
-        "date": "2026-12-09",
+        "date": datetime.date.today().isoformat(),
         "seed": args.seed,
         "lua_binary": str(args.lua_bin),
         "tolerance_rel_error": 1e-6,

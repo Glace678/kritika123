@@ -18,7 +18,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,8 +28,41 @@ from typing import Any
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_LUA51 = Path("/usr/bin/lua5.1")
-DEFAULT_RESOURCE = Path("/var/tmp/kritika_work/runtime/Resource")
+
+
+def _discover_lua51() -> Path:
+    for candidate in (
+        os.environ.get("LUA51_BIN"),
+        shutil.which("lua5.1"),
+        shutil.which("lua51"),
+        shutil.which("lua"),
+        "/usr/bin/lua5.1",
+    ):
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    return Path("lua5.1")
+
+
+def _discover_resource() -> Path:
+    cands: list[Path] = []
+    if os.environ.get("KRITIKA_RESOURCE_DIR"):
+        cands.append(Path(os.environ["KRITIKA_RESOURCE_DIR"]))
+    if os.environ.get("KRITIKA_GAME_ROOT"):
+        cands.append(Path(os.environ["KRITIKA_GAME_ROOT"]) / "Resource")
+    cands.extend([
+        REPO_ROOT / "Resource",
+        REPO_ROOT.parent / "Resource",
+        REPO_ROOT.parents[2] / "Resource" if len(REPO_ROOT.parents) > 2 else REPO_ROOT / "Resource",
+        Path(r"E:\疾风之刃\Resource"),
+    ])
+    for c in cands:
+        if (c / "Common" / "Script" / "Formula" / "VerifyHit.lua").is_file():
+            return c
+    return Path(r"E:\疾风之刃\Resource")
+
+
+DEFAULT_LUA51 = _discover_lua51()
+DEFAULT_RESOURCE = _discover_resource()
 DEFAULT_RULES = REPO_ROOT / "config/p5-action-combat-rules.json"
 DEFAULT_FREEZE_TEMPLATE = REPO_ROOT / "config/combat-feel-hit-freeze.lua"
 
@@ -107,82 +142,9 @@ local function make_actor(serial, init)
     return o
 end
 
--- Native HitFreezeForProjectile bind/unbind lifecycle companion
-function HitFreezeForProjectile_OnBind(actor, state, _stage)
-    local dep = state:GetString("SpeedDependency")
-    state:SetFloat("InitSpeed", actor:GetFloat(dep))
-    state:SetFloat("InitSpeed2", actor:GetFloat("Speed"))
-    state:SetFloat("PassedTime", 0.0)
-    state:SetString("Flag", "false")
-end
-
-function HitFreezeForProjectile_OnUnbind(actor, state, _stage)
-    local dep = state:GetString("SpeedDependency")
-    actor:SetFloat(dep, state:GetFloat("InitSpeed"))
-    if state:HasParam("ChangeSpeedValue") and dep ~= "Speed" then
-        actor:SetFloat("Speed", state:GetFloat("InitSpeed2"))
-    end
-    state:SetString("Flag", "false")
-    state:SetFloat("PassedTime", 0.0)
-end
-
--- P5 Frame-Rate Independent Sub-Frame Interpolated HitStop State Machine (Lua 5.1)
--- Eliminates multi-hit ceiling quantization drift across 60/144/240Hz via boundary-tick speed interpolation
--- while guaranteeing hard duration caps, cooldown re-entry protection, and zero permanent freeze deadlocks.
-local function P5SubFrameHitStop_OnUpdate(dt, actor, state)
-    local step = math.max(0.0, dt)
-    local dep = state:GetString("SpeedDependency")
-    local init_spd = state:GetFloat("InitSpeed")
-    local freeze_spd = math.max(0.05, state:GetFloat("PlaySpeed"))
-    local triggered = (actor:GetString("P5HitFreezeTrigger") == "true")
-    if triggered then actor:SetString("P5HitFreezeTrigger", "false") end
-
-    -- Restore full InitSpeed if previous tick used a sub-frame boundary blend
-    if state:GetString("BoundaryBlend") == "true" then
-        actor:SetFloat(dep, init_spd)
-        state:SetString("BoundaryBlend", "false")
-    end
-
-    local rem_freeze = state:GetFloat("RemainingFreeze")
-    local rem_cd = state:GetFloat("RemainingCooldown")
-    local rem_dt = step
-
-    -- Advance active cooldown first if not frozen
-    if rem_freeze <= 0.0 and rem_cd > 0.0 then
-        local cd_used = math.min(rem_cd, rem_dt)
-        rem_cd = rem_cd - cd_used
-        state:SetFloat("RemainingCooldown", rem_cd)
-        if rem_cd > 1e-12 then
-            return
-        end
-    end
-
-    if rem_freeze <= 0.0 then
-        if not triggered then return end
-        local cap = state:GetFloat("CapSeconds")
-        local raw_wall = state:GetFloat("WallDuration")
-        if raw_wall <= 0.0 or cap <= 0.0 then return end
-        rem_freeze = math.min(raw_wall, cap)
-        state:SetInt("AcceptedCount", state:GetInt("AcceptedCount") + 1)
-    end
-
-    if rem_freeze > rem_dt + 1e-12 then
-        -- Full tick frozen
-        actor:SetFloat(dep, freeze_spd)
-        state:SetFloat("RemainingFreeze", rem_freeze - rem_dt)
-        state:SetString("Flag", "true")
-    else
-        -- Boundary tick: freeze for `rem_freeze`, run at `init_spd` for `(rem_dt - rem_freeze)`
-        local frac = (rem_dt > 1e-12) and (rem_freeze / rem_dt) or 0.0
-        local blended_spd = frac * freeze_spd + (1.0 - frac) * init_spd
-        actor:SetFloat(dep, blended_spd)
-        state:SetString("BoundaryBlend", "true")
-        state:SetFloat("RemainingFreeze", 0.0)
-        state:SetString("Flag", "false")
-        local leftover = rem_dt - rem_freeze
-        state:SetFloat("RemainingCooldown", math.max(0.0, P5.cooldown_s - leftover))
-    end
-end
+-- P5SubFrameHitStop_OnUpdate, HitFreezeForProjectile_OnBind, HitFreezeForProjectile_OnUnbind,
+-- and HitFreezeForProjectile_OnUpdate are loaded directly from config/combat-feel-hit-freeze.lua.
+assert(type(P5SubFrameHitStop_OnUpdate) == "function", "Missing P5SubFrameHitStop_OnUpdate from combat-feel-hit-freeze.lua")
 
 -- ============================================================================
 -- SUITE 1: High-Frequency Multi-Hit HitStop Re-Entry @ 60 / 144 / 240 Hz

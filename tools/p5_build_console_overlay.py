@@ -476,10 +476,18 @@ HARDWARE_PROFILES: tuple[dict[str, object], ...] = (
 CHORD_KEYMAP_SCHEMA: dict[str, object] = {
     "schema": "kritika.p5.s08.chord_keymap.v1",
     "design_rationale": (
-        "JFZR.exe polls XInputGetKeystroke once per frame (0x00FE6F91), checks modifier fallback strictly against "
-        "keyboard VK_SHIFT/VK_CONTROL/VK_MENU (0x00FE7B7E), and lacks InputCommandPad.xml in Resource/AppleMain/UI2/. "
-        "Therefore, multi-skill chord bindings (1-9, Q/E/R/F/Tab, Z/X/C/V/T/G/Y/H, F1-F5) and Town Menu Cursor Mode "
-        "are executed cleanly via Steam Input Action Sets + 4 Instant Chord Action Layers (LB, RB, LT, RT)."
+        "JFZR.exe polls XInputGetKeystroke once per frame (0x00FE6F91) and checks modifier fallback strictly against "
+        "keyboard VK_SHIFT/VK_CONTROL/VK_MENU (0x00FE7B7E). While Resource/AppleMain/UI2/InputCommandPad.xml natively "
+        "defines 3 presets (<set index='0|1|2'>) covering QuickSlot1..QuickSlot8 via PAD_L1/PAD_R1+ABXY, full 25+ slot "
+        "ARPG bindings (1-9, Q/E/R/F/Tab, Z/X/C/V/T/G/Y/H, F1-F5), radial anti-drift deadzones, DualSense/Switch Pro "
+        "HID translation, and Town Menu Cursor Mode are executed cleanly via Steam Input Action Sets + 4 Instant Chord Action Layers (LB, RB, LT, RT)."
+    ),
+    "steam_input_left_stick_vs_native_gamepad_note": (
+        "In Steam Input VDF Group 1 (mode='dpad'), Steam Input intercepts the physical Left Stick and emits W/A/S/D "
+        "keystrokes while masking raw XInput thumbstick pass-through so <Gamepad><enable value='true'/> does NOT cause "
+        "double-input; keeping <Gamepad><enable value='true'/> preserves native XInputSetState dual-motor rumble and "
+        "AutoTargetAngleExtendRate=1.2 soft-lock. Users who prefer native 360-degree AnalogStickMove may switch Group 1 "
+        "to mode='joystick_move' in Steam Input."
     ),
     "action_sets": {
         "InGameCombat": {
@@ -974,6 +982,12 @@ def render_steam_input_vdf(profile: dict[str, object]) -> str:
 \t\t\t"legacy_set"\t\t"1"
 \t\t\t"parent_set_name"\t\t"InGameCombat"
 \t\t}}
+\t\t"TownPrecisionDampen"
+\t\t{{
+\t\t\t"title"\t\t"Town Cursor Precision Dampen (0.35x Mouse Speed)"
+\t\t\t"legacy_set"\t\t"1"
+\t\t\t"parent_set_name"\t\t"TownMenuCursor"
+\t\t}}
 \t}}
 \t"group"
 \t{{
@@ -1180,13 +1194,119 @@ def render_steam_input_vdf(profile: dict[str, object]) -> str:
 \t{{
 \t\t"id"\t\t"19"
 \t\t"mode"\t\t"four_buttons"
-\t\t"description"\t\t"TownMenuCursor ABXY -> LClick / RClick / Shift+Click / Alt+Click"
+\t\t"description"\t\t"TownMenuCursor ABXY -> LClick / RClick / Shift+LeftMouse / Alt+LeftMouse"
 \t\t"inputs"
 \t\t{{
 \t\t\t"button_a"\t\t{{ "binding"\t"mouse_button LEFT, TownLeftClick" }}
 \t\t\t"button_b"\t\t{{ "binding"\t"mouse_button RIGHT, TownRightClick" }}
-\t\t\t"button_x"\t\t{{ "binding"\t"key_press LEFT_SHIFT, ShiftLinkMode" }}
-\t\t\t"button_y"\t\t{{ "binding"\t"key_press LEFT_ALT, AltIdentifyUnsealMode" }}
+\t\t\t"button_x"
+\t\t\t{{
+\t\t\t\t"activators"
+\t\t\t\t{{
+\t\t\t\t\t"Full_Press"
+\t\t\t\t\t{{
+\t\t\t\t\t\t"bindings"
+\t\t\t\t\t\t{{
+\t\t\t\t\t\t\t"binding"\t\t"key_press LEFT_SHIFT, ShiftLinkMode"
+\t\t\t\t\t\t\t"binding"\t\t"mouse_button LEFT, ShiftLeftClick"
+\t\t\t\t\t\t}}
+\t\t\t\t\t}}
+\t\t\t\t}}
+\t\t\t}}
+\t\t\t"button_y"
+\t\t\t{{
+\t\t\t\t"activators"
+\t\t\t\t{{
+\t\t\t\t\t"Full_Press"
+\t\t\t\t\t{{
+\t\t\t\t\t\t"bindings"
+\t\t\t\t\t\t{{
+\t\t\t\t\t\t\t"binding"\t\t"key_press LEFT_ALT, AltIdentifyUnsealMode"
+\t\t\t\t\t\t\t"binding"\t\t"mouse_button LEFT, AltLeftClick"
+\t\t\t\t\t\t}}
+\t\t\t\t\t}}
+\t\t\t\t}}
+\t\t\t}}
+\t\t}}
+\t}}
+\t"group"
+\t{{
+\t\t"id"\t\t"22"
+\t\t"mode"\t\t"dpad"
+\t\t"description"\t\t"TownMenuCursor Left Stick -> ArrowKeys / ScrollList"
+\t\t"inputs"
+\t\t{{
+\t\t\t"dpad_north"\t\t{{ "binding"\t"key_press UP_ARROW, ScrollUp" }}
+\t\t\t"dpad_south"\t\t{{ "binding"\t"key_press DOWN_ARROW, ScrollDown" }}
+\t\t\t"dpad_west"\t\t{{ "binding"\t"key_press LEFT_ARROW, PageLeft" }}
+\t\t\t"dpad_east"\t\t{{ "binding"\t"key_press RIGHT_ARROW, PageRight" }}
+\t\t}}
+\t\t"settings"
+\t\t{{
+\t\t\t"deadzone_inner_radius"\t\t"{l_in_i}"
+\t\t\t"deadzone_outer_radius"\t\t"{l_out_i}"
+\t\t\t"deadzone_shape"\t\t"1"
+\t\t}}
+\t}}
+\t"group"
+\t{{
+\t\t"id"\t\t"23"
+\t\t"mode"\t\t"dpad"
+\t\t"description"\t\t"TownMenuCursor D-Pad -> MouseWheelUp / MouseWheelDown / Mailbox(M) / DailyMission(J)"
+\t\t"inputs"
+\t\t{{
+\t\t\t"dpad_north"\t\t{{ "binding"\t"mouse_wheel UP, ListWheelUp" }}
+\t\t\t"dpad_south"\t\t{{ "binding"\t"mouse_wheel DOWN, ListWheelDown" }}
+\t\t\t"dpad_west"\t\t{{ "binding"\t"key_press M, ShowMailboxWindow" }}
+\t\t\t"dpad_east"\t\t{{ "binding"\t"key_press J, ShowDailyMissionPopup" }}
+\t\t}}
+\t}}
+\t"group"
+\t{{
+\t\t"id"\t\t"24"
+\t\t"mode"\t\t"trigger"
+\t\t"description"\t\t"TownMenuCursor Left Trigger Hold -> MouseSpeedDampen_0.35x"
+\t\t"inputs"
+\t\t{{
+\t\t\t"click"\t\t{{ "binding"\t"controller_action HOLD_ACTION_LAYER TownPrecisionDampen 1" }}
+\t\t}}
+\t\t"settings"
+\t\t{{
+\t\t\t"deadzone_inner_radius"\t\t"{trig_min}"
+\t\t\t"deadzone_outer_radius"\t\t"{trig_max}"
+\t\t}}
+\t}}
+\t"group"
+\t{{
+\t\t"id"\t\t"25"
+\t\t"mode"\t\t"trigger"
+\t\t"description"\t\t"TownMenuCursor Right Trigger Hold -> LeftMouseDragHold"
+\t\t"inputs"
+\t\t{{
+\t\t\t"click"\t\t{{ "binding"\t"mouse_button LEFT, LeftMouseDragHold" }}
+\t\t}}
+\t\t"settings"
+\t\t{{
+\t\t\t"deadzone_inner_radius"\t\t"{trig_min}"
+\t\t\t"deadzone_outer_radius"\t\t"{trig_max}"
+\t\t}}
+\t}}
+\t"group"
+\t{{
+\t\t"id"\t\t"26"
+\t\t"mode"\t\t"joystick_mouse"
+\t\t"description"\t\t"TownPrecisionDampen Right Stick 0.35x Precision Cursor"
+\t\t"inputs"
+\t\t{{
+\t\t\t"click"\t\t{{ "binding"\t"mouse_button LEFT, PrecisionLeftClick" }}
+\t\t}}
+\t\t"settings"
+\t\t{{
+\t\t\t"deadzone_inner_radius"\t\t"{r_in_i}"
+\t\t\t"deadzone_outer_radius"\t\t"{r_out_i}"
+\t\t\t"deadzone_shape"\t\t"1"
+\t\t\t"curve_exponent"\t\t"{dz['right_gamma']}"
+\t\t\t"sensitivity"\t\t"58"
 \t\t}}
 \t}}{extra_blocks}
 \t"preset"
@@ -1219,8 +1339,12 @@ def render_steam_input_vdf(profile: dict[str, object]) -> str:
 \t\t"name"\t\t"TownMenuCursor"
 \t\t"group_source_bindings"
 \t\t{{
+\t\t\t"22"\t\t"joystick active"
 \t\t\t"2"\t\t"right_joystick active"
 \t\t\t"19"\t\t"button_diamond active"
+\t\t\t"23"\t\t"dpad active"
+\t\t\t"24"\t\t"left_trigger active"
+\t\t\t"25"\t\t"right_trigger active"
 \t\t}}
 \t\t"switch_bindings"
 \t\t{{
@@ -1271,6 +1395,15 @@ def render_steam_input_vdf(profile: dict[str, object]) -> str:
 \t\t{{
 \t\t\t"17"\t\t"button_diamond active"
 \t\t\t"18"\t\t"dpad active"
+\t\t}}
+\t}}
+\t"preset"
+\t{{
+\t\t"id"\t\t"6"
+\t\t"name"\t\t"TownPrecisionDampen"
+\t\t"group_source_bindings"
+\t\t{{
+\t\t\t"26"\t\t"right_joystick active"
 \t\t}}
 \t}}
 }}
@@ -1358,29 +1491,157 @@ def render_console_profile_xml(profile: dict[str, object]) -> str:
 
 
 def render_input_command_pad_template_xml() -> str:
-    """Reference InputCommandPad.xml matching Main.swf OptionController.parsePadXml (FWS 0x060F5E)."""
+    """Reference InputCommandPad.xml matching real Resource/AppleMain/UI2/InputCommandPad.xml schema."""
     return """<?xml version="1.0" encoding="utf-8"?>
-<!-- Reference baseline matching Main.swf OptionController.parsePadXml (FWS 0x060F5E) for non-chord native PAD_* keys.
-     Full 24-slot ARPG chord combinations (LB/RB/LT/RT + ABXY/DPad) are provided by the Steam Input .vdf templates. -->
+<!-- Reference baseline matching real Resource/AppleMain/UI2/InputCommandPad.xml (<commands><set index="0|1|2"><item id="..."><padKey value="..." /></item>).
+     Native client presets cover QuickSlot1..QuickSlot8 via PAD_L1/PAD_R1+ABXY; full 25+ ARPG slots & TownMenuCursor are provided by Steam Input .vdf templates. -->
 <commands>
-  <preset index="0">
-    <item id="Jump" key="PAD_A" />
-    <item id="Defence" key="PAD_B" />
-    <item id="NormalAttack" key="PAD_X" />
-    <item id="SpecialAttack" key="PAD_Y" />
-    <item id="QuickSlot1" key="PAD_L1" />
-    <item id="QuickSlot2" key="PAD_R1" />
-    <item id="QuickSlot3" key="PAD_L2" />
-    <item id="DeadlySkillMode" key="PAD_R2" />
-    <item id="QuickSlot17" key="PAD_UP" />
-    <item id="QuickSlot18" key="PAD_LEFT" />
-    <item id="QuickSlot19" key="PAD_RIGHT" />
-    <item id="QuickSlot20" key="PAD_DOWN" />
-    <item id="SystemMenu" key="PAD_S1" />
-    <item id="ShowMouseCursor" key="PAD_S2" />
-    <item id="RunFastRunToggle" key="PAD_L3_CLICK" />
-    <item id="CinematicDialogNextScript" key="PAD_R3_CLICK" />
-  </preset>
+  <set index="0">
+    <item id="RightMouseClickMove" />
+    <item id="ShiftMode" />
+    <item id="CinematicDialogNextScript" />
+    <item id="SystemMenu" />
+    <item id="Jump" />
+    <item id="QuickSlot1" />
+    <item id="QuickSlot2" />
+    <item id="QuickSlot3" />
+    <item id="QuickSlot4" />
+    <item id="QuickSlot5" />
+    <item id="QuickSlot6" />
+    <item id="QuickSlot7" />
+    <item id="QuickSlot8" />
+    <item id="SpecialAttack" />
+    <item id="SpecialComboA" />
+    <item id="SpecialComboB" />
+    <item id="Defence" />
+    <item id="NormalAttack" />
+    <item id="CameraResetForward" />
+    <item id="CameraResetReverse" />
+  </set>
+  <set index="1">
+    <item id="RightMouseClickMove">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="ShiftMode">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="CinematicDialogNextScript">
+      <padKey value="PAD_S1" />
+    </item>
+    <item id="SystemMenu">
+      <padKey value="PAD_S2" />
+    </item>
+    <item id="Jump">
+      <padKey value="PAD_L2" />
+    </item>
+    <item id="QuickSlot1">
+      <padKey value="PAD_L1+PAD_X" />
+    </item>
+    <item id="QuickSlot2">
+      <padKey value="PAD_L1+PAD_Y" />
+    </item>
+    <item id="QuickSlot3">
+      <padKey value="PAD_L1+PAD_A" />
+    </item>
+    <item id="QuickSlot4">
+      <padKey value="PAD_L1+PAD_B" />
+    </item>
+    <item id="QuickSlot5">
+      <padKey value="PAD_R1+PAD_X" />
+    </item>
+    <item id="QuickSlot6">
+      <padKey value="PAD_R1+PAD_Y" />
+    </item>
+    <item id="QuickSlot7">
+      <padKey value="PAD_R1+PAD_A" />
+    </item>
+    <item id="QuickSlot8">
+      <padKey value="PAD_R1+PAD_B" />
+    </item>
+    <item id="SpecialAttack">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="SpecialComboA">
+      <padKey value="PAD_A" />
+    </item>
+    <item id="SpecialComboB">
+      <padKey value="PAD_B" />
+    </item>
+    <item id="Defence">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="NormalAttack">
+      <padKey value="PAD_X" />
+    </item>
+    <item id="CameraResetForward">
+      <padKey value="PAD_L3_CLICK" />
+    </item>
+    <item id="CameraResetReverse">
+      <padKey value="undefined" />
+    </item>
+  </set>
+  <set index="2">
+    <item id="RightMouseClickMove">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="ShiftMode">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="CinematicDialogNextScript">
+      <padKey value="PAD_S2" />
+    </item>
+    <item id="SystemMenu">
+      <padKey value="PAD_S1" />
+    </item>
+    <item id="Jump">
+      <padKey value="PAD_L2" />
+    </item>
+    <item id="QuickSlot1">
+      <padKey value="PAD_L1+PAD_X" />
+    </item>
+    <item id="QuickSlot2">
+      <padKey value="PAD_L1+PAD_Y" />
+    </item>
+    <item id="QuickSlot3">
+      <padKey value="PAD_L1+PAD_A" />
+    </item>
+    <item id="QuickSlot4">
+      <padKey value="PAD_L1+PAD_B" />
+    </item>
+    <item id="QuickSlot5">
+      <padKey value="PAD_R1+PAD_X" />
+    </item>
+    <item id="QuickSlot6">
+      <padKey value="PAD_R1+PAD_Y" />
+    </item>
+    <item id="QuickSlot7">
+      <padKey value="PAD_R1+PAD_A" />
+    </item>
+    <item id="QuickSlot8">
+      <padKey value="PAD_R1+PAD_B" />
+    </item>
+    <item id="SpecialAttack">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="SpecialComboA">
+      <padKey value="PAD_A" />
+    </item>
+    <item id="SpecialComboB">
+      <padKey value="PAD_B" />
+    </item>
+    <item id="Defence">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="NormalAttack">
+      <padKey value="PAD_X" />
+    </item>
+    <item id="CameraResetForward">
+      <padKey value="PAD_L3_CLICK" />
+    </item>
+    <item id="CameraResetReverse">
+      <padKey value="undefined" />
+    </item>
+  </set>
 </commands>
 """
 
@@ -1445,8 +1706,8 @@ def validate_vdf_schema(vdf_text: str, filename: str) -> None:
     require(isinstance(actions, dict) and "InGameCombat" in actions and "TownMenuCursor" in actions, f"{filename}: missing action sets")
     layers = cm.get("action_layers")
     require(
-        isinstance(layers, dict) and all(k in layers for k in ("Chord_LB", "Chord_RB", "Chord_LT", "Chord_RT")),
-        f"{filename}: missing LB/RB/LT/RT chord layers",
+        isinstance(layers, dict) and all(k in layers for k in ("Chord_LB", "Chord_RB", "Chord_LT", "Chord_RT", "TownPrecisionDampen")),
+        f"{filename}: missing LB/RB/LT/RT chord or TownPrecisionDampen layers",
     )
     required_vdf_tokens = [
         "key_press 1,", "key_press 2,", "key_press 3,", "key_press 4,", "key_press 5,",
@@ -1455,6 +1716,8 @@ def validate_vdf_schema(vdf_text: str, filename: str) -> None:
         "key_press F1,", "key_press F2,", "key_press F3,", "key_press F4,", "key_press F5,",
         "key_press CAPSLOCK,", "key_press SPACE,", "key_press LEFT_SHIFT,",
         "mouse_button LEFT,", "mouse_button RIGHT,", "TownMenuCursor",
+        "ShiftLeftClick", "AltLeftClick", "LeftMouseDragHold", "TownPrecisionDampen",
+        "key_press UP_ARROW,", "key_press M,", "key_press J,",
     ]
     for req in required_vdf_tokens:
         require(req in vdf_text, f"{filename}: missing required binding '{req}'")
@@ -1571,6 +1834,22 @@ def get_profile_by_id(profile_id: str) -> dict[str, object]:
     raise ValueError(f"Unknown profile '{profile_id}'. Valid IDs: {', '.join(valid)}")
 
 
+def load_console_profile_root(prof: dict[str, object], target_dir: Path) -> tuple[ET.Element, str]:
+    """Read installed kritika_test/profiles/console/<profile>.xml from disk when present."""
+    xml_name = str(prof["console_profile_xml"])
+    disk_candidates = [
+        target_dir / "profiles" / "console" / xml_name,
+        CONSOLE_PROFILES_DIR / xml_name,
+    ]
+    for cand in disk_candidates:
+        if cand.is_file():
+            txt, _ = read_xml_strict(cand)
+            root = ET.fromstring(txt)
+            require(root.tag == "KritikaProfile", f"Invalid console profile XML root in {cand}")
+            return root, str(cand)
+    return ET.fromstring(render_console_profile_xml(prof)), "builtin-rendered"
+
+
 def apply_profile_to_target(
     profile_id: str,
     target_dir: Path,
@@ -1580,16 +1859,26 @@ def apply_profile_to_target(
     target_dir = no_links(target_dir)
     prof = get_profile_by_id(profile_id)
     xml_stem = str(prof["console_profile_xml"]).removesuffix(".xml")
-    profile_xml_str = render_console_profile_xml(prof)
-    prof_root = ET.fromstring(profile_xml_str)
+    prof_root, profile_source = load_console_profile_root(prof, target_dir)
 
     disp = dict(prof["display_target"])  # type: ignore[arg-type]
+    adapt_el = prof_root.find("ConsoleHostAdapt")
+    native_w, native_h = int(disp["native_width"]), int(disp["native_height"])
+    safe_w, safe_h = int(disp["safe_width"]), int(disp["safe_height"])
+    if adapt_el is not None:
+        m_nat = re.fullmatch(r"(\d+)x(\d+)", adapt_el.attrib.get("nativeResolution", ""))
+        m_safe = re.fullmatch(r"(\d+)x(\d+)", adapt_el.attrib.get("safe16x9Resolution", ""))
+        if m_nat:
+            native_w, native_h = int(m_nat.group(1)), int(m_nat.group(2))
+        if m_safe:
+            safe_w, safe_h = int(m_safe.group(1)), int(m_safe.group(2))
+
     if aspect_mode == "safe-16x9":
-        w, h = int(disp["safe_width"]), int(disp["safe_height"])
-    elif aspect_mode == "safe-21x9" and int(disp["native_width"]) >= 3440:
-        w, h = 3440, int(disp["native_height"])
+        w, h = safe_w, safe_h
+    elif aspect_mode == "safe-21x9" and native_w >= 3440:
+        w, h = 3440, native_h
     else:
-        w, h = int(disp["native_width"]), int(disp["native_height"])
+        w, h = native_w, native_h
 
     option_path = target_dir / "option.xml"
     syscfg_path = target_dir / "systemconfig.xml"
@@ -1640,6 +1929,7 @@ def apply_profile_to_target(
     summary = {
         "profile_id": prof["id"],
         "profile_name": xml_stem,
+        "profile_source": profile_source,
         "aspect_mode": aspect_mode,
         "resolution": f"{w}x{h}",
         "dry_run": dry_run,
@@ -1665,6 +1955,7 @@ def apply_profile_to_target(
             else:
                 files_map["option.xml"] = {"existed": False, "backup": None, "orig_sha256": None}
         atomic_write_bytes(option_path, new_opt_bytes)
+        files_map["option.xml"]["applied_sha256"] = sha256_bytes(new_opt_bytes)
 
     if sys_changed and new_sys_bytes is not None:
         bak_sys = target_dir / "systemconfig.xml.before-p5-console.bak"
@@ -1673,6 +1964,7 @@ def apply_profile_to_target(
             atomic_write_bytes(bak_sys, sys_orig_bytes)
             files_map["systemconfig.xml"] = {"existed": True, "backup": bak_sys.name, "orig_sha256": sha256_bytes(sys_orig_bytes)}
         atomic_write_bytes(syscfg_path, new_sys_bytes)
+        files_map["systemconfig.xml"]["applied_sha256"] = sha256_bytes(new_sys_bytes)
 
     journal["files"] = files_map
     journal["active_profile"] = prof["id"]
@@ -1681,7 +1973,7 @@ def apply_profile_to_target(
     return summary
 
 
-def rollback_target(target_dir: Path) -> dict[str, object]:
+def rollback_target(target_dir: Path, force: bool = False) -> dict[str, object]:
     target_dir = no_links(target_dir)
     journal_path = target_dir / JOURNAL_FILENAME
     if not journal_path.exists():
@@ -1689,14 +1981,30 @@ def rollback_target(target_dir: Path) -> dict[str, object]:
 
     journal = json.loads(journal_path.read_text(encoding="utf-8"))
     files_map = dict(journal.get("files", {}))
+
+    # Preflight conflict & backup integrity checks before mutating any file
+    for fname, meta in files_map.items():
+        fpath = target_dir / fname
+        applied_sha = meta.get("applied_sha256")
+        orig_sha = meta.get("orig_sha256")
+        if not force and applied_sha and fpath.is_file():
+            cur_sha = sha256_bytes(fpath.read_bytes())
+            require(
+                cur_sha in (applied_sha, orig_sha),
+                f"Refusing rollback: {fname} was modified after apply (sha256={cur_sha}). Pass --force to overwrite.",
+            )
+        if meta.get("existed"):
+            bak_path = target_dir / str(meta["backup"])
+            require(bak_path.is_file(), f"Missing rollback backup: {bak_path}")
+            bak_bytes = bak_path.read_bytes()
+            require(sha256_bytes(bak_bytes) == orig_sha, f"Backup SHA-256 mismatch for {fname}")
+
     restored: list[str] = []
     for fname, meta in files_map.items():
         fpath = target_dir / fname
         if meta.get("existed"):
             bak_path = target_dir / str(meta["backup"])
-            require(bak_path.is_file(), f"Missing rollback backup: {bak_path}")
             bak_bytes = bak_path.read_bytes()
-            require(sha256_bytes(bak_bytes) == meta["orig_sha256"], f"Backup SHA-256 mismatch for {fname}")
             atomic_write_bytes(fpath, bak_bytes)
             bak_path.unlink()
             restored.append(fname)
@@ -1845,10 +2153,29 @@ def run_self_test() -> int:
         parsed_opt_lg = ET.fromstring(opt_file.read_bytes()[2:].decode("utf-16le"))
         require(parsed_opt_lg.find("./Option/Resolution").attrib["value"] == "(2560, 1440 )", "Wrong Legion Go safe-16x9 resolution")
 
+        # Verify rollback refuses to overwrite externally edited file unless force=True
+        saved_applied_sys = sys_file.read_bytes()
+        sys_file.write_bytes(saved_applied_sys + b"<!-- user-edit -->")
+        conflict_blocked = False
+        try:
+            rollback_target(tdir, force=False)
+        except ValueError:
+            conflict_blocked = True
+        require(conflict_blocked, "Rollback failed to refuse externally modified systemconfig.xml")
+        sys_file.write_bytes(saved_applied_sys)
+
         rb = rollback_target(tdir)
         require(rb["rolled_back"] is True, "Rollback did not execute")
         require(opt_file.read_bytes() == orig_opt_bytes, "option.xml did not roll back byte-for-byte")
         require(sys_file.read_bytes() == orig_sys_bytes, "systemconfig.xml did not roll back byte-for-byte")
+
+        # Verify InputCommandPad.template.xml matches real <commands><set index="1"><item><padKey> schema
+        pad_root = ET.fromstring((CONFIG_DIR / "InputCommandPad.template.xml").read_text(encoding="utf-8"))
+        require(pad_root.tag == "commands", "InputCommandPad.template.xml root must be <commands>")
+        set1 = pad_root.find("./set[@index='1']")
+        require(set1 is not None, "InputCommandPad.template.xml missing <set index='1'>")
+        qs1 = set1.find("./item[@id='QuickSlot1']/padKey")
+        require(qs1 is not None and qs1.attrib.get("value") == "PAD_L1+PAD_X", "InputCommandPad.template.xml QuickSlot1 padKey mismatch")
 
     print(
         "PASS: p5_build_console_overlay self-test verified 6 Steam Input VDF v3 templates, 6 console KritikaProfile XMLs, "
@@ -1868,6 +2195,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--target-dir", default="", help="Target kritika_test client directory containing option.xml / systemconfig.xml.")
     p.add_argument("--aspect-mode", choices=("native", "safe-16x9", "safe-21x9"), default="native")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--force", action="store_true", help="Allow --rollback to overwrite files edited after apply.")
     p.add_argument("--self-test", action="store_true")
     return p
 
@@ -1899,7 +2227,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.rollback:
         require(bool(args.target_dir), "--target-dir is required with --rollback")
-        res = rollback_target(Path(args.target_dir))
+        res = rollback_target(Path(args.target_dir), force=args.force)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     build_arg_parser().print_help()

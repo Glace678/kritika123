@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -39,9 +40,61 @@ from xml.parsers import expat
 import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_RESOURCE = Path("/var/tmp/kritika_work/runtime/Resource")
-DEFAULT_DB = Path("/var/tmp/kritika_work/runtime/jfzr.db")
-DEFAULT_SDB_DIR = Path("/var/tmp/kritika_work/zero_ref/kritika_test/resource/Common/Database/Sdb")
+
+
+def _discover_first(candidates: list[Path], want_dir: bool) -> Path:
+    for cand in candidates:
+        if (cand.is_dir() if want_dir else cand.is_file()):
+            return cand
+    return candidates[-1]
+
+
+def _default_roots() -> tuple[Path, Path, Path]:
+    env_root = os.environ.get("KRITIKA_GAME_ROOT")
+    env_res = os.environ.get("KRITIKA_RESOURCE_DIR")
+    env_db = os.environ.get("KRITIKA_DB_PATH")
+    env_sdb = os.environ.get("KRITIKA_SDB_DIR")
+    bases = [REPO_ROOT, REPO_ROOT.parent]
+    if len(REPO_ROOT.parents) > 2:
+        bases.append(REPO_ROOT.parents[2])
+    bases.append(Path(r"E:\疾风之刃"))
+
+    res_cands: list[Path] = []
+    if env_res:
+        res_cands.append(Path(env_res))
+    if env_root:
+        res_cands.append(Path(env_root) / "Resource")
+    for b in bases:
+        res_cands.append(b / "Resource")
+
+    db_cands: list[Path] = []
+    if env_db:
+        db_cands.append(Path(env_db))
+    if env_root:
+        db_cands.append(Path(env_root) / "kritika_test" / "ser" / "data" / "jfzr.db")
+    for b in bases:
+        db_cands.append(b / "kritika_test" / "ser" / "data" / "jfzr.db")
+
+    sdb_cands: list[Path] = []
+    if env_sdb:
+        sdb_cands.append(Path(env_sdb))
+    if env_root:
+        sdb_cands.append(Path(env_root) / "REBOOT" / "Kritika" / "resource" / "Common" / "database" / "sdb")
+    for b in bases:
+        sdb_cands.append(b / "REBOOT" / "Kritika" / "resource" / "Common" / "database" / "sdb")
+
+    return (
+        _discover_first(res_cands, want_dir=True),
+        _discover_first(db_cands, want_dir=False),
+        _discover_first(sdb_cands, want_dir=True),
+    )
+
+
+def sqlite_ro_uri(db_path: Path) -> str:
+    return db_path.resolve().as_uri() + "?mode=ro"
+
+
+DEFAULT_RESOURCE, DEFAULT_DB, DEFAULT_SDB_DIR = _default_roots()
 DEFAULT_RULES_OUT = REPO_ROOT / "config/p5-action-combat-rules.json"
 
 ARCHETYPES = (
@@ -859,8 +912,8 @@ def analyze_all_actions(
             rel = f"Action/Player/{xf.name}"
             player_manifest[rel] = raw_manifest.get(rel, "F_WARRIOR" if xf.name == "F_Gigongsa.xml" else xf.stem.upper())
 
-    # Open jfzr.db strictly via read-only URI (?mode=ro)
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    # Open jfzr.db strictly via cross-platform read-only URI (?mode=ro)
+    conn = sqlite3.connect(sqlite_ro_uri(db_path), uri=True)
     for (sfile,) in conn.execute("SELECT DISTINCT src_file FROM ActionInfo WHERE src_file LIKE 'Action/Player/%.xml' ORDER BY src_file"):
         if sfile not in player_manifest:
             default_cls = "F_WARRIOR" if Path(sfile).name == "F_Gigongsa.xml" else Path(sfile).stem.upper()
@@ -1098,7 +1151,7 @@ def analyze_all_actions(
     sdb_crosscheck: dict[str, Any] = {"available": False}
     action_sdb = sdb_dir / "ActionList.db"
     if action_sdb.is_file():
-        sconn = sqlite3.connect(f"file:{action_sdb}?mode=ro", uri=True)
+        sconn = sqlite3.connect(sqlite_ro_uri(action_sdb), uri=True)
         try:
             total_sdb_rows = sconn.execute("SELECT COUNT(*) FROM ActionList").fetchone()[0]
             distinct_classes = sconn.execute("SELECT COUNT(DISTINCT ClassId) FROM ActionList").fetchone()[0]
@@ -1269,12 +1322,12 @@ def apply_dash_cancel_patch_to_xml_bytes(raw: bytes, filename: str, patches: lis
 
 
 def build_overlay_bundle(rules: dict[str, Any], target_resource_dir: Path, overlay_dir: Path) -> dict[str, Any]:
-    """Idempotently build an overlay bundle (declarative rules + any present Action/Player/*.xml byte patches)."""
+    """Idempotently build an overlay bundle (metadata rules outside Resource/ + physical Action/Player/*.xml byte patches)."""
     overlay_dir.mkdir(parents=True, exist_ok=True)
     manifest_entries: dict[str, dict[str, str]] = {}
 
-    # 1. Emit declarative rules JSON into overlay
-    rules_rel = "Common/Script/P5ActionCombatRules.json"
+    # 1. Emit declarative rules JSON into build metadata dir (NOT inside Resource/ because JFZR.exe never loads JSON there)
+    metadata_rel = "metadata/P5ActionCombatRules.json"
     rules_bytes = deterministic_json_bytes(
         {
             "schema_version": rules["schema_version"],
@@ -1284,7 +1337,7 @@ def build_overlay_bundle(rules: dict[str, Any], target_resource_dir: Path, overl
             "dash_cancel_xml_patches": rules["dash_cancel_xml_patches"],
         }
     )
-    out_rules_file = overlay_dir / "Resource" / rules_rel
+    out_rules_file = overlay_dir / metadata_rel
     out_rules_file.parent.mkdir(parents=True, exist_ok=True)
     out_rules_file.write_bytes(rules_bytes)
 
@@ -1306,8 +1359,9 @@ def build_overlay_bundle(rules: dict[str, Any], target_resource_dir: Path, overl
 
     manifest = {
         "schema_version": 5,
-        "declarative_file": rules_rel,
-        "declarative_sha256": sha256_bytes(rules_bytes),
+        "metadata_file": metadata_rel,
+        "metadata_sha256": sha256_bytes(rules_bytes),
+        "metadata_install_policy": "build-artifact-only (never copied into game Resource/)",
         "patched_files": manifest_entries,
     }
     (overlay_dir / "p5-overlay-manifest.json").write_bytes(deterministic_json_bytes(manifest))
@@ -1335,22 +1389,12 @@ def apply_overlay_bundle(game_root: Path, overlay_dir: Path, backup_dir: Path) -
         new_bytes = (overlay_dir / "Resource" / rel).read_bytes()
         operations.append((rel, target, cur, new_bytes))
 
-    decl_rel = manifest["declarative_file"]
-    decl_target = res_root / decl_rel
-    decl_new = (overlay_dir / "Resource" / decl_rel).read_bytes()
-    decl_existed = decl_target.is_file()
-    if decl_existed:
-        cur_decl = decl_target.read_bytes()
-        if sha256_bytes(cur_decl) != manifest["declarative_sha256"]:
-            raise ValueError(f"Refusing to overwrite unrecognized declarative file {decl_rel}")
-
     backup_meta_path = backup_dir / "p5-backup-manifest.json"
     if not backup_meta_path.is_file():
         bmeta = {
             "schema_version": 5,
-            "declarative_file": decl_rel,
-            "declarative_existed_before": False,
-            "declarative_after_sha256": manifest["declarative_sha256"],
+            "metadata_file": manifest.get("metadata_file", ""),
+            "metadata_sha256": manifest.get("metadata_sha256", ""),
             "patched_files": manifest["patched_files"],
         }
         for rel, _target, orig_bytes, _new_bytes in operations:
@@ -1362,9 +1406,7 @@ def apply_overlay_bundle(game_root: Path, overlay_dir: Path, backup_dir: Path) -
 
     for _rel, target, _orig_bytes, new_bytes in operations:
         target.write_bytes(new_bytes)
-    decl_target.parent.mkdir(parents=True, exist_ok=True)
-    decl_target.write_bytes(decl_new)
-    return {"applied_xml_files": len(operations), "declarative_installed": True}
+    return {"applied_xml_files": len(operations), "resource_json_written": False}
 
 
 def rollback_overlay_bundle(game_root: Path, backup_dir: Path) -> dict[str, Any]:
@@ -1387,15 +1429,17 @@ def rollback_overlay_bundle(game_root: Path, backup_dir: Path) -> dict[str, Any]
             raise ValueError(f"Corrupted backup for {rel}")
         restores.append((target, orig))
 
-    decl_target = res_root / bmeta["declarative_file"]
-    if decl_target.is_file():
-        if sha256_bytes(decl_target.read_bytes()) != bmeta["declarative_after_sha256"]:
-            raise ValueError("Tampered declarative rules file detected during rollback")
+    # Support cleaning up legacy backups that wrote declarative_file into Resource/
+    legacy_decl = bmeta.get("declarative_file")
+    legacy_target = (res_root / legacy_decl) if legacy_decl else None
+    if legacy_target is not None and legacy_target.is_file():
+        if sha256_bytes(legacy_target.read_bytes()) != bmeta.get("declarative_after_sha256"):
+            raise ValueError("Tampered legacy declarative rules file detected during rollback")
 
     for target, orig in restores:
         target.write_bytes(orig)
-    if decl_target.is_file() and not bmeta.get("declarative_existed_before", False):
-        decl_target.unlink()
+    if legacy_target is not None and legacy_target.is_file() and not bmeta.get("declarative_existed_before", False):
+        legacy_target.unlink()
     return {"restored_xml_files": len(restores), "clean_rollback": True}
 
 
@@ -1476,7 +1520,10 @@ def run_self_verification(rules: dict[str, Any]) -> dict[str, Any]:
                 assert p.read_bytes() == (ov2 / rel).read_bytes(), f"Non-deterministic bytes on {rel}"
 
         bkp = root / "backup"
-        apply_overlay_bundle(game, ov1, bkp)
+        apply_res = apply_overlay_bundle(game, ov1, bkp)
+        assert apply_res["resource_json_written"] is False
+        assert not (game / "Resource/Common/Script/P5ActionCombatRules.json").exists()
+        assert (ov1 / "metadata/P5ActionCombatRules.json").is_file()
         patched_bytes = thief_path.read_bytes()
         assert patched_bytes.startswith(b"\xff\xfe"), "UTF-16LE BOM lost"
         assert "<!-- Preserve comment & CRLF -->".encode("utf-16-le") in patched_bytes

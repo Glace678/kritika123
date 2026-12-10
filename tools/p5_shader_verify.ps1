@@ -311,7 +311,7 @@ function Get-FxStaticInspection {
     $samplerRegs = New-Object System.Collections.Generic.List[object]
     $sMatches = [System.Text.RegularExpressions.Regex]::Matches(
         $cleaned,
-        '\b(sampler[A-Za-z0-9_]*)\s+([A-Za-z_]\w*)\s*:\s*register\s*\(\s*(?:(vs|ps)\s*,\s*)?s(\d+)\s*\)',
+        '\b(sampler[A-Za-z0-9_]*)\s+([A-Za-z_]\w*)\s*:\s*register\s*\(\s*(?:(vs|ps)\s*,\s*)?s(?:\[\s*(\d+)\s*\]|(\d+))\s*\)',
         [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
     )
     foreach ($sm in $sMatches) {
@@ -319,22 +319,26 @@ function Get-FxStaticInspection {
         if ($sm.Groups[3].Success -and $sm.Groups[3].Value.Length -gt 0) {
             $sDom = $sm.Groups[3].Value.ToLowerInvariant()
         }
+        $sIdx = $sm.Groups[5].Value
+        if ($sm.Groups[4].Success -and $sm.Groups[4].Value.Length -gt 0) {
+            $sIdx = $sm.Groups[4].Value
+        }
         $samplerRegs.Add([PSCustomObject]@{
             type    = $sm.Groups[1].Value
             name    = $sm.Groups[2].Value
             domain  = $sDom
-            sampler = ('s' + $sm.Groups[4].Value)
+            sampler = ('s' + $sIdx)
         })
     }
 
     return [PSCustomObject]@{
         file               = $DisplayName
-        includes           = @($includes)
-        entrypoints        = @($entrypoints)
+        includes           = $includes.ToArray()
+        entrypoints        = $entrypoints.ToArray()
         static_pow_sites   = $powCount
         static_tex2d_sites = $tex2dCount
-        constant_registers = @($constRegs)
-        sampler_registers  = @($samplerRegs)
+        constant_registers = $constRegs.ToArray()
+        sampler_registers  = $samplerRegs.ToArray()
     }
 }
 
@@ -408,7 +412,7 @@ function Parse-FxcDisassemblyListing {
         alu_budget_pct          = $aluPct
         tex_budget_pct          = $texPct
         near_hardware_limit     = $nearCap
-        fxc_bound_registers     = @($boundRegs)
+        fxc_bound_registers     = $boundRegs.ToArray()
     }
 }
 
@@ -458,7 +462,7 @@ function Invoke-FxcEntrypointCompile {
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $FxcExe
-        $psi.Arguments = ($quotedArgs -join ' ')
+        $psi.Arguments = ($quotedArgs.ToArray() -join ' ')
         $psi.WorkingDirectory = [System.IO.Path]::GetDirectoryName($FxFullPath)
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
@@ -519,6 +523,7 @@ function Invoke-SelfTestSuite {
 float4x4 g_WVP : register(vs, c0);
 float4 g_Tint  : register(ps, c0);
 sampler2D s_Diffuse : register(s0);
+sampler   s_Bracket : register( s[1] );
 
 float4 Normal_PS20(float2 uv : TEXCOORD0) : COLOR0 {
     float4 c = tex2D(s_Diffuse, uv);
@@ -538,8 +543,11 @@ technique Normal {
     if ($insp.static_pow_sites -ne 1 -or $insp.static_tex2d_sites -ne 1) {
         throw 'SelfTest failed: pow/tex2D counter mismatch.'
     }
-    if ($insp.constant_registers.Count -ne 2 -or $insp.sampler_registers.Count -ne 1) {
+    if ($insp.constant_registers.Count -ne 2 -or $insp.sampler_registers.Count -ne 2) {
         throw 'SelfTest failed: register/sampler binding count mismatch.'
+    }
+    if ($insp.sampler_registers[0].sampler -ne 's0' -or $insp.sampler_registers[1].sampler -ne 's1') {
+        throw 'SelfTest failed: sampler register bracket syntax s[1] parser mismatch.'
     }
 
     $sampleAsm = @"
@@ -620,7 +628,10 @@ if (-not [System.IO.Directory]::Exists($safeRoot)) {
     throw ("ShaderRoot directory not found: " + $safeRoot)
 }
 
-$resolvedFxc = Find-WindowsFxcExecutable -ExplicitPath $FxcPath
+$resolvedFxc = $null
+if (-not $AllowStaticOnly -or ($FxcPath -and $FxcPath.Trim().Length -gt 0)) {
+    $resolvedFxc = Find-WindowsFxcExecutable -ExplicitPath $FxcPath
+}
 if ($null -eq $resolvedFxc -and -not $AllowStaticOnly) {
     throw 'Official Windows fxc.exe was not found in Windows Kits 10/8.1, DXSDK_DIR, or PATH. Install Windows 10/11 SDK, pass -FxcPath, or use -AllowStaticOnly for offline static AST discovery.'
 }
@@ -719,7 +730,7 @@ foreach ($fx in $fxFiles) {
         static_tex2d_sites = $staticInfo.static_tex2d_sites
         constant_registers = $staticInfo.constant_registers
         sampler_registers  = $staticInfo.sampler_registers
-        entrypoints        = @($entryResults)
+        entrypoints        = $entryResults.ToArray()
     })
 }
 
@@ -735,7 +746,7 @@ $reportDoc = [PSCustomObject]@{
     entrypoints_failed  = $compiledFailed
     peak_alu_slots_used = $(if ($null -ne $resolvedFxc) { $maxAluObserved } else { $null })
     peak_tex_slots_used = $(if ($null -ne $resolvedFxc) { $maxTexObserved } else { $null })
-    shaders             = @($fileReports)
+    shaders             = $fileReports.ToArray()
 }
 
 $finalJson = $reportDoc | ConvertTo-Json -Depth 10

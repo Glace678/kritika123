@@ -45,6 +45,12 @@
 			"legacy_set"		"1"
 			"parent_set_name"		"InGameCombat"
 		}
+		"TownPrecisionDampen"
+		{
+			"title"		"Town Cursor Precision Dampen (0.35x Mouse Speed)"
+			"legacy_set"		"1"
+			"parent_set_name"		"TownMenuCursor"
+		}
 	}
 	"group"
 	{
@@ -251,13 +257,119 @@
 	{
 		"id"		"19"
 		"mode"		"four_buttons"
-		"description"		"TownMenuCursor ABXY -> LClick / RClick / Shift+Click / Alt+Click"
+		"description"		"TownMenuCursor ABXY -> LClick / RClick / Shift+LeftMouse / Alt+LeftMouse"
 		"inputs"
 		{
 			"button_a"		{ "binding"	"mouse_button LEFT, TownLeftClick" }
 			"button_b"		{ "binding"	"mouse_button RIGHT, TownRightClick" }
-			"button_x"		{ "binding"	"key_press LEFT_SHIFT, ShiftLinkMode" }
-			"button_y"		{ "binding"	"key_press LEFT_ALT, AltIdentifyUnsealMode" }
+			"button_x"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"key_press LEFT_SHIFT, ShiftLinkMode"
+							"binding"		"mouse_button LEFT, ShiftLeftClick"
+						}
+					}
+				}
+			}
+			"button_y"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"key_press LEFT_ALT, AltIdentifyUnsealMode"
+							"binding"		"mouse_button LEFT, AltLeftClick"
+						}
+					}
+				}
+			}
+		}
+	}
+	"group"
+	{
+		"id"		"22"
+		"mode"		"dpad"
+		"description"		"TownMenuCursor Left Stick -> ArrowKeys / ScrollList"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"key_press UP_ARROW, ScrollUp" }
+			"dpad_south"		{ "binding"	"key_press DOWN_ARROW, ScrollDown" }
+			"dpad_west"		{ "binding"	"key_press LEFT_ARROW, PageLeft" }
+			"dpad_east"		{ "binding"	"key_press RIGHT_ARROW, PageRight" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"1638"
+			"deadzone_outer_radius"		"31456"
+			"deadzone_shape"		"1"
+		}
+	}
+	"group"
+	{
+		"id"		"23"
+		"mode"		"dpad"
+		"description"		"TownMenuCursor D-Pad -> MouseWheelUp / MouseWheelDown / Mailbox(M) / DailyMission(J)"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"mouse_wheel UP, ListWheelUp" }
+			"dpad_south"		{ "binding"	"mouse_wheel DOWN, ListWheelDown" }
+			"dpad_west"		{ "binding"	"key_press M, ShowMailboxWindow" }
+			"dpad_east"		{ "binding"	"key_press J, ShowDailyMissionPopup" }
+		}
+	}
+	"group"
+	{
+		"id"		"24"
+		"mode"		"trigger"
+		"description"		"TownMenuCursor Left Trigger Hold -> MouseSpeedDampen_0.35x"
+		"inputs"
+		{
+			"click"		{ "binding"	"controller_action HOLD_ACTION_LAYER TownPrecisionDampen 1" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"18"
+			"deadzone_outer_radius"		"248"
+		}
+	}
+	"group"
+	{
+		"id"		"25"
+		"mode"		"trigger"
+		"description"		"TownMenuCursor Right Trigger Hold -> LeftMouseDragHold"
+		"inputs"
+		{
+			"click"		{ "binding"	"mouse_button LEFT, LeftMouseDragHold" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"18"
+			"deadzone_outer_radius"		"248"
+		}
+	}
+	"group"
+	{
+		"id"		"26"
+		"mode"		"joystick_mouse"
+		"description"		"TownPrecisionDampen Right Stick 0.35x Precision Cursor"
+		"inputs"
+		{
+			"click"		{ "binding"	"mouse_button LEFT, PrecisionLeftClick" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"1638"
+			"deadzone_outer_radius"		"31456"
+			"deadzone_shape"		"1"
+			"curve_exponent"		"1.28"
+			"sensitivity"		"58"
 		}
 	}
 	"group"
@@ -302,8 +414,12 @@
 		"name"		"TownMenuCursor"
 		"group_source_bindings"
 		{
+			"22"		"joystick active"
 			"2"		"right_joystick active"
 			"19"		"button_diamond active"
+			"23"		"dpad active"
+			"24"		"left_trigger active"
+			"25"		"right_trigger active"
 		}
 		"switch_bindings"
 		{
@@ -354,6 +470,15 @@
 		{
 			"17"		"button_diamond active"
 			"18"		"dpad active"
+		}
+	}
+	"preset"
+	{
+		"id"		"6"
+		"name"		"TownPrecisionDampen"
+		"group_source_bindings"
+		{
+			"26"		"right_joystick active"
 		}
 	}
 }

@@ -371,13 +371,14 @@ namespace KritikaOfflineLauncher
                 byte maxEff = 0;
                 ulong unionMask = 0UL;
 
+                int minCoreRecSize = IntPtr.Size == 4 ? 38 : 42;
                 long offset = 0;
-                while (offset + 32 <= (long)length)
+                while (offset + minCoreRecSize <= (long)length)
                 {
                     IntPtr cur = new IntPtr(buffer.ToInt64() + offset);
                     int rel = Marshal.ReadInt32(cur, 0);
                     int size = Marshal.ReadInt32(cur, 4);
-                    if (size <= 0) break;
+                    if (size < minCoreRecSize || offset + size > (long)length) break;
                     if (rel == NativeMethods.RelationProcessorCore)
                     {
                         byte eff = Marshal.ReadByte(cur, 9);
@@ -490,10 +491,16 @@ namespace KritikaOfflineLauncher
         private static void RecommendTier(HardwareSnapshot snap)
         {
             string gpuLow = (snap.GpuName == null ? "" : snap.GpuName).ToLowerInvariant();
+            bool isVegaIgpu = Regex.IsMatch(gpuLow, @"\bvega\s*(3|6|7|8|10|11)\b", RegexOptions.CultureInvariant) ||
+                gpuLow.Contains("radeon(tm) graphics") || gpuLow.Contains("radeon graphics");
             bool isIgpu = (snap.VramMiB > 0 && snap.VramMiB <= 2560L) ||
-                gpuLow.Contains("uhd") || gpuLow.Contains("iris") || gpuLow.Contains("vega") ||
-                gpuLow.Contains("680m") || gpuLow.Contains("780m") || gpuLow.Contains("apu");
+                gpuLow.Contains("uhd") || gpuLow.Contains("iris") || isVegaIgpu ||
+                gpuLow.Contains("680m") || gpuLow.Contains("780m") || gpuLow.Contains("890m") ||
+                gpuLow.Contains("apu") || gpuLow.Contains("steam deck");
+            bool isHighTierRtx = Regex.IsMatch(gpuLow, @"\brtx\s*(30|40|50)(60|70|80|90)\b", RegexOptions.CultureInvariant);
+            bool isIntelArc = Regex.IsMatch(gpuLow, @"\barc(?:\(tm\))?\s", RegexOptions.CultureInvariant);
             int hz = snap.RefreshHz > 0 ? snap.RefreshHz : 60;
+            long tier5MinVramMiB = isHighTierRtx ? 7500L : 9800L;
 
             if (isIgpu || snap.RamMiB < 11500L || hz < 90)
             {
@@ -503,11 +510,11 @@ namespace KritikaOfflineLauncher
             {
                 snap.RecommendedP5Profile = "p5/tier2-mainstream-120hz";
             }
-            else if (hz < 160 || (snap.VramMiB > 0 && snap.VramMiB < 7800L) || snap.PCores < 6)
+            else if (hz < 160 || (snap.VramMiB > 0 && snap.VramMiB < 7500L) || snap.PCores < 6)
             {
                 snap.RecommendedP5Profile = "p5/tier3-esports-144hz";
             }
-            else if (hz < 220 || (snap.VramMiB > 0 && snap.VramMiB < 9800L) || snap.RamMiB < 23500L || snap.PCores < 8)
+            else if (hz < 220 || (snap.VramMiB > 0 && snap.VramMiB < tier5MinVramMiB) || snap.RamMiB < 23500L || snap.PCores < 8)
             {
                 snap.RecommendedP5Profile = "p5/tier4-highrefresh-165hz";
             }
@@ -516,7 +523,7 @@ namespace KritikaOfflineLauncher
                 snap.RecommendedP5Profile = "p5/tier5-flagship-240hz";
             }
 
-            bool dxvkGood = (!isIgpu && snap.VramMiB >= 5800L && hz >= 144) || gpuLow.Contains("arc ");
+            bool dxvkGood = (!isIgpu && snap.VramMiB >= 5800L && hz >= 144) || isIntelArc;
             snap.RecommendedRenderer = dxvkGood ? "dxvk" : "native";
         }
     }
@@ -578,7 +585,82 @@ namespace KritikaOfflineLauncher
             }
         }
 
-        public static void ApplyMode(string baseDir, string mode, int targetFps)
+        private static string RenderDxvkConf(string templateText, int targetFps, bool highDpiAware)
+        {
+            string confText = templateText;
+            if (targetFps > 0)
+            {
+                if (Regex.IsMatch(confText, @"(?m)^d3d9\.maxFrameRate\s*="))
+                {
+                    confText = Regex.Replace(
+                        confText,
+                        @"(?m)^d3d9\.maxFrameRate\s*=\s*\d+",
+                        "d3d9.maxFrameRate = " + targetFps.ToString(CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    confText = confText.TrimEnd('\r', '\n') + "\r\nd3d9.maxFrameRate = " +
+                        targetFps.ToString(CultureInfo.InvariantCulture) + "\r\n";
+                }
+            }
+            if (highDpiAware)
+            {
+                if (Regex.IsMatch(confText, @"(?m)^d3d9\.dpiAware\s*="))
+                {
+                    confText = Regex.Replace(confText, @"(?m)^d3d9\.dpiAware\s*=\s*\S+", "d3d9.dpiAware = True");
+                }
+                else
+                {
+                    confText = confText.TrimEnd('\r', '\n') + "\r\nd3d9.dpiAware = True\r\n";
+                }
+            }
+            return confText;
+        }
+
+        private static string FormatReceipt(string dllHash, string confHash)
+        {
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\r\n  \"managed_by\": \"KritikaLauncher.v5\",\r\n  \"d3d9_sha256\": \"{0}\",\r\n  \"dxvk_conf_sha256\": \"{1}\"\r\n}}\r\n",
+                dllHash,
+                confHash);
+        }
+
+        public static void RefreshActiveConfig(string baseDir, int targetFps, bool highDpiAware)
+        {
+            if (!IsDxvkActive(baseDir)) return;
+            if (targetFps <= 0 && !highDpiAware) return;
+
+            string dstDll = Path.Combine(baseDir, "d3d9.dll");
+            string dstConf = Path.Combine(baseDir, "dxvk.conf");
+            string marker = Path.Combine(baseDir, MarkerFile);
+            string templateConf = Path.Combine(baseDir, @"profiles\p5\dxvk.conf");
+
+            try
+            {
+                string markerText = File.ReadAllText(marker, Encoding.UTF8);
+                Match mDll = Regex.Match(markerText, "\"d3d9_sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
+                Match mConf = Regex.Match(markerText, "\"dxvk_conf_sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
+                if (File.Exists(dstConf) && mConf.Success && ComputeSha256(dstConf) != mConf.Groups[1].Value)
+                {
+                    // Preserve user-customized dxvk.conf untouched
+                    return;
+                }
+                string sourceText = File.Exists(templateConf)
+                    ? File.ReadAllText(templateConf, Encoding.UTF8)
+                    : (File.Exists(dstConf) ? File.ReadAllText(dstConf, Encoding.UTF8) : null);
+                if (sourceText == null) return;
+
+                string updatedText = RenderDxvkConf(sourceText, targetFps, highDpiAware);
+                File.WriteAllText(dstConf, updatedText, new UTF8Encoding(false));
+                string dllHash = mDll.Success ? mDll.Groups[1].Value : ComputeSha256(dstDll);
+                string confHash = ComputeSha256(dstConf);
+                File.WriteAllText(marker, FormatReceipt(dllHash, confHash), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        public static void ApplyMode(string baseDir, string mode, int targetFps, bool highDpiAware)
         {
             if (string.IsNullOrEmpty(mode) || mode == "keep") return;
             if (mode == "native")
@@ -592,13 +674,14 @@ namespace KritikaOfflineLauncher
             string dstConf = Path.Combine(baseDir, "dxvk.conf");
             string marker = Path.Combine(baseDir, MarkerFile);
             string templateConf = Path.Combine(baseDir, @"profiles\p5\dxvk.conf");
+            bool hadMarkerBefore = File.Exists(marker);
 
-            if (File.Exists(dstDll) && !File.Exists(marker))
+            if (File.Exists(dstDll) && !hadMarkerBefore)
             {
                 throw new IOException("客户端目录已存在非启动器托管的 d3d9.dll；为保护用户文件，拒绝覆盖。");
             }
 
-            string srcDll = File.Exists(dstDll) && File.Exists(marker) ? dstDll : LocateStagedDxvkDll(baseDir);
+            string srcDll = File.Exists(dstDll) && hadMarkerBefore ? dstDll : LocateStagedDxvkDll(baseDir);
             if (srcDll == null)
             {
                 throw new FileNotFoundException(
@@ -606,6 +689,7 @@ namespace KritikaOfflineLauncher
             }
             EnsureX86PeDll(srcDll);
 
+            bool copiedNewDll = false;
             if (!string.Equals(Path.GetFullPath(srcDll), Path.GetFullPath(dstDll), StringComparison.OrdinalIgnoreCase))
             {
                 string tmpDll = dstDll + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -614,6 +698,7 @@ namespace KritikaOfflineLauncher
                     File.Copy(srcDll, tmpDll, true);
                     if (File.Exists(dstDll)) File.Replace(tmpDll, dstDll, null);
                     else File.Move(tmpDll, dstDll);
+                    copiedNewDll = true;
                 }
                 finally
                 {
@@ -621,31 +706,30 @@ namespace KritikaOfflineLauncher
                 }
             }
 
-            if (File.Exists(templateConf))
+            try
             {
-                if (File.Exists(dstConf) && !File.Exists(marker) && !File.Exists(Path.Combine(baseDir, ConfBackupFile)))
+                if (File.Exists(templateConf))
                 {
-                    File.Copy(dstConf, Path.Combine(baseDir, ConfBackupFile), false);
+                    if (File.Exists(dstConf) && !hadMarkerBefore && !File.Exists(Path.Combine(baseDir, ConfBackupFile)))
+                    {
+                        File.Copy(dstConf, Path.Combine(baseDir, ConfBackupFile), false);
+                    }
+                    string confText = RenderDxvkConf(File.ReadAllText(templateConf, Encoding.UTF8), targetFps, highDpiAware);
+                    File.WriteAllText(dstConf, confText, new UTF8Encoding(false));
                 }
-                string confText = File.ReadAllText(templateConf, Encoding.UTF8);
-                if (targetFps > 0)
-                {
-                    confText = Regex.Replace(
-                        confText,
-                        @"(?m)^d3d9\.maxFrameRate\s*=\s*\d+",
-                        "d3d9.maxFrameRate = " + targetFps.ToString(CultureInfo.InvariantCulture));
-                }
-                File.WriteAllText(dstConf, confText, new UTF8Encoding(false));
-            }
 
-            string dllHash = ComputeSha256(dstDll);
-            string confHash = File.Exists(dstConf) ? ComputeSha256(dstConf) : "";
-            string receipt = string.Format(
-                CultureInfo.InvariantCulture,
-                "{{\r\n  \"managed_by\": \"KritikaLauncher.v5\",\r\n  \"d3d9_sha256\": \"{0}\",\r\n  \"dxvk_conf_sha256\": \"{1}\"\r\n}}\r\n",
-                dllHash,
-                confHash);
-            File.WriteAllText(marker, receipt, new UTF8Encoding(false));
+                string dllHash = ComputeSha256(dstDll);
+                string confHash = File.Exists(dstConf) ? ComputeSha256(dstConf) : "";
+                File.WriteAllText(marker, FormatReceipt(dllHash, confHash), new UTF8Encoding(false));
+            }
+            catch
+            {
+                if (copiedNewDll && !hadMarkerBefore && !File.Exists(marker) && File.Exists(dstDll))
+                {
+                    try { File.Delete(dstDll); } catch { }
+                }
+                throw;
+            }
         }
 
         public static bool RollbackToNative(string baseDir)
@@ -662,6 +746,7 @@ namespace KritikaOfflineLauncher
 
             string markerText = File.ReadAllText(marker, Encoding.UTF8);
             Match mDll = Regex.Match(markerText, "\"d3d9_sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
+            Match mConf = Regex.Match(markerText, "\"dxvk_conf_sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
             if (File.Exists(dstDll))
             {
                 if (!mDll.Success || ComputeSha256(dstDll) != mDll.Groups[1].Value)
@@ -681,9 +766,24 @@ namespace KritikaOfflineLauncher
 
             if (File.Exists(dstConf))
             {
-                File.Delete(dstConf);
+                bool confMatchesManaged = mConf.Success && ComputeSha256(dstConf) == mConf.Groups[1].Value;
+                if (confMatchesManaged)
+                {
+                    File.Delete(dstConf);
+                    if (File.Exists(backupConf))
+                    {
+                        File.Move(backupConf, dstConf);
+                    }
+                }
+                else if (File.Exists(backupConf))
+                {
+                    string userBackup = Path.Combine(baseDir, "dxvk.conf.p5-user-edited-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".bak");
+                    File.Move(dstConf, userBackup);
+                    File.Move(backupConf, dstConf);
+                }
+                // Otherwise leave user-edited dxvk.conf untouched
             }
-            if (File.Exists(backupConf))
+            else if (File.Exists(backupConf))
             {
                 File.Move(backupConf, dstConf);
             }
@@ -695,6 +795,8 @@ namespace KritikaOfflineLauncher
     internal sealed class MemoryWatermarkGuard
     {
         private const long MiB = 1024L * 1024L;
+        private readonly int warnMiB;
+        private readonly int criticalMiB;
         private readonly long warnBytes;
         private readonly long criticalBytes;
         private readonly string logPath;
@@ -702,14 +804,16 @@ namespace KritikaOfflineLauncher
         private long lastCheckMs;
         private bool softLogged;
         private bool criticalAlerted;
+        public long PeakVirtualMiB;
         public long PeakWorkingSetMiB;
         public long PeakPrivateMiB;
 
         public MemoryWatermarkGuard(string baseDir, int criticalThresholdMiB, string activeProfile)
         {
-            int cappedMiB = Math.Max(2048, Math.Min(3900, criticalThresholdMiB));
-            criticalBytes = (long)cappedMiB * MiB;
-            warnBytes = (long)Math.Max(1900, cappedMiB - 205) * MiB;
+            criticalMiB = Math.Max(2048, Math.Min(3900, criticalThresholdMiB));
+            warnMiB = Math.Max(1900, criticalMiB - 205);
+            criticalBytes = (long)criticalMiB * MiB;
+            warnBytes = (long)warnMiB * MiB;
             logPath = Path.Combine(baseDir, "launcher-p5-memguard.log");
             profileName = activeProfile == null ? "existing" : activeProfile;
         }
@@ -721,6 +825,10 @@ namespace KritikaOfflineLauncher
             try
             {
                 if (gameProc.HasExited) return;
+                gameProc.Refresh();
+                long virtRaw = gameProc.VirtualMemorySize64;
+                ulong virtBytes = virtRaw < 0L ? (ulong)(virtRaw + 4294967296L) : (ulong)virtRaw;
+
                 ulong wsBytes = 0UL;
                 ulong privBytes = 0UL;
                 NativeMethods.PROCESS_MEMORY_COUNTERS_EX pmc;
@@ -734,35 +842,47 @@ namespace KritikaOfflineLauncher
                 }
                 else
                 {
-                    gameProc.Refresh();
-                    wsBytes = (ulong)Math.Max(0L, gameProc.WorkingSet64);
-                    privBytes = (ulong)Math.Max(0L, gameProc.PrivateMemorySize64);
+                    long wsRaw = gameProc.WorkingSet64;
+                    long privRaw = gameProc.PrivateMemorySize64;
+                    wsBytes = wsRaw < 0L ? (ulong)(wsRaw + 4294967296L) : (ulong)wsRaw;
+                    privBytes = privRaw < 0L ? (ulong)(privRaw + 4294967296L) : (ulong)privRaw;
                 }
 
+                long virtMiB = (long)(virtBytes / (ulong)MiB);
                 long wsMiB = (long)(wsBytes / (ulong)MiB);
                 long privMiB = (long)(privBytes / (ulong)MiB);
+                if (virtMiB > PeakVirtualMiB) PeakVirtualMiB = virtMiB;
                 if (wsMiB > PeakWorkingSetMiB) PeakWorkingSetMiB = wsMiB;
                 if (privMiB > PeakPrivateMiB) PeakPrivateMiB = privMiB;
 
-                long highWater = (long)Math.Max(wsBytes, privBytes);
+                // Primary 32-bit VAS high-water metric is VirtualMemorySize64; keep WS/Private as secondary telemetry
+                long highWater = (long)(virtBytes > 0UL ? virtBytes : Math.Max(wsBytes, privBytes));
+                long highWaterMiB = highWater / MiB;
                 if (!softLogged && highWater >= warnBytes)
                 {
                     softLogged = true;
-                    AppendGuardLog("WARN_3.2GIB", gameProc.Id, wsMiB, privMiB);
+                    string warnTag = string.Format(CultureInfo.InvariantCulture, "WARN_{0}MIB", warnMiB);
+                    AppendGuardLog(warnTag, gameProc.Id, virtMiB, wsMiB, privMiB);
                 }
                 if (!criticalAlerted && highWater >= criticalBytes)
                 {
                     criticalAlerted = true;
-                    AppendGuardLog("CRITICAL_3.4GIB", gameProc.Id, wsMiB, privMiB);
+                    string critTag = string.Format(CultureInfo.InvariantCulture, "CRITICAL_{0}MIB", criticalMiB);
+                    AppendGuardLog(critTag, gameProc.Id, virtMiB, wsMiB, privMiB);
                     if (tray != null)
                     {
+                        string title = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "32位内存水位预警 ({0} MiB / {1:F2} GiB)",
+                            criticalMiB,
+                            criticalMiB / 1024.0);
                         tray.ShowBalloonTip(
                             4500,
-                            "32位内存水位预警 (3.4 GiB)",
+                            title,
                             string.Format(
                                 CultureInfo.InvariantCulture,
-                                "JFZR.exe 内存已达 {0} MiB (WorkingSet {1} / Private {2} MiB)，逼近 32 位 LAA 4GiB 碎片化上限。建议在副本结算后重启或切换低缓存档/DXVK。",
-                                Math.Max(wsMiB, privMiB),
+                                "JFZR.exe 32位虚拟地址空间(VAS)已达 {0} MiB (WorkingSet {1} / Private {2} MiB)，逼近 32 位 LAA 4096 MiB 碎片化上限。建议在副本结算后重启或切换低缓存档/DXVK。",
+                                highWaterMiB,
                                 wsMiB,
                                 privMiB),
                             ToolTipIcon.Warning);
@@ -772,20 +892,21 @@ namespace KritikaOfflineLauncher
             catch { }
         }
 
-        private void AppendGuardLog(string level, int pid, long wsMiB, long privMiB)
+        private void AppendGuardLog(string level, int pid, long virtMiB, long wsMiB, long privMiB)
         {
             try
             {
                 string line = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0} [{1}] PID={2} Profile={3} WorkingSetMiB={4} PrivateBytesMiB={5} LimitMiB={6}\r\n",
+                    "{0} [{1}] PID={2} Profile={3} VirtualMiB={4} WorkingSetMiB={5} PrivateBytesMiB={6} LimitMiB={7}\r\n",
                     DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                     level,
                     pid,
                     profileName,
+                    virtMiB,
                     wsMiB,
                     privMiB,
-                    criticalBytes / MiB);
+                    criticalMiB);
                 File.AppendAllText(logPath, line, new UTF8Encoding(false));
             }
             catch { }
@@ -810,6 +931,16 @@ namespace KritikaOfflineLauncher
             "tier3-esports-144hz",
             "tier4-highrefresh-165hz",
             "tier5-flagship-240hz"
+        };
+
+        public static readonly string[] ConsoleNames = new string[]
+        {
+            "dualsense-ps5-4k-tv",
+            "legion-go-1600p",
+            "rog-ally-1080p-120hz",
+            "steam-deck-800p",
+            "switch-pro-1080p",
+            "xbox-wireless-4k-tv"
         };
 
         public bool SelfTest;
@@ -838,7 +969,13 @@ namespace KritikaOfflineLauncher
                 string sub = s.Substring(3);
                 if (Array.IndexOf(P5Names, sub) >= 0) return "p5/" + sub;
             }
+            if (s.StartsWith("console/", StringComparison.Ordinal))
+            {
+                string sub = s.Substring(8);
+                if (Array.IndexOf(ConsoleNames, sub) >= 0) return "console/" + sub;
+            }
             if (Array.IndexOf(P5Names, s) >= 0) return "p5/" + s;
+            if (Array.IndexOf(ConsoleNames, s) >= 0) return "console/" + s;
             return s;
         }
 
@@ -850,7 +987,11 @@ namespace KritikaOfflineLauncher
             {
                 return Array.IndexOf(P5Names, value.Substring(3)) >= 0;
             }
-            return Array.IndexOf(P5Names, value) >= 0;
+            if (value.StartsWith("console/", StringComparison.Ordinal))
+            {
+                return Array.IndexOf(ConsoleNames, value.Substring(8)) >= 0;
+            }
+            return Array.IndexOf(P5Names, value) >= 0 || Array.IndexOf(ConsoleNames, value) >= 0;
         }
 
         public static LaunchOptions Parse(string[] args, string root)
@@ -928,9 +1069,9 @@ namespace KritikaOfflineLauncher
             if (options.Profile != Existing && options.Profile != Baseline && options.Profile != Auto && !IsNamedProfile(options.Profile))
                 throw new ArgumentException("未知画质/高刷档位：" + options.Profile);
             if (options.Fps != null &&
-                options.Fps != "60" && options.Fps != "100" && options.Fps != "120" &&
+                options.Fps != "60" && options.Fps != "90" && options.Fps != "100" && options.Fps != "120" &&
                 options.Fps != "144" && options.Fps != "165" && options.Fps != "240")
-                throw new ArgumentException("帧率仅允许 60 / 100 / 120 / 144 / 165 / 240。");
+                throw new ArgumentException("帧率仅允许 60 / 90 / 100 / 120 / 144 / 165 / 240。");
             if (options.RefreshLock != null && options.RefreshLock != "0" && options.RefreshLock != "1")
                 throw new ArgumentException("同步开关仅允许 0 或 1。");
             if (options.RendererMode != "keep" && options.RendererMode != "native" && options.RendererMode != "dxvk")
@@ -1021,6 +1162,10 @@ namespace KritikaOfflineLauncher
             {
                 return Path.Combine(Path.Combine(Path.Combine(root, "profiles"), "p5"), normalizedProfile.Substring(3) + ".xml");
             }
+            if (normalizedProfile.StartsWith("console/", StringComparison.Ordinal))
+            {
+                return Path.Combine(Path.Combine(Path.Combine(root, "profiles"), "console"), normalizedProfile.Substring(8) + ".xml");
+            }
             return Path.Combine(Path.Combine(root, "profiles"), normalizedProfile + ".xml");
         }
 
@@ -1029,6 +1174,10 @@ namespace KritikaOfflineLauncher
             if (normalizedProfile.StartsWith("p5/", StringComparison.Ordinal))
             {
                 return normalizedProfile.Substring(3);
+            }
+            if (normalizedProfile.StartsWith("console/", StringComparison.Ordinal))
+            {
+                return normalizedProfile.Substring(8);
             }
             return normalizedProfile;
         }
@@ -1120,6 +1269,15 @@ namespace KritikaOfflineLauncher
                         case "Physx/enablevisualization":
                             if (!OneOf(v, "false")) throw new FormatException("布尔值不符合配置档规范。");
                             break;
+                        case "Gamepad/enable":
+                            if (!OneOf(v, "true", "false")) throw new FormatException("布尔值不符合配置档规范。");
+                            break;
+                        case "camera/fov":
+                            int fov;
+                            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out fov) ||
+                                fov < 35 || fov > 75)
+                                throw new FormatException(k);
+                            break;
                         case "Physx/timestepinverse": if (!OneOf(v, "60", "120")) throw new FormatException(k); break;
                         case "Physx/interation": if (!OneOf(v, "8", "10")) throw new FormatException(k); break;
                         case "Physx/gpuHeapSize": if (!OneOf(v, "32")) throw new FormatException(k); break;
@@ -1158,6 +1316,17 @@ namespace KritikaOfflineLauncher
                         throw new FormatException("Option 布尔节点非法：" + child.Name);
                     continue;
                 }
+                if (child.Name == "Resolution")
+                {
+                    Match rm = Regex.Match(val, @"^\(\s*(\d+)\s*,\s*(\d+)\s*\)$", RegexOptions.CultureInvariant);
+                    int rw, rh;
+                    if (type != "int2" || !rm.Success ||
+                        !int.TryParse(rm.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out rw) ||
+                        !int.TryParse(rm.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out rh) ||
+                        rw < 640 || rw > 7680 || rh < 480 || rh > 4320)
+                        throw new FormatException("Option 分辨率节点非法：" + child.Name);
+                    continue;
+                }
                 switch (child.Name)
                 {
                     // JFZR.exe native float clamp proven at VA 0x00D882FD / 0x00D8B910 is [10.0f, 500.0f]; P5 caps approved profiles at 240Hz
@@ -1166,7 +1335,7 @@ namespace KritikaOfflineLauncher
                     case "RenderingDistance": min = 100; max = 1000; expected = "float"; break;
                     case "StarFilterQuality": case "BloomQuality": max = 3; expected = "int32"; break;
                     case "LightMapQuality": max = 3; break;
-                    case "ObjectQuantity": case "EffectPerformance": case "TextureSize": max = 2; break;
+                    case "ObjectQuantity": case "EffectPerformance": case "TextureSize": case "ScreenMode": max = 2; break;
                     case "FXAAEnable":
                     case "ShadowRendering":
                     case "BlurEffect":
@@ -1509,21 +1678,69 @@ namespace KritikaOfflineLauncher
             catch { }
         }
 
+        private static string ResolveAutoProfile(string baseDir, HardwareSnapshot hw)
+        {
+            string recommended = hw.RecommendedP5Profile;
+            if (!string.IsNullOrEmpty(recommended) &&
+                File.Exists(ProfileSettings.ResolveProfileXmlPath(baseDir, recommended)))
+            {
+                return recommended;
+            }
+            if (File.Exists(ProfileSettings.ResolveProfileXmlPath(baseDir, "balanced-144hz")))
+            {
+                return "balanced-144hz";
+            }
+            return LaunchOptions.Existing;
+        }
+
+        private static bool IsHighDpiAwareConfigured(string gameExePath)
+        {
+            if (string.IsNullOrEmpty(gameExePath)) return false;
+            try
+            {
+                string fullExe = Path.GetFullPath(gameExePath);
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", false))
+                {
+                    if (key == null) return false;
+                    object valObj = key.GetValue(fullExe);
+                    if (valObj == null)
+                    {
+                        string[] names = key.GetValueNames();
+                        for (int i = 0; i < names.Length; i++)
+                        {
+                            if (string.Equals(names[i], fullExe, StringComparison.OrdinalIgnoreCase))
+                            {
+                                valObj = key.GetValue(names[i]);
+                                break;
+                            }
+                        }
+                    }
+                    if (valObj == null) return false;
+                    string raw = valObj.ToString();
+                    return Regex.IsMatch(raw, @"(?:^|\s)~?HIGHDPIAWARE(?:\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static int Launch(string baseDir, LaunchOptions flags, LaunchTrace trace)
         {
             trace.Mark("launcher_start");
             int refreshHz = DesktopRefreshRate();
             HardwareSnapshot hw = HardwareTopologyProbe.Probe(refreshHz);
-            string effectiveProfile = flags.Profile == LaunchOptions.Auto ? hw.RecommendedP5Profile : flags.Profile;
+            string effectiveProfile = flags.Profile == LaunchOptions.Auto ? ResolveAutoProfile(baseDir, hw) : flags.Profile;
             ProfileSettings profile = ProfileSettings.Read(baseDir, flags, effectiveProfile);
+            string gameExe = Path.Combine(baseDir, "JFZR.exe");
             if (flags.RepairOnly)
             {
-                using (Process active = FindRunningGame(Path.Combine(baseDir, "JFZR.exe")))
+                using (Process active = FindRunningGame(gameExe))
                     if (active != null) throw new IOException("请先关闭当前本地客户端。");
-                EnsureSafeOptionXml(Path.Combine(baseDir, "option.xml"), profile, flags);
+                EnsureSafeOptionXml(Path.Combine(baseDir, "option.xml"), gameExe, profile, flags);
                 return 0;
             }
-            string gameExe = Path.Combine(baseDir, "JFZR.exe");
             string configXml = Path.Combine(baseDir, "systemconfig.xml");
             string optionXml = Path.Combine(baseDir, "option.xml");
             string splashPng = Path.Combine(baseDir, "KritikaSplash.png");
@@ -1674,17 +1891,22 @@ namespace KritikaOfflineLauncher
                     }
 
                     trace.Mark("server_ports_ready");
+                    bool highDpiAware = IsHighDpiAwareConfigured(gameExe);
                     if (effectiveProfile == LaunchOptions.Baseline && DxvkManager.IsDxvkActive(baseDir))
                     {
                         DxvkManager.RollbackToNative(baseDir);
                     }
                     else if (flags.RendererMode != "keep")
                     {
-                        DxvkManager.ApplyMode(baseDir, flags.RendererMode, profile.ConfiguredForegroundFps);
+                        DxvkManager.ApplyMode(baseDir, flags.RendererMode, profile.ConfiguredForegroundFps, highDpiAware);
+                    }
+                    else if (DxvkManager.IsDxvkActive(baseDir))
+                    {
+                        DxvkManager.RefreshActiveConfig(baseDir, profile.ConfiguredForegroundFps, highDpiAware);
                     }
 
                     sessionConfig = profile.CreateSessionConfig(configXml, baseDir, flags, effectiveProfile);
-                    EnsureSafeOptionXml(optionXml, profile, flags);
+                    EnsureSafeOptionXml(optionXml, gameExe, profile, flags);
                     trace.Mark("display_option_prepared");
                     trace.Mark("desktop_refresh_hz", refreshHz);
                     trace.Status(splash, "服务端已就绪，正在启动客户端");
@@ -1755,7 +1977,7 @@ namespace KritikaOfflineLauncher
                     trace.Mark("client_exit", exitCode);
                     if (exitCode != 0 || !shown)
                     {
-                        RecordCrashHint(baseDir, exitCode, memGuard.PeakWorkingSetMiB, memGuard.PeakPrivateMiB);
+                        RecordCrashHint(baseDir, exitCode, memGuard.PeakVirtualMiB, memGuard.PeakWorkingSetMiB, memGuard.PeakPrivateMiB);
                         trace.Mark("check_local_crash_record");
                     }
                     return exitCode;
@@ -1833,6 +2055,14 @@ namespace KritikaOfflineLauncher
             }
             menu.MenuItems.Add(p5Menu);
 
+            MenuItem consoleMenu = new MenuItem("下次启动：主机/掌机适配档 (Console)");
+            for (int i = 0; i < LaunchOptions.ConsoleNames.Length; i++)
+            {
+                string consoleCaptured = "console/" + LaunchOptions.ConsoleNames[i];
+                consoleMenu.MenuItems.Add(consoleCaptured, delegate { SaveTrayChoice(root, consoleCaptured, tray); });
+            }
+            menu.MenuItems.Add(consoleMenu);
+
             MenuItem p4Menu = new MenuItem("下次启动：P4 兼容档位");
             for (int i = 0; i < LaunchOptions.P4Names.Length; i++)
             {
@@ -1884,7 +2114,7 @@ namespace KritikaOfflineLauncher
             catch (UnauthorizedAccessException) { tray.ShowBalloonTip(2000, "未能保存后端", "请检查目录权限。", ToolTipIcon.Warning); }
         }
 
-        private static void RecordCrashHint(string root, int code, long peakWsMiB, long peakPrivMiB)
+        private static void RecordCrashHint(string root, int code, long peakVirtMiB, long peakWsMiB, long peakPrivMiB)
         {
             try
             {
@@ -1892,7 +2122,7 @@ namespace KritikaOfflineLauncher
                 // Do not move dumps (they may contain sensitive in-memory data).
                 File.WriteAllText(log,
                     DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + " ExitCode=" + code +
-                    " PeakWorkingSetMiB=" + peakWsMiB + " PeakPrivateMiB=" + peakPrivMiB +
+                    " PeakVirtualMiB=" + peakVirtMiB + " PeakWorkingSetMiB=" + peakWsMiB + " PeakPrivateMiB=" + peakPrivMiB +
                     "\r\n检查本机 Client.p4-session.log、launcher-p5-memguard.log、客户端目录及 Windows 错误报告/LocalDumps；转储不要上传。\r\n",
                     new UTF8Encoding(false));
             }
@@ -1957,6 +2187,17 @@ namespace KritikaOfflineLauncher
             return count;
         }
 
+        private static int CountAvailableConsoleProfiles(string baseDir)
+        {
+            int count = 0;
+            for (int i = 0; i < LaunchOptions.ConsoleNames.Length; i++)
+            {
+                string path = ProfileSettings.ResolveProfileXmlPath(baseDir, "console/" + LaunchOptions.ConsoleNames[i]);
+                if (File.Exists(path)) count++;
+            }
+            return count;
+        }
+
         private static int RunSelfTest(string baseDir, string outPath, int memGuardMiB)
         {
             string gameExe = Path.Combine(baseDir, "JFZR.exe");
@@ -1978,6 +2219,8 @@ namespace KritikaOfflineLauncher
 
             HardwareSnapshot hw = HardwareTopologyProbe.Probe(DesktopRefreshRate());
             int p5Count = CountAvailableP5Profiles(baseDir);
+            int consoleCount = CountAvailableConsoleProfiles(baseDir);
+            bool highDpiAware = IsHighDpiAwareConfigured(gameExe);
             bool dxvkActive = DxvkManager.IsDxvkActive(baseDir);
 
             string report = string.Format(
@@ -1993,16 +2236,18 @@ namespace KritikaOfflineLauncher
                 "  \"option_xml\": \"{5}\",\r\n" +
                 "  \"game_currently_running\": {6},\r\n" +
                 "  \"p5_profiles_found\": {7},\r\n" +
-                "  \"detected_p_cores\": {8},\r\n" +
-                "  \"detected_e_cores\": {9},\r\n" +
-                "  \"hybrid_cpu\": {10},\r\n" +
-                "  \"recommended_pcore_mask\": \"0x{11:X8}\",\r\n" +
-                "  \"ram_mib\": {12},\r\n" +
-                "  \"vram_mib\": {13},\r\n" +
-                "  \"desktop_refresh_hz\": {14},\r\n" +
-                "  \"recommended_p5_profile\": \"{15}\",\r\n" +
-                "  \"dxvk_active\": {16},\r\n" +
-                "  \"mem_guard_limit_mib\": {17}\r\n" +
+                "  \"console_profiles_found\": {8},\r\n" +
+                "  \"high_dpi_aware\": {9},\r\n" +
+                "  \"detected_p_cores\": {10},\r\n" +
+                "  \"detected_e_cores\": {11},\r\n" +
+                "  \"hybrid_cpu\": {12},\r\n" +
+                "  \"recommended_pcore_mask\": \"0x{13:X8}\",\r\n" +
+                "  \"ram_mib\": {14},\r\n" +
+                "  \"vram_mib\": {15},\r\n" +
+                "  \"desktop_refresh_hz\": {16},\r\n" +
+                "  \"recommended_p5_profile\": \"{17}\",\r\n" +
+                "  \"dxvk_active\": {18},\r\n" +
+                "  \"mem_guard_limit_mib\": {19}\r\n" +
                 "}}",
                 filesOk ? "true" : "false",
                 File.Exists(splashPng) ? "true" : "false",
@@ -2012,6 +2257,8 @@ namespace KritikaOfflineLauncher
                 Regex.Replace(optionStatus, "[^a-zA-Z0-9_(), :.=+-]", ""),
                 gameRunning ? "true" : "false",
                 p5Count,
+                consoleCount,
+                highDpiAware ? "true" : "false",
                 hw.PCores,
                 hw.ECores,
                 hw.IsHybridCpu ? "true" : "false",
@@ -2051,10 +2298,20 @@ namespace KritikaOfflineLauncher
             }
         }
 
-        private static void GetLogicalScreenMetrics(out int logicalBoundsW, out int logicalBoundsH, out int logicalWorkW, out int logicalWorkH)
+        private static void GetEffectiveScreenMetrics(bool highDpiAware, out int effBoundsW, out int effBoundsH, out int effWorkW, out int effWorkH)
         {
             Rectangle bounds = Screen.PrimaryScreen.Bounds;
             Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            if (highDpiAware)
+            {
+                // HIGHDPIAWARE AppCompat flag is active on JFZR.exe; validate against physical Bounds/WorkingArea
+                // so S08's 4K TV and handheld native resolutions are not downgraded by desktop DPI scaling.
+                effBoundsW = Math.Max(640, bounds.Width);
+                effBoundsH = Math.Max(480, bounds.Height);
+                effWorkW = Math.Max(640, work.Width);
+                effWorkH = Math.Max(480, work.Height);
+                return;
+            }
             float dpiX = 96.0f;
             float dpiY = 96.0f;
             try
@@ -2066,12 +2323,12 @@ namespace KritikaOfflineLauncher
                 }
             }
             catch { }
-            // JFZR.exe is DPI-unaware, so its windowed Resolution must be expressed in 96-DPI logical pixels
+            // JFZR.exe is DPI-unaware by default, so its windowed Resolution must be expressed in 96-DPI logical pixels
             // to avoid overflowing the monitor when Windows desktop scaling (>100%) is active.
-            logicalBoundsW = Math.Max(640, (int)Math.Round(bounds.Width * 96.0 / dpiX));
-            logicalBoundsH = Math.Max(480, (int)Math.Round(bounds.Height * 96.0 / dpiY));
-            logicalWorkW = Math.Max(640, (int)Math.Round(work.Width * 96.0 / dpiX));
-            logicalWorkH = Math.Max(480, (int)Math.Round(work.Height * 96.0 / dpiY));
+            effBoundsW = Math.Max(640, (int)Math.Round(bounds.Width * 96.0 / dpiX));
+            effBoundsH = Math.Max(480, (int)Math.Round(bounds.Height * 96.0 / dpiY));
+            effWorkW = Math.Max(640, (int)Math.Round(work.Width * 96.0 / dpiX));
+            effWorkH = Math.Max(480, (int)Math.Round(work.Height * 96.0 / dpiY));
         }
 
         private static void PickStandardSafeResolution(int logicalWorkW, int logicalWorkH, out int safeW, out int safeH)
@@ -2136,10 +2393,11 @@ namespace KritikaOfflineLauncher
             return options;
         }
 
-        private static void EnsureSafeOptionXml(string path, ProfileSettings profile, LaunchOptions flags)
+        private static void EnsureSafeOptionXml(string path, string gameExePath, ProfileSettings profile, LaunchOptions flags)
         {
+            bool highDpiAware = IsHighDpiAwareConfigured(gameExePath);
             int boundW, boundH, workW, workH;
-            GetLogicalScreenMetrics(out boundW, out boundH, out workW, out workH);
+            GetEffectiveScreenMetrics(highDpiAware, out boundW, out boundH, out workW, out workH);
             XmlDocument doc = null;
             bool forceWrite = false;
             if (File.Exists(path))
@@ -2179,15 +2437,15 @@ namespace KritikaOfflineLauncher
                 Array.IndexOf(new string[] { "0", "1", "2" }, mode.GetAttribute("value")) >= 0;
             int w, h;
             Match m = Regex.Match(res == null ? "" : res.GetAttribute("value"), @"^\(\s*(\d+)\s*,\s*(\d+)\s*\)$");
-            int maxW = validMode && mode.GetAttribute("value") != "0" ? boundW : workW;
-            int maxH = validMode && mode.GetAttribute("value") != "0" ? boundH : workH;
+            int maxW = (highDpiAware || (validMode && mode.GetAttribute("value") != "0")) ? boundW : workW;
+            int maxH = (highDpiAware || (validMode && mode.GetAttribute("value") != "0")) ? boundH : workH;
             bool validRes = res != null && res.GetAttribute("type") == "int2" && m.Success &&
                 int.TryParse(m.Groups[1].Value, out w) && int.TryParse(m.Groups[2].Value, out h) &&
                 w >= 640 && h >= 480 && w <= maxW && h <= maxH && IsEnumeratedDisplayMode(w, h);
             if (!validRes)
             {
                 int safeW, safeH;
-                PickStandardSafeResolution(workW, workH, out safeW, out safeH);
+                PickStandardSafeResolution(highDpiAware ? boundW : workW, highDpiAware ? boundH : workH, out safeW, out safeH);
                 forceWrite |= ProfileSettings.SetOption(opt, "Resolution", "int2", string.Format("({0}, {1} )", safeW, safeH));
             }
             if (!validRes || !validMode)

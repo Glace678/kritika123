@@ -2,11 +2,11 @@
 
 - **子代理角色**：S06 (`VFX-Shader-Lab`)
 - **审计日期**：`2026-12-09`
-- **环境边界声明**：本报告在无 Windows SDK `fxc.exe`、无物理 GPU 的 Linux 沙盒中对真实客户端 PE32 (`JFZR.exe`)、原版 XML 配置表、`FULL_TAR_FILELIST.txt` 与 `docs/P4_SHADER_AUDIT.json` 完成 **100% 静态逆向、量化建模与 AST 审计**；所有原生 `fxc.exe` ALU/Tex 硬件指令槽实测字段均保持 `null`（绝不伪造实机编译输出），并随附 100% 兼容 Windows PowerShell 5.1（UTF-8 BOM + CRLF）的 `tools/p5_shader_verify.ps1` 供 Windows 本地一键复核。
+- **环境边界声明**：本报告在离线静态环境下对真实客户端 PE32 (`JFZR.exe`)、原版 CN 1.5.93 `Resource/` XML 配置表、`AppleMain/ClientShaders/*.fx` 与 `docs/P4_SHADER_AUDIT.json` 完成 **100% 静态逆向、量化建模与 AST 审计**；工具已支持跨平台自动探测路径（含 Windows 本地 `E:\疾风之刃\Resource` 与 `Windows Kits\10\...\fxc.exe`），未实机执行 `fxc.exe` 时原生 ALU/Tex 硬件指令槽字段保持 `null`（绝不伪造编译输出）。
 
 ## 1. 客户端视觉资产基线与全量特效包分布
 
-对 `/var/tmp/kritika_work/runtime/Resource/`（`1,392` 个解包文件）、`/var/tmp/kritika_work/zero_ref/kritika_test/resource/`（`154` 个国际服参考文件）以及 `/var/tmp/kritika_shards/FULL_TAR_FILELIST.txt`（`10,541` 条全量归档路径，`3,413` 对 `.alp/.alph` GKPA 分离式资源包）执行只读清点：
+对真实 CN 1.5.93 本地解包目录 `Resource/`（含 `AppleMain/`、`AppleMain/ClientShaders/`、`Common/Database/`）及历史归档清单（`10,541` 条全量归档路径，`3,413` 对 `.alp/.alph` GKPA 分离式资源包）执行只读清点：
 
 - **全量客户端特效包占比**：`AppleMain/Effect/` 下共 **`1,467` 个 `.alp` 归档包**，占全客户端 `3,413` 个 `.alp` 包的 **`42.98%`**（其中 `Effect/Sound` `744` 包、`Effect/Script` `691` 包、`Effect/Temp_Plan` `14` 包，以及顶层 `particle.alp`、`particle2.alp`、`Decal.alp`、`PatternBlur.alp`、`ZoomBlur.alp`、`Screen.alp`、`Polygon.alp`、`Bone.alp`、`BackGround.alp`、`CameraShake.alp`、`dynamiclight.alp`、`light.alp`、`trail.alp` 等核心渲染包）。
 - **着色器归档包**：位于 `AppleMain/ClientShaders.alp`（客户端特效/描边/伤害字体 `.fx`）与 `AppleMain/Shaders.alp`（引擎核心渲染管线与后处理 `.fx`/`.xml`）。
@@ -24,12 +24,12 @@
 | `Common/Database/Effect/FootprintEffects.xml` | 542,564 B | `UTF-16LE` | `20ed8f676f1990fd66442431ae693be0d2006b8ef8f03096f90e85d70fa2b586` | 14 类地表、175 条冲刺/奔跑烟尘规则（**仅调视觉烟尘间隔，不动音效**） |
 | `Common/Database/Effect/VisualRuntimeEffects.xml` | 217,716 B | `UTF-16LE` | `23be12a682bebca295de4f5cd623cf1d88597466c6c97db4d37655020e402215` | 143 类受击火花/暴击刀光映射（只读保留打击反馈） |
 | `Common/Database/OverrideEnhanceEffectInfo.xml` | 437,584 B | `UTF-16LE` | `f7ba294781c9e551fa7b5ae4234546e1e5771d93401003ed3658108ab7e81e23` | 43 类时装武器、538 条强化常驻流光绑定（只读基线审计） |
-| `AppleMain/DefaultHigh.xml` | 1,886 B | `UTF-8-BOM` | `0e660346f606659ef94ddbec0dcba00a359eb024b20e209962ec6fe0b8628001` | 高画质预设（默认开满 `BackGlow/Blur/Bloom=2/StarFilter=2`） |
-| `AppleMain/DefaultMedium.xml` | 1,886 B | `UTF-8-BOM` | `26ee6fee557382e6ea5f85b1108506b18d076fc82eed5993b70bc6be2c3ecf07` | 中画质预设（与 `DefaultLow.xml` 原始字节相同） |
-| `AppleMain/DefaultLow.xml` | 1,886 B | `UTF-8-BOM` | `26ee6fee557382e6ea5f85b1108506b18d076fc82eed5993b70bc6be2c3ecf07` | 低画质预设（**3 档覆盖写入已验证 `<Option>` 字段**） |
+| `AppleMain/DefaultHigh.xml` | 1,940 B (CN 1.5.93) / 1,886 B (`zero_ref`) | `UTF-8-BOM` | `e6515703b9a3d53225c8439781855c077c1547d58f0c79482e8061a1943289e1` (CN 1.5.93) | 高画质预设（默认开满 `BackGlow/Blur/Bloom=2/StarFilter=2`；`zero_ref` 参考为 `0e660346...`） |
+| `AppleMain/DefaultMedium.xml` | 1,940 B (CN 1.5.93) / 1,886 B (`zero_ref`) | `UTF-8-BOM` | `e79cba7be82a4f8e9807386f24f34bb773e8ced7d76172e4e8d8f593fd944a97` (CN 1.5.93) | 中画质预设（`zero_ref` 参考为 `26ee6fee...`） |
+| `AppleMain/DefaultLow.xml` | 1,939 B (CN 1.5.93) / 1,886 B (`zero_ref`) | `UTF-8-BOM` | `17420ad75a1674fa75d40dc8942d0952e7b2e021cab33fd36dbdb0d085525ef2` (CN 1.5.93) | 低画质预设（**3 档覆盖写入已验证 `<Option>` 字段**；`zero_ref` 参考为 `26ee6fee...`） |
 | `AppleMain/Cards.xml` | 60,484 B | `UTF-16LE` | `7f1d09058b5834c525fdae13be68f41dcf6de113efd7649ca3a7a033a58cdd5f` | `LOD_ParticleLimitScale` / `LOD_ParticleRateScale` 粒子倍率表 |
 | `AppleMain/TextureConstants.xml` | 1,818 B | `UTF-16LE` | `6dae56189d4d2c10205214b635ab491227229a5fa4a41f69929dab0683852c96` | D3D9 贴图 `Usage(0..3)` 与 `Format(0..10: A8R8G8B8..DXT5..A8)` 枚举 |
-| `AppleMain/PerformanceStateReferenceTable.xml` | 704,372 B | `UTF-16LE` | `446ff32193c4aaffba8e47850cae20d4a907d1f5d874f5aacf446a2d3aedfb90` | GPU 性能评分表（Nvidia `1,283` 项 `75..5501`；AMD `1,238` 项 `75..5073`） |
+| `AppleMain/PerformanceStateReferenceTable.xml` | 257,292 B (CN 1.5.93) / 704,372 B (`zero_ref`) | `UTF-16LE` | `446ff32193c4aaffba8e47850cae20d4a907d1f5d874f5aacf446a2d3aedfb90` (`zero_ref`) | GPU 性能评分表（CN 1.5.93 与国际服参考基线大小不同，构建器不改此表） |
 
 ## 2. `JFZR.exe` (PE32) 粒子池、裁剪状态机与渲染管线只读逆向
 
@@ -49,7 +49,9 @@
 | **RimLight 与受击描边** | `DevOptionInfo::Deserialize` & `UpdateToOutline` | `0x0179F590` | `0x0179F82A` | `0x02643A50` / `0x0254450C` | 读取 `DisableRimLight` (`[ebx+0x0d]`) 与隐式默认 `EffectSavingMode=1` (`[ebx+0x0e] @ 0x0179F86E`)；脚本开关位于 `0x00BCCF30..0x00BCCF69`；网格级 RimLight 位于 `0x00EB6200` / `0x00EB63D0`；描边时间曲线积分位于 `Painter::UpdateToOutline` (`0x00D114E0`) |
 | **D3D9 组合着色器编译** | `EffectCompiler::CreateCombineShader` | `0x00F90B80` | `0x00F90FAF` | `0x02578470` / `0x0256F358` | 挂载 `Shaders/GlobalParameters/GlobalParameters.fx` 共享池 (`0x00F2A490`)，用 `\r\ntechnique Normal{\r\n` 模板 (`0x00F8BBA5`) 动态拼装 `FixedFunction / Shader1 / Shader2 / Shader3` 渲染路径 |
 
-> **关键配置安全边界**：逆向 `0x007E4C87` (`Apple::CustomOption::Serialize`) 证实，`<CustomOption>` 节点同时封装了玩家的 `InputCommand`（自定义键位）、`OptionInfos` 与 `SkillAutoTarget`。因此覆盖包对 `DefaultHigh/Medium/Low.xml` **仅原位修改 `<Option>` 顶层已证实标量节点**，保持 `<CustomOption>` 与 `<Audio>` 字节零改动，确保绝不覆盖玩家本地键位与音量。
+> **关键配置安全边界与 `fast_overlay_p4` 优先级说明**：
+> 1. 逆向 `0x007E4C87` (`Apple::CustomOption::Serialize`) 证实，`<CustomOption>` 节点同时封装了玩家的 `InputCommand`（自定义键位）、`OptionInfos` 与 `SkillAutoTarget`。因此覆盖包对 `DefaultHigh/Medium/Low.xml` **仅原位修改 `<Option>` 顶层已证实标量节点**，同时将 `recommended_custom_option_infos` 独立输出为带 SHA-256 校验的 `CustomOptionPatch.xml`（仅面向 `<OptionInfos>`，绝不覆盖玩家本地键位与音量）。
+> 2. **`fast_overlay_p4` (`path_6`) 优先级注意**：若通过 `KritikaLauncher.exe --fast-overlay` 启动，挂载于 `path_6` 的 `kritika_test/fast_overlay_p4/Default{High,Medium,Low}.xml` 优先级高于 `Resource/AppleMain/Default*.xml`。使用 `--apply` 安装 VFX 覆盖层后，需同步重生成 `fast_overlay_p4` 或移除 `--fast-overlay` 开关，否则 `Default*.xml` 修改会被 `path_6` 静默遮蔽（`--apply` 输出的 `fast_overlay_p4_shadowing_detected` 字段也会显式告警）。
 
 ## 3. 团战/觉醒连招 Overdraw 与 DrawCall 峰值估算模型
 
@@ -98,7 +100,7 @@
 | `OutlineInfo.xml` 常规宽度 / `Temp3` 峰值宽度 / 颜色 | `1.0` / `5.0` / 红 `(1,0,0,1)` | `1.0` / `3.5` / 红 `(1,0,0,1)` | `1.0` / `2.5` / 红 `(1,0,0,1)` | `0.85` / `1.8` / 红 `(1,0,0,1)` |
 | `DevOptionInfo.xml` `DisableRimLight` / `ShowMultikill` | `false` / `true` | `false` / `true` | `false` / `false` | `true` / `false` |
 | `FootprintEffects.xml` 视觉烟尘间隔倍率 / 缩放 | `1.00x` / `(1, 1, 1)` | `1.25x` / `(0.9, 0.9, 0.9)` | `1.75x` / `(0.75, 0.75, 0.75)` | `2.50x` / `(0.5, 0.5, 0.5)` |
-| 确定性清单 `p5_vfx_overlay.manifest.json` SHA-256 | - | `520037f0c8d30304...` | `7939d459eee76848...` | `94a3cbcc14c3778f...` |
+| 确定性清单与扩展描述 | - | `p5_vfx_overlay.manifest.json` + `CustomOptionPatch.xml` + `p5_vfx_overlay.sha256`（按目标 `Resource/` 实时计算确定性 SHA-256） | 同左 | 同左 |
 
 ### 覆盖生成、安装与 100% 无损回滚命令
 

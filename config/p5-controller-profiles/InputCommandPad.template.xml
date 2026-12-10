@@ -1,23 +1,151 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Reference baseline matching Main.swf OptionController.parsePadXml (FWS 0x060F5E) for non-chord native PAD_* keys.
-     Full 24-slot ARPG chord combinations (LB/RB/LT/RT + ABXY/DPad) are provided by the Steam Input .vdf templates. -->
+<!-- Reference baseline matching real Resource/AppleMain/UI2/InputCommandPad.xml (<commands><set index="0|1|2"><item id="..."><padKey value="..." /></item>).
+     Native client presets cover QuickSlot1..QuickSlot8 via PAD_L1/PAD_R1+ABXY; full 25+ ARPG slots & TownMenuCursor are provided by Steam Input .vdf templates. -->
 <commands>
-  <preset index="0">
-    <item id="Jump" key="PAD_A" />
-    <item id="Defence" key="PAD_B" />
-    <item id="NormalAttack" key="PAD_X" />
-    <item id="SpecialAttack" key="PAD_Y" />
-    <item id="QuickSlot1" key="PAD_L1" />
-    <item id="QuickSlot2" key="PAD_R1" />
-    <item id="QuickSlot3" key="PAD_L2" />
-    <item id="DeadlySkillMode" key="PAD_R2" />
-    <item id="QuickSlot17" key="PAD_UP" />
-    <item id="QuickSlot18" key="PAD_LEFT" />
-    <item id="QuickSlot19" key="PAD_RIGHT" />
-    <item id="QuickSlot20" key="PAD_DOWN" />
-    <item id="SystemMenu" key="PAD_S1" />
-    <item id="ShowMouseCursor" key="PAD_S2" />
-    <item id="RunFastRunToggle" key="PAD_L3_CLICK" />
-    <item id="CinematicDialogNextScript" key="PAD_R3_CLICK" />
-  </preset>
+  <set index="0">
+    <item id="RightMouseClickMove" />
+    <item id="ShiftMode" />
+    <item id="CinematicDialogNextScript" />
+    <item id="SystemMenu" />
+    <item id="Jump" />
+    <item id="QuickSlot1" />
+    <item id="QuickSlot2" />
+    <item id="QuickSlot3" />
+    <item id="QuickSlot4" />
+    <item id="QuickSlot5" />
+    <item id="QuickSlot6" />
+    <item id="QuickSlot7" />
+    <item id="QuickSlot8" />
+    <item id="SpecialAttack" />
+    <item id="SpecialComboA" />
+    <item id="SpecialComboB" />
+    <item id="Defence" />
+    <item id="NormalAttack" />
+    <item id="CameraResetForward" />
+    <item id="CameraResetReverse" />
+  </set>
+  <set index="1">
+    <item id="RightMouseClickMove">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="ShiftMode">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="CinematicDialogNextScript">
+      <padKey value="PAD_S1" />
+    </item>
+    <item id="SystemMenu">
+      <padKey value="PAD_S2" />
+    </item>
+    <item id="Jump">
+      <padKey value="PAD_L2" />
+    </item>
+    <item id="QuickSlot1">
+      <padKey value="PAD_L1+PAD_X" />
+    </item>
+    <item id="QuickSlot2">
+      <padKey value="PAD_L1+PAD_Y" />
+    </item>
+    <item id="QuickSlot3">
+      <padKey value="PAD_L1+PAD_A" />
+    </item>
+    <item id="QuickSlot4">
+      <padKey value="PAD_L1+PAD_B" />
+    </item>
+    <item id="QuickSlot5">
+      <padKey value="PAD_R1+PAD_X" />
+    </item>
+    <item id="QuickSlot6">
+      <padKey value="PAD_R1+PAD_Y" />
+    </item>
+    <item id="QuickSlot7">
+      <padKey value="PAD_R1+PAD_A" />
+    </item>
+    <item id="QuickSlot8">
+      <padKey value="PAD_R1+PAD_B" />
+    </item>
+    <item id="SpecialAttack">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="SpecialComboA">
+      <padKey value="PAD_A" />
+    </item>
+    <item id="SpecialComboB">
+      <padKey value="PAD_B" />
+    </item>
+    <item id="Defence">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="NormalAttack">
+      <padKey value="PAD_X" />
+    </item>
+    <item id="CameraResetForward">
+      <padKey value="PAD_L3_CLICK" />
+    </item>
+    <item id="CameraResetReverse">
+      <padKey value="undefined" />
+    </item>
+  </set>
+  <set index="2">
+    <item id="RightMouseClickMove">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="ShiftMode">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="CinematicDialogNextScript">
+      <padKey value="PAD_S2" />
+    </item>
+    <item id="SystemMenu">
+      <padKey value="PAD_S1" />
+    </item>
+    <item id="Jump">
+      <padKey value="PAD_L2" />
+    </item>
+    <item id="QuickSlot1">
+      <padKey value="PAD_L1+PAD_X" />
+    </item>
+    <item id="QuickSlot2">
+      <padKey value="PAD_L1+PAD_Y" />
+    </item>
+    <item id="QuickSlot3">
+      <padKey value="PAD_L1+PAD_A" />
+    </item>
+    <item id="QuickSlot4">
+      <padKey value="PAD_L1+PAD_B" />
+    </item>
+    <item id="QuickSlot5">
+      <padKey value="PAD_R1+PAD_X" />
+    </item>
+    <item id="QuickSlot6">
+      <padKey value="PAD_R1+PAD_Y" />
+    </item>
+    <item id="QuickSlot7">
+      <padKey value="PAD_R1+PAD_A" />
+    </item>
+    <item id="QuickSlot8">
+      <padKey value="PAD_R1+PAD_B" />
+    </item>
+    <item id="SpecialAttack">
+      <padKey value="PAD_Y" />
+    </item>
+    <item id="SpecialComboA">
+      <padKey value="PAD_A" />
+    </item>
+    <item id="SpecialComboB">
+      <padKey value="PAD_B" />
+    </item>
+    <item id="Defence">
+      <padKey value="PAD_R2" />
+    </item>
+    <item id="NormalAttack">
+      <padKey value="PAD_X" />
+    </item>
+    <item id="CameraResetForward">
+      <padKey value="PAD_L3_CLICK" />
+    </item>
+    <item id="CameraResetReverse">
+      <padKey value="undefined" />
+    </item>
+  </set>
 </commands>

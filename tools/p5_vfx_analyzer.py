@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import argparse
 import collections
+import datetime
 import hashlib
 import json
 import os
+import platform
 import re
 import stat
 import struct
@@ -27,10 +29,58 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RULES = REPO_ROOT / "config" / "p5-vfx-rules.json"
 DEFAULT_P4_SHADER_AUDIT = REPO_ROOT / "docs" / "P4_SHADER_AUDIT.json"
-DEFAULT_EXE = Path("/var/tmp/kritika_work/runtime/client_ref/JFZR.exe")
-DEFAULT_RES = Path("/var/tmp/kritika_work/runtime/Resource")
-DEFAULT_ZERO_RES = Path("/var/tmp/kritika_work/zero_ref/kritika_test/resource")
-DEFAULT_TAR_LIST = Path("/var/tmp/kritika_shards/FULL_TAR_FILELIST.txt")
+
+
+def _discover_first_existing(candidates: list[Path], want_dir: bool = False) -> Path | None:
+    for cand in candidates:
+        if (cand.is_dir() if want_dir else cand.is_file()):
+            return cand
+    return None
+
+
+def _discover_default_paths() -> tuple[Path | None, Path | None, Path | None, Path | None]:
+    env_root = os.environ.get("KRITIKA_GAME_ROOT")
+    env_client = os.environ.get("KRITIKA_CLIENT_DIR")
+    env_res = os.environ.get("KRITIKA_RESOURCE_DIR")
+    env_zero = os.environ.get("KRITIKA_ZERO_RESOURCE_DIR")
+    env_tar = os.environ.get("KRITIKA_TAR_FILELIST")
+    parent_roots = [REPO_ROOT, REPO_ROOT.parent]
+    if len(REPO_ROOT.parents) > 2:
+        parent_roots.append(REPO_ROOT.parents[2])
+    parent_roots.append(Path(r"E:\疾风之刃"))
+
+    exe_cands: list[Path] = []
+    if env_client:
+        exe_cands.append(Path(env_client) / "JFZR.exe")
+    if env_root:
+        exe_cands.append(Path(env_root) / "kritika_test" / "JFZR.exe")
+    for base in parent_roots:
+        exe_cands.append(base / "kritika_test" / "JFZR.exe")
+
+    res_cands: list[Path] = []
+    if env_res:
+        res_cands.append(Path(env_res))
+    if env_root:
+        res_cands.append(Path(env_root) / "Resource")
+    for base in parent_roots:
+        res_cands.append(base / "Resource")
+
+    zero_cands: list[Path] = []
+    if env_zero:
+        zero_cands.append(Path(env_zero))
+
+    tar_cands: list[Path] = []
+    if env_tar:
+        tar_cands.append(Path(env_tar))
+
+    exe_p = _discover_first_existing(exe_cands, want_dir=False)
+    res_p = _discover_first_existing(res_cands, want_dir=True)
+    zero_p = _discover_first_existing(zero_cands, want_dir=True)
+    tar_p = _discover_first_existing(tar_cands, want_dir=False)
+    return exe_p, res_p, zero_p, tar_p
+
+
+DEFAULT_EXE, DEFAULT_RES, DEFAULT_ZERO_RES, DEFAULT_TAR_LIST = _discover_default_paths()
 
 EXPECTED_PE_SHA256 = "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9"
 EXPECTED_PE_SIZE = 47_505_920
@@ -101,11 +151,37 @@ def load_safe_xml(path: Path) -> tuple[str, str, ET.Element]:
 # 1. Client XML & Archive Inventory Scanner
 # ---------------------------------------------------------------------------
 
-def scan_visual_xml_tables(resource_root: Path, zero_resource_root: Path | None) -> dict[str, Any]:
+def _count_files_in_dir_shallow(directory: Path) -> int:
+    if not directory.is_dir():
+        return 0
+    try:
+        return sum(1 for entry in os.scandir(directory) if entry.is_file(follow_symlinks=False))
+    except OSError:
+        return 0
+
+
+def scan_visual_xml_tables(resource_root: Path | None, zero_resource_root: Path | None) -> dict[str, Any]:
+    if resource_root is None or not resource_root.is_dir():
+        return {
+            "resource_root_available": False,
+            "targeted_subdir_file_counts": {},
+            "tables": {},
+            "boss_aoe_readability_inventory": {},
+        }
     db_root = resource_root / "Common" / "Database"
+    targeted_subdirs = {
+        "AppleMain": resource_root / "AppleMain",
+        "AppleMain/ClientShaders": resource_root / "AppleMain" / "ClientShaders",
+        "Common/Database": db_root,
+        "Common/Database/Effect": db_root / "Effect",
+        "Common/Database/NpcList": db_root / "NpcList",
+    }
+    targeted_counts = {k: _count_files_in_dir_shallow(v) for k, v in targeted_subdirs.items()}
     report: dict[str, Any] = {
-        "resource_root_total_files": sum(1 for p in resource_root.rglob("*") if p.is_file()) if resource_root.is_dir() else 0,
-        "zero_ref_total_files": sum(1 for p in zero_resource_root.rglob("*") if p.is_file()) if (zero_resource_root and zero_resource_root.is_dir()) else 0,
+        "resource_root_available": True,
+        "resource_root_targeted_files": sum(targeted_counts.values()),
+        "targeted_subdir_file_counts": targeted_counts,
+        "zero_ref_applemain_files": _count_files_in_dir_shallow(zero_resource_root / "AppleMain") if (zero_resource_root and zero_resource_root.is_dir()) else 0,
         "tables": {},
         "boss_aoe_readability_inventory": {},
     }
@@ -297,9 +373,12 @@ def scan_visual_xml_tables(resource_root: Path, zero_resource_root: Path | None)
                 continue
     report["boss_aoe_readability_inventory"]["npc_warning_objects"] = warning_npcs
 
-    # 7) zero_ref AppleMain tables (TextureConstants, PerformanceStateReferenceTable, Default*, Cards)
-    if zero_resource_root and (zero_resource_root / "AppleMain").is_dir():
-        am = zero_resource_root / "AppleMain"
+    # 7) AppleMain tables (prefer live resource_root/AppleMain, fallback to zero_resource_root/AppleMain)
+    am_candidates = [resource_root / "AppleMain"]
+    if zero_resource_root:
+        am_candidates.append(zero_resource_root / "AppleMain")
+    am = next((c for c in am_candidates if (c / "DefaultHigh.xml").is_file()), None)
+    if am is not None:
         tc_path = am / "TextureConstants.xml"
         if tc_path.is_file():
             enc, digest, root = load_safe_xml(tc_path)
@@ -853,7 +932,7 @@ RE_CONST_REG = re.compile(
 )
 RE_SAMPLER_REG = re.compile(
     r"\b(sampler(?:1D|2D|3D|CUBE|_state)?|texture(?:2D|CUBE)?)\s+([A-Za-z_]\w*)"
-    r"(?:\s*\[\s*(\d+)\s*\])?\s*:\s*register\s*\(\s*(?:(vs|ps)\s*,\s*)?s(\d+)\s*\)",
+    r"(?:\s*\[\s*(\d+)\s*\])?\s*:\s*register\s*\(\s*(?:(vs|ps)\s*,\s*)?s(?:\[\s*(\d+)\s*\]|(\d+))\s*\)",
     re.IGNORECASE,
 )
 RE_FUNC_DEF = re.compile(
@@ -1018,8 +1097,8 @@ def audit_hlsl_source(name: str, raw_bytes: bytes) -> dict[str, Any]:
     sampler_bindings = []
     occupied_samplers: dict[tuple[str, int], str] = {}
     for m in RE_SAMPLER_REG.finditer(cleaned):
-        stype, sname, arr_len, domain, s_idx_s = m.groups()
-        s_start = int(s_idx_s)
+        stype, sname, arr_len, domain, s_idx_br, s_idx_plain = m.groups()
+        s_start = int(s_idx_br if s_idx_br is not None else s_idx_plain)
         span = int(arr_len) if arr_len else 1
         s_end = s_start + span - 1
         dom = (domain or "ps").lower()
@@ -1185,7 +1264,7 @@ def audit_all_shaders(shader_dir: Path | None, p4_audit_path: Path | None) -> di
                 })
 
     return {
-        "execution_environment": "Linux offline static AST auditor (no Windows fxc.exe / no GPU simulation; native_fxc_instruction_slots remain null until tools/p5_shader_verify.ps1 runs on Windows)",
+        "execution_environment": f"{platform.system()} offline static AST auditor (native_fxc_instruction_slots remain null until tools/p5_shader_verify.ps1 executes fxc.exe)",
         "local_unpacked_fx_count": len(discovered_fx),
         "local_fx_audits": discovered_fx,
         "p4_baseline_shader_count": len(p4_records),
@@ -1239,6 +1318,7 @@ technique Normal {
 float4x4 g_WVP   : register(vs, c0);
 float4   g_Color : register(ps, c0);
 sampler2D s_Tex  : register(ps, s0);
+sampler   s_Brk  : register( s[1] );
 
 float4 CleanPS(float2 uv : TEXCOORD0) : COLOR0 {
     float4 c = tex2D(s_Tex, uv);
@@ -1255,6 +1335,8 @@ technique Normal {
     clean_res = audit_hlsl_source("synthetic_clean.fx", synthetic_clean_fx)
     if clean_res["hazards"]:
         raise AssertionError(f"Expected 0 hazards on guarded shader, got: {clean_res['hazards']}")
+    if len(clean_res["sampler_registers"]) != 2 or clean_res["sampler_registers"][1]["sampler_start"] != "s1":
+        raise AssertionError(f"Expected bracket sampler s[1] binding, got: {clean_res['sampler_registers']}")
 
     return {
         "self_test_passed": True,
@@ -1279,10 +1361,14 @@ def main() -> int:
     rules = json.loads(ensure_real_path(args.rules).read_text(encoding="utf-8"))
     self_test_result = run_self_test() if args.self_test else None
 
+    shader_dir = args.shader_dir
+    if shader_dir is None and args.resource_root and (args.resource_root / "AppleMain" / "ClientShaders").is_dir():
+        shader_dir = args.resource_root / "AppleMain" / "ClientShaders"
+
     report: dict[str, Any] = {
         "schema": 1,
         "phase": "P5-S06-VFX-Shader-Lab",
-        "generated_date": "2026-12-09",
+        "generated_date": datetime.date.today().isoformat(),
         "self_test": self_test_result,
         "xml_and_resource_inventory": scan_visual_xml_tables(
             args.resource_root,
@@ -1295,7 +1381,7 @@ def main() -> int:
             args.exe if args.exe and args.exe.exists() else None
         ),
         "overdraw_and_drawcall_model": build_overdraw_model(rules),
-        "hlsl_static_shader_audit": audit_all_shaders(args.shader_dir, args.p4_shader_audit),
+        "hlsl_static_shader_audit": audit_all_shaders(shader_dir, args.p4_shader_audit),
     }
 
     payload = (json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")

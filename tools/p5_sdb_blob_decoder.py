@@ -28,6 +28,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import sqlite3
 import struct
 import sys
@@ -36,8 +37,38 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
-DEFAULT_ZERO_ROOT = Path("/var/tmp/kritika_work/zero_ref/kritika_test")
-DEFAULT_SDB_SUBDIR = DEFAULT_ZERO_ROOT / "resource/Common/Database/Sdb"
+
+def discover_default_sdb_root() -> Path:
+    """Cross-platform auto-discovery for KRITIKA Zero / REBOOT SDB directory."""
+    for env_key in ("KRITIKA_SDB_ROOT", "KRITIKA_SDB_DIR", "KRITIKA_ZERO_ROOT"):
+        val = os.environ.get(env_key)
+        if val:
+            p = Path(val)
+            if p.exists():
+                return p
+    here = Path(__file__).resolve()
+    candidates: List[Path] = []
+    for ancestor in [here.parents[1], *here.parents[2:6]]:
+        candidates.extend([
+            ancestor / "REBOOT" / "Kritika" / "resource" / "Common" / "database" / "sdb",
+            ancestor / "REBOOT" / "Kritika" / "resource" / "Common" / "Database" / "Sdb",
+            ancestor / "kritika_test" / "resource" / "Common" / "Database" / "Sdb",
+            ancestor / "kritika_test" / "resource" / "Common" / "database" / "sdb",
+        ])
+    candidates.extend([
+        Path(r"E:\疾风之刃\REBOOT\Kritika\resource\Common\database\sdb"),
+        Path("/var/tmp/kritika_work/zero_ref/kritika_test/resource/Common/Database/Sdb"),
+    ])
+    for cand in candidates:
+        try:
+            if cand.exists():
+                return cand
+        except OSError:
+            continue
+    return Path("REBOOT/Kritika/resource/Common/database/sdb")
+
+
+DEFAULT_SDB_SUBDIR = discover_default_sdb_root()
 
 CORE_DB_ALIASES: Dict[str, str] = {
     "itemlist": "ItemList.db",
@@ -86,16 +117,15 @@ def sdb_x65599_hash(text: str) -> int:
 
 def open_sqlite_ro(db_path: Path) -> sqlite3.Connection:
     """Open SQLite3 database strictly in read-only mode without creating WAL/shm/journal files."""
-    uri = f"file:{db_path.resolve()}?mode=ro"
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
     return sqlite3.connect(uri, uri=True)
 
 
 def discover_148_zero_sdbs(target_path: Path, strict_dir: bool = False) -> Tuple[Path, List[Path]]:
     """
-    Discovers all SQLite3 SDB files. When given `.../resource/Common/Database/Sdb` inside a
-    KRITIKA Zero client tree (and not --strict-dir), automatically ascends to the client root
-    `kritika_test` so all 148 SQLite3 SDB files (137 Sdb/*.db + Preload.db + 5 ItemDictionary_*
-    + 5 ItemName_* = 258,561 rows) are audited cleanly.
+    Discovers all SQLite3 SDB files. When given `.../resource/Common/Database/Sdb` (case-insensitive)
+    inside a KRITIKA Zero/REBOOT client tree (and not --strict-dir), automatically ascends to the client
+    root so sibling Preload.db / ItemDictionary_* / ItemName_* databases are audited alongside Sdb/*.db.
     """
     target_path = target_path.resolve()
     if target_path.is_file():
@@ -103,11 +133,14 @@ def discover_148_zero_sdbs(target_path: Path, strict_dir: bool = False) -> Tuple
 
     scan_root = target_path
     if not strict_dir:
-        # Check if target_path is .../resource/Common/Database/Sdb under kritika_test
         if (
-            target_path.name == "Sdb"
+            target_path.name.lower() == "sdb"
             and len(target_path.parents) >= 4
-            and (target_path.parents[3] / "ItemName_en-en").exists()
+            and (
+                (target_path.parents[3] / "ItemName_en-en").exists()
+                or (target_path.parents[0] / "preload.db").exists()
+                or (target_path.parents[0] / "Preload.db").exists()
+            )
         ):
             scan_root = target_path.parents[3]
 
@@ -385,6 +418,8 @@ def decode_item_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
     drop_model_category = cur.read_wstr()
     inventory_tab = cur.read_wstr()
     sell_price = cur.read_i32()
+    typed_bytes = cur.pos
+    active_bytes = compute_active_payload_end(blob)
 
     return {
         "Hash": row_hash,
@@ -424,7 +459,9 @@ def decode_item_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
         "DropModelCategory": drop_model_category,
         "InventoryTab": inventory_tab,
         "SellPrice": sell_price,
-        "ActiveBytes": compute_active_payload_end(blob),
+        "TypedHeaderBytesParsed": typed_bytes,
+        "TypedByteCoveragePct": round(100.0 * min(typed_bytes, active_bytes) / max(active_bytes, 1), 2),
+        "ActiveBytes": active_bytes,
         "BlobBytes": len(blob),
     }
 
@@ -452,6 +489,8 @@ def decode_skill_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
     if len(parts) >= 3 and parts[0] == "Skill":
         owner_hint = parts[1]
     extra_tokens = [s for _, s in scan_utf16le_tokens(blob[cur.pos :], max_tokens=20)]
+    typed_bytes = cur.pos
+    active_bytes = compute_active_payload_end(blob)
 
     return {
         "Hash": row_hash,
@@ -466,7 +505,9 @@ def decode_skill_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
         "TargetTypes": target_types,
         "SkillType": skill_type,
         "ActionAndStateRefs": extra_tokens[:6],
-        "ActiveBytes": compute_active_payload_end(blob),
+        "TypedHeaderBytesParsed": typed_bytes,
+        "TypedByteCoveragePct": round(100.0 * min(typed_bytes, active_bytes) / max(active_bytes, 1), 2),
+        "ActiveBytes": active_bytes,
         "BlobBytes": len(blob),
     }
 
@@ -490,6 +531,8 @@ def decode_stage_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
     tail_tokens = [s for _, s in scan_utf16le_tokens(blob[cur.pos :], max_tokens=32)]
     bgm_cues = [t for t in tail_tokens if "BGM" in t or "Sound" in t or "/" in t][:4]
     sector_refs = [t for t in tail_tokens if "Sector" in t or "Stage" in t or "Rg" in t][:6]
+    typed_bytes = cur.pos
+    active_bytes = compute_active_payload_end(blob)
 
     return {
         "Hash": row_hash,
@@ -504,7 +547,9 @@ def decode_stage_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
         "RecommendLevelMax": rec_lv_max,
         "AssetRefsPreview": bgm_cues,
         "SectorRefsPreview": sector_refs,
-        "ActiveBytes": compute_active_payload_end(blob),
+        "TypedHeaderBytesParsed": typed_bytes,
+        "TypedByteCoveragePct": round(100.0 * min(typed_bytes, active_bytes) / max(active_bytes, 1), 2),
+        "ActiveBytes": active_bytes,
         "BlobBytes": len(blob),
     }
 
@@ -526,6 +571,8 @@ def decode_npc_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
     rank_candidates = {"NORMAL", "ELITE", "NAMED", "BOSS", "RAID_BOSS", "SPECIAL", "OBJECT"}
     rank = next((t for t in tail_tokens if t in rank_candidates), "")
     ai_or_act = [t for t in tail_tokens if t not in rank_candidates][:5]
+    typed_bytes = cur.pos
+    active_bytes = compute_active_payload_end(blob)
 
     return {
         "Hash": row_hash,
@@ -540,7 +587,9 @@ def decode_npc_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
         "ScaleZ": sz,
         "RankHint": rank,
         "ActionAndAiRefs": ai_or_act,
-        "ActiveBytes": compute_active_payload_end(blob),
+        "TypedHeaderBytesParsed": typed_bytes,
+        "TypedByteCoveragePct": round(100.0 * min(typed_bytes, active_bytes) / max(active_bytes, 1), 2),
+        "ActiveBytes": active_bytes,
         "BlobBytes": len(blob),
     }
 
@@ -564,6 +613,8 @@ def decode_quest_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
 
     tail_tokens = [s for _, s in scan_utf16le_tokens(blob[cur.pos :], max_tokens=24)]
     npc_refs = [t for t in tail_tokens if "Npc" in t or "NPC" in t][:4]
+    typed_bytes = cur.pos
+    active_bytes = compute_active_payload_end(blob)
 
     return {
         "Hash": row_hash,
@@ -579,7 +630,9 @@ def decode_quest_info(row_hash: int, blob: bytes) -> Dict[str, Any]:
         "BeginDescKey": begin_desc_key,
         "EndDescKey": end_desc_key,
         "NpcRefsPreview": npc_refs,
-        "ActiveBytes": compute_active_payload_end(blob),
+        "TypedHeaderBytesParsed": typed_bytes,
+        "TypedByteCoveragePct": round(100.0 * min(typed_bytes, active_bytes) / max(active_bytes, 1), 2),
+        "ActiveBytes": active_bytes,
         "BlobBytes": len(blob),
     }
 
@@ -825,13 +878,22 @@ def stream_scan_all_148_sdbs(scan_root: Path, db_files: Sequence[Path]) -> Dict[
     blob_decode_rate = round(100.0 * (grand_blob_rows - grand_errors) / max(grand_blob_rows, 1), 4)
     return {
         "scan_root": str(scan_root),
+        "scan_depth": "container_integrity_and_utf16le_token_scan",
+        "scan_depth_note": (
+            "Generic scan validates SQLite container readability, BLOB frame geometry (len>=4, "
+            "power-of-2 bucket, UTF-16LE BOM/lead-token framing, X65599 primary-key hash match), "
+            "and UTF-16LE token scanning. It does NOT claim full typed C++ struct deserialization "
+            "for non-core tables; see five_core_business_sdbs for typed_header_bytes_parsed and "
+            "typed_byte_coverage_pct."
+        ),
         "database_files_scanned": len(per_db),
         "total_sqlite_tables": grand_tables,
         "total_records": grand_rows,
-        "decoded_records": grand_decoded,
-        "decode_success_rate_percent": decode_rate,
-        "serialized_blob_records": grand_blob_rows,
-        "blob_decode_success_rate_percent": blob_decode_rate,
+        "container_integrity_ok": grand_errors == 0,
+        "container_integrity_ok_records": grand_decoded,
+        "container_integrity_ok_rate_percent": decode_rate,
+        "utf16le_token_scan_blob_rows": grand_blob_rows,
+        "utf16le_token_scan_ok_rate_percent": blob_decode_rate,
         "relational_index_records": grand_rows - grand_blob_rows,
         "total_sqlite_file_bytes": sum(s.file_size_bytes for s in per_db),
         "total_raw_blob_bytes": grand_blob_bytes,
@@ -886,6 +948,7 @@ def extract_five_core_sdbs(
         hash_matches = 0
         blob_bytes_sum = 0
         active_bytes_sum = 0
+        typed_header_bytes_sum = 0
         errors: List[Dict[str, Any]] = []
         samples: List[Dict[str, Any]] = []
         enum_distributions: Dict[str, Counter] = {
@@ -921,6 +984,7 @@ def extract_five_core_sdbs(
                         rec = extractor_fn(int(row_hash), b_bytes)
                         rows_decoded += 1
                         active_bytes_sum += int(rec["ActiveBytes"])
+                        typed_header_bytes_sum += int(rec.get("TypedHeaderBytesParsed", 0))
                         if rec.get("HashVerified"):
                             hash_matches += 1
                         if len(samples) < sample_limit:
@@ -971,9 +1035,15 @@ def extract_five_core_sdbs(
             "cpp_rtti_class": cpp_class,
             "jfzr_serialize_va": ser_va,
             "jfzr_deserialize_va": deser_va,
+            "parse_depth": "typed_header_plus_utf16le_tail_scan",
+            "container_integrity_ok": len(errors) == 0,
             "rows_decoded": rows_decoded,
             "decode_errors": len(errors),
-            "decode_rate_percent": round(100.0 * rows_decoded / max(rows_decoded + len(errors), 1), 4),
+            "header_decode_rate_percent": round(100.0 * rows_decoded / max(rows_decoded + len(errors), 1), 4),
+            "typed_header_bytes_parsed": typed_header_bytes_sum,
+            "typed_byte_coverage_pct": round(
+                100.0 * min(typed_header_bytes_sum, active_bytes_sum) / max(active_bytes_sum, 1), 2
+            ),
             "x65599_hash_verified_rows": hash_matches,
             "x65599_hash_match_percent": round(100.0 * hash_matches / max(rows_decoded, 1), 4),
             "total_blob_bytes": blob_bytes_sum,
@@ -1044,10 +1114,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         scan_root, db_files = discover_148_zero_sdbs(target, strict_dir=args.strict_dir)
         report["full_148_sdb_audit"] = stream_scan_all_148_sdbs(scan_root, db_files)
     else:
-        scan_root = target.parents[3] if target.name == "Sdb" and len(target.parents) >= 4 else target
+        scan_root = target.parents[3] if target.name.lower() == "sdb" and len(target.parents) >= 4 else target
 
-    # Locate Sdb directory for 5 core business extractors
-    sdb_dir = target if (target / "ItemList.db").exists() else (scan_root / "resource/Common/Database/Sdb")
+    # Locate Sdb directory for 5 core business extractors (case-insensitive across Windows/Linux)
+    if (target / "ItemList.db").exists() or (target / "StageList.db").exists():
+        sdb_dir = target
+    elif (scan_root / "resource/Common/Database/Sdb").exists():
+        sdb_dir = scan_root / "resource/Common/Database/Sdb"
+    else:
+        sdb_dir = scan_root / "resource/Common/database/sdb"
     if sdb_dir.exists():
         report["five_core_business_sdbs"] = extract_five_core_sdbs(
             sdb_dir=sdb_dir,

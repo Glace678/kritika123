@@ -12,6 +12,7 @@ param(
     [switch]$CheckOnly,
     [switch]$Apply,
     [switch]$Rollback,
+    [switch]$Force,
     [switch]$DryRun,
     [switch]$HealLiveWindow,
     [ValidateRange(0,3600)][int]$WatchSeconds = 0,
@@ -62,15 +63,23 @@ function Write-BytesAtomically([string]$TargetPath, [byte[]]$Data) {
         $null = [IO.Directory]::CreateDirectory($dir)
     }
     $tmp = Join-Path $dir ('.' + [IO.Path]::GetFileName($safeTarget) + '.' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $prior = $tmp + '.previous'
     try {
         [IO.File]::WriteAllBytes($tmp, $Data)
         if (Test-Path -LiteralPath $safeTarget -PathType Leaf) {
-            [IO.File]::Delete($safeTarget)
+            [IO.File]::Replace($tmp, $safeTarget, $prior)
+            if (Test-Path -LiteralPath $prior -PathType Leaf) {
+                [IO.File]::Delete($prior)
+            }
+        } else {
+            [IO.File]::Move($tmp, $safeTarget)
         }
-        [IO.File]::Move($tmp, $safeTarget)
     } finally {
         if (Test-Path -LiteralPath $tmp -PathType Leaf) {
-            [IO.File]::Delete($tmp)
+            try { [IO.File]::Delete($tmp) } catch {}
+        }
+        if (Test-Path -LiteralPath $prior -PathType Leaf) {
+            try { [IO.File]::Delete($prior) } catch {}
         }
     }
 }
@@ -132,7 +141,8 @@ function Test-AppCompatHasFlag([string]$LayerValue, [string]$RequiredFlag) {
         return $false
     }
     foreach ($part in ($LayerValue -split '\s+')) {
-        if ($part.Equals($RequiredFlag, [StringComparison]::OrdinalIgnoreCase)) {
+        $norm = $part.TrimStart('~')
+        if (![string]::IsNullOrEmpty($norm) -and $norm.Equals($RequiredFlag, [StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
     }
@@ -278,18 +288,25 @@ using System;
 using System.Runtime.InteropServices;
 
 public static class KritikaP5DisplayNative {
+    public const int HORZRES = 8;
     public const int DESKTOPVERTRES = 117;
     public const int DESKTOPHORZRES = 118;
     public const int LOGPIXELSX = 88;
     public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
     public const int WS_CAPTION = 0x00C00000;
     public const int WS_THICKFRAME = 0x00040000;
     public const int WS_MINIMIZEBOX = 0x00020000;
     public const int WS_MAXIMIZEBOX = 0x00010000;
     public const int WS_SYSMENU = 0x00080000;
+    public const int WS_EX_WINDOWEDGE = 0x00000100;
+    public const int WS_EX_CLIENTEDGE = 0x00000200;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_FRAMECHANGED = 0x0020;
+
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDPIAware();
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetDC(IntPtr hWnd);
@@ -348,6 +365,7 @@ function Get-HostDisplayMetrics([int]$OverrideW, [int]$OverrideH, [int]$Override
     }
 
     Initialize-Win32DisplayInterop
+    try { $null = [KritikaP5DisplayNative]::SetProcessDPIAware() } catch {}
     $hdc = [KritikaP5DisplayNative]::GetDC([IntPtr]::Zero)
     if ($hdc -eq [IntPtr]::Zero) {
         throw 'Unable to acquire desktop DC via user32!GetDC.'
@@ -355,6 +373,7 @@ function Get-HostDisplayMetrics([int]$OverrideW, [int]$OverrideH, [int]$Override
     try {
         $physW = [KritikaP5DisplayNative]::GetDeviceCaps($hdc, [KritikaP5DisplayNative]::DESKTOPHORZRES)
         $physH = [KritikaP5DisplayNative]::GetDeviceCaps($hdc, [KritikaP5DisplayNative]::DESKTOPVERTRES)
+        $horzRes = [KritikaP5DisplayNative]::GetDeviceCaps($hdc, [KritikaP5DisplayNative]::HORZRES)
         $logPixelsX = [KritikaP5DisplayNative]::GetDeviceCaps($hdc, [KritikaP5DisplayNative]::LOGPIXELSX)
     } finally {
         $null = [KritikaP5DisplayNative]::ReleaseDC([IntPtr]::Zero, $hdc)
@@ -367,13 +386,17 @@ function Get-HostDisplayMetrics([int]$OverrideW, [int]$OverrideH, [int]$Override
     }
     $dpiPct = $OverrideDpi
     if ($dpiPct -le 0) {
-        if ($logPixelsX -gt 0) {
+        if ($logPixelsX -gt 96) {
+            $dpiPct = [int][Math]::Round(([double]$logPixelsX * 100.0) / 96.0)
+        } elseif ($horzRes -gt 0 -and $physW -gt $horzRes) {
+            $dpiPct = [int][Math]::Round(([double]$physW * 100.0) / [double]$horzRes)
+        } elseif ($logPixelsX -gt 0) {
             $dpiPct = [int][Math]::Round(([double]$logPixelsX * 100.0) / 96.0)
         } else {
             $dpiPct = 100
         }
     }
-    return [ordered]@{ width = $physW; height = $physH; dpi_percent = $dpiPct; source = 'win32-gdi-devicecaps' }
+    return [ordered]@{ width = $physW; height = $physH; dpi_percent = $dpiPct; source = 'win32-gdi-dpiaware' }
 }
 
 function Update-ClientOptionAndSystemConfig([string]$DirPath, [int]$RenderW, [int]$RenderH, [int]$CameraFov, [bool]$IsDryRun, [hashtable]$JournalRecord) {
@@ -493,6 +516,7 @@ function Update-ClientOptionAndSystemConfig([string]$DirPath, [int]$RenderW, [in
             }
             Write-BytesAtomically $optPath $newOptBytes
             $null = Read-SafeXmlDocument $optPath 'allm'
+            $JournalRecord['files']['option.xml']['applied_sha256'] = (Get-BytesSha256Hex $newOptBytes)
         }
 
         if ($sysChanged -and $null -ne $sysDoc) {
@@ -524,6 +548,7 @@ function Update-ClientOptionAndSystemConfig([string]$DirPath, [int]$RenderW, [in
             }
             Write-BytesAtomically $sysPath $newSysBytes
             $null = Read-SafeXmlDocument $sysPath 'config'
+            $JournalRecord['files']['systemconfig.xml']['applied_sha256'] = (Get-BytesSha256Hex $newSysBytes)
         }
     }
 
@@ -536,6 +561,7 @@ function Update-ClientOptionAndSystemConfig([string]$DirPath, [int]$RenderW, [in
 function Invoke-LiveWindowBorderlessHeal([string]$ProcBaseName, [int]$OffsetX, [int]$OffsetY, [int]$RenderW, [int]$RenderH, [int]$LoopSeconds) {
     Initialize-Win32DisplayInterop
     $borderMask = [KritikaP5DisplayNative]::WS_CAPTION -bor [KritikaP5DisplayNative]::WS_THICKFRAME -bor [KritikaP5DisplayNative]::WS_MINIMIZEBOX -bor [KritikaP5DisplayNative]::WS_MAXIMIZEBOX -bor [KritikaP5DisplayNative]::WS_SYSMENU
+    $exBorderMask = [KritikaP5DisplayNative]::WS_EX_WINDOWEDGE -bor [KritikaP5DisplayNative]::WS_EX_CLIENTEDGE
     $swpFlags = [KritikaP5DisplayNative]::SWP_NOZORDER -bor [KritikaP5DisplayNative]::SWP_NOACTIVATE -bor [KritikaP5DisplayNative]::SWP_FRAMECHANGED
     $deadline = (Get-Date).AddSeconds([Math]::Max(0, $LoopSeconds))
     $healedCount = 0
@@ -549,6 +575,11 @@ function Invoke-LiveWindowBorderlessHeal([string]$ProcBaseName, [int]$OffsetX, [
                 $newStyle = $curStyle -band (-bnot $borderMask)
                 if ($newStyle -ne $curStyle) {
                     $null = [KritikaP5DisplayNative]::SetWindowLong($hwnd, [KritikaP5DisplayNative]::GWL_STYLE, $newStyle)
+                }
+                $curExStyle = [KritikaP5DisplayNative]::GetWindowLong($hwnd, [KritikaP5DisplayNative]::GWL_EXSTYLE)
+                $newExStyle = $curExStyle -band (-bnot $exBorderMask)
+                if ($newExStyle -ne $curExStyle) {
+                    $null = [KritikaP5DisplayNative]::SetWindowLong($hwnd, [KritikaP5DisplayNative]::GWL_EXSTYLE, $newExStyle)
                 }
                 $ok = [KritikaP5DisplayNative]::SetWindowPos($hwnd, [IntPtr]::Zero, $OffsetX, $OffsetY, $RenderW, $RenderH, $swpFlags)
                 if ($ok) {
@@ -588,6 +619,9 @@ function Invoke-OfflineSelfTest {
     $mergedLayer = Merge-AppCompatLayerValue '~ DISABLEDXMAXIMIZEDWINDOWEDMODE' 'HIGHDPIAWARE'
     if ($mergedLayer -cne '~ DISABLEDXMAXIMIZEDWINDOWEDMODE HIGHDPIAWARE') {
         throw ('AppCompat token merge failed: ' + $mergedLayer)
+    }
+    if (!(Test-AppCompatHasFlag 'HIGHDPIAWARE' 'HIGHDPIAWARE') -or !(Test-AppCompatHasFlag '~HIGHDPIAWARE' 'HIGHDPIAWARE')) {
+        throw 'AppCompat HIGHDPIAWARE normalization check failed.'
     }
 
     $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('kritika-p5-dpi-selftest-' + [Guid]::NewGuid().ToString('N'))
@@ -688,19 +722,43 @@ if ($Rollback) {
     }
 
     if ($null -ne $jObj.files) {
+        # Preflight current-file SHA-256 verification before overwriting or deleting anything
         foreach ($prop in $jObj.files.PSObject.Properties) {
             $fname = $prop.Name
             $meta = $prop.Value
             $targetFile = Join-Path $ClientDir $fname
+            $appliedSha = ''
+            if ($null -ne $meta.PSObject.Properties['applied_sha256'] -and $null -ne $meta.applied_sha256) {
+                $appliedSha = [string]$meta.applied_sha256
+            }
+            $origSha = ''
+            if ($null -ne $meta.PSObject.Properties['orig_sha256'] -and $null -ne $meta.orig_sha256) {
+                $origSha = [string]$meta.orig_sha256
+            }
+            if (!$Force -and ![string]::IsNullOrEmpty($appliedSha) -and (Test-Path -LiteralPath $targetFile -PathType Leaf)) {
+                $curSha = Get-BytesSha256Hex ([IO.File]::ReadAllBytes($targetFile))
+                if ($curSha -cne $appliedSha -and $curSha -cne $origSha) {
+                    throw ('Refusing rollback because ' + $fname + ' was modified after apply (sha256=' + $curSha + '). Pass -Force to overwrite.')
+                }
+            }
             if ([bool]$meta.existed) {
                 $bakFile = Join-Path $ClientDir ([string]$meta.backup)
                 if (!(Test-Path -LiteralPath $bakFile -PathType Leaf)) {
                     throw ('Missing rollback backup file: ' + $bakFile)
                 }
                 $bakBytes = [IO.File]::ReadAllBytes($bakFile)
-                if ((Get-BytesSha256Hex $bakBytes) -ne ([string]$meta.orig_sha256)) {
+                if ((Get-BytesSha256Hex $bakBytes) -cne $origSha) {
                     throw ('Backup SHA-256 mismatch for ' + $fname)
                 }
+            }
+        }
+        foreach ($prop in $jObj.files.PSObject.Properties) {
+            $fname = $prop.Name
+            $meta = $prop.Value
+            $targetFile = Join-Path $ClientDir $fname
+            if ([bool]$meta.existed) {
+                $bakFile = Join-Path $ClientDir ([string]$meta.backup)
+                $bakBytes = [IO.File]::ReadAllBytes($bakFile)
                 Write-BytesAtomically $targetFile $bakBytes
                 [IO.File]::Delete($bakFile)
                 $restoredItems.Add($fname)
@@ -743,9 +801,12 @@ $xmlResult = [ordered]@{ option_changed = $false; systemconfig_changed = $false 
 $healedWindows = 0
 
 if ($Apply -or $DryRun) {
-    $desiredLayerVal = Merge-AppCompatLayerValue $currentLayerVal 'HIGHDPIAWARE'
-    if ($desiredLayerVal -cne $currentLayerVal) {
-        $regChanged = $true
+    $desiredLayerVal = $currentLayerVal
+    if (!$hasHighDpiFlag) {
+        $desiredLayerVal = Merge-AppCompatLayerValue $currentLayerVal 'HIGHDPIAWARE'
+        if ($desiredLayerVal -cne $currentLayerVal) {
+            $regChanged = $true
+        }
     }
 
     $journalData = @{
@@ -764,11 +825,15 @@ if ($Apply -or $DryRun) {
         }
         if ($null -ne $loadedJ.files) {
             foreach ($fp in $loadedJ.files.PSObject.Properties) {
-                $journalData['files'][$fp.Name] = [ordered]@{
+                $entry = [ordered]@{
                     existed = [bool]$fp.Value.existed
                     backup = [string]$fp.Value.backup
                     orig_sha256 = [string]$fp.Value.orig_sha256
                 }
+                if ($null -ne $fp.Value.PSObject.Properties['applied_sha256'] -and $null -ne $fp.Value.applied_sha256) {
+                    $entry['applied_sha256'] = [string]$fp.Value.applied_sha256
+                }
+                $journalData['files'][$fp.Name] = $entry
             }
         }
     }

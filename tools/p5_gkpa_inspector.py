@@ -563,14 +563,20 @@ class GkpaArchiveReader:
         else:
             compress_type = 0
         props5 = rc.read_exact(5)
-        data_offset, uncomp_sz, comp_sz, flag_a, flag_b, crc32_val = struct.unpack(
-            "<IIIHHI", rc.read_exact(20)
+        # Exact PE32 layout verified in allmCommonDLL_NoOpt.dll PackageFileHeader::Read
+        # (VA 0x1008791B..0x100879F7):
+        #   - All versions (v0+): 16B (<IIIHH) + 4B slot at +0x18 (legacy u32 in v0/v1, CRC-32 in v2+)
+        #   - v1+:                +4B slot at +0x1C (legacy u32 in v1, extra_u32 in v2+)
+        #   - v0/v1 (rec_ver < 2): DLL explicitly zeroes +0x18 and +0x1C (cmp word [edi], 2; jae)
+        data_offset, uncomp_sz, comp_sz, flag_a, flag_b = struct.unpack(
+            "<IIIHH", rc.read_exact(16)
         )
-        if rec_ver >= 1:
-            extra_u32 = struct.unpack("<I", rc.read_exact(4))[0]
+        raw_field_18 = struct.unpack("<I", rc.read_exact(4))[0]
+        raw_field_1c = struct.unpack("<I", rc.read_exact(4))[0] if rec_ver >= 1 else 0
+        if rec_ver >= 2:
+            crc32_val = raw_field_18
+            extra_u32 = raw_field_1c
         else:
-            extra_u32 = 0
-        if rec_ver < 2:
             crc32_val = 0
             extra_u32 = 0
         name_len = struct.unpack("<H", rc.read_exact(2))[0]
@@ -594,6 +600,11 @@ class GkpaArchiveReader:
     def load_index(self, verify_pair: bool = True) -> None:
         self.files_flat.clear()
         self.dir_count = 0
+        if not self.alph_path.exists():
+            raise GkpaError(f".alph index file not found: {self.alph_path}")
+        alph_size = self.alph_path.stat().st_size
+        if alph_size == 0:
+            raise GkpaError(f".alph index file is empty (0 bytes): {self.alph_path}")
         with self.alph_path.open("rb") as fp:
             mm = mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ)
             try:
@@ -665,54 +676,65 @@ class GkpaArchiveReader:
                 rem -= len(raw)
                 yield raw
 
-        # Pass 1 (VA 0x10076450): Verify IEEE 802.3 CRC-32 over 64 KiB streaming chunks BEFORE decompression
-        if entry.record_version >= 2:
-            with self.alp_path.open("rb") as crc_fp:
-                for _ in deobfuscated_chunks(crc_fp):
-                    pass
-            if (crc_acc & 0xFFFFFFFF) != (entry.crc32 & 0xFFFFFFFF):
-                raise MismatchCRCException(
-                    f"crc mismatch : {entry.full_path} (computed 0x{crc_acc:08X} != header 0x{entry.crc32:08X})"
-                )
-            crc_acc = 0
-
+        # Single-pass streaming decompression + IEEE 802.3 CRC-32 verification (VA 0x10076450):
+        # avoids double-reading the .alp payload while still rejecting & unlinking .gkpa_part
+        # before atomic replace() on any CRC-32 mismatch or decompression error.
         try:
             with self.alp_path.open("rb") as alp_fp, part_file.open("wb") as out_fp:
                 chunks = deobfuscated_chunks(alp_fp)
-                if entry.is_stored:
-                    written = 0
-                    for ch in chunks:
-                        out_fp.write(ch)
-                        written += len(ch)
-                elif entry.compress_type == COMPRESS_LZMA1:
-                    props5 = bytes.fromhex(entry.lzma_props_hex)
-                    filt = lzma._decode_filter_properties(lzma.FILTER_LZMA1, props5)  # type: ignore[attr-defined]
-                    decomp = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[filt])
-                    written = 0
-                    for ch in chunks:
-                        piece = decomp.decompress(ch, max_length=CHUNK_SIZE)
-                        if piece:
-                            out_fp.write(piece)
-                            written += len(piece)
-                        while not decomp.needs_input and not decomp.eof and written < entry.uncompressed_size:
-                            piece = decomp.decompress(b"", max_length=CHUNK_SIZE)
+                written = 0
+                try:
+                    if entry.is_stored:
+                        for ch in chunks:
+                            out_fp.write(ch)
+                            written += len(ch)
+                    elif entry.compress_type == COMPRESS_LZMA1:
+                        props5 = bytes.fromhex(entry.lzma_props_hex)
+                        filt = lzma._decode_filter_properties(lzma.FILTER_LZMA1, props5)  # type: ignore[attr-defined]
+                        decomp = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[filt])
+                        for ch in chunks:
+                            if written >= entry.uncompressed_size or decomp.eof:
+                                # Keep draining remaining compressed chunks for single-pass CRC-32
+                                continue
+                            remaining = entry.uncompressed_size - written
+                            piece = decomp.decompress(ch, max_length=min(CHUNK_SIZE, remaining))
+                            if piece:
+                                out_fp.write(piece)
+                                written += len(piece)
+                            while (
+                                not decomp.needs_input
+                                and not decomp.eof
+                                and written < entry.uncompressed_size
+                            ):
+                                remaining = entry.uncompressed_size - written
+                                piece = decomp.decompress(b"", max_length=min(CHUNK_SIZE, remaining))
+                                if not piece:
+                                    break
+                                out_fp.write(piece)
+                                written += len(piece)
+                        # Drain any remaining buffered output strictly capped at uncompressed_size
+                        while not decomp.eof and written < entry.uncompressed_size:
+                            remaining = entry.uncompressed_size - written
+                            piece = decomp.decompress(b"", max_length=min(CHUNK_SIZE, remaining))
                             if not piece:
                                 break
                             out_fp.write(piece)
                             written += len(piece)
-                    # Drain any remaining buffered output up to uncompressed_size
-                    while not decomp.eof and written < entry.uncompressed_size:
-                        piece = decomp.decompress(b"", max_length=CHUNK_SIZE)
-                        if not piece:
-                            break
-                        out_fp.write(piece)
-                        written += len(piece)
-                elif entry.compress_type == COMPRESS_LZ4:
-                    written = lz4_decompress_stream_to_writer(
-                        chunks, entry.compressed_size, entry.uncompressed_size, out_fp
-                    )
-                else:
-                    raise GkpaError(f"Unsupported FGKP compress_type={entry.compress_type}")
+                    elif entry.compress_type == COMPRESS_LZ4:
+                        written = lz4_decompress_stream_to_writer(
+                            chunks, entry.compressed_size, entry.uncompressed_size, out_fp
+                        )
+                    else:
+                        raise GkpaError(f"Unsupported FGKP compress_type={entry.compress_type}")
+                except (lzma.LZMAError, GkpaError):
+                    # Finish hashing the remaining stored bytes so corrupted payloads report MismatchCRCException
+                    for _ in chunks:
+                        pass
+                    if entry.record_version >= 2 and (crc_acc & 0xFFFFFFFF) != (entry.crc32 & 0xFFFFFFFF):
+                        raise MismatchCRCException(
+                            f"crc mismatch : {entry.full_path} (computed 0x{crc_acc:08X} != header 0x{entry.crc32:08X})"
+                        )
+                    raise
 
                 # Ensure all stored bytes were consumed so CRC-32 covers full stored_len
                 for _ in chunks:
@@ -1006,6 +1028,16 @@ def run_self_test() -> int:
         assert crc_caught, "Expected MismatchCRCException on corrupted payload"
         assert not (tmp_root / "should_not_exist.bin").exists()
 
+        # Negative test 3: empty 0-byte .alph file raises GkpaError cleanly (no mmap ValueError)
+        empty_alph = tmp_root / "empty.alph"
+        empty_alph.write_bytes(b"")
+        empty_caught = False
+        try:
+            GkpaArchiveReader(empty_alph).load_index(verify_pair=False)
+        except GkpaError:
+            empty_caught = True
+        assert empty_caught, "Expected GkpaError on 0-byte .alph file"
+
         _cur_mem, peak_mem = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         peak_mib = peak_mem / (1024.0 * 1024.0)
@@ -1061,11 +1093,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Inspect standalone .alph index without requiring companion .alp file",
     )
     parser.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Optional max number of matched entries to list/extract (0 = unlimited)",
+    )
+    parser.add_argument(
         "--filelist-stats",
         metavar="FILELIST_TXT",
-        nargs="?",
-        const="/var/tmp/kritika_shards/FULL_TAR_FILELIST.txt",
-        help="Analyze client .alp/.alph distribution from FULL_TAR_FILELIST.txt",
+        default=None,
+        help="Analyze client .alp/.alph distribution from a tar filelist path (or set KRITIKA_TAR_FILELIST)",
     )
     parser.add_argument(
         "--self-test",
@@ -1095,6 +1132,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     assert reader.header is not None
 
     matched = list(reader.iter_matching_files(args.pattern))
+    if args.limit and args.limit > 0:
+        matched = matched[: args.limit]
     codec_counts: Dict[str, int] = {}
     for fe in matched:
         codec_counts[fe.codec_name] = codec_counts.get(fe.codec_name, 0) + 1

@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import stat
 import struct
@@ -35,12 +36,63 @@ import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
-DEFAULT_PYDEPS = Path("/var/tmp/kritika_work/pydeps")
-if DEFAULT_PYDEPS.is_dir() and str(DEFAULT_PYDEPS) not in sys.path:
-    sys.path.insert(0, str(DEFAULT_PYDEPS))
-
 import pefile  # type: ignore
 from capstone import CS_ARCH_X86, CS_MODE_32, Cs  # type: ignore
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _discover_first_file(candidates: list[Path]) -> str:
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    return str(candidates[-1]) if candidates else ""
+
+
+def _discover_s08_defaults() -> dict[str, str]:
+    env_root = os.environ.get("KRITIKA_GAME_ROOT")
+    env_client = os.environ.get("KRITIKA_CLIENT_DIR")
+    env_res = os.environ.get("KRITIKA_RESOURCE_DIR")
+    bases = [REPO_ROOT, REPO_ROOT.parent]
+    if len(REPO_ROOT.parents) > 2:
+        bases.append(REPO_ROOT.parents[2])
+    bases.append(Path(r"E:\疾风之刃"))
+
+    def client_cands(name: str) -> list[Path]:
+        out: list[Path] = []
+        if env_client:
+            out.append(Path(env_client) / name)
+        if env_root:
+            out.append(Path(env_root) / "kritika_test" / name)
+        for b in bases:
+            out.append(b / "kritika_test" / name)
+        return out
+
+    def res_cands(rel: str) -> list[Path]:
+        out: list[Path] = []
+        if env_res:
+            out.append(Path(env_res) / rel)
+        if env_root:
+            out.append(Path(env_root) / "Resource" / rel)
+        for b in bases:
+            out.append(b / "Resource" / rel)
+        return out
+
+    zero_exe_cands = []
+    if os.environ.get("KRITIKA_ZERO_EXE"):
+        zero_exe_cands.append(Path(os.environ["KRITIKA_ZERO_EXE"]))
+    for b in bases:
+        zero_exe_cands.append(b / "REBOOT" / "Kritika" / "Kritika.exe")
+
+    return {
+        "jfzr_exe": _discover_first_file(client_cands("JFZR.exe")),
+        "main_swf": _discover_first_file(res_cands("AppleMain/UI2/Main.swf")),
+        "input_command_xml": _discover_first_file(res_cands("AppleMain/UI2/InputCommand.xml")),
+        "gamepad_info_xml": _discover_first_file(res_cands("Common/Database/GamepadInfo.xml")),
+        "zero_exe": _discover_first_file(zero_exe_cands) if any(c.is_file() for c in zero_exe_cands) else "",
+        "zero_dll": _discover_first_file(client_cands("allmCommonDLL_NoOpt.dll")),
+        "tar_filelist": os.environ.get("KRITIKA_TAR_FILELIST", ""),
+    }
 
 EXPECTED_JFZR_SHA256 = "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9"
 EXPECTED_SWF_SHA256 = "fead4f58e99b058c25e9f40940a92f62a96581d32d8795ff9f60644959e62d21"
@@ -435,6 +487,25 @@ def audit_resource_configs(input_cmd_xml: Path, gamepad_info_xml: Path) -> dict[
         }
 
     input_cmd_pad_sibling = input_cmd_xml.parent / "InputCommandPad.xml"
+    pad_xml_summary: dict[str, object] = {"present": input_cmd_pad_sibling.is_file()}
+    if input_cmd_pad_sibling.is_file():
+        pad_root = parse_xml_safe(input_cmd_pad_sibling)
+        pad_sets = pad_root.findall("set")
+        set1 = pad_root.find("./set[@index='1']")
+        chord_bindings = []
+        if set1 is not None:
+            for pitem in set1.findall("item"):
+                pk = pitem.find("padKey")
+                val = pk.attrib.get("value", "") if pk is not None else ""
+                if "+" in val:
+                    chord_bindings.append({"id": pitem.attrib.get("id", ""), "padKey": val})
+        pad_xml_summary = {
+            "present": True,
+            "sha256": sha256_file(input_cmd_pad_sibling),
+            "bytes": input_cmd_pad_sibling.stat().st_size,
+            "set_count": len(pad_sets),
+            "set1_chord_bindings": chord_bindings,
+        }
 
     return {
         "input_command_xml": {
@@ -445,6 +516,7 @@ def audit_resource_configs(input_cmd_xml: Path, gamepad_info_xml: Path) -> dict[
             "is_pad_show_true_ids": pad_show_ids,
             "native_pad_default_key_count": len(pad_default_keys),
             "input_command_pad_xml_present_in_resource": input_cmd_pad_sibling.exists(),
+            "input_command_pad_xml": pad_xml_summary,
             "combat_and_slot_commands": skill_and_combat_slots,
         },
         "gamepad_info_xml": {
@@ -567,7 +639,7 @@ def run_full_audit(
 
     return {
         "schema": "kritika.p5.s08.gamepad_display_re_audit.v1",
-        "audit_environment": "Linux read-only static PE32/Capstone + SWF bytecode + XML audit (no fabricated physical USB/BT polling latency or Windows 4K screenshots)",
+        "audit_environment": f"{platform.system()} read-only static PE32/Capstone + SWF bytecode + XML audit",
         "jfzr_pe32": {
             "sha256": jfzr.sha256,
             "size_bytes": len(jfzr.raw),
@@ -736,14 +808,15 @@ def self_test(args: argparse.Namespace) -> int:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    defaults = _discover_s08_defaults()
     p = argparse.ArgumentParser(description="Phase 5 S08 read-only PE32 & Scaleform gamepad/display reverse-engineering audit.")
-    p.add_argument("--jfzr-exe", default="/var/tmp/kritika_work/runtime/client_ref/JFZR.exe")
-    p.add_argument("--main-swf", default="/var/tmp/kritika_work/runtime/client_ref/Main.swf")
-    p.add_argument("--input-command-xml", default="/var/tmp/kritika_work/runtime/Resource/AppleMain/UI2/InputCommand.xml")
-    p.add_argument("--gamepad-info-xml", default="/var/tmp/kritika_work/runtime/Resource/Common/Database/GamepadInfo.xml")
-    p.add_argument("--zero-exe", default="/var/tmp/kritika_work/zero_ref/kritika_test/Kritika.exe")
-    p.add_argument("--zero-dll", default="/var/tmp/kritika_work/zero_ref/kritika_test/allmCommonDLL_NoOpt.dll")
-    p.add_argument("--tar-filelist", default="/var/tmp/kritika_shards/FULL_TAR_FILELIST.txt")
+    p.add_argument("--jfzr-exe", default=defaults["jfzr_exe"])
+    p.add_argument("--main-swf", default=defaults["main_swf"])
+    p.add_argument("--input-command-xml", default=defaults["input_command_xml"])
+    p.add_argument("--gamepad-info-xml", default=defaults["gamepad_info_xml"])
+    p.add_argument("--zero-exe", default=defaults["zero_exe"])
+    p.add_argument("--zero-dll", default=defaults["zero_dll"])
+    p.add_argument("--tar-filelist", default=defaults["tar_filelist"])
     p.add_argument("--json-out", default="")
     p.add_argument("--self-test", action="store_true", help="Run deterministic assertions against reference binaries.")
     return p
