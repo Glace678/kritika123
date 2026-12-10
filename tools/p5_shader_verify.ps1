@@ -423,7 +423,7 @@ function Invoke-FxcEntrypointCompile {
         [Parameter(Mandatory = $true)][string]$ProfileName,
         [Parameter(Mandatory = $true)][string]$EntryName,
         [Parameter(Mandatory = $true)][string]$OptLevel,
-        [Parameter(Mandatory = $true)][string[]]$ExtraIncludes
+        [AllowEmptyCollection()][string[]]$ExtraIncludes = @()
     )
     $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ('kritika-p5-fxc-' + [System.Guid]::NewGuid().ToString('N'))
     $null = [System.IO.Directory]::CreateDirectory($workDir)
