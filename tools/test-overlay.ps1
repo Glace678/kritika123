@@ -163,9 +163,27 @@ try {
  Verify ($x.allm.Option.Resolution.value -eq '(1280, 720 )' -and $x.allm.Option.ScreenMode.value -eq '0') 'Missing native display options'
  $stable=(Get-FileHash $option).Hash; & $repair -Option $option -Width 1280 -Height 720 | Out-Null
  Verify ((Get-FileHash $option).Hash -eq $stable) 'Repeated repair changed bytes'
- Write-Test $option '<allm><Option/><Option/></allm>'
- Must-Fail { & $repair -Option $option -Width 1280 -Height 720 }
+ $emptyRecovery=Join-Path $game 'missing-fallback/option.xml'
+ Write-Test $emptyRecovery '<allm><Option/><Option/></allm>'
+ Must-Fail { & $repair -Option $emptyRecovery -Width 1280 -Height 720 }
+ $generatedRecovery=Join-Path $game 'generated-fallback/option.xml'
+ Write-Test $generatedRecovery '<allm><Option><GeneratedBackupMarker/></Option></allm>'
+ & $repair -Option $generatedRecovery -Width 1280 -Height 720 | Out-Null
+ $priorGood=$generatedRecovery+'.before-repair.bak'
+ $priorHash=(Get-FileHash -LiteralPath $priorGood).Hash
+ Write-Test $generatedRecovery '<allm><Option/><Option/></allm>'
+ $brokenHash=(Get-FileHash -LiteralPath $generatedRecovery).Hash
+ & $repair -Option $generatedRecovery -Width 1024 -Height 768 -DryRun | Out-Null
+ Verify ((Get-FileHash -LiteralPath $generatedRecovery).Hash -ceq $brokenHash) 'Recovery dry run changed option.xml.'
+ $explicitMissing=Join-Path $game 'generated-fallback/explicit.bak'
+ Must-Fail { & $repair -Option $generatedRecovery -Fallback $explicitMissing -Width 1024 -Height 768 }
+ & $repair -Option $generatedRecovery -Width 1024 -Height 768 | Out-Null
+ Verify ([IO.File]::ReadAllText($generatedRecovery).Contains('GeneratedBackupMarker')) 'Generated backup recovery failed.'
+ Verify ((Get-FileHash -LiteralPath $priorGood).Hash -ceq $priorHash) 'Recovery overwrote its known-good backup.'
+ $damaged=@(Get-ChildItem -LiteralPath (Split-Path -Parent $generatedRecovery) -Filter 'option.xml.before-recovery-*.bak')
+ Verify ($damaged.Count -eq 1 -and (Get-FileHash -LiteralPath $damaged[0].FullName).Hash -ceq $brokenHash) 'Recovery lost the original damaged bytes.'
  Write-Test (Join-Path $dir 'option.sm1.bak') '<allm><Option><BackupMarker/></Option></allm>'
+ Write-Test $option '<allm><Option/><Option/></allm>'
  & $repair -Option $option -Width 1024 -Height 768 | Out-Null
  Verify ([IO.File]::ReadAllText($option).Contains('BackupMarker')) 'Local backup recovery failed'
  Write-Output 'PASS: read-only preview, checked install, local login preservation, rollback conflict guard, exact rollback, new-file cleanup, idempotence, 240+ KiB UTF-16 option repair, invalid XML and fallback.'
