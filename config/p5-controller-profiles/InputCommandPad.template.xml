@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Reference baseline matching Main.swf OptionController.parsePadXml (FWS 0x060F5E) for non-chord native PAD_* keys.
+     Full 24-slot ARPG chord combinations (LB/RB/LT/RT + ABXY/DPad) are provided by the Steam Input .vdf templates. -->
+<commands>
+  <preset index="0">
+    <item id="Jump" key="PAD_A" />
+    <item id="Defence" key="PAD_B" />
+    <item id="NormalAttack" key="PAD_X" />
+    <item id="SpecialAttack" key="PAD_Y" />
+    <item id="QuickSlot1" key="PAD_L1" />
+    <item id="QuickSlot2" key="PAD_R1" />
+    <item id="QuickSlot3" key="PAD_L2" />
+    <item id="DeadlySkillMode" key="PAD_R2" />
+    <item id="QuickSlot17" key="PAD_UP" />
+    <item id="QuickSlot18" key="PAD_LEFT" />
+    <item id="QuickSlot19" key="PAD_RIGHT" />
+    <item id="QuickSlot20" key="PAD_DOWN" />
+    <item id="SystemMenu" key="PAD_S1" />
+    <item id="ShowMouseCursor" key="PAD_S2" />
+    <item id="RunFastRunToggle" key="PAD_L3_CLICK" />
+    <item id="CinematicDialogNextScript" key="PAD_R3_CLICK" />
+  </preset>
+</commands>

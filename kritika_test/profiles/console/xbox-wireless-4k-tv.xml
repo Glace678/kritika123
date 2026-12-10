@@ -1,0 +1,60 @@
+<?xml version='1.0' encoding='utf-8'?>
+<KritikaProfile name="xbox-wireless-4k-tv" deviceId="xbox-wireless" warmupMiB="96">
+  <ConsoleHostAdapt
+    steamInputVdf="config/p5-controller-profiles/steam_input_xbox_wireless.vdf"
+    controllerType="controller_xboxone"
+    highDpiAware="true"
+    nativeResolution="3840x2160"
+    safe16x9Resolution="3840x2160"
+    safeBorderlessOffset="0,0"
+    recommendedUiScale="1.0"
+    leftRadialDeadzone="0.08..0.94@gamma=1.3"
+    rightRadialDeadzone="0.08..0.94@gamma=1.4" />
+  <System>
+    <Gamepad>
+      <enable value="true" />
+    </Gamepad>
+    <camera>
+      <fov value="45" />
+    </camera>
+    <Cache>
+      <AnimationFormatCacheMemory value="50331648" />
+      <SharedTextureCacheMemory value="100663296" />
+      <SharedEffectTextureCacheMemory value="20971520" />
+      <SharedMapObjectTextureCacheMemory value="25165824" />
+    </Cache>
+    <Graphics>
+      <BackgroundLoadMipmap value="true" />
+    </Graphics>
+    <preload>
+      <usemappreload value="true" />
+    </preload>
+    <dev>
+      <emptyworkingset value="false" />
+    </dev>
+    <Physx>
+      <timestepinverse value="60" />
+      <interation value="8" />
+      <gpuHeapSize value="32" />
+      <hwPageMax value="256" />
+      <hwConvexMax value="2048" />
+      <loadstaticobject value="true" />
+      <enablevisualization value="false" />
+    </Physx>
+  </System>
+  <Option>
+    <Resolution type="int2" value="(3840, 2160 )" />
+    <ScreenMode type="uint32" value="0" />
+    <FXAAEnable type="uint32" value="1" />
+    <ShadowRendering type="uint32" value="1" />
+    <BlurEffect type="uint32" value="0" />
+    <ObjectQuantity type="uint32" value="2" />
+    <EffectPerformance type="uint32" value="2" />
+    <RenderingDistance type="float" value="1000" />
+    <StarFilterQuality type="int32" value="1" />
+    <BloomQuality type="int32" value="2" />
+    <RefreshRateLock type="uint32" value="0" />
+    <ForegroundMaxFrameRate type="float" value="120" />
+    <BackgroundMaxFrameRate type="float" value="30" />
+  </Option>
+</KritikaProfile>
