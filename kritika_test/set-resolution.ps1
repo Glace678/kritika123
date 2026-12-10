@@ -10,7 +10,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Option)) { $Option = Join-Path $PSScriptRoot 'option.xml' }
 $Option = [IO.Path]::GetFullPath($Option)
-if (!$Fallback) { $Fallback = Join-Path ([IO.Path]::GetDirectoryName($Option)) 'option.sm1.bak' }
+$useDefaultFallbacks = !$Fallback
+if ($useDefaultFallbacks) { $Fallback = Join-Path ([IO.Path]::GetDirectoryName($Option)) 'option.sm1.bak' }
 function Read-Options([string] $File) {
     $x = New-Object System.Xml.XmlDocument
     $x.PreserveWhitespace = $true
@@ -33,14 +34,17 @@ if (!$Width) {
     $Height = [Math]::Max(200, $wa.Height - 40)
 }
 if ($Width -lt 320 -or $Height -lt 200) { throw 'Invalid window dimensions.' }
-$source = $Option
 $needsRecovery = $false
-try { $doc = Read-Options $source } catch {
-    if (!(Test-Path -LiteralPath $Fallback -PathType Leaf)) {
-        throw ('Cannot safely repair option.xml without a readable local fallback: ' + $_.Exception.Message)
+try { $doc = Read-Options $Option } catch {
+    $failure = $_.Exception.Message
+    $candidates = @($Fallback)
+    if ($useDefaultFallbacks) { $candidates += ($Option+'.before-repair.bak') }
+    $doc = $null
+    foreach ($candidate in $candidates) {
+        if (!(Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try { $doc = Read-Options $candidate; break } catch { continue }
     }
-    $source = $Fallback
-    $doc = Read-Options $source
+    if ($null -eq $doc) { throw ('Cannot safely repair option.xml without a readable local fallback: ' + $failure) }
     $needsRecovery = $true
 }
 $parent = $doc.SelectSingleNode('/allm/Option')
@@ -75,7 +79,10 @@ try {
     $checked = Read-Options $temp
     if ($checked.SelectSingleNode('/allm/Option/Resolution').GetAttribute('value') -cne "($Width, $Height )" -or
         $checked.SelectSingleNode('/allm/Option/ScreenMode').GetAttribute('value') -cne '0') { throw 'Verification failed; original is untouched.' }
-    if ([IO.File]::Exists($Option)) { [IO.File]::Replace($temp,$Option,($Option+'.before-repair.bak')) }
-    else { [IO.File]::Move($temp,$Option) }
+    if ([IO.File]::Exists($Option)) {
+        $backup = $Option+'.before-repair.bak'
+        if ($needsRecovery) { $backup = $Option+'.before-recovery-'+[Guid]::NewGuid().ToString('N')+'.bak' }
+        [IO.File]::Replace($temp,$Option,$backup)
+    } else { [IO.File]::Move($temp,$Option) }
 } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
 Write-Output "OPTION_REPAIRED ${Width}x${Height} windowed"
