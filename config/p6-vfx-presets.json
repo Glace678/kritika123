@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "presets": {
+    "ultra-clarity": {
+      "amount": 0.8,
+      "lifetime": 0.85,
+      "interval": 1.08,
+      "trail": 1,
+      "blur": 0.75,
+      "linearMip": true
+    },
+    "esports-144hz": {
+      "amount": 0.65,
+      "lifetime": 0.78,
+      "interval": 1.2,
+      "trail": 0.8,
+      "blur": 0.6,
+      "linearMip": false
+    },
+    "cinematic-impact": {
+      "amount": 0.95,
+      "lifetime": 1,
+      "interval": 1,
+      "trail": 1.15,
+      "blur": 0.87,
+      "linearMip": true
+    }
+  },
+  "approvalFormat": "Use a local JSON object mapping resource-relative verified cosmetic paths to original SHA-256. Unlisted curves, source colors and warning assets are always read-only."
+}
