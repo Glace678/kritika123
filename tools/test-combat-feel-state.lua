@@ -15,7 +15,7 @@ local function make(duration, speed)
     HitFreezeForProjectile_OnBind(a,s,{})
     return a,s
 end
-for _,hz in ipairs({25,60,144,240}) do
+for _,hz in ipairs({25,60,120,144,165,240}) do
     local a,s=make(1.0,0.1)
     for i=1,hz do
         a:SetString('IsProjectileHitFreeze','true')
