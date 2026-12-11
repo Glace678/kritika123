@@ -2,7 +2,7 @@
 """Skin/animation QA on a declared viewer interchange. Unknown native encodings are never guessed.
 The optional source-bound map applies checked float replacements to NEW files, never to the input.
 """
-import argparse, copy, json, math, struct
+import argparse, copy, json, math, struct, sys, tempfile
 from pathlib import Path, PurePosixPath
 from p6_assets import Source, digest, js, key
 from combat_feel_install import checked
@@ -164,10 +164,109 @@ def inventory(path):
         return {"format":s.meta,"files":dict(kinds),"mesh_header_counts":dict(native_headers),
                 "native_wire_layout_certified":False}
     finally:s.close()
+def native_reader():
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    try:
+        from model_viewer_upgrade import kritika_skin_addon
+        return kritika_skin_addon
+    finally:
+        sys.path.pop(0)
+
+
+def checked_native(path, addon):
+    require(not path.is_symlink() and path.is_file() and path.stat().st_size <= addon.MAX_BYTES,
+            "not a bounded local native file")
+    return path.read_bytes()
+
+
+def verify_native_output(args, report, mesh, source, addon):
+    if not args.native_output:
+        return
+    dest = args.native_output.absolute()
+    require(not dest.exists() and not dest.is_symlink() and not dest.parent.is_symlink(),
+            "native output must be a new separate directory")
+    require(not report["missing_bone_indices"], "mesh references an unavailable parsed bone")
+    current = checked_native(args.input,addon)
+    fixed, edits = addon.repair_bytes(current,mesh)  # validates captured SHA and every old float
+    parsed=addon.parse_mesh_bytes(fixed)
+    require(not addon.repair_bytes(fixed,parsed)[1], "second repair is not idempotent")
+    report["repair"]=dict(edits=edits,input_sha256=digest(source),output_sha256=digest(fixed),bytes=len(fixed),
+                           output_untouched_source=digest(checked_native(args.input,addon))==digest(source))
+    require(report["repair"]["output_untouched_source"], "native input changed during repair")
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as td:
+        stage=Path(td)/"staged";stage.mkdir()
+        (stage/args.input.name).write_bytes(fixed)
+        (stage/"repair.json").write_bytes(js(report["repair"]))
+        stage.rename(dest)
+
+
+def scan_native(root, addon):
+    rows, unsupported = {}, {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in {".mesh",".bone"}:
+            continue
+        label=path.relative_to(root).as_posix()
+        try:
+            data=checked_native(path,addon)
+            if path.suffix.lower()==".bone":
+                b=addon.parse_bone_bytes(data)
+                rows[label]={"bone_nodes":len(b["bones"]),"unknown_tail_bytes":b["tail_bytes"]}
+            else:
+                rows[label]=addon.inspect_mesh(addon.parse_mesh_bytes(data))
+        except (ValueError,OSError) as e:
+            unsupported[label]=str(e)
+    return {"parsed":rows,"unsupported":unsupported,"edited":0,"recursive_read_only":True}
+
+
+def native_mesh(args):
+    addon = native_reader()
+    if args.input.is_dir():
+        require(not any((args.glb,args.native_output,args.bone,args.png,args.attachment)), "batch mode is inventory-only")
+        return scan_native(args.input,addon)
+    raw=checked_native(args.input,addon)
+    if args.expected_sha256:
+        require(digest(raw)==args.expected_sha256,"original mesh SHA-256 does not match the reviewed hash")
+    if args.input.suffix.lower()==".bone":
+        require(not any((args.glb,args.native_output,args.bone,args.png)), "bone-only inputs are read-only")
+        skeleton=addon.parse_bone_bytes(raw)
+        skeleton["missing_attachment_names"]=sorted(set(args.attachment)-
+                                                     {b["name"] for b in skeleton["bones"]})
+        return skeleton
+    mesh=addon.parse_mesh_bytes(raw)
+    skeleton=addon.parse_bone_bytes(checked_native(args.bone,addon)) if args.bone else None
+    report=addon.inspect_mesh(mesh,skeleton)
+    if args.attachment:
+        require(skeleton is not None, "attachment-name checks require --bone")
+        report["missing_attachment_names"]=sorted(set(args.attachment)-{b["name"] for b in skeleton["bones"]})
+    if args.vertex_spans:
+        report["weight_offsets"]=mesh["weight_offsets"]
+        report["normal_offsets"]=mesh["normal_offsets"]
+    if args.glb:
+        require(not args.glb.exists() and not args.glb.is_symlink(), "GLB must be a new file")
+        preview=dict(mesh,bone_tree=skeleton)
+        png=checked_native(args.png,addon) if args.png else None
+        data=addon.export_glb(preview,png)
+        with args.glb.open("xb") as out:
+            out.write(data)
+        report["glb"]={"bytes":len(data),"sha256":digest(data),"bind_matrix_meaning_verified":False}
+    verify_native_output(args,report,mesh,raw,addon)
+    return report
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("input",type=Path)
     p.add_argument("--inventory",action="store_true");p.add_argument("--glb",type=Path)
+    p.add_argument("--native-mesh",action="store_true",help="inspect a known loose FE126 .Mesh/.bone, or scan a directory")
+    p.add_argument("--bone",type=Path);p.add_argument("--png",type=Path);p.add_argument("--expected-sha256")
+    p.add_argument("--vertex-spans",action="store_true");p.add_argument("--attachment",action="append",default=[])
     p.add_argument("--native-source",type=Path);p.add_argument("--native-output",type=Path);a=p.parse_args()
+    if a.native_mesh:
+        require(not a.inventory and not a.native_source,"native parser does not accept an external source mapping")
+        print(js(native_mesh(a)).decode());return
+    if any((a.bone,a.png,a.expected_sha256,a.vertex_spans,a.attachment)):
+        p.error("native mesh arguments require --native-mesh")
     if a.inventory:print(js(inventory(a.input)).decode());return
     require(a.input.stat().st_size<=128<<20,"interchange too large")
     j=json.loads(a.input.read_bytes());out,edits,report=audit(j)
