@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([string]$GameRoot,[string]$Database,[string]$Fxc,[string]$Work,[string]$ApprovedVisuals,[switch]$SelfTest)
+param([string]$GameRoot,[string]$Database,[string]$Fxc,[string]$Work,[string]$ApprovedVisuals,[string]$ParticleHost,[string]$ParticleEntry,[string]$ParticleProfile="ps_3_0",[switch]$SelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -16,6 +16,8 @@ foreach($line in [IO.File]::ReadAllLines((Join-Path $repo 'overlay.sha256'))) {
     if ((Digest (Join-Path $repo $sourceRel)) -cne $wanted) {throw ('Overlay hash mismatch: '+$rel)}
 }
 Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'test_p6_assets.py'))
+Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'test_p6_native_mesh.py'))
+Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'test_p6_action_windows.py'))
 & (Join-Path $PSScriptRoot 'p6_bench_ab.ps1') -SelfTest
 if ($SelfTest) {Write-Output 'Offline arithmetic, source manifest and reversible asset fixtures passed. No Windows renderer claim.';return}
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {throw 'Native CSC/FXC verification requires Windows.'}
@@ -28,6 +30,7 @@ if (![IO.File]::Exists($Fxc) -or ![IO.File]::Exists($csc)) {throw 'Windows FXC o
 Invoke-Checked $csc @('/nologo','/langversion:5','/platform:x86','/target:winexe','/optimize+','/codepage:65001',
     '/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Xml.dll',
     ('/out:'+(Join-Path $workDir 'KritikaLauncher.exe')),(Join-Path $repo 'kritika_test/tools/KritikaLauncher.cs'))
+& (Join-Path $PSScriptRoot 'test-p6-health.ps1') -LauncherExe (Join-Path $workDir 'KritikaLauncher.exe')
 foreach($stage in @('vs_3_0','ps_3_0')) {
     $entry=if ($stage -eq 'vs_3_0') {'PreviewVS'} else {'PreviewPS'}
     Invoke-Checked $Fxc @('/nologo','/T',$stage,'/E',$entry,'/Fo',(Join-Path $workDir ($stage+'.bin')),
@@ -41,6 +44,13 @@ foreach ($preset in @('ultra-clarity','esports-144hz','cinematic-impact')) {
     $vf=@((Join-Path $PSScriptRoot 'p6_vfx_compiler.py'),'build',$resource,(Join-Path $workDir $preset),'--preset',$preset)
     if ($ApprovedVisuals) {$vf+=@('--approved-visuals',$ApprovedVisuals)}
     Invoke-Checked 'python' $vf
+}
+if ($ParticleHost) {
+    if (!$ParticleEntry -or !$ApprovedVisuals) {throw 'Particle FXC requires a real host entry and reviewed source approval.'}
+    Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'p6_fxc_overlay_check.py'),
+        '--resource-root',$resource,'--bundle',(Join-Path $workDir 'ultra-clarity'),
+        '--host',$ParticleHost,'--entry',$ParticleEntry,'--profile',$ParticleProfile,'--fxc',$Fxc,
+        '--out',(Join-Path $workDir 'particle-fxc'))
 }
 Invoke-Checked 'python' @((Join-Path $PSScriptRoot 'p6_skeleton_anim_engine.py'),$resource,'--inventory')
 Write-Output 'Complete; original game files were not replaced. Native gameplay/FPS testing is separate.'

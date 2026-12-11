@@ -160,6 +160,11 @@ namespace KritikaOfflineLauncher
         public const string Existing = "existing";
         public static readonly string[] Names = { "balanced-144hz", "ultra-144hz", "low-latency-physx",
             "flagship-144hz-rtx", "esports-240hz-lowlatency", "balanced-120hz-physx", "handheld-60hz-eco" };
+        // The four P6 choices are the suffix of Names. Keep existing profile ordering intact.
+        public static IEnumerable<string> P6Profiles()
+        {
+            foreach (string name in Names) if (IsP6Profile(name)) yield return name;
+        }
         public bool SelfTest;
         public bool P6Health;
         public string P6Combo;
@@ -676,29 +681,35 @@ namespace KritikaOfflineLauncher
         [STAThread]
         private static int Main(string[] args)
         {
-            try { NativeMethods.SetProcessDPIAware(); } catch { }
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
             string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
             try
             {
                 LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
-                if (flags.P6Combo != null) return RunP6Combo(baseDir, flags);
                 if (flags.P6Health)
                 {
-                    ProfileSettings.Read(baseDir, flags);
-                    return CheckPhysicsFiles(baseDir, null) ? 0 : 7;
+                    if (flags.P6Combo != null || flags.RepairOnly || flags.SelfTest) return 9;
+                    try { return RunP6Health(baseDir, flags); }
+                    catch (IOException) { return 9; }
+                    catch (UnauthorizedAccessException) { return 9; }
                 }
+                if (flags.P6Combo != null) return RunP6Combo(baseDir, flags);
                 if (flags.SelfTest) return RunSelfTest(baseDir, flags.SelfTestOut);
-                using (LaunchTrace trace = new LaunchTrace(flags.TracePath))
-                    return Launch(baseDir, flags, trace);
+                return RunWithDesktop(baseDir, flags);
             }
             catch (Exception ex)
             {
                 ShowError("启动器设置或参数无效：\r\n" + ex.Message);
                 return 9;
             }
+        }
+
+        private static int RunWithDesktop(string root, LaunchOptions flags)
+        {
+            try { NativeMethods.SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (LaunchTrace trace = new LaunchTrace(flags.TracePath))
+                return Launch(root, flags, trace);
         }
 
         private static int RunP6Combo(string root, LaunchOptions flags)
@@ -723,14 +734,140 @@ namespace KritikaOfflineLauncher
         private static bool CheckPhysicsFiles(string root, LaunchTrace trace)
         {
             bool complete = true;
-            foreach (string module in new string[] { "PhysXCore", "PhysXLoader", "PhysXCooking", "NxCharacter" })
+            foreach (PhysicsModule module in ReadPhysicsFiles(root))
             {
-                FileInfo release = new FileInfo(Path.Combine(root, module + ".dll"));
-                if (!release.Exists || release.Length == 0) complete = false;
-                if (trace != null && File.Exists(Path.Combine(root, module + "CHECKED.dll")))
-                    trace.Mark("physx_checked_sibling");
+                if (!module.ReleaseBytes.HasValue || module.ReleaseBytes.Value == 0) complete = false;
+                if (trace != null && module.CheckedFiles.Count != 0) trace.Mark("physx_checked_sibling");
             }
             return complete;
+        }
+
+        private sealed class PhysicsModule
+        {
+            public string Name;
+            public long? ReleaseBytes;
+            public readonly List<string> CheckedFiles = new List<string>();
+        }
+
+        private static IEnumerable<PhysicsModule> ReadPhysicsFiles(string root)
+        {
+            foreach (string name in new string[] { "PhysXCore", "PhysXLoader", "PhysXCooking", "NxCharacter" })
+            {
+                FileInfo f = new FileInfo(Path.Combine(root, name + ".dll"));
+                PhysicsModule module = new PhysicsModule { Name = name + ".dll",
+                    ReleaseBytes = f.Exists ? (long?)f.Length : null };
+                foreach (string suffix in new string[] { "CHECKED.dll", "_CHECKED.dll" })
+                    if (File.Exists(Path.Combine(root, name + suffix))) module.CheckedFiles.Add(name + suffix);
+                yield return module;
+            }
+        }
+
+        // Read-only PE32 header inspection. Null means no trusted x86 header, not "non-LAA".
+        private static bool? ReadPe32Laa(string file)
+        {
+            try
+            {
+                using (BinaryReader r = new BinaryReader(File.OpenRead(file)))
+                {
+                    if (r.BaseStream.Length < 64 || r.ReadUInt16() != 0x5A4D) return null;
+                    r.BaseStream.Position = 60;
+                    uint off = r.ReadUInt32();
+                    if (off < 64 || off > r.BaseStream.Length - 26) return null;
+                    r.BaseStream.Position = off;
+                    if (r.ReadUInt32() != 0x00004550 || r.ReadUInt16() != 0x014C) return null;
+                    r.BaseStream.Position = off + 20;
+                    ushort optionalSize = r.ReadUInt16();
+                    ushort traits = r.ReadUInt16();
+                    if (optionalSize < 2 || off + 24L + optionalSize > r.BaseStream.Length || r.ReadUInt16() != 0x10B)
+                        return null;
+                    return (traits & 0x0020) != 0;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private static bool ProfileIsValid(string root, LaunchOptions flags)
+        {
+            try { ProfileSettings.Read(root, flags); return true; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (FormatException) { return false; }
+            catch (XmlException) { return false; }
+        }
+
+        private static string JsonBool(bool value)
+        {
+            return value ? "true" : "false";
+        }
+
+        private static string JsonStrings(IEnumerable<string> values)
+        {
+            List<string> parts = new List<string>();
+            foreach (string value in values)
+            {
+                // This helper is only used with validated profile names and fixed module suffixes.
+                if (!Regex.IsMatch(value, "^[A-Za-z0-9_.-]+$")) throw new FormatException("invalid diagnostic label");
+                parts.Add("\"" + value + "\"");
+            }
+            return "[" + string.Join(", ", parts.ToArray()) + "]";
+        }
+
+        private static void WriteP6Health(string output, string profile, bool selectedValid, bool complete,
+            bool? laa, List<string> profiles, List<string> invalidProfiles, List<PhysicsModule> modules, bool debug)
+        {
+            // Use a fresh path. A diagnostic flag must not be able to overwrite option.xml or a saved report.
+            using (StreamWriter w = new StreamWriter(new FileStream(output, FileMode.CreateNew, FileAccess.Write),
+                new UTF8Encoding(false)))
+            {
+                w.WriteLine("{");
+                w.WriteLine("  \"p6_health\": true,");
+                w.WriteLine("  \"selected_profile\": \"{0}\",", profile);
+                w.WriteLine("  \"selected_profile_valid\": {0},", JsonBool(selectedValid));
+                w.WriteLine("  \"installed_p6_profiles\": {0},", JsonStrings(profiles));
+                w.WriteLine("  \"invalid_p6_profiles\": {0},", JsonStrings(invalidProfiles));
+                w.WriteLine("  \"client_pe32_x86\": {0},", laa.HasValue ? "true" : "null");
+                w.WriteLine("  \"client_large_address_aware\": {0},", laa.HasValue ? JsonBool(laa.Value) : "null");
+                long limit = laa == true && Environment.Is64BitOperatingSystem ? 4294967296L : 2147483648L;
+                w.WriteLine("  \"nominal_virtual_address_limit_bytes\": {0},",
+                    laa.HasValue ? limit.ToString(CultureInfo.InvariantCulture) : "null");
+                w.WriteLine("  \"physx_release_complete\": {0},", JsonBool(complete));
+                w.WriteLine("  \"physx_checked_coexists\": {0},", JsonBool(debug));
+                w.WriteLine("  \"physx_modules\": [");
+                for (int i = 0; i < modules.Count; i++)
+                {
+                    PhysicsModule m = modules[i];
+                    w.WriteLine("    {{\"name\":\"{0}\",\"release_exists\":{1},\"release_bytes\":{2}," +
+                        "\"checked_siblings\":{3}}}{4}", m.Name, JsonBool(m.ReleaseBytes.HasValue),
+                        m.ReleaseBytes.HasValue ? m.ReleaseBytes.Value.ToString(CultureInfo.InvariantCulture) : "null",
+                        JsonStrings(m.CheckedFiles), i + 1 < modules.Count ? "," : "");
+                }
+                w.WriteLine("  ],");
+                w.WriteLine("  \"dll_scope\": \"presence and length only; runtime loading not tested\"");
+                w.WriteLine("}");
+            }
+        }
+
+        private static int RunP6Health(string root, LaunchOptions flags)
+        {
+            bool selectedValid = ProfileIsValid(root, flags);
+            List<PhysicsModule> modules = new List<PhysicsModule>(ReadPhysicsFiles(root));
+            bool complete = modules.TrueForAll(m => m.ReleaseBytes.HasValue && m.ReleaseBytes.Value > 0);
+            if (!string.IsNullOrEmpty(flags.SelfTestOut))
+            {
+                List<string> profiles = new List<string>(), invalidProfiles = new List<string>();
+                foreach (string name in LaunchOptions.P6Profiles())
+                {
+                    if (!File.Exists(Path.Combine(root, "profiles", "p6", name + ".xml"))) continue;
+                    if (ProfileIsValid(root, new LaunchOptions { Profile = name })) profiles.Add(name);
+                    else invalidProfiles.Add(name);
+                }
+                bool? laa = ReadPe32Laa(Path.Combine(root, "JFZR.exe"));
+                bool debug = modules.Exists(m => m.ReleaseBytes.HasValue && m.CheckedFiles.Count > 0);
+                WriteP6Health(flags.SelfTestOut, flags.Profile, selectedValid, complete, laa,
+                    profiles, invalidProfiles, modules, debug);
+            }
+            return !selectedValid ? 9 : complete ? 0 : 7;
         }
 
         private static int Launch(string baseDir, LaunchOptions flags, LaunchTrace trace)
@@ -1045,15 +1182,24 @@ namespace KritikaOfflineLauncher
             tray.ContextMenu.MenuItems.Add("下次启动：保留原设置", delegate { SaveTrayChoice(root, LaunchOptions.Existing, tray); });
             foreach (string name in LaunchOptions.Names)
             {
-                string captured = name;
-                tray.ContextMenu.MenuItems.Add("下次启动：" + captured, delegate { SaveTrayChoice(root, captured, tray); });
+                if (LaunchOptions.IsP6Profile(name)) continue;
+                AddTrayChoice(tray.ContextMenu.MenuItems, root, tray, name, "下次启动：" + name);
             }
+            MenuItem p6Menu = tray.ContextMenu.MenuItems.Add("P6 档位（下次启动生效）");
+            foreach (string name in LaunchOptions.P6Profiles())
+                AddTrayChoice(p6Menu.MenuItems, root, tray, name, name);
             tray.ContextMenu.MenuItems.Add("诊断：本机日志与转储位置", delegate
             {
                 try { Process.Start("explorer.exe", "\"" + root + "\""); } catch { }
             });
             tray.Visible = true;
             return tray;
+        }
+
+        private static void AddTrayChoice(Menu.MenuItemCollection items, string root, NotifyIcon tray,
+            string profile, string label)
+        {
+            items.Add(label, delegate { SaveTrayChoice(root, profile, tray); });
         }
 
         private static void SaveTrayChoice(string root, string choice, NotifyIcon tray)
