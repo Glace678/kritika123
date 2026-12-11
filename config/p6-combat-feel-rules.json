@@ -1,7 +1,6 @@
 {
   "version": 1,
   "preset": "solo-responsive",
-  "cancelAdvanceSeconds": "0.025",
   "tailGuardSeconds": "0.080",
   "earliestFraction": "0.65",
   "heavyPerHitPercent": "300",
@@ -10,5 +9,11 @@
     "CatchActor",
     "RequestCatchActor"
   ],
-  "note": "Solo tags describe data-backed game design, not the native client's internal damage algorithm."
+  "note": "Solo tags describe data-backed game design, not the native client's internal damage algorithm.",
+  "cancelAdvanceByTierSeconds": {
+    "Light": "0.035",
+    "Heavy": "0.030",
+    "Core": "0.025",
+    "Ultimate": "0.020"
+  }
 }

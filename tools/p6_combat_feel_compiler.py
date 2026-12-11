@@ -6,6 +6,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import sqlite3
+from p6_action_windows import command_groups, import_projectiles, loose_projectiles, safe_transitions
 
 import combat_feel_overlay as overlay
 import combat_feel_install as deploy
@@ -20,28 +21,19 @@ def table(root, path):
     return overlay.XmlSource((root / path).read_bytes()).root
 
 def projectile_graph(database, loose):
-    """For imported static data, use the source path and original per-record Id/SkillIds together."""
-    ids = defaultdict(set)
-    crash = defaultdict(set)
+    """Read the authoritative SQLite rows first. Loose XML may fill only absent IDs."""
+    ids, cap, crash = defaultdict(set), defaultdict(set), defaultdict(set)
+    skipped = []
     if database:
-        db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
-        try:
-            for pid, skills in db.execute("SELECT Id, SkillIds FROM Projectile WHERE Id IS NOT NULL"):
-                ids[pid].update(k for k in (skills or "").split("|") if k)
-            for sid, level, pve in db.execute(
-                    "SELECT SkillId, SkillLevelRange, SuperArmorCrash FROM SuperArmorCrashOverrideInfo"):
-                crash[sid].add((str(level).replace(" ", ""), str(pve).lower()))
-        finally:
-            db.close()
-    if loose.is_dir():
-        for path in sorted(loose.rglob("*.xml")):
-            for p in table(loose, path.relative_to(loose)).findall(".//item[@type='Apple::Sdb::Projectile']"):
-                pid = val(p, "Id")
-                if pid:
-                    ids[pid].update(scalar_list(p, "SkillIds/item"))
+        with sqlite3.connect(database.resolve().as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+            import_projectiles(db, ids, cap, crash)
+    authoritative_ids = set(ids)
+    loose_projectiles(loose, ids, cap, authoritative_ids, skipped)
     if not ids:
         raise ValueError("No native Projectile table; pass --database or a loose Projectile directory")
-    return ids, {s for s, flags in crash.items() if flags == {("(-1,-1)", "true")}}
+    durations = {k:max(v) if v and None not in v else None for k,v in cap.items()}
+    confirmed = {s for s, flags in crash.items() if flags == {("(-1,-1)", "true")}}
+    return ids, confirmed, durations, skipped, len(authoritative_ids)
 
 def skills_at(root):
     result = defaultdict(list)
@@ -56,6 +48,7 @@ def skills_at(root):
 
 def semantics(action_class, actions, skills, pids, crash, rules):
     tags = {}
+    tiers = {}
     active = set()
     proof = Counter()
     for sid, rows in skills.items():
@@ -90,47 +83,14 @@ def semantics(action_class, actions, skills, pids, crash, rules):
             else:
                 tag = "UNRESOLVED"
             tags.setdefault(sid, set()).add(tag)
+            tier = {"EX":"Ultimate", "HEAVY":"Heavy", "LIGHT":"Light", "CRASH":"Core"}.get(tag,"Core")
+            for aid in linked:
+                if aid not in tiers or D(rules["cancelAdvanceByTierSeconds"][tier]) < D(
+                        rules["cancelAdvanceByTierSeconds"][tiers[aid]]):
+                    tiers[aid] = tier
             proof["linked_skill_records"] += 1
             proof["crosschecked_projectile_references"] += len(checked)
-    return tags, active, proof
-
-def safe_transitions(doc, active, rules):
-    actions = {val(r,"Id"):r for r in doc.root.findall("Actions/item")}
-    used = 0
-    for cmd in overlay.action_rows(doc.root):
-        aid = val(cmd, "Id")
-        if aid not in active or aid not in actions:
-            continue
-        clip = actions[aid]
-        length = D(val(clip, "PlayTime", "0"))
-        # Dynamic movement curves cannot be shortened by a timing-only edit.
-        move=clip.find("AnimationDrivenMoving")
-        if length <= 0 or (move is not None and any(e.get("value") != "false" for e in move)):
-            continue
-        for link in cmd.findall("LinkedActions/item"):
-            if val(link,"Command") != "Dash" or val(link,"NextActionId") != "FastRun":
-                continue
-            if {n.tag for n in link} != {"Command","NextActionId","StartTime","EndTime","ChangeTime"}:
-                continue
-            if val(link,"EndTime")!="-1" or val(link,"ChangeTime")!="-1":
-                continue
-            old = D(val(link,"StartTime"))
-            new = old - D(rules["cancelAdvanceSeconds"])
-            if not length*D(rules["earliestFraction"]) <= new < old <= length:
-                continue
-            latest = []
-            for group in ("States","StatesOnPvp","Effects","Sounds","Buffs","BuffsOnPvp"):
-                for e in clip.findall(group+"/item"):
-                    times=[D(n.get("value")) for n in e.iter() if n.tag in ("StartTime","EndTime","Time")]
-                    if not times or any(t < -1 for t in times):
-                        latest.append(length)
-                    else:
-                        latest.extend(t for t in times if t>=0)
-            if latest and max(latest)+D(rules["tailGuardSeconds"])>=new:
-                continue
-            doc.change(link.find("StartTime"), overlay.fmt(new))
-            used += 1
-    return used
+    return tags, active, proof, tiers
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -142,8 +102,12 @@ def main():
     rules=json.loads((config/"p6-combat-feel-rules.json").read_text(encoding="utf8"))
     source=args.actions
     changes, report=overlay.build(source,overlay.parse_rules(config/"combat-feel-rules.json"))
-    pids,crash=projectile_graph(args.database,args.runtime/"Common/Database/Projectile")
-    skills=skills_at(args.runtime)
+    pids,crash,projectile_end,skipped,sqlite_count = projectile_graph(
+        args.database,args.runtime/"Common/Database/Projectile")
+    skills = skills_at(args.runtime)
+    group_rel = "Common/Database/ActionCommandGroup.xml"
+    gfile = source/group_rel if (source/group_rel).is_file() else args.runtime/group_rel
+    groups = command_groups(overlay.XmlSource(gfile.read_bytes()).root)
     summary={}
     consensus=defaultdict(set)
     for f in sorted((source/overlay.ACTION).glob("*.xml")):
@@ -152,26 +116,33 @@ def main():
         working=changes.get(rel,(original,original))[1]
         doc=overlay.XmlSource(working,True)
         nodes={val(r,"Id"):r for r in doc.root.findall("Actions/item")}
-        tags,active,proof=semantics(f.stem,nodes,skills,pids,crash,rules)
+        tags,active,proof,tiers=semantics(f.stem,nodes,skills,pids,crash,rules)
         for sid, kinds in tags.items():
             consensus[sid].update(kinds)
-        used=safe_transitions(doc,active,rules)
-        if used:
+        edits, skipped_links = safe_transitions(doc,active,tiers,rules,groups,projectile_end)
+        if edits:
             updated=doc.finish()
-            verify=overlay.XmlSource(updated,True)
+            verify=overlay.XmlSource(updated)
             if overlay.ranges(doc.root)!=overlay.ranges(verify.root):
                 raise ValueError("Unexpected native interval change: "+f.name)
             changes[rel]=(original,updated)
-        summary[f.stem]={"actions":len(nodes),"active_actions":len(active),"action_edits":used,
+        summary[f.stem]={"actions":len(nodes),"active_actions":len(active),"action_edits":len(edits),
+                         "window_edits":edits,"window_skips":skipped_links,
                          "skill_semantics":{k:sorted(v) for k,v in sorted(tags.items())},"evidence":dict(proof)}
-    report.update(preset=rules["preset"],classes=summary,projectile_ids=len(pids))
+    report.update(preset=rules["preset"],classes=summary,projectile_ids=len(pids),
+                  sqlite_projectile_ids=sqlite_count,skipped_malformed_projectile_xml=skipped,
+                  certified_movement_groups={k:[list(v) for v in vs] for k,vs in sorted(groups.items()) if vs},
+                  action_command_groups_sha256=overlay.sha(gfile.read_bytes()))
     trusted={s:next(iter(t)) for s,t in consensus.items() if len(t)==1 and next(iter(t)) in ("EX","GRAB","CRASH")}
     deploy.emit(source,args.out,changes,report)
     args.tags.parent.mkdir(parents=True,exist_ok=True)
     args.tags.write_text("# Generated from verified solo SDB action/skill/projectile joins; not native coefficients.\n"
                          +"".join(s+"\t"+t+"\n" for s,t in sorted(trusted.items())),encoding="utf-8")
     print(json.dumps({"classes":len(summary),"active_skills":len(consensus),"classified_trusted":dict(Counter(trusted.values())),
-                      "extra_dash_edits":sum(x["action_edits"] for x in summary.values()),"output_files":len(changes)}))
+                      "extra_dash_edits":sum(x["action_edits"] for x in summary.values()),"output_files":len(changes),
+                      "classes_with_new_windows":sum(x["action_edits"]>0 for x in summary.values()),
+                      "certified_movement_groups":sum(bool(v) for v in groups.values()),
+                      "skipped_malformed_projectile_xml":skipped}))
 
 if __name__=="__main__":
     main()
