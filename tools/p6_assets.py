@@ -82,7 +82,7 @@ def legal(s):
     s=key(s); low=s.casefold()
     if low.startswith("applemain/effect/") and low.endswith((".particleinfo2",".trailinfo",".zoomblurinfo")):
         return s
-    if low.startswith("applemain/shaders/") and low.endswith((".ascp",".fx")):return s
+    if low.startswith(("applemain/shaders/", "shaders/")) and low.endswith((".ascp",".fx")):return s
     raise ValueError("not an allowed P6 numeric resource: "+s)
 
 def emit(out,changes,report):

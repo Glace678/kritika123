@@ -7,7 +7,8 @@
       "interval": 1.08,
       "trail": 1,
       "blur": 0.75,
-      "linearMip": true
+      "linearMip": true,
+      "highlightKnee": 0.22
     },
     "esports-144hz": {
       "amount": 0.65,
@@ -15,7 +16,8 @@
       "interval": 1.2,
       "trail": 0.8,
       "blur": 0.6,
-      "linearMip": false
+      "linearMip": false,
+      "highlightKnee": 0.12
     },
     "cinematic-impact": {
       "amount": 0.95,
@@ -23,8 +25,9 @@
       "interval": 1,
       "trail": 1.15,
       "blur": 0.87,
-      "linearMip": true
+      "linearMip": true,
+      "highlightKnee": 0.05
     }
   },
-  "approvalFormat": "Use a local JSON object mapping resource-relative verified cosmetic paths to original SHA-256. Unlisted curves, source colors and warning assets are always read-only."
+  "approvalFormat": "Map canonical Resource-relative paths to original SHA-256. Scan outputs candidates; review before using as approvals. Protected warning assets remain read-only."
 }

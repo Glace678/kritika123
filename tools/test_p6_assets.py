@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deterministic, synthetic QA for compatibility/safety, not native game evidence."""
-import json, os, struct, tempfile, unittest, zipfile
+import json, os, struct, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 from p6_assets import Source, digest, emit, switch
 from p6_vfx_compiler import compile_at,select
@@ -90,4 +90,124 @@ class P6(unittest.TestCase):
             f=Path(t)/"bad.zip"
             with zipfile.ZipFile(f,"w") as z:z.writestr("../outside.fx","x")
             with self.assertRaises(ValueError):Source(f,select)
+
+class P6ExactSourceFixtures(unittest.TestCase):
+    PARTICLE = '''<allm version="(0,0)"><ParticleData type="ParticleData" version="(0,1)">
+    <EmitterLifeTime type="float" value="1.400000" />
+    <options type="Options"><RenderOrder type="int32" value="2" /></options>
+    <Spawn type="Spawn"><Interval type="float" value="0.010000" />
+    <Amount type="float" value="1.000000" />
+    <Interpolation type="bool" value="false" />
+    <LifeTime type="float2" value="(0.020000,  0.040000)" /></Spawn>
+    <Material type="Material"><MaterialName type="resource" value="/Shaders/Effect/Particle_Lighten.xml" />
+    <DiffuseFactor type="float" value="12.000000" />
+    <Alpha type="array"><item type="pair"><key type="float" value="0.000000" /><value type="float" value="1.000000" /></item></Alpha>
+    </Material></ParticleData></allm>'''
+    BLUR = '''<allm version="(0,0)"><ZoomBlurData type="ZoomBlurData">
+    <Amount type="float2" value="(0.010000, 0.010000)" />
+    <Distance type="float" value="1500.000000" /><TextureName type="resource" value="" />
+    </ZoomBlurData></allm>'''
+    SHADER = (b'// MipFilter = Point;\r\nsampler SamplerDiffuse : register( s[0] ) = sampler_state {\r\n'
+              b'  MagFilter = Linear; MinFilter = Linear; MipFilter = Point; SRGBTexture = 1;\r\n};\r\n'
+              b'sampler Detail : register(s1) = sampler_state { MipFilter = Point; };\r\n')
+
+    def cli(self,*args,ok=True):
+        completed=subprocess.run([sys.executable,str(Path(__file__).with_name("p6_vfx_compiler.py")),*map(str,args)],
+                                 stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if ok:
+            self.assertEqual(completed.returncode,0,completed.stderr.decode(errors="replace"))
+        else:
+            self.assertNotEqual(completed.returncode,0)
+        return completed
+
+    def test_real_format_scan_build_and_restore(self):
+        with tempfile.TemporaryDirectory() as td:
+            w=Path(td)
+            root=w/"Resource";root.mkdir()
+            particles={f"AppleMain/Effect/Particle2/cosmetic-{i:02d}.particleinfo2":xml(self.PARTICLE.replace('\n','\r\n')) for i in range(50)}
+            blurs={f"AppleMain/Effect/Blur/move-{i:02d}.zoomblurinfo":xml(self.BLUR.replace('\n','\r\n')) for i in range(13)}
+            shader="AppleMain/Shaders/Code/ParticlePixelVariable.ascp"
+            ring="AppleMain/Effect/Particle2/protected-indirect.particleinfo2"
+            mark="AppleMain/Effect/Script/tell.effectInfo"
+            decoy="AppleMain/Effect/Particle2/aoe-owned.particleinfo2"
+            controls={f"Common/Database/{name}.xml":xml('<allm><Ref value="/Textures/Effect/Warning.dds"/>'
+                       '<Cursor value="/data/icons/Mouse/missing.cur"/></allm>')
+                      for name in ("AoeVisualInfo","DamageFontInfo","OutlineInfo")}
+            controls["Common/Database/AoeVisualInfo.xml"]=xml('<allm><Ref value="/Effect/Script/tell.effectInfo"/>'
+                       '<Tex value="/Textures/Effect/range.dds"/><Cursor value="/data/icons/Mouse/missing.cur"/></allm>')
+            unrelated="AppleMain/Effect/Script/unrelated.effectInfo"
+            protected={ring:xml(self.PARTICLE.replace('\n','\r\n')),decoy:xml(self.PARTICLE.replace('\n','\r\n')),mark:xml(
+                       '<allm><Part value="/Effect/Particle2/protected-indirect.particleinfo2"/></allm>'),
+                       unrelated:xml('<allm><Ref value="/Effect/unavailable.particleinfo2"/></allm>'),**controls}
+            host="AppleMain/Shaders/Example.fx"
+            host_raw=b'// distinct documented-header fixture\r\n#include "Code/ParticlePixelVariable.ascp"\r\n'
+            authored={**particles,**blurs,shader:self.SHADER,host:host_raw,**protected}
+            for n,raw in authored.items():
+                p=root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
+            auth=w/"review.json"
+            self.cli("--scan-candidates",root,"--out",auth)
+            candidates=json.loads(auth.read_bytes())
+            self.assertEqual(set(candidates),set(particles)|set(blurs)|{shader})
+            self.assertEqual(set(json.loads(self.cli("scan-candidates",root).stdout)),set(candidates))
+            bundle,backup=w/"out",w/"backup"
+            for _ in range(2):
+                self.cli("build",root,bundle,"--preset","ultra-clarity","--approved-visuals",auth)
+            report=json.loads((bundle/"audit.json").read_bytes())
+            self.assertEqual(report["edited"],64)
+            self.assertEqual(report["unresolved_refs"],0)
+            self.assertEqual(report["unresolved_nonprotected_effect_refs"],1)
+            self.assertTrue(report["occupancy_proxy"]["not_gpu_measurement"])
+            self.assertAlmostEqual(report["occupancy_proxy"]["before"],150.0)
+            self.assertLess(report["occupancy_proxy"]["after"],100)
+            self.assertEqual(report["shader_changes"][shader]["before"]["mip_point"],2)
+            self.assertEqual(report["shader_changes"][shader]["after"]["mip_point"],1)
+            fxc_prep=w/"fxc-prep"
+            fxc=subprocess.run([sys.executable,str(Path(__file__).with_name("p6_fxc_overlay_check.py")),
+                               "--resource-root",str(root),"--bundle",str(bundle),"--host",host,"--entry","Main",
+                               "--profile","ps_3_0","--out",str(fxc_prep),"--prepare-only"],
+                               check=True,stdout=subprocess.PIPE)
+            fdoc=json.loads(fxc.stdout)
+            self.assertEqual(fdoc["graph_source_files"],2)
+            self.assertFalse(fdoc["fxc_native_executed"])
+            self.assertEqual((fxc_prep/"original"/shader).read_bytes(),self.SHADER)
+            self.assertEqual((fxc_prep/"tuned"/host).read_bytes(),host_raw)
+            self.assertEqual((fxc_prep/"tuned"/shader).read_bytes(),(bundle/"Resource"/shader).read_bytes())
+            self.assertEqual(self.cli("apply",root,bundle,backup).stdout.strip(),b"64")
+            self.assertEqual(self.cli("apply",root,bundle,backup).stdout.strip(),b"0")
+            for n in particles:
+                content=(root/n).read_bytes()
+                self.assertEqual(content[:2],b"\xff\xfe")
+                src=content.decode("utf-16")
+                self.assertIn('value="(0.017000,  0.034000)"',src)
+                self.assertIn('Amount type="float" value="0.800000"',src)
+                self.assertIn('Interval type="float" value="0.010800"',src)
+                self.assertIn('DiffuseFactor type="float" value="6.898551"',src)
+                self.assertIn('EmitterLifeTime type="float" value="1.400000"',src)
+                self.assertIn('<value type="float" value="1.000000" />',src)
+                self.assertNotIn("\n",src.replace("\r\n",""))
+            for n in blurs:
+                src=(root/n).read_bytes().decode("utf-16")
+                self.assertIn('value="(0.007500, 0.007500)"',src)
+                self.assertIn('value="1500.000000"',src)
+                self.assertIn('TextureName type="resource" value=""',src)
+            self.assertEqual((root/shader).read_bytes(),self.SHADER.replace(
+                b'MinFilter = Linear; MipFilter = Point;',b'MinFilter = Linear; MipFilter = Linear;',1))
+            self.assertTrue(all((root/p).read_bytes()==v for p,v in protected.items()))
+            self.assertEqual(self.cli("rollback",root,bundle,backup).stdout.strip(),b"64")
+            self.assertEqual(self.cli("rollback",root,bundle,backup).stdout.strip(),b"0")
+            self.assertTrue(all((root/p).read_bytes()==v for p,v in authored.items()))
+            # A real missing effect reference reachable from a warning still fails closed.
+            (root/mark).write_bytes(xml('<allm><Ref value="/Effect/MISSING.particleinfo2"/></allm>'))
+            self.cli("--scan-candidates",root,ok=False)
+            audit2=json.loads(self.cli("build",root,w/"locked","--preset","ultra-clarity",
+                                       "--approved-visuals",auth).stdout)
+            self.assertEqual((audit2["edited"],audit2["unresolved_refs"]),(0,1))
+            if os.environ.get("P6_VFX_TEST_RECEIPT"):
+                Path(os.environ["P6_VFX_TEST_RECEIPT"]).write_text(json.dumps(
+                    {"format_exact_fixtures":True,"actual_owner_assets_measured":False,"particle_files":50,
+                     "blur_files":13,"shader_files":1,"changed":64,"apply_counts":[64,0],"rollback_counts":[64,0],
+                     "protected_unchanged":len(protected),"occupancy_proxy":report["occupancy_proxy"],
+                     "fxc_original_vs_tuned_include_staged":True, "fxc_executed":False,
+                     "unrelated_reference_did_not_block":True,"unknown_protected_effect_blocked":True})+"\n")
+
 if __name__=="__main__":unittest.main(verbosity=2)
