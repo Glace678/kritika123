@@ -1,0 +1,42 @@
+<?xml version='1.0' encoding='utf-8'?>
+<KritikaProfile name="balanced-120hz-physx" warmupMiB="96">
+  <System>
+    <Cache>
+      <AnimationFormatCacheMemory value="50331648" />
+      <SharedTextureCacheMemory value="100663296" />
+      <SharedEffectTextureCacheMemory value="20971520" />
+      <SharedMapObjectTextureCacheMemory value="25165824" />
+    </Cache>
+    <Graphics>
+      <BackgroundLoadMipmap value="true" />
+    </Graphics>
+    <preload>
+      <usemappreload value="true" />
+    </preload>
+    <dev>
+      <emptyworkingset value="false" />
+    </dev>
+    <Physx>
+      <timestepinverse value="90" />
+      <interation value="10" />
+      <gpuHeapSize value="32" />
+      <hwPageMax value="256" />
+      <hwConvexMax value="2048" />
+      <loadstaticobject value="true" />
+      <enablevisualization value="false" />
+    </Physx>
+  </System>
+  <Option>
+    <FXAAEnable type="uint32" value="0" />
+    <ShadowRendering type="uint32" value="1" />
+    <BlurEffect type="uint32" value="1" />
+    <ObjectQuantity type="uint32" value="1" />
+    <EffectPerformance type="uint32" value="1" />
+    <RenderingDistance type="float" value="900" />
+    <StarFilterQuality type="int32" value="1" />
+    <BloomQuality type="int32" value="1" />
+    <RefreshRateLock type="uint32" value="0" />
+    <ForegroundMaxFrameRate type="float" value="120" />
+    <BackgroundMaxFrameRate type="float" value="60" />
+  </Option>
+</KritikaProfile>

@@ -2,7 +2,7 @@
 param(
     [string]$GameRoot,
     [ValidateRange(1,20)][int]$Pairs=5,
-    [ValidateSet('balanced-144hz','ultra-144hz','low-latency-physx')][string]$Profile='balanced-144hz',
+    [ValidateSet('balanced-144hz','ultra-144hz','low-latency-physx','flagship-144hz-rtx','esports-240hz-lowlatency','balanced-120hz-physx','handheld-60hz-eco')][string]$Profile='balanced-144hz',
     [ValidateRange(30,900)][int]$TrialTimeoutSeconds=240,
     [ValidateRange(5,120)][int]$VillageSampleSeconds=15,
     [string]$PresentMonExe,
@@ -121,7 +121,12 @@ function Frame-Summary([string]$Path) {
     if (!$nums.Count) {return $null}
     $worst=@($nums | Sort-Object -Descending | Select-Object -First ([int][Math]::Ceiling($nums.Count*0.01)))
     $average=($worst | Measure-Object -Average).Average
-    return [ordered]@{ samples=$nums.Count; observed_swapchains=$chainCount; p50_ms=(Percentile $nums 0.50); p95_ms=(Percentile $nums 0.95)
+    $pointOne=$null
+    if ($nums.Count -ge 1000) {
+        $tail=@($nums | Sort-Object -Descending | Select-Object -First ([int][Math]::Ceiling($nums.Count*0.001)))
+        $pointOne=[Math]::Round(1000/(($tail | Measure-Object -Average).Average),2)
+    }
+    return [ordered]@{ slowest_point_one_percent_fps=$pointOne; samples=$nums.Count; observed_swapchains=$chainCount; p50_ms=(Percentile $nums 0.50); p95_ms=(Percentile $nums 0.95)
         p99_ms=(Percentile $nums 0.99); slowest_one_percent_fps=[Math]::Round(1000/$average,2) }
 }
 function Check-Pe32([string]$Binary) {
@@ -162,7 +167,7 @@ function Run-Trial([string]$Label,[int]$Pair,[string]$HomeDir,[string]$Launcher,
     $server=New-Reader $ServerLogPath $serverOffset
     $frames=Join-Path $Destination ($name+'.presentmon.csv')
     $flags=@('--profile','baseline','--perf-trace',('"'+$trace+'"'),'--diagnostic-log',$logName)
-    if ($Label -eq 'tuned') {$flags[1]=$Profile; $flags+=@('--fast-overlay')}
+    if ($Label -eq 'tuned') {$flags[1]=$Profile; if ($Profile -in @('balanced-144hz','ultra-144hz','low-latency-physx')) {$flags+=@('--fast-overlay')}}
     $active=Game-ByPath $Binary
     if ($null -ne $active) { $active.Dispose(); throw 'Close the game before each paired trial.' }
 
@@ -298,7 +303,7 @@ foreach ($xp in @('/config/gateway/ip','/config/publisher_tencent/serverip')) {
 $laa=Check-Pe32 $binary
 $limit=2GB
 if ($laa -and [Environment]::Is64BitOperatingSystem) {$limit=4GB}
-if (!(Test-Path -LiteralPath (Join-Path $homeDir 'fast_overlay_p4/fast_overlay.files.sha256') -PathType Leaf)) {
+if ($Profile -in @('balanced-144hz','ultra-144hz','low-latency-physx') -and !(Test-Path -LiteralPath (Join-Path $homeDir 'fast_overlay_p4/fast_overlay.files.sha256') -PathType Leaf)) {
     throw 'Build the separate fast_overlay_p4 first. A/B requires a verified tuned overlay.'
 }
 if ($PresentMonExe) {

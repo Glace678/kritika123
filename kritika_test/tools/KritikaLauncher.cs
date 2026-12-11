@@ -158,8 +158,11 @@ namespace KritikaOfflineLauncher
     {
         public const string Baseline = "baseline";
         public const string Existing = "existing";
-        public static readonly string[] Names = { "balanced-144hz", "ultra-144hz", "low-latency-physx" };
+        public static readonly string[] Names = { "balanced-144hz", "ultra-144hz", "low-latency-physx",
+            "flagship-144hz-rtx", "esports-240hz-lowlatency", "balanced-120hz-physx", "handheld-60hz-eco" };
         public bool SelfTest;
+        public bool P6Health;
+        public string P6Combo;
         public bool RepairOnly;
         public bool UseFastOverlay;
         public bool Diagnostic;
@@ -183,6 +186,9 @@ namespace KritikaOfflineLauncher
             {
                 switch (args[i].ToLowerInvariant())
                 {
+                    case "--p6-combo": options.P6Combo = "Apply"; break;
+                    case "--p6-rollback": options.P6Combo = "Rollback"; break;
+                    case "--p6-health": options.P6Health = true; break;
                     case "--self-test": options.SelfTest = true; break;
                     case "--repair-option": options.RepairOnly = true; break;
                     case "--fast-overlay": options.UseFastOverlay = true; break;
@@ -203,8 +209,9 @@ namespace KritikaOfflineLauncher
                 RegexOptions.CultureInvariant)) throw new ArgumentException("诊断文件名不符合本地命名规则。");
             if (options.Profile != Existing && options.Profile != Baseline && !IsNamedProfile(options.Profile))
                 throw new ArgumentException("未知画质档位。");
-            if (options.Fps != null && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144")
-                throw new ArgumentException("帧率仅允许 60 / 100 / 120 / 144。");
+            if (options.Fps != null && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144"
+                && options.Fps != "165" && options.Fps != "240")
+                throw new ArgumentException("帧率仅允许 60 / 100 / 120 / 144 / 165 / 240。");
             if (options.RefreshLock != null && options.RefreshLock != "0" && options.RefreshLock != "1")
                 throw new ArgumentException("同步开关仅允许 0 或 1。");
             if (options.Profile == Baseline && (options.UseFastOverlay || options.Fps != null || options.RefreshLock != null))
@@ -215,6 +222,11 @@ namespace KritikaOfflineLauncher
         public static bool IsNamedProfile(string value)
         {
             return Array.IndexOf(Names, value) >= 0;
+        }
+
+        public static bool IsP6Profile(string name)
+        {
+            return Array.IndexOf(Names, name) >= 3;
         }
 
         private static string Next(string[] args, ref int index)
@@ -287,6 +299,8 @@ namespace KritikaOfflineLauncher
             if (LaunchOptions.IsNamedProfile(options.Profile))
             {
                 string file = Path.Combine(root, "profiles", options.Profile + ".xml");
+                if (LaunchOptions.IsP6Profile(options.Profile))
+                    file = Path.Combine(root, "profiles", "p6", options.Profile + ".xml");
                 XmlElement spec = ReadXml(file, 65536).DocumentElement;
                 if (spec == null || spec.Name != "KritikaProfile" || spec.GetAttribute("name") != options.Profile)
                     throw new FormatException("配置档与名称不匹配。");
@@ -360,8 +374,8 @@ namespace KritikaOfflineLauncher
                         case "Physx/enablevisualization":
                             if (!OneOf(v, "false")) throw new FormatException("布尔值不符合配置档规范。");
                             break;
-                        case "Physx/timestepinverse": if (!OneOf(v, "60", "120")) throw new FormatException(k); break;
-                        case "Physx/interation": if (!OneOf(v, "8", "10")) throw new FormatException(k); break;
+                        case "Physx/timestepinverse": if (!OneOf(v, "60", "90", "120")) throw new FormatException(k); break;
+                        case "Physx/interation": if (!OneOf(v, "8", "10", "12", "16")) throw new FormatException(k); break;
                         case "Physx/gpuHeapSize": if (!OneOf(v, "32")) throw new FormatException(k); break;
                         case "Physx/hwPageMax": if (!OneOf(v, "256")) throw new FormatException(k); break;
                         case "Physx/hwConvexMax": if (!OneOf(v, "2048")) throw new FormatException(k); break;
@@ -393,7 +407,7 @@ namespace KritikaOfflineLauncher
                     throw new FormatException("重复或无效的 Option 值。");
                 switch (child.Name)
                 {
-                    case "ForegroundMaxFrameRate": min = 20; max = 144; expected = "float"; break;
+                    case "ForegroundMaxFrameRate": min = 20; max = 240; expected = "float"; break;
                     case "BackgroundMaxFrameRate": min = 10; max = 60; expected = "float"; break;
                     case "RenderingDistance": min = 100; max = 1000; expected = "float"; break;
                     case "StarFilterQuality": case "BloomQuality": max = 3; expected = "int32"; break;
@@ -670,6 +684,12 @@ namespace KritikaOfflineLauncher
             try
             {
                 LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
+                if (flags.P6Combo != null) return RunP6Combo(baseDir, flags);
+                if (flags.P6Health)
+                {
+                    ProfileSettings.Read(baseDir, flags);
+                    return CheckPhysicsFiles(baseDir, null) ? 0 : 7;
+                }
                 if (flags.SelfTest) return RunSelfTest(baseDir, flags.SelfTestOut);
                 using (LaunchTrace trace = new LaunchTrace(flags.TracePath))
                     return Launch(baseDir, flags, trace);
@@ -679,6 +699,38 @@ namespace KritikaOfflineLauncher
                 ShowError("启动器设置或参数无效：\r\n" + ex.Message);
                 return 9;
             }
+        }
+
+        private static int RunP6Combo(string root, LaunchOptions flags)
+        {
+            if (!LaunchOptions.IsP6Profile(flags.Profile))
+                throw new ArgumentException("Choose one of the four P6 profiles with --profile.");
+            string script = Path.Combine(root, "tools", "p6-combo.ps1");
+            if (!File.Exists(script)) throw new FileNotFoundException("P6 preset adapter is missing.", script);
+            string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string ps = Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe");
+            ProcessStartInfo start = new ProcessStartInfo(ps);
+            start.UseShellExecute = false;
+            start.Arguments = "-NoProfile -File \"" + script + "\" -Action " + flags.P6Combo + " -Profile " + flags.Profile;
+            using (Process proc = Process.Start(start))
+            {
+                if (proc == null) return 8;
+                proc.WaitForExit();
+                return proc.ExitCode;
+            }
+        }
+
+        private static bool CheckPhysicsFiles(string root, LaunchTrace trace)
+        {
+            bool complete = true;
+            foreach (string module in new string[] { "PhysXCore", "PhysXLoader", "PhysXCooking", "NxCharacter" })
+            {
+                FileInfo release = new FileInfo(Path.Combine(root, module + ".dll"));
+                if (!release.Exists || release.Length == 0) complete = false;
+                if (trace != null && File.Exists(Path.Combine(root, module + "CHECKED.dll")))
+                    trace.Mark("physx_checked_sibling");
+            }
+            return complete;
         }
 
         private static int Launch(string baseDir, LaunchOptions flags, LaunchTrace trace)
@@ -693,6 +745,11 @@ namespace KritikaOfflineLauncher
                 return 0;
             }
             string gameExe = Path.Combine(baseDir, "JFZR.exe");
+            if (LaunchOptions.IsP6Profile(flags.Profile) && !CheckPhysicsFiles(baseDir, trace))
+            {
+                ShowError("P6：未找到完整的本地 PhysX 依赖，请恢复原版文件，或使用原设置。");
+                return 7;
+            }
             string configXml = Path.Combine(baseDir, "systemconfig.xml");
             string optionXml = Path.Combine(baseDir, "option.xml");
             string splashPng = Path.Combine(baseDir, "KritikaSplash.png");
@@ -897,7 +954,30 @@ namespace KritikaOfflineLauncher
                     }
 
                     // Keep only this session's launcher alive to clean up resources it owns.
-                    while (!gameProc.WaitForExit(150)) Application.DoEvents();
+                    long nextSample = 0, peakVirtualBytes = 0;
+                    bool alerted = false;
+                    while (!gameProc.WaitForExit(150))
+                    {
+                        Application.DoEvents();
+                        if (trace.Milliseconds < nextSample) continue;
+                        nextSample = trace.Milliseconds + 1000;
+                        try
+                        {
+                            gameProc.Refresh();
+                            long used = gameProc.VirtualMemorySize64;
+                            peakVirtualBytes = Math.Max(used, peakVirtualBytes);
+                            if (used >= 3584L * 1024 * 1024 && !alerted)
+                            {
+                                alerted = true;
+                                trace.Mark("address_space_warning", used);
+                                if (tray != null) tray.ShowBalloonTip(5000, "32 位地址空间预警",
+                                    "客户端虚拟内存超过 3.5 GiB。建议在安全位置正常退出。", ToolTipIcon.Warning);
+                            }
+                        }
+                        catch (InvalidOperationException) { if (!gameProc.HasExited) throw; }
+                        catch (System.ComponentModel.Win32Exception) { /* Monitoring is advisory. */ }
+                    }
+                    trace.Mark("client_peak_virtual_bytes", peakVirtualBytes);
                     int exitCode = gameProc.ExitCode;
                     trace.Mark("client_exit", exitCode);
                     if (exitCode != 0 || !shown)
