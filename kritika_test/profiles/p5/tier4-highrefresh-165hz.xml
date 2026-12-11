@@ -1,0 +1,51 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- P5 Tier 4: High-Refresh 165Hz Enthusiast Profile (224 MiB Cache, 120Hz PhysX Substep, High Lighting & Detail) -->
+<KritikaProfile name="tier4-highrefresh-165hz" warmupMiB="112">
+  <System>
+    <Cache>
+      <AnimationFormatCacheMemory value="58720256" />
+      <SharedTextureCacheMemory value="117440512" />
+      <SharedEffectTextureCacheMemory value="29360128" />
+      <SharedMapObjectTextureCacheMemory value="29360128" />
+    </Cache>
+    <Graphics>
+      <BackgroundLoadMipmap value="true" />
+    </Graphics>
+    <preload>
+      <usemappreload value="true" />
+    </preload>
+    <dev>
+      <emptyworkingset value="false" />
+    </dev>
+    <Physx>
+      <timestepinverse value="120" />
+      <interation value="8" />
+      <gpuHeapSize value="32" />
+      <hwPageMax value="256" />
+      <hwConvexMax value="2048" />
+      <loadstaticobject value="true" />
+      <enablevisualization value="false" />
+    </Physx>
+  </System>
+  <Option>
+    <FXAAEnable type="uint32" value="1" />
+    <TextureSize type="uint32" value="0" />
+    <BackGlowEffect type="uint32" value="1" />
+    <DofEffect type="uint32" value="0" />
+    <ShadowRendering type="uint32" value="1" />
+    <DynamicLight type="uint32" value="1" />
+    <BillboardRendering type="uint32" value="1" />
+    <LightMapQuality type="uint32" value="3" />
+    <ObjectQuantity type="uint32" value="2" />
+    <EffectPerformance type="uint32" value="2" />
+    <BlurEffect type="uint32" value="0" />
+    <ClimateEffect type="uint32" value="1" />
+    <RenderingDistance type="float" value="950" />
+    <EnableOffScreenEffect type="bool" value="false" />
+    <StarFilterQuality type="int32" value="1" />
+    <BloomQuality type="int32" value="1" />
+    <RefreshRateLock type="uint32" value="0" />
+    <ForegroundMaxFrameRate type="float" value="165" />
+    <BackgroundMaxFrameRate type="float" value="40" />
+  </Option>
+</KritikaProfile>

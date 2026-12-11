@@ -12,7 +12,7 @@ $tmp=Join-Path $bin ('KritikaLauncher.'+[Guid]::NewGuid().ToString('N')+'.exe')
 $backup=$tmp+'.previous'
 try {
     $flags=@('/nologo','/langversion:5','/platform:x86','/target:winexe','/optimize+','/codepage:65001',
-        '/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Xml.dll',('/out:'+$tmp),$src)
+        '/r:System.Core.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Xml.dll',('/out:'+$tmp),$src)
     & $csc @flags
     if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($tmp)) {throw 'Native launcher compilation failed.'}
     if ([IO.File]::Exists($exe)) {

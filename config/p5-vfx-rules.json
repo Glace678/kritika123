@@ -1,0 +1,310 @@
+{
+  "schema": 1,
+  "phase": "P5-S06-VFX-Shader-Lab",
+  "version": "5.0.0",
+  "updated": "2026-12-09",
+  "reference_pe": {
+    "name": "JFZR.exe",
+    "bytes": 47505920,
+    "sha256": "89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9",
+    "image_base_va": "0x00400000",
+    "large_address_aware": true
+  },
+  "boss_aoe_protection_whitelist": {
+    "policy": "100% immutable combat readability; Boss/Raid red circles, targeting decals, QTE timing gauges, and hazard/safe ground zones must never be removed, transparentized, or shortened.",
+    "immutable_files": {
+      "Common/Database/AoeVisualInfo.xml": {
+        "bytes": 17142,
+        "encoding": "utf-16le",
+        "sha256": "8bdbc763047491414a9ec00a8c48e00a854c369dd53190818fc1bcbc438d6929"
+      },
+      "Common/Database/BuffFloorInfo.xml": {
+        "bytes": 305064,
+        "encoding": "utf-16le",
+        "sha256": "07652024512aba359eeb1358237b50bfd9fdcc9ce5701abb298fc45045dae1cc"
+      },
+      "Common/Database/GeneralEffectInfo.xml": {
+        "bytes": 225858,
+        "encoding": "utf-16le",
+        "sha256": "71dc1fc989077d51426a23b7763ab8c4cae3f05130758b6bc8037432e7115fbe"
+      }
+    },
+    "protected_aoe_visual_ids": [
+      "Default",
+      "DarkStalker",
+      "Architect",
+      "IceMagician",
+      "Assassin",
+      "MistressOfFenrir",
+      "Gladiberserker",
+      "F_SCYTHE_01",
+      "F_SCYTHE_02",
+      "F_SCYTHE_03",
+      "UltimateSpaceTransition",
+      "Throw",
+      "F_LOLITA_01",
+      "Mortar",
+      "ArrowShower",
+      "F_SideCharacter03",
+      "F_Gigongsa",
+      "F_Lolita_03"
+    ],
+    "protected_just_time_gauge_ids": [
+      "Set1",
+      "Rg08_Cake_Test",
+      "RgRd05_St02_AncientRock",
+      "RgRd05_St08_Cross"
+    ],
+    "protected_buff_floor_ids": [
+      "Ribelle_SafeZone",
+      "GK_Unhit",
+      "StageFloor_PoisonBuff1_Test",
+      "StageFloor_PoisonBuff60_Test",
+      "StageFloor_PoisonBuff60Ad_Test",
+      "PoisonMist",
+      "PoisonTrap_NervePoison",
+      "ThunderAura",
+      "SlowZone",
+      "PowerZone",
+      "UnholyField_Normal",
+      "UnholyField_Angel",
+      "HorrorOfDeath_Normal",
+      "HorrorOfDeath_Angel",
+      "ShadowGate_Imprinting_Set_03"
+    ],
+    "protected_general_effect_ids": [
+      "LockOn_Mark"
+    ],
+    "protected_npc_warning_objects": [
+      "Rg07_Warning01",
+      "Rg07_Warning01_Summon",
+      "Rg08_WarningLight01",
+      "Rg08_WarningLight02",
+      "NpcMessage_GK_Warning1",
+      "NpcMessage_GK_Warning2"
+    ],
+    "protected_gkpa_archives": [
+      "AppleMain/Effect/Decal.alp",
+      "AppleMain/Effect/Script/Npc/01_Koredis/Rg07_Warning.alp",
+      "AppleMain/Effect/Script/Npc/RgRd05_St08_Cross.alp",
+      "AppleMain/Effect/Script/Objects/RgRd05_AncientRock.alp"
+    ]
+  },
+  "quant_model_constants": {
+    "reference_resolution": [
+      1920,
+      1080
+    ],
+    "particle_cpu_struct_bytes": 68,
+    "particle_gpu_vertex_stride_bytes": 64,
+    "vertices_per_quad": 6,
+    "damage_glyph_struct_bytes": 28,
+    "damage_gpu_vertex_stride_bytes": 24,
+    "d3d9_dynamic_vb_usage_hex": "0x00000208",
+    "raid_4p_awakening_burst_scenario": {
+      "active_players": 4,
+      "active_boss_and_adds": 9,
+      "self_primary_emitters": 18,
+      "party_secondary_emitters": 42,
+      "ambient_and_footprint_emitters": 16,
+      "avg_particles_per_emitter_high": 26,
+      "avg_particle_screen_coverage_ratio": 0.0115,
+      "hits_per_second_4p_burst": 96,
+      "avg_glyphs_per_damage_event_raw": 6.5,
+      "damage_glyph_screen_coverage_ratio": 0.0022,
+      "boss_aoe_warning_decals": 4,
+      "boss_aoe_screen_coverage_ratio": 0.14
+    }
+  },
+  "tiers": {
+    "cinematic-clarity": {
+      "display_name": "电影级高画质清晰档 (Cinematic Clarity)",
+      "target_scenario": "保留高品质 RimLight 描边与主技能完整粒子光效，关闭全屏动态模糊，抑制遮挡 Boss 动作的冗余地面烟雾与伤害数字堆叠，Boss 红圈预警 100% 高对比可见。",
+      "option_preset_overrides": {
+        "FXAAEnable": "1",
+        "BackGlowEffect": "1",
+        "DofEffect": "0",
+        "ShadowRendering": "1",
+        "DynamicLight": "1",
+        "BillboardRendering": "1",
+        "LightMapQuality": "3",
+        "ObjectQuantity": "2",
+        "RefreshRateLock": "0",
+        "EffectPerformance": "2",
+        "BlurEffect": "0",
+        "ClimateEffect": "1",
+        "ForegroundMaxFrameRate": "144",
+        "BackgroundMaxFrameRate": "60",
+        "RenderingDistance": "1000",
+        "EnableOffScreenEffect": "false",
+        "StarFilterQuality": "1",
+        "BloomQuality": "2"
+      },
+      "recommended_custom_option_infos": {
+        "enablepartyeffectvolume": "true",
+        "partyeffectvolume": "0.65f",
+        "othereffectperformance": "1",
+        "enable_other_character_effect": "true",
+        "other_character_effect_alpha": "0.65f",
+        "pet_opacity": "0.70f",
+        "damage_render_option": "1",
+        "npcgauge_quality": "high",
+        "max_visible_player_count_on_village": "25"
+      },
+      "cards_general_lod": {
+        "LOD_ParticleLimitScale": "1",
+        "LOD_ParticleRateScale": "1",
+        "LOD_BillboardHighQuality": "1",
+        "LOD_CharacterSilhouette": "1"
+      },
+      "damage_font": {
+        "play_time_seconds": "1.05",
+        "position_random_range": "(14.0, 3.5)",
+        "standard_size": "(1.95, 1.68)",
+        "max_print_decimals": 2
+      },
+      "outline": {
+        "duration_seconds": "2.6",
+        "normal_size": "1.0",
+        "burst_max_size": "3.5",
+        "burst_max_velocity": "3500",
+        "preserve_boss_red_rgba": "(1.0, 0.0, 0.0, 1.0)"
+      },
+      "dev_option": {
+        "DisableRimLight": "false",
+        "ShowMultikill": "true",
+        "ShowVisualRuntimeEffect": "true"
+      },
+      "footprint": {
+        "interval_multiplier": 1.25,
+        "effect_scale": "(0.9, 0.9, 0.9)"
+      }
+    },
+    "esports-144hz": {
+      "display_name": "电竞 144Hz 纯净视野档 (Esports 144Hz)",
+      "target_scenario": "面向高刷团战与极限连招，启用 EffectPerformance=1 裁剪非关键次级发射器，剥离 BackGlow/StarFilter 多重 RT 模糊重绘，缩短伤害数字驻留时间 41.4%，锁定稳定低帧时间抖动。",
+      "option_preset_overrides": {
+        "FXAAEnable": "1",
+        "BackGlowEffect": "0",
+        "DofEffect": "0",
+        "ShadowRendering": "1",
+        "DynamicLight": "1",
+        "BillboardRendering": "1",
+        "LightMapQuality": "2",
+        "ObjectQuantity": "1",
+        "RefreshRateLock": "0",
+        "EffectPerformance": "1",
+        "BlurEffect": "0",
+        "ClimateEffect": "0",
+        "ForegroundMaxFrameRate": "144",
+        "BackgroundMaxFrameRate": "60",
+        "RenderingDistance": "850",
+        "EnableOffScreenEffect": "false",
+        "StarFilterQuality": "0",
+        "BloomQuality": "1"
+      },
+      "recommended_custom_option_infos": {
+        "enablepartyeffectvolume": "true",
+        "partyeffectvolume": "0.35f",
+        "othereffectperformance": "0",
+        "enable_other_character_effect": "true",
+        "other_character_effect_alpha": "0.30f",
+        "pet_opacity": "0.35f",
+        "damage_render_option": "1",
+        "npcgauge_quality": "high",
+        "max_visible_player_count_on_village": "15"
+      },
+      "cards_general_lod": {
+        "LOD_ParticleLimitScale": "2",
+        "LOD_ParticleRateScale": "2",
+        "LOD_BillboardHighQuality": "0",
+        "LOD_CharacterSilhouette": "1"
+      },
+      "damage_font": {
+        "play_time_seconds": "0.78",
+        "position_random_range": "(10.0, 2.5)",
+        "standard_size": "(1.75, 1.50)",
+        "max_print_decimals": 1
+      },
+      "outline": {
+        "duration_seconds": "2.0",
+        "normal_size": "1.0",
+        "burst_max_size": "2.5",
+        "burst_max_velocity": "2500",
+        "preserve_boss_red_rgba": "(1.0, 0.0, 0.0, 1.0)"
+      },
+      "dev_option": {
+        "DisableRimLight": "false",
+        "ShowMultikill": "false",
+        "ShowVisualRuntimeEffect": "true"
+      },
+      "footprint": {
+        "interval_multiplier": 1.75,
+        "effect_scale": "(0.75, 0.75, 0.75)"
+      }
+    },
+    "handheld-eco": {
+      "display_name": "掌机/核显省电低负载档 (Handheld & iGPU Eco)",
+      "target_scenario": "面向掌机与核显带宽受限场景，最小化 Alpha Blend Overdraw 层数、关闭全屏后处理与模型 RimLight 边缘光附加通道、收缩远景剔除距离至 650，同时 100% 保留 Boss 红圈与地面危险区提示。",
+      "option_preset_overrides": {
+        "FXAAEnable": "0",
+        "BackGlowEffect": "0",
+        "DofEffect": "0",
+        "ShadowRendering": "0",
+        "DynamicLight": "0",
+        "BillboardRendering": "1",
+        "LightMapQuality": "1",
+        "ObjectQuantity": "1",
+        "RefreshRateLock": "0",
+        "EffectPerformance": "1",
+        "BlurEffect": "0",
+        "ClimateEffect": "0",
+        "ForegroundMaxFrameRate": "90",
+        "BackgroundMaxFrameRate": "30",
+        "RenderingDistance": "650",
+        "EnableOffScreenEffect": "false",
+        "StarFilterQuality": "0",
+        "BloomQuality": "0"
+      },
+      "recommended_custom_option_infos": {
+        "enablepartyeffectvolume": "true",
+        "partyeffectvolume": "0.20f",
+        "othereffectperformance": "0",
+        "enable_other_character_effect": "false",
+        "other_character_effect_alpha": "0.15f",
+        "pet_opacity": "0.20f",
+        "damage_render_option": "1",
+        "npcgauge_quality": "low",
+        "max_visible_player_count_on_village": "10"
+      },
+      "cards_general_lod": {
+        "LOD_ParticleLimitScale": "4",
+        "LOD_ParticleRateScale": "4",
+        "LOD_BillboardHighQuality": "0",
+        "LOD_CharacterSilhouette": "0"
+      },
+      "damage_font": {
+        "play_time_seconds": "0.60",
+        "position_random_range": "(7.0, 2.0)",
+        "standard_size": "(1.55, 1.32)",
+        "max_print_decimals": 0
+      },
+      "outline": {
+        "duration_seconds": "1.5",
+        "normal_size": "0.85",
+        "burst_max_size": "1.8",
+        "burst_max_velocity": "1800",
+        "preserve_boss_red_rgba": "(1.0, 0.0, 0.0, 1.0)"
+      },
+      "dev_option": {
+        "DisableRimLight": "true",
+        "ShowMultikill": "false",
+        "ShowVisualRuntimeEffect": "true"
+      },
+      "footprint": {
+        "interval_multiplier": 2.5,
+        "effect_scale": "(0.5, 0.5, 0.5)"
+      }
+    }
+  }
+}

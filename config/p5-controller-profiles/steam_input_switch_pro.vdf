@@ -1,0 +1,473 @@
+"controller_mappings"
+{
+	"version"		"3"
+	"revision"		"1"
+	"title"		"Kritika P5 S08 - Nintendo Switch Pro Controller"
+	"description"		"Kritika (JFZR.exe) Phase 5 S08 Layered Chord Keymap (1-9, Q/E/R/F/Tab, Potions F1-F4, Awakening & Town Cursor Mode) with Radial Anti-Drift Deadzone."
+	"creator"		"Kritika-P5-S08-Console-Host-Adapt"
+	"controller_type"		"controller_switch_pro"
+	"actions"
+	{
+		"InGameCombat"
+		{
+			"title"		"In-Game 3D Combat"
+			"legacy_set"		"1"
+		}
+		"TownMenuCursor"
+		{
+			"title"		"Town UI & Inventory Cursor"
+			"legacy_set"		"1"
+		}
+	}
+	"action_layers"
+	{
+		"Chord_LB"
+		{
+			"title"		"LB Chord: Skills 1-4 & Q/E/R/F"
+			"legacy_set"		"1"
+			"parent_set_name"		"InGameCombat"
+		}
+		"Chord_RB"
+		{
+			"title"		"RB Chord: Skills 5-9 & Z/X/C"
+			"legacy_set"		"1"
+			"parent_set_name"		"InGameCombat"
+		}
+		"Chord_LT"
+		{
+			"title"		"LT Chord: Upper Slots T/G/V/Y/H, CapsLock Swap & Zoom"
+			"legacy_set"		"1"
+			"parent_set_name"		"InGameCombat"
+		}
+		"Chord_RT"
+		{
+			"title"		"RT Chord: Tab Awakening, F5 Revive & Panels I/K/L/N"
+			"legacy_set"		"1"
+			"parent_set_name"		"InGameCombat"
+		}
+		"TownPrecisionDampen"
+		{
+			"title"		"Town Cursor Precision Dampen (0.35x Mouse Speed)"
+			"legacy_set"		"1"
+			"parent_set_name"		"TownMenuCursor"
+		}
+	}
+	"group"
+	{
+		"id"		"1"
+		"mode"		"dpad"
+		"description"		"Left Stick Radial Anti-Drift 360 Move"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"key_press W, MoveFront" }
+			"dpad_south"		{ "binding"	"key_press S, MoveBack" }
+			"dpad_west"		{ "binding"	"key_press A, MoveLeft" }
+			"dpad_east"		{ "binding"	"key_press D, MoveRight" }
+			"click"			{ "binding"	"key_press NUMLOCK, RunFastRunToggle" }
+		}
+		"settings"
+		{
+			"requires_click"		"0"
+			"layout"		"0"
+			"deadzone_inner_radius"		"3277"
+			"deadzone_outer_radius"		"30146"
+			"deadzone_shape"		"1"
+			"analog_emulation_active"		"1"
+		}
+	}
+	"group"
+	{
+		"id"		"2"
+		"mode"		"joystick_mouse"
+		"description"		"Right Stick Radial Anti-Drift Camera & Town Cursor"
+		"inputs"
+		{
+			"click"		{ "binding"	"mouse_button MIDDLE, CameraReset" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"3277"
+			"deadzone_outer_radius"		"30146"
+			"deadzone_shape"		"1"
+			"curve_exponent"		"1.35"
+			"sensitivity"		"165"
+		}
+	}
+	"group"
+	{
+		"id"		"3"
+		"mode"		"four_buttons"
+		"description"		"Base Combat ABXY (Jump / Dodge / NormalAttack / SpecialAttack)"
+		"inputs"
+		{
+			"button_a"		{ "binding"	"key_press SPACE, Jump" }
+			"button_b"		{ "binding"	"key_press LEFT_SHIFT, Defence_Dodge" }
+			"button_x"		{ "binding"	"mouse_button LEFT, NormalAttack" }
+			"button_y"		{ "binding"	"mouse_button RIGHT, SpecialAttack" }
+		}
+	}
+	"group"
+	{
+		"id"		"4"
+		"mode"		"dpad"
+		"description"		"Base D-Pad Quick Potions F1-F4"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"key_press F1, QuickSlot17_Potion1" }
+			"dpad_west"		{ "binding"	"key_press F2, QuickSlot18_Potion2" }
+			"dpad_east"		{ "binding"	"key_press F3, QuickSlot19_Potion3" }
+			"dpad_south"		{ "binding"	"key_press F4, QuickSlot20_Potion4" }
+		}
+	}
+	"group"
+	{
+		"id"		"5"
+		"mode"		"trigger"
+		"description"		"Left Trigger Hold -> Chord_LT"
+		"inputs"
+		{
+			"click"		{ "binding"	"controller_action HOLD_ACTION_LAYER Chord_LT 1" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"8"
+			"deadzone_outer_radius"		"255"
+		}
+	}
+	"group"
+	{
+		"id"		"6"
+		"mode"		"trigger"
+		"description"		"Right Trigger Hold -> Chord_RT"
+		"inputs"
+		{
+			"click"		{ "binding"	"controller_action HOLD_ACTION_LAYER Chord_RT 1" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"8"
+			"deadzone_outer_radius"		"255"
+		}
+	}
+	"group"
+	{
+		"id"		"11"
+		"mode"		"four_buttons"
+		"description"		"Chord_LB ABXY -> QuickSlot 1-4"
+		"inputs"
+		{
+			"button_x"		{ "binding"	"key_press 1, QuickSlot1" }
+			"button_y"		{ "binding"	"key_press 2, QuickSlot2" }
+			"button_b"		{ "binding"	"key_press 3, QuickSlot3" }
+			"button_a"		{ "binding"	"key_press 4, QuickSlot4" }
+		}
+	}
+	"group"
+	{
+		"id"		"12"
+		"mode"		"dpad"
+		"description"		"Chord_LB D-Pad -> Q / E / R / F"
+		"inputs"
+		{
+			"dpad_west"		{ "binding"	"key_press Q, SpecialComboA" }
+			"dpad_east"		{ "binding"	"key_press E, SpecialComboB" }
+			"dpad_north"		{ "binding"	"key_press R, QuickSlot9" }
+			"dpad_south"		{ "binding"	"key_press F, Interact_NextDialog" }
+		}
+	}
+	"group"
+	{
+		"id"		"13"
+		"mode"		"four_buttons"
+		"description"		"Chord_RB ABXY -> Skills 5, 6(Pet1), 7(Pet2), 8(Soul)"
+		"inputs"
+		{
+			"button_x"		{ "binding"	"key_press 5, QuickSlot5" }
+			"button_y"		{ "binding"	"key_press 6, PetSkill" }
+			"button_b"		{ "binding"	"key_press 7, PetSkill2" }
+			"button_a"		{ "binding"	"key_press 8, SoulSkill" }
+		}
+	}
+	"group"
+	{
+		"id"		"14"
+		"mode"		"dpad"
+		"description"		"Chord_RB D-Pad -> 9 / Z / X / C"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"key_press 9, QuickSlot8_Slot9" }
+			"dpad_west"		{ "binding"	"key_press Z, QuickSlot6" }
+			"dpad_east"		{ "binding"	"key_press X, QuickSlot7" }
+			"dpad_south"		{ "binding"	"key_press C, QuickSlot12" }
+		}
+	}
+	"group"
+	{
+		"id"		"15"
+		"mode"		"four_buttons"
+		"description"		"Chord_LT ABXY -> Upper Slots T / G / V / Y"
+		"inputs"
+		{
+			"button_x"		{ "binding"	"key_press T, QuickSlot10" }
+			"button_y"		{ "binding"	"key_press G, QuickSlot11" }
+			"button_b"		{ "binding"	"key_press V, QuickSlot13" }
+			"button_a"		{ "binding"	"key_press Y, QuickSlot14" }
+		}
+	}
+	"group"
+	{
+		"id"		"16"
+		"mode"		"dpad"
+		"description"		"Chord_LT D-Pad -> H / CapsLock Swap / Wheel Zoom"
+		"inputs"
+		{
+			"dpad_west"		{ "binding"	"key_press H, QuickSlot15" }
+			"dpad_east"		{ "binding"	"key_press CAPSLOCK, ExpandQuickSlotSwap" }
+			"dpad_north"		{ "binding"	"mouse_wheel UP, CameraZoomIn" }
+			"dpad_south"		{ "binding"	"mouse_wheel DOWN, CameraZoomOut" }
+		}
+	}
+	"group"
+	{
+		"id"		"17"
+		"mode"		"four_buttons"
+		"description"		"Chord_RT ABXY -> Tab Awakening / Enter / F5 Revive / Esc"
+		"inputs"
+		{
+			"button_y"		{ "binding"	"key_press TAB, DeadlySkillMode_Awakening" }
+			"button_x"		{ "binding"	"key_press RETURN, SubmitFrontMostPopup" }
+			"button_a"		{ "binding"	"key_press F5, Revive" }
+			"button_b"		{ "binding"	"key_press ESCAPE, ClosePopup" }
+		}
+	}
+	"group"
+	{
+		"id"		"18"
+		"mode"		"dpad"
+		"description"		"Chord_RT D-Pad -> Inventory(I) / Skill(K) / Quest(L) / WorldMap(N)"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"key_press I, ShowInventoryWindow" }
+			"dpad_west"		{ "binding"	"key_press K, ShowSkillWindow" }
+			"dpad_east"		{ "binding"	"key_press L, ShowQuestWindow" }
+			"dpad_south"		{ "binding"	"key_press N, ShowWorldMapWindow" }
+		}
+	}
+	"group"
+	{
+		"id"		"19"
+		"mode"		"four_buttons"
+		"description"		"TownMenuCursor ABXY -> LClick / RClick / Shift+LeftMouse / Alt+LeftMouse"
+		"inputs"
+		{
+			"button_a"		{ "binding"	"mouse_button LEFT, TownLeftClick" }
+			"button_b"		{ "binding"	"mouse_button RIGHT, TownRightClick" }
+			"button_x"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"key_press LEFT_SHIFT, ShiftLinkMode"
+							"binding"		"mouse_button LEFT, ShiftLeftClick"
+						}
+					}
+				}
+			}
+			"button_y"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"key_press LEFT_ALT, AltIdentifyUnsealMode"
+							"binding"		"mouse_button LEFT, AltLeftClick"
+						}
+					}
+				}
+			}
+		}
+	}
+	"group"
+	{
+		"id"		"22"
+		"mode"		"dpad"
+		"description"		"TownMenuCursor Left Stick -> ArrowKeys / ScrollList"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"key_press UP_ARROW, ScrollUp" }
+			"dpad_south"		{ "binding"	"key_press DOWN_ARROW, ScrollDown" }
+			"dpad_west"		{ "binding"	"key_press LEFT_ARROW, PageLeft" }
+			"dpad_east"		{ "binding"	"key_press RIGHT_ARROW, PageRight" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"3277"
+			"deadzone_outer_radius"		"30146"
+			"deadzone_shape"		"1"
+		}
+	}
+	"group"
+	{
+		"id"		"23"
+		"mode"		"dpad"
+		"description"		"TownMenuCursor D-Pad -> MouseWheelUp / MouseWheelDown / Mailbox(M) / DailyMission(J)"
+		"inputs"
+		{
+			"dpad_north"		{ "binding"	"mouse_wheel UP, ListWheelUp" }
+			"dpad_south"		{ "binding"	"mouse_wheel DOWN, ListWheelDown" }
+			"dpad_west"		{ "binding"	"key_press M, ShowMailboxWindow" }
+			"dpad_east"		{ "binding"	"key_press J, ShowDailyMissionPopup" }
+		}
+	}
+	"group"
+	{
+		"id"		"24"
+		"mode"		"trigger"
+		"description"		"TownMenuCursor Left Trigger Hold -> MouseSpeedDampen_0.35x"
+		"inputs"
+		{
+			"click"		{ "binding"	"controller_action HOLD_ACTION_LAYER TownPrecisionDampen 1" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"8"
+			"deadzone_outer_radius"		"255"
+		}
+	}
+	"group"
+	{
+		"id"		"25"
+		"mode"		"trigger"
+		"description"		"TownMenuCursor Right Trigger Hold -> LeftMouseDragHold"
+		"inputs"
+		{
+			"click"		{ "binding"	"mouse_button LEFT, LeftMouseDragHold" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"8"
+			"deadzone_outer_radius"		"255"
+		}
+	}
+	"group"
+	{
+		"id"		"26"
+		"mode"		"joystick_mouse"
+		"description"		"TownPrecisionDampen Right Stick 0.35x Precision Cursor"
+		"inputs"
+		{
+			"click"		{ "binding"	"mouse_button LEFT, PrecisionLeftClick" }
+		}
+		"settings"
+		{
+			"deadzone_inner_radius"		"3277"
+			"deadzone_outer_radius"		"30146"
+			"deadzone_shape"		"1"
+			"curve_exponent"		"1.35"
+			"sensitivity"		"58"
+		}
+	}
+	"preset"
+	{
+		"id"		"0"
+		"name"		"InGameCombat"
+		"group_source_bindings"
+		{
+			"1"		"joystick active"
+			"2"		"right_joystick active"
+			"3"		"button_diamond active"
+			"4"		"dpad active"
+			"5"		"left_trigger active"
+			"6"		"right_trigger active"
+		}
+		"switch_bindings"
+		{
+			"bindings"
+			{
+				"button_escape"		"key_press ESCAPE, SystemMenu"
+				"button_menu"		"controller_action CHANGE_PRESET TownMenuCursor 0, ToggleTownCursor"
+				"left_bumper"		"controller_action HOLD_ACTION_LAYER Chord_LB 1"
+				"right_bumper"		"controller_action HOLD_ACTION_LAYER Chord_RB 1"
+				"button_capture"		"key_press F9, ScreenShot"
+			}
+		}
+	}
+	"preset"
+	{
+		"id"		"1"
+		"name"		"TownMenuCursor"
+		"group_source_bindings"
+		{
+			"22"		"joystick active"
+			"2"		"right_joystick active"
+			"19"		"button_diamond active"
+			"23"		"dpad active"
+			"24"		"left_trigger active"
+			"25"		"right_trigger active"
+		}
+		"switch_bindings"
+		{
+			"bindings"
+			{
+				"button_escape"		"key_press ESCAPE, CloseWindow"
+				"button_menu"		"controller_action CHANGE_PRESET InGameCombat 0, ReturnToCombat"
+				"left_bumper"		"key_press F1, DialogOK_Repair"
+				"right_bumper"		"key_press F2, DialogCancel"
+			}
+		}
+	}
+	"preset"
+	{
+		"id"		"2"
+		"name"		"Chord_LB"
+		"group_source_bindings"
+		{
+			"11"		"button_diamond active"
+			"12"		"dpad active"
+		}
+	}
+	"preset"
+	{
+		"id"		"3"
+		"name"		"Chord_RB"
+		"group_source_bindings"
+		{
+			"13"		"button_diamond active"
+			"14"		"dpad active"
+		}
+	}
+	"preset"
+	{
+		"id"		"4"
+		"name"		"Chord_LT"
+		"group_source_bindings"
+		{
+			"15"		"button_diamond active"
+			"16"		"dpad active"
+		}
+	}
+	"preset"
+	{
+		"id"		"5"
+		"name"		"Chord_RT"
+		"group_source_bindings"
+		{
+			"17"		"button_diamond active"
+			"18"		"dpad active"
+		}
+	}
+	"preset"
+	{
+		"id"		"6"
+		"name"		"TownPrecisionDampen"
+		"group_source_bindings"
+		{
+			"26"		"right_joystick active"
+		}
+	}
+}

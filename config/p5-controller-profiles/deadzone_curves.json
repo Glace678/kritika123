@@ -1,0 +1,1140 @@
+{
+  "schema": "kritika.p5.s08.deadzone_curves.v1",
+  "formula": "v_out = 0 if r <= d_in else min(1.0, ((r - d_in) / (d_out - d_in)) ** gamma) * (v / r)",
+  "native_jfzr_defect_benchmark": {
+    "function_va": "0x00fe6bd0",
+    "left_dz_raw": 7849,
+    "left_dz_pct": 23.95,
+    "right_dz_raw": 8689,
+    "right_dz_pct": 26.52,
+    "test_input_polar": {
+      "r": 0.8,
+      "angle_deg": 76.0
+    },
+    "native_output_vector": [
+      0.0,
+      0.70575
+    ],
+    "native_output_angle_deg": 90.0,
+    "native_angle_snap_error_deg": 14.0,
+    "explanation": "At 76 deg (14 deg off North) with 80% stick tilt, raw X=6341 < 7849 is zeroed by 0x00FE6BD0, snapping character movement to 90.0 deg pure North (14.0 deg angular error)."
+  },
+  "profiles": {
+    "xbox-wireless": {
+      "sensor_type": "ALPS Potentiometer",
+      "parameters": {
+        "left_inner": 0.08,
+        "left_outer": 0.94,
+        "left_gamma": 1.3,
+        "right_inner": 0.08,
+        "right_outer": 0.94,
+        "right_gamma": 1.4,
+        "trigger_threshold_u8": 24,
+        "trigger_outer_u8": 245
+      },
+      "diagonal_76deg_angle_error_deg": 0.0,
+      "left_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.00752
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.03835
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.07728
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.12154
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.16994
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.22178
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.2766
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.33405
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.39389
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.45591
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.51994
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.58585
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.65352
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.72285
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.79375
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.86614
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.93996
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ],
+      "right_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.00517
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.02984
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.06347
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.10335
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.14828
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.19752
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.25056
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.30703
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.36665
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.42918
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.49443
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.56225
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.63249
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.70503
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.77977
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.85662
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.9355
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ]
+    },
+    "dualsense-ps5": {
+      "sensor_type": "Potentiometer / DualSense Edge Module",
+      "parameters": {
+        "left_inner": 0.07,
+        "left_outer": 0.95,
+        "left_gamma": 1.3,
+        "right_inner": 0.07,
+        "right_outer": 0.95,
+        "right_gamma": 1.38,
+        "trigger_threshold_u8": 20,
+        "trigger_outer_u8": 245
+      },
+      "diagonal_76deg_angle_error_deg": 0.0,
+      "left_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.01237
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.04428
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.08323
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.12707
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.17475
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.22567
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.27941
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.33565
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.39417
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.45476
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.51729
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.58161
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.64761
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.71521
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.78432
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.85486
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.92677
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ],
+      "right_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.00944
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.03655
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.07143
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.11192
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.15696
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.20592
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.25832
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.31385
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.37222
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.43324
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.49672
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.56253
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.63053
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.70061
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.77268
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.84665
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.92245
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ]
+    },
+    "switch-pro": {
+      "sensor_type": "Switch Pro Long-Throw Potentiometer (requires 10% inner deadzone for snapback filtering)",
+      "parameters": {
+        "left_inner": 0.1,
+        "left_outer": 0.92,
+        "left_gamma": 1.28,
+        "right_inner": 0.1,
+        "right_outer": 0.92,
+        "right_gamma": 1.35,
+        "trigger_threshold_u8": 8,
+        "trigger_outer_u8": 255
+      },
+      "diagonal_76deg_angle_error_deg": 0.0,
+      "left_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.02786
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.06766
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.11369
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.1643
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.21862
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.27608
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.3363
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.39898
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.46391
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.53088
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.59977
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.67043
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.74276
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.81666
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.89207
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.96889
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ],
+      "right_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.02291
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.05839
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.10094
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.14885
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.20117
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.25731
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.31684
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.37943
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.44482
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.51282
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.58323
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.65593
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.73078
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.80767
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.88651
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.96721
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ]
+    },
+    "steam-deck": {
+      "sensor_type": "Capacitive Touch Thumbsticks",
+      "parameters": {
+        "left_inner": 0.07,
+        "left_outer": 0.95,
+        "left_gamma": 1.25,
+        "right_inner": 0.07,
+        "right_outer": 0.95,
+        "right_gamma": 1.32,
+        "trigger_threshold_u8": 20,
+        "trigger_outer_u8": 245
+      },
+      "diagonal_76deg_angle_error_deg": 0.0,
+      "left_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.01465
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.04992
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.09159
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.13756
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.18688
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.23897
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.29345
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.35005
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.40854
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.46876
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.53057
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.59386
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.65853
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.72449
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.79168
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.86003
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.92949
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ],
+      "right_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.01156
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.0422
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.08011
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.1231
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.17012
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.22056
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.27398
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.33006
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.38856
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.44928
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.51207
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.57678
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.6433
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.71153
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.78139
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.8528
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.92569
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ]
+    },
+    "rog-ally": {
+      "sensor_type": "Handheld Low-Tension ALPS / Hall-Ready Potentiometer",
+      "parameters": {
+        "left_inner": 0.08,
+        "left_outer": 0.93,
+        "left_gamma": 1.32,
+        "right_inner": 0.08,
+        "right_outer": 0.93,
+        "right_gamma": 1.38,
+        "trigger_threshold_u8": 22,
+        "trigger_outer_u8": 240
+      },
+      "diagonal_76deg_angle_error_deg": 0.0,
+      "left_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.00709
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.03704
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.07545
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.1195
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.16794
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.22007
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.2754
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.33357
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.39433
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.45744
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.52275
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.59009
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.65936
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.73044
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.80324
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.87768
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.95368
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ],
+      "right_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.00566
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.03189
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.06709
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.1085
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.15486
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.20544
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.25972
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.31734
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.37799
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.44147
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.50756
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.57612
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.647
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.72009
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.79528
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.87249
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.95162
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 1.0
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ]
+    },
+    "legion-go": {
+      "sensor_type": "Hall-Effect Magnetic Sensor (ultra-low drift -> 5% inner deadzone)",
+      "parameters": {
+        "left_inner": 0.05,
+        "left_outer": 0.96,
+        "left_gamma": 1.22,
+        "right_inner": 0.05,
+        "right_outer": 0.96,
+        "right_gamma": 1.28,
+        "trigger_threshold_u8": 18,
+        "trigger_outer_u8": 248
+      },
+      "diagonal_76deg_angle_error_deg": 0.0,
+      "left_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.02902
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.0676
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.11087
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.15748
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.20676
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.25826
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.3117
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.36685
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.42353
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.48163
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.54102
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.60161
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.66332
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.72609
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.78985
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.85455
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.92015
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 0.98661
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ],
+      "right_stick_lut": [
+        {
+          "r_in": 0.0,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.05,
+          "r_out": 0.0
+        },
+        {
+          "r_in": 0.1,
+          "r_out": 0.02438
+        },
+        {
+          "r_in": 0.15,
+          "r_out": 0.05921
+        },
+        {
+          "r_in": 0.2,
+          "r_out": 0.0995
+        },
+        {
+          "r_in": 0.25,
+          "r_out": 0.1438
+        },
+        {
+          "r_in": 0.3,
+          "r_out": 0.19133
+        },
+        {
+          "r_in": 0.35,
+          "r_out": 0.24163
+        },
+        {
+          "r_in": 0.4,
+          "r_out": 0.29433
+        },
+        {
+          "r_in": 0.45,
+          "r_out": 0.34919
+        },
+        {
+          "r_in": 0.5,
+          "r_out": 0.40601
+        },
+        {
+          "r_in": 0.55,
+          "r_out": 0.46463
+        },
+        {
+          "r_in": 0.6,
+          "r_out": 0.52492
+        },
+        {
+          "r_in": 0.65,
+          "r_out": 0.58676
+        },
+        {
+          "r_in": 0.7,
+          "r_out": 0.65006
+        },
+        {
+          "r_in": 0.75,
+          "r_out": 0.71475
+        },
+        {
+          "r_in": 0.8,
+          "r_out": 0.78074
+        },
+        {
+          "r_in": 0.85,
+          "r_out": 0.84797
+        },
+        {
+          "r_in": 0.9,
+          "r_out": 0.9164
+        },
+        {
+          "r_in": 0.95,
+          "r_out": 0.98596
+        },
+        {
+          "r_in": 1.0,
+          "r_out": 1.0
+        }
+      ]
+    }
+  }
+}
