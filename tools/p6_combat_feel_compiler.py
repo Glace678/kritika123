@@ -25,8 +25,11 @@ def projectile_graph(database, loose):
     ids, cap, crash = defaultdict(set), defaultdict(set), defaultdict(set)
     skipped = []
     if database:
-        with sqlite3.connect(database.resolve().as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+        db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        try:
             import_projectiles(db, ids, cap, crash)
+        finally:
+            db.close()
     authoritative_ids = set(ids)
     loose_projectiles(loose, ids, cap, authoritative_ids, skipped)
     if not ids:

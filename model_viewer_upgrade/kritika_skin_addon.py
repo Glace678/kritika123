@@ -132,6 +132,10 @@ def parse_mesh_bytes(data: bytes) -> dict:
     require(0 < nv <= 2_000_000 and nv <= len(data)//12 and 0 < ni <= len(data)//2 and ni%3==0,
             "counts not plausible for this file")
     require(pos==1 and all(v in (0,1) for v in (col,nrm,tan,uv1,uv2,sk)), "unsupported vertex flags")
+    # Real loose FE126 player meshes carry a 4-byte uint32 between the 9-uint32 header and the index marker.
+    extra_header_u32 = None
+    if not cur.has_marker() and cur.has_marker(cur.off + 4):
+        extra_header_u32, = cur.read("I")
     ix, ix_bits = indices(cur,nv,ni)
     colour_bytes = colour_block(cur,nv) if col else None
     positions,_ = stream(cur,3,nv)
@@ -150,6 +154,7 @@ def parse_mesh_bytes(data: bytes) -> dict:
             "normal_offsets":[normal_start+12*i for i in range(nv)] if nrm else [],
             "binding_block":{"offset":cur.off,"bytes":len(data)-cur.off,"matrix_semantics_certified":False},
             "colour_element_bytes":colour_bytes,"index_element_bits":ix_bits,
+            "extra_header_u32":extra_header_u32,
             "snapshot_sha256":sha256(data).hexdigest(),"snapshot_bytes":len(data),
             "_p6_native_layout":True}
 

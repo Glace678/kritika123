@@ -159,6 +159,21 @@ class NativeMesh(unittest.TestCase):
         self.assertEqual(module.export_glb(module.parse_mesh_bytes(b"old")),b"legacy")
         self.assertEqual(module.export_glb(module.parse_mesh_bytes(fixture(6)))[:4],b"glTF")
 
+    def test_four_byte_extra_header_field_round_trip(self):
+        base=fixture(6)
+        nlen=struct.unpack_from("<I",base,0x38)[0]
+        split=0x3C+nlen+36
+        with_gap=base[:split]+pack("I",30)+base[split:]
+        mesh=native.parse_mesh_bytes(with_gap)
+        self.assertEqual(mesh["extra_header_u32"],30)
+        self.assertEqual(mesh["vertex_count"],6)
+        fixed,edits=native.repair_bytes(with_gap,mesh)
+        self.assertEqual(len(fixed),len(with_gap))
+        self.assertTrue(edits)
+        again,edits2=native.repair_bytes(fixed,native.parse_mesh_bytes(fixed))
+        self.assertEqual(edits2,[])
+        self.assertEqual(again,fixed)
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
