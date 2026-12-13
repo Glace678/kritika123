@@ -2,20 +2,38 @@
 <KritikaProfile name="desktop-high-144hz" warmupMiB="512">
   <System>
     <Cache>
-      <AnimationFormatCacheMemory value="83886080" />
-      <SharedTextureCacheMemory value="117440512" />
-      <SharedEffectTextureCacheMemory value="50331648" />
-      <SharedMapObjectTextureCacheMemory value="67108864" />
+      <AnimationFormatCacheMemory value="58720256" />
+      <SkeletonFormatCacheMemory value="16777216" />
+      <BlendingFormatCacheMemory value="8388608" />
+      <MeshFormatCacheMemory value="29360128" />
+      <AnimationMeshCacheMemory value="58720256" />
+      <StaticMeshCacheMemory value="58720256" />
+      <SharedTextureCacheMemory value="109051904" />
+      <SharedEffectTextureCacheMemory value="58720256" />
+      <SharedMapObjectTextureCacheMemory value="58720256" />
+      <Sample2DCacheMemory value="16777216" />
+      <Sample3DCacheMemory value="16777216" />
     </Cache>
     <Graphics>
       <BackgroundLoadMipmap value="true" />
     </Graphics>
+    <Effect>
+      <UseParticleThread value="1" />
+      <Debugging value="false" />
+    </Effect>
     <preload>
       <usemappreload value="true" />
+      <UseThread value="1" />
+      <UseMaterialPreload value="1" />
+      <FmodEventPreload value="1" />
     </preload>
     <dev>
       <emptyworkingset value="false" />
+      <useSendBackgroundThread value="true" />
     </dev>
+    <shadow>
+      <distance value="200" />
+    </shadow>
     <Physx>
       <timestepinverse value="144" />
       <interation value="12" />

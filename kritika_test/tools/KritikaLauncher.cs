@@ -96,10 +96,19 @@ namespace KritikaOfflineLauncher
         [DllImport("ntdll.dll")]
         public static extern int NtSetTimerResolution(uint DesiredResolution, bool SetResolution, out uint CurrentResolution);
 
+        public const int ProcessMemoryPriority = 0;
         public const int ProcessPowerThrottling = 4;
+        public const uint MEMORY_PRIORITY_VERY_LOW = 1;
+        public const uint MEMORY_PRIORITY_NORMAL = 5;
         public const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
         public const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
         public const uint PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MEMORY_PRIORITY_INFORMATION
+        {
+            public uint MemoryPriority;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct PROCESS_POWER_THROTTLING_STATE
@@ -112,6 +121,64 @@ namespace KritikaOfflineLauncher
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass,
             ref PROCESS_POWER_THROTTLING_STATE ProcessInformation, uint ProcessInformationSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass,
+            ref MEMORY_PRIORITY_INFORMATION ProcessInformation, uint ProcessInformationSize);
+
+        public static bool TrySetMemoryPriority(IntPtr processHandle, uint priority)
+        {
+            if (processHandle == IntPtr.Zero) return false;
+            try
+            {
+                MEMORY_PRIORITY_INFORMATION info = new MEMORY_PRIORITY_INFORMATION();
+                info.MemoryPriority = priority;
+                return SetProcessInformation(processHandle, ProcessMemoryPriority, ref info,
+                    (uint)Marshal.SizeOf(typeof(MEMORY_PRIORITY_INFORMATION)));
+            }
+            catch (EntryPointNotFoundException) { return false; }
+            catch (DllNotFoundException) { return false; }
+        }
+
+        public static bool EnsureWin11FlipPreference(string exePath, bool preferPowerSavingGpu)
+        {
+            try
+            {
+                string full = Path.GetFullPath(exePath);
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                    @"Software\Microsoft\DirectX\UserGpuPreferences"))
+                {
+                    if (key == null) return false;
+                    string current = key.GetValue(full) as string;
+                    string next = current == null ? "" : current.Trim();
+                    bool hasSwap = next.IndexOf("SwapEffectUpgradeEnable=", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool hasGpu = next.IndexOf("GpuPreference=", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (next.Length > 0 && !next.EndsWith(";", StringComparison.Ordinal)) next += ";";
+                    if (!hasGpu) next += preferPowerSavingGpu ? "GpuPreference=1;" : "GpuPreference=2;";
+                    if (!hasSwap) next += "SwapEffectUpgradeEnable=1;";
+                    if (!string.Equals(next, current, StringComparison.Ordinal))
+                        key.SetValue(full, next, Microsoft.Win32.RegistryValueKind.String);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static string ReadWin11FlipPreference(string exePath)
+        {
+            try
+            {
+                string full = Path.GetFullPath(exePath);
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\DirectX\UserGpuPreferences"))
+                {
+                    if (key == null) return "unset";
+                    string val = key.GetValue(full) as string;
+                    return string.IsNullOrEmpty(val) ? "unset" : val;
+                }
+            }
+            catch { return "unavailable"; }
+        }
 
         public static bool TrySetPowerThrottling(IntPtr processHandle, bool enableEcoQos)
         {
@@ -568,6 +635,7 @@ namespace KritikaOfflineLauncher
                         if (!gameProc.HasExited)
                         {
                             bool ecoOff = NativeMethods.TrySetPowerThrottling(gameProc.Handle, false);
+                            NativeMethods.TrySetMemoryPriority(gameProc.Handle, NativeMethods.MEMORY_PRIORITY_NORMAL);
                             gameProc.PriorityBoostEnabled = true;
                             gameProc.PriorityClass = (battery || thermalLevel >= 2)
                                 ? ProcessPriorityClass.AboveNormal
@@ -589,6 +657,7 @@ namespace KritikaOfflineLauncher
                         if (!gameProc.HasExited)
                         {
                             NativeMethods.TrySetPowerThrottling(gameProc.Handle, true);
+                            NativeMethods.TrySetMemoryPriority(gameProc.Handle, NativeMethods.MEMORY_PRIORITY_VERY_LOW);
                             gameProc.PriorityClass = ProcessPriorityClass.BelowNormal;
                             if (trace != null) trace.Mark("bg_eco_qos_enabled", 1);
                         }
@@ -737,6 +806,7 @@ namespace KritikaOfflineLauncher
         public bool Diagnostic;
         public bool MatchMonitorHz = true;
         public bool NoEcoVram;
+        public bool NoFlipOpt;
         public string Profile = Existing;
         public string SelfTestOut;
         public string PerfDiagnoseOut;
@@ -768,6 +838,7 @@ namespace KritikaOfflineLauncher
                     case "--fast-overlay": options.UseFastOverlay = true; break;
                     case "--no-match-hz": options.MatchMonitorHz = false; break;
                     case "--no-eco-vram": options.NoEcoVram = true; break;
+                    case "--no-flip-opt": options.NoFlipOpt = true; break;
                     case "--perf-diagnose-out": options.PerfDiagnoseOut = Next(args, ref i); break;
                     case "--diagnostic": options.Diagnostic = true; break;
                     case "--diagnostic-log":
@@ -950,13 +1021,20 @@ namespace KritikaOfflineLauncher
                     switch (k)
                     {
                         case "Cache/AnimationFormatCacheMemory":
+                        case "Cache/SkeletonFormatCacheMemory":
+                        case "Cache/BlendingFormatCacheMemory":
+                        case "Cache/MeshFormatCacheMemory":
+                        case "Cache/AnimationMeshCacheMemory":
+                        case "Cache/StaticMeshCacheMemory":
                         case "Cache/SharedTextureCacheMemory":
                         case "Cache/SharedEffectTextureCacheMemory":
                         case "Cache/SharedMapObjectTextureCacheMemory":
+                        case "Cache/Sample2DCacheMemory":
+                        case "Cache/Sample3DCacheMemory":
                             int n;
                             if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out n) ||
-                                n < 16 * MiB || n > 128 * MiB || n % MiB != 0)
-                                throw new FormatException("单项缓存超界。");
+                                n < 4 * MiB || n > 128 * MiB || n % MiB != 0)
+                                throw new FormatException("单项缓存超界：" + k);
                             caches += n;
                             break;
                         case "Graphics/BackgroundLoadMipmap":
@@ -964,9 +1042,24 @@ namespace KritikaOfflineLauncher
                         case "Physx/loadstaticobject":
                             if (!OneOf(v, "true")) throw new FormatException("布尔值不符合配置档规范。");
                             break;
+                        case "dev/useSendBackgroundThread":
+                            if (!OneOf(v, "true", "false")) throw new FormatException("布尔值不符合配置档规范：" + k);
+                            break;
                         case "dev/emptyworkingset":
                         case "Physx/enablevisualization":
+                        case "Effect/Debugging":
                             if (!OneOf(v, "false")) throw new FormatException("布尔值不符合配置档规范。");
+                            break;
+                        case "Effect/UseParticleThread":
+                        case "preload/UseThread":
+                        case "preload/UseMaterialPreload":
+                        case "preload/FmodEventPreload":
+                            if (!OneOf(v, "0", "1")) throw new FormatException(k);
+                            break;
+                        case "shadow/distance":
+                            int sd;
+                            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out sd) || sd < 80 || sd > 400)
+                                throw new FormatException(k);
                             break;
                         case "Physx/timestepinverse":
                             int stepHz;
@@ -981,7 +1074,7 @@ namespace KritikaOfflineLauncher
                         default: throw new FormatException("预设包含未批准的系统节点：" + k);
                     }
                 }
-            if (caches > 384 * MiB) throw new FormatException("缓存总预算超过 384 MiB。");
+            if (caches > 512 * MiB) throw new FormatException("缓存总预算超过 512 MiB。");
         }
 
         private static IEnumerable<XmlElement> Elements(XmlElement node)
@@ -1605,6 +1698,7 @@ namespace KritikaOfflineLauncher
             bool ntTimerOk = false;
             uint ntActual100ns = 0;
             bool powerThrottleApiOk = false;
+            bool memoryPriorityApiOk = false;
             try
             {
                 if (NativeMethods.timeBeginPeriod(1) == 0)
@@ -1627,9 +1721,14 @@ namespace KritikaOfflineLauncher
             try
             {
                 using (Process self = Process.GetCurrentProcess())
+                {
                     powerThrottleApiOk = NativeMethods.TrySetPowerThrottling(self.Handle, false);
+                    memoryPriorityApiOk = NativeMethods.TrySetMemoryPriority(self.Handle, NativeMethods.MEMORY_PRIORITY_NORMAL);
+                }
             }
             catch { }
+            string flipPref = NativeMethods.ReadWin11FlipPreference(Path.Combine(root, "JFZR.exe"));
+            flipPref = Regex.Replace(flipPref, "[^A-Za-z0-9_=;.-]", "");
 
             List<string> validP9 = new List<string>();
             List<string> invalidP9 = new List<string>();
@@ -1669,6 +1768,8 @@ namespace KritikaOfflineLauncher
                 "  \"nt_half_ms_timer_ok\": {12},\r\n" +
                 "  \"nt_actual_resolution_100ns\": {13},\r\n" +
                 "  \"power_throttling_api_ok\": {14},\r\n" +
+                "  \"memory_priority_api_ok\": {19},\r\n" +
+                "  \"win11_flip_pref\": \"{20}\",\r\n" +
                 "  \"eco_vram_overlay_ready\": {15},\r\n" +
                 "  \"warmup_paths_count\": {16},\r\n" +
                 "  \"valid_p9_profiles\": {17},\r\n" +
@@ -1691,7 +1792,9 @@ namespace KritikaOfflineLauncher
                 JsonBool(ecoVramPresent),
                 warmupCount,
                 JsonStrings(validP9),
-                JsonStrings(invalidP9)) +
+                JsonStrings(invalidP9),
+                JsonBool(memoryPriorityApiOk),
+                flipPref) +
                 "}\r\n";
 
             File.WriteAllText(flags.PerfDiagnoseOut, json, new UTF8Encoding(false));
@@ -1806,13 +1909,19 @@ namespace KritikaOfflineLauncher
 
                         ProcessStartInfo psi = new ProcessStartInfo();
                         psi.FileName = javaExe;
-                        string heap = P9Adapter.Eco(flags.Profile)
-                            ? "-Xms24m -Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 " +
+                        bool ecoServer = P9Adapter.Eco(flags.Profile);
+                        bool hasWaterNav = File.Exists(Path.Combine(serDir, @"data\water_zones_nav.json"));
+                        string navFlags = (hasWaterNav && flags.Profile != "potato-512mb-720p-30fps")
+                            ? "-Djfzr.p9.physics=true -Djfzr.p9.waterNav=data/water_zones_nav.json "
+                            : "";
+                        string heap = ecoServer
+                            ? "-Xms24m -Xmx160m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 " +
                             "-XX:MinHeapFreeRatio=5 -XX:MaxHeapFreeRatio=20 -XX:-ShrinkHeapInSteps " +
-                            "-XX:PerfDataSamplingInterval=5000 -XX:ReservedCodeCacheSize=48m -Djfzr.p9.eco=true " +
+                            "-XX:PerfDataSamplingInterval=5000 -XX:ReservedCodeCacheSize=48m -Djfzr.p9.eco=true -Djfzr.p9.aoi=true " +
                             "-Dio.netty.allocator.numHeapArenas=1 -Dio.netty.allocator.numDirectArenas=1 "
-                            : "-Xms256m -Xmx1024m ";
-                        psi.Arguments = heap + "-Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED " +
+                            : "-XX:+UseZGC -Xms48m -Xmx512m -XX:ZUncommitDelay=30 -XX:ActiveProcessorCount=4 " +
+                            "-Dio.netty.allocator.numHeapArenas=2 -Dio.netty.allocator.numDirectArenas=2 -Djfzr.p9.aoi=true ";
+                        psi.Arguments = heap + navFlags + "-Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED " +
                             "-Djfzr.config=config.properties -Djfzr.log.dir=server-source/logs " +
                             "-Djfzr.control.file=server-source/run/control.json " +
                             "-cp \"server-source/build/server.jar;app/lib/*\" org.jfzr.Bootstrap";
@@ -1891,6 +2000,15 @@ namespace KritikaOfflineLauncher
                     if (targetFps.HasValue) trace.Mark("target_fps_matched_hz", targetFps.Value);
                     if (physxHz.HasValue) trace.Mark("physx_step_hz", physxHz.Value);
                     if (ecoVramMounted) trace.Mark("eco_vram_overlay_mounted", 1);
+                    if (!flags.NoFlipOpt && flags.Profile != LaunchOptions.Baseline)
+                    {
+                        bool preferPowerSavingGpu = onBattery
+                            || flags.Profile.IndexOf("-cool-", StringComparison.Ordinal) >= 0
+                            || flags.Profile == "potato-512mb-720p-30fps"
+                            || flags.Profile == "handheld-60hz-eco";
+                        if (NativeMethods.EnsureWin11FlipPreference(gameExe, preferPowerSavingGpu))
+                            trace.Mark("win11_flip_opt_ready", preferPowerSavingGpu ? 1 : 2);
+                    }
                     trace.Status(splash, "服务端已就绪，正在启动客户端");
                     Application.DoEvents();
 

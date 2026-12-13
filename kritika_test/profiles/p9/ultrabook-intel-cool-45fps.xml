@@ -3,19 +3,37 @@
   <System>
     <Cache>
       <AnimationFormatCacheMemory value="25165824" />
+      <SkeletonFormatCacheMemory value="8388608" />
+      <BlendingFormatCacheMemory value="4194304" />
+      <MeshFormatCacheMemory value="12582912" />
+      <AnimationMeshCacheMemory value="25165824" />
+      <StaticMeshCacheMemory value="25165824" />
       <SharedTextureCacheMemory value="50331648" />
       <SharedEffectTextureCacheMemory value="25165824" />
       <SharedMapObjectTextureCacheMemory value="25165824" />
+      <Sample2DCacheMemory value="8388608" />
+      <Sample3DCacheMemory value="8388608" />
     </Cache>
     <Graphics>
       <BackgroundLoadMipmap value="true" />
     </Graphics>
+    <Effect>
+      <UseParticleThread value="1" />
+      <Debugging value="false" />
+    </Effect>
     <preload>
       <usemappreload value="true" />
+      <UseThread value="1" />
+      <UseMaterialPreload value="1" />
+      <FmodEventPreload value="1" />
     </preload>
     <dev>
       <emptyworkingset value="false" />
+      <useSendBackgroundThread value="true" />
     </dev>
+    <shadow>
+      <distance value="120" />
+    </shadow>
     <Physx>
       <timestepinverse value="45" />
       <interation value="8" />

@@ -174,8 +174,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--resource-applemain", type=Path, default=default_client.parent / "Resource" / "AppleMain")
     ap.add_argument("--out", type=Path, default=default_client / "fast_overlay_eco_vram")
-    ap.add_argument("--min-bytes", type=int, default=1048576, help="Minimum source DDS size in bytes (default 1 MiB)")
-    ap.add_argument("--max-files", type=int, default=2000)
+    ap.add_argument("--tier", choices=("standard", "ultra-eco"), default="standard",
+                    help="standard (>=512 KiB, 1080p crisp) or ultra-eco (>=256 KiB, max VRAM savings for 512MB-1GB GPUs)")
+    ap.add_argument("--min-bytes", type=int, default=0, help="Override minimum source DDS size in bytes")
+    ap.add_argument("--max-files", type=int, default=6000)
     ap.add_argument("--clean", action="store_true", help="Remove fast_overlay_eco_vram cleanly")
     args = ap.parse_args()
 
@@ -187,7 +189,8 @@ def main() -> int:
             print(f"ALREADY_CLEAN {args.out}")
         return 0
 
-    m = build(args.resource_applemain.resolve(), args.out.resolve(), args.min_bytes, args.max_files)
+    min_bytes = args.min_bytes if args.min_bytes > 0 else (262144 if args.tier == "ultra-eco" else 524288)
+    m = build(args.resource_applemain.resolve(), args.out.resolve(), min_bytes, args.max_files)
     summary = {k: v for k, v in m.items() if k != "files"}
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     return 0
