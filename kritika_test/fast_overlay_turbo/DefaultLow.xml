@@ -1,0 +1,43 @@
+﻿<allm version="(0,0)">
+	<Option type="Option" version="(0,1)">
+		<Audio type="AudioOption">
+			<volume type="VolumeInfo">
+				<MasterVolume type="float" value="1.000000" />
+				<EffectVolume type="float" value="0.800000" />
+				<StreamVolume type="float" value="0.600000" />
+				<UiVolume type="float" value="0.800000" />
+				<AmbienceVolume type="float" value="0.600000" />
+   			</volume>
+			<dopplerfactor type="float" value="1.000000" />
+			<distancefactor type="float" value="1.000000" />
+			<rollofffactor type="float" value="1.000000" />
+			<minmaxdistance type="float2" value="(1.000000,100.000000)" />
+		</Audio>
+		<Resolution type="int2" value="(0, 0 )" />
+		<FXAAEnable type="uint32" value="0"/>
+		<TextureSize type="uint32" value="1"/>
+		<RefreshRateLock type="uint32" value="0"/>
+		<Gamma type="float" value="50"/>
+		<BackGlowEffect type="uint32" value="0"/>
+		<DofEffect type="uint32" value="0" />
+		<DofRange type="float" value="20.000000" />
+		<DofFactor type="float" value="1.000000" />
+		<ShadowRendering type="uint32" value="0" />
+		<DynamicLight type="uint32" value="0"/>
+		<BillboardRendering type="uint32" value="0" />
+		<LightMapQuality type="uint32" value="1" />
+		<ObjectQuantity type="uint32" value="0" />
+		<ScreenMode type="uint32" value="2" />
+		<EffectPerformance type="uint32" value="0" />
+		<BlurEffect type="uint32" value="0"/>
+		<ClimateEffect type="uint32" value="0"/>
+		<ForegroundMaxFrameRate type="float" value="144"/>
+		<BackgroundMaxFrameRate type="float" value="60"/>
+		<RenderingDistance type="float" value ="100"/>       <!--Fog 최대 거리. 이 거리를 기준으로 프러스텀 컬링이 적용된다. 최소 100 이상 추천.-->
+		<EnableOffScreenEffect type="bool" value="false"/>
+		<StarFilterQuality type="int32" value="0"/>
+		<BloomQuality type="int32" value="0"/>
+		<CustomOption type="CustomOption" >
+		</CustomOption>
+	</Option>
+</allm>

@@ -676,7 +676,38 @@ namespace KritikaOfflineLauncher
 
     internal static class Program
     {
-        private static readonly int[] ServerPorts = new int[] { 3331, 3332, 3333 };
+        private static readonly int[] DefaultServerPorts = new int[] { 23331, 23332, 23333 };
+
+        private static int[] ReadServerPorts(string baseDir)
+        {
+            int game = DefaultServerPorts[0];
+            int gateway = DefaultServerPorts[1];
+            int ws = DefaultServerPorts[2];
+            string cfg = Path.Combine(baseDir, @"ser\config.properties");
+            if (File.Exists(cfg))
+            {
+                try
+                {
+                    foreach (string raw in File.ReadAllLines(cfg, Encoding.UTF8))
+                    {
+                        string line = raw.Trim();
+                        if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string key = line.Substring(0, eq).Trim();
+                        int val;
+                        if (!int.TryParse(line.Substring(eq + 1).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out val)
+                            || val < 1 || val > 65535) continue;
+                        if (key == "port.game") game = val;
+                        else if (key == "port.gateway") gateway = val;
+                        else if (key == "port.worldstatus") ws = val;
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return new int[] { game, gateway, ws };
+        }
 
         [STAThread]
         private static int Main(string[] args)
@@ -947,7 +978,8 @@ namespace KritikaOfflineLauncher
                     catch (IOException) { trace.Mark("warmup_unavailable"); }
                     catch (UnauthorizedAccessException) { trace.Mark("warmup_unavailable"); }
 
-                    if (!IsServerReady())
+                    int[] serverPorts = ReadServerPorts(baseDir);
+                    if (!IsServerReady(serverPorts))
                     {
                         if (!File.Exists(javaExe) || !File.Exists(serverJar))
                         {
@@ -1016,7 +1048,7 @@ namespace KritikaOfflineLauncher
                                 ShowError("本地服务端启动意外退出（退出码 " + serverProc.ExitCode + "）。\r\n请查看日志：" + Path.Combine(logDir, "console-error.log"));
                                 return 3;
                             }
-                            if (IsServerReady())
+                            if (IsServerReady(serverPorts))
                             {
                                 ready = true;
                                 break;
@@ -1033,7 +1065,7 @@ namespace KritikaOfflineLauncher
                         if (!ready)
                         {
                             CloseSplash(splash);
-                            ShowError("本地服务端在 90 秒内未完成端口 3331/3332/3333 就绪。\r\n请查看日志：" + Path.Combine(logDir, "server.log"));
+                            ShowError("本地服务端在 90 秒内未完成端口 " + string.Format("{0}/{1}/{2}", serverPorts[0], serverPorts[1], serverPorts[2]) + " 就绪。\r\n请查看日志：" + Path.Combine(logDir, "server.log"));
                             return 4;
                         }
                     }
@@ -1240,8 +1272,9 @@ namespace KritikaOfflineLauncher
             string serverJar = Path.Combine(serDir, @"server-source\build\server.jar");
             string controlJson = Path.Combine(serDir, @"server-source\run\control.json");
 
+            int[] serverPorts = ReadServerPorts(baseDir);
             bool filesOk = File.Exists(gameExe) && File.Exists(configXml) && File.Exists(javaExe) && File.Exists(serverJar);
-            bool portsReady = IsServerReady();
+            bool portsReady = IsServerReady(serverPorts);
             bool pingOk = SendControlVerb(controlJson, "PING");
             string optionStatus = CheckOptionXmlReadOnly(optionXml);
             bool gameRunning;
@@ -1253,7 +1286,8 @@ namespace KritikaOfflineLauncher
                 "  \"files_ok\": {0},\r\n" +
                 "  \"splash_exists\": {1},\r\n" +
                 "  \"icon_exists\": {2},\r\n" +
-                "  \"ports_3331_3333_ready\": {3},\r\n" +
+                "  \"configured_ports\": [{7}, {8}, {9}],\r\n" +
+                "  \"ports_ready\": {3},\r\n" +
                 "  \"control_ping_ok\": {4},\r\n" +
                 "  \"option_xml\": \"{5}\",\r\n" +
                 "  \"game_currently_running\": {6}\r\n" +
@@ -1264,7 +1298,8 @@ namespace KritikaOfflineLauncher
                 portsReady ? "true" : "false",
                 pingOk ? "true" : "false",
                 Regex.Replace(optionStatus, "[^a-zA-Z0-9_(), :.=+-]", ""),
-                gameRunning ? "true" : "false");
+                gameRunning ? "true" : "false",
+                serverPorts[0], serverPorts[1], serverPorts[2]);
 
             if (!string.IsNullOrEmpty(outPath))
             {
@@ -1490,11 +1525,11 @@ namespace KritikaOfflineLauncher
             }
         }
 
-        private static bool IsServerReady()
+        private static bool IsServerReady(int[] ports)
         {
-            for (int i = 0; i < ServerPorts.Length; i++)
+            for (int i = 0; i < ports.Length; i++)
             {
-                if (!IsPortListening(ServerPorts[i])) return false;
+                if (!IsPortListening(ports[i])) return false;
             }
             return true;
         }

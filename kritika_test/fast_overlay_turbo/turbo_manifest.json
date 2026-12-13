@@ -1,0 +1,37 @@
+{
+  "schema": "kritika-turbo-overlay.v3",
+  "built_at_epoch": 1797141877,
+  "build_seconds": 42.68,
+  "xml_files_processed": 4637,
+  "server_only_droprules_skipped": 16,
+  "modes": {
+    "minified_v2_verified": 4630,
+    "utf8_only_quirk": 7
+  },
+  "action_list_split": {
+    "action_list_orig": 2776,
+    "action_list_dedup": 2774,
+    "action_command_files": 216,
+    "override_command_files": 2
+  },
+  "original_bytes": 1906623858,
+  "turbo_bytes": 577171904,
+  "saved_bytes": 1329451954,
+  "ratio_percent": 30.27,
+  "gpu_table_bytes": {
+    "before": 430930,
+    "after": 99317
+  },
+  "extras": [
+    "PerformanceStateReferenceTable.xml",
+    "DefaultHigh.xml",
+    "DefaultMedium.xml",
+    "DefaultLow.xml",
+    "Database/DropRuleInfos.xml",
+    "Database/ActionCommandList_Turbo.xml",
+    "Database/OverrideCommandList_Turbo.xml",
+    "UI2/Movie/Intro.bik",
+    "Movie/Intro.bik"
+  ],
+  "type_mismatches_fixed": 383550
+}

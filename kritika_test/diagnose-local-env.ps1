@@ -75,21 +75,31 @@ function One-Value($x,[string]$Path) {
     if ($nodes.Count -ne 1 -or !$nodes.Item(0).HasAttribute('value')) { throw 'Missing or duplicate required XML value.' }
     return $nodes.Item(0).GetAttribute('value')
 }
-function World-Ok($x) {
+function Read-ConfiguredPorts([string]$SerDir) {
+    $p = @{ game = 23331; gateway = 23332; worldstatus = 23333 }
+    $cfg = Join-Path $SerDir 'config.properties'
+    if ([IO.File]::Exists($cfg)) {
+        foreach ($raw in [IO.File]::ReadAllLines($cfg, [Text.Encoding]::UTF8)) {
+            if ($raw.Trim() -match '^port\.(game|gateway|worldstatus)\s*=\s*(\d+)$') { $p[$Matches[1]] = [int]$Matches[2] }
+        }
+    }
+    return $p
+}
+function World-Ok($x,[int]$WsPort = 23333) {
     $nodes=$x.SelectNodes('/allm/WorldStatusServerList/item/WorldStatusServiceAddress')
     if (!$nodes.Count) {return $false}
     foreach ($n in $nodes) {
         $v=$n.GetAttribute('value')
-        if (!(Allowed-Target $v) -or $v -notmatch ':3333$') {return $false}
+        if (!(Allowed-Target $v) -or $v -notmatch (':' + $WsPort + '$')) {return $false}
     }
     return $true
 }
-function System-Ok($x) {
+function System-Ok($x,[int]$GwPort = 23332) {
     foreach ($path in @('/config/gateway/ip','/config/publisher_tencent/serverip')) {
         if (!(Local-HostName (One-Value $x $path))) {return $false}
     }
     foreach ($path in @('/config/gateway/port','/config/publisher_tencent/serverport')) {
-        if ((One-Value $x $path) -ne '3332') {return $false}
+        if ((One-Value $x $path) -ne [string]$GwPort) {return $false}
     }
     if ((One-Value $x '/config/dev/worldlisturl') -ine 'WorldList.xml') {return $false}
     foreach ($n in $x.SelectNodes('//*[@value]')) {
@@ -199,7 +209,8 @@ if ($SelfTest) {
 }
 $items=New-Object 'Collections.Generic.List[object]'
 $dir=Join-Path ([IO.Path]::GetFullPath($GameRoot)) 'kritika_test';$ser=Join-Path $dir 'ser'
-foreach ($port in @(3331,3332,3333)) {
+$cfgPorts=Read-ConfiguredPorts $ser
+foreach ($port in @($cfgPorts.game,$cfgPorts.gateway,$cfgPorts.worldstatus)) {
     $c=New-Object Net.Sockets.TcpClient
     try {$t=$c.ConnectAsync('127.0.0.1',$port);$ok=$t.Wait(350) -and $c.Connected} catch {$ok=$false} finally {$c.Dispose()}
     Mark ('loopback_'+$port) (Bool-Status $ok) 'Only the literal IPv4 loopback was probed.'
@@ -208,9 +219,9 @@ foreach ($name in @('WorldList.xml','PatchConfig.ini','systemconfig.xml')) {
     try {
         $txt=[IO.File]::ReadAllText((Bounded-Path (Join-Path $dir $name) 4194304))
         switch ($name) {
-            'WorldList.xml' {$ok=World-Ok (Parse-XmlText $txt)}
+            'WorldList.xml' {$ok=World-Ok (Parse-XmlText $txt) $cfgPorts.worldstatus}
             'PatchConfig.ini' {$ok=Patch-Ok $txt}
-            'systemconfig.xml' {$ok=System-Ok (Parse-XmlText $txt)}
+            'systemconfig.xml' {$ok=System-Ok (Parse-XmlText $txt) $cfgPorts.gateway}
         }
         Mark $name (Bool-Status $ok) 'Expected local endpoints or numeric patch world selector; values are not echoed.'
     } catch {Mark $name 'fail' 'Missing, ambiguous or malformed configuration.'}

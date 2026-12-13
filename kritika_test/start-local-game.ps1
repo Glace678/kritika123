@@ -8,7 +8,19 @@ function Test-Port([int]$Port) {
     try { $pending = $client.ConnectAsync('127.0.0.1',$Port); return ($pending.Wait(250) -and $client.Connected) }
     catch { return $false } finally { $client.Dispose() }
 }
-function Test-LocalServer { return (Test-Port 3331) -and (Test-Port 3332) -and (Test-Port 3333) }
+function Get-ServerPorts {
+    $ports = @{ game = 23331; gateway = 23332; worldstatus = 23333 }
+    $cfg = Join-Path $PSScriptRoot 'ser\config.properties'
+    if (Test-Path -LiteralPath $cfg -PathType Leaf) {
+        foreach ($raw in Get-Content -LiteralPath $cfg -Encoding UTF8) {
+            $line = $raw.Trim()
+            if ($line -match '^port\.(game|gateway|worldstatus)\s*=\s*(\d+)$') { $ports[$Matches[1]] = [int]$Matches[2] }
+        }
+    }
+    return @($ports.game, $ports.gateway, $ports.worldstatus)
+}
+$script:ServerPorts = Get-ServerPorts
+function Test-LocalServer { return (Test-Port $script:ServerPorts[0]) -and (Test-Port $script:ServerPorts[1]) -and (Test-Port $script:ServerPorts[2]) }
 $exe = Join-Path $PSScriptRoot 'JFZR.exe'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'JFZR.exe is missing from the local client directory.' }
 if (Get-Process -Name 'JFZR' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw 'This local client is already running.' }
@@ -19,7 +31,7 @@ if (!(Test-LocalServer)) {
     if ($LASTEXITCODE -ne 0) { throw "Local server startup exited $LASTEXITCODE." }
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while (!(Test-LocalServer)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'Local server did not become ready on ports 3331, 3332 and 3333.' }
+        if ([DateTime]::UtcNow -ge $deadline) { throw ("Local server did not become ready on ports " + ($script:ServerPorts -join ', ') + ".") }
         Start-Sleep -Milliseconds 350
     }
 }
