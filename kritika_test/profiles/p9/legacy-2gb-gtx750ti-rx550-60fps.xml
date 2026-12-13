@@ -1,11 +1,11 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <KritikaProfile name="legacy-2gb-gtx750ti-rx550-60fps" warmupMiB="128">
   <System>
     <Cache>
-      <AnimationFormatCacheMemory value="25165824" />
+      <AnimationFormatCacheMemory value="33554432" />
       <SharedTextureCacheMemory value="67108864" />
-      <SharedEffectTextureCacheMemory value="16777216" />
-      <SharedMapObjectTextureCacheMemory value="25165824" />
+      <SharedEffectTextureCacheMemory value="33554432" />
+      <SharedMapObjectTextureCacheMemory value="33554432" />
     </Cache>
     <Graphics>
       <BackgroundLoadMipmap value="true" />
@@ -30,9 +30,17 @@
     <FXAAEnable type="uint32" value="1" />
     <ShadowRendering type="uint32" value="0" />
     <BlurEffect type="uint32" value="0" />
+    <BackGlowEffect type="uint32" value="0" />
+    <DofEffect type="uint32" value="0" />
+    <DynamicLight type="uint32" value="0" />
+    <ClimateEffect type="uint32" value="0" />
+    <EnableOffScreenEffect type="bool" value="false" />
+    <BillboardRendering type="uint32" value="1" />
+    <LightMapQuality type="uint32" value="2" />
+    <TextureSize type="uint32" value="0" />
     <ObjectQuantity type="uint32" value="1" />
     <EffectPerformance type="uint32" value="1" />
-    <RenderingDistance type="float" value="750" />
+    <RenderingDistance type="float" value="760" />
     <StarFilterQuality type="int32" value="0" />
     <BloomQuality type="int32" value="0" />
     <RefreshRateLock type="uint32" value="0" />

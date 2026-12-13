@@ -1,11 +1,11 @@
-<?xml version='1.0' encoding='utf-8'?>
-<KritikaProfile name="desktop-ultra-240hz" warmupMiB="1024">
+<?xml version="1.0" encoding="utf-8"?>
+<KritikaProfile name="desktop-ultra-240hz" warmupMiB="512">
   <System>
     <Cache>
-      <AnimationFormatCacheMemory value="75497472" />
-      <SharedTextureCacheMemory value="117440512" />
-      <SharedEffectTextureCacheMemory value="33554432" />
-      <SharedMapObjectTextureCacheMemory value="41943040" />
+      <AnimationFormatCacheMemory value="100663296" />
+      <SharedTextureCacheMemory value="134217728" />
+      <SharedEffectTextureCacheMemory value="67108864" />
+      <SharedMapObjectTextureCacheMemory value="67108864" />
     </Cache>
     <Graphics>
       <BackgroundLoadMipmap value="true" />
@@ -29,14 +29,22 @@
   <Option>
     <FXAAEnable type="uint32" value="1" />
     <ShadowRendering type="uint32" value="1" />
-    <BlurEffect type="uint32" value="1" />
+    <BlurEffect type="uint32" value="0" />
+    <BackGlowEffect type="uint32" value="1" />
+    <DofEffect type="uint32" value="0" />
+    <DynamicLight type="uint32" value="0" />
+    <ClimateEffect type="uint32" value="1" />
+    <EnableOffScreenEffect type="bool" value="false" />
+    <BillboardRendering type="uint32" value="1" />
+    <LightMapQuality type="uint32" value="3" />
+    <TextureSize type="uint32" value="0" />
     <ObjectQuantity type="uint32" value="2" />
     <EffectPerformance type="uint32" value="2" />
     <RenderingDistance type="float" value="1000" />
-    <StarFilterQuality type="int32" value="2" />
-    <BloomQuality type="int32" value="2" />
+    <StarFilterQuality type="int32" value="1" />
+    <BloomQuality type="int32" value="1" />
     <RefreshRateLock type="uint32" value="0" />
     <ForegroundMaxFrameRate type="float" value="240" />
-    <BackgroundMaxFrameRate type="float" value="30" />
+    <BackgroundMaxFrameRate type="float" value="20" />
   </Option>
 </KritikaProfile>

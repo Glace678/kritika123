@@ -80,6 +80,61 @@ namespace KritikaOfflineLauncher
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeEndPeriod(uint uPeriod);
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtSetTimerResolution(uint DesiredResolution, bool SetResolution, out uint CurrentResolution);
+
+        public const int ProcessPowerThrottling = 4;
+        public const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
+        public const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+        public const uint PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PROCESS_POWER_THROTTLING_STATE
+        {
+            public uint Version;
+            public uint ControlMask;
+            public uint StateMask;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass,
+            ref PROCESS_POWER_THROTTLING_STATE ProcessInformation, uint ProcessInformationSize);
+
+        public static bool TrySetPowerThrottling(IntPtr processHandle, bool enableEcoQos)
+        {
+            if (processHandle == IntPtr.Zero) return false;
+            uint size = (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE));
+            try
+            {
+                PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE();
+                state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+                state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+                state.StateMask = enableEcoQos
+                    ? (PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION)
+                    : 0U;
+                if (SetProcessInformation(processHandle, ProcessPowerThrottling, ref state, size)) return true;
+
+                // Windows 10 pre-21H2 only supports EXECUTION_SPEED without IGNORE_TIMER_RESOLUTION.
+                state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+                state.StateMask = enableEcoQos ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0U;
+                return SetProcessInformation(processHandle, ProcessPowerThrottling, ref state, size);
+            }
+            catch (EntryPointNotFoundException) { return false; }
+            catch (DllNotFoundException) { return false; }
+        }
     }
 
     internal sealed class SplashForm : Form
@@ -185,10 +240,165 @@ namespace KritikaOfflineLauncher
         }
         internal static bool WaitForExit(Process p)
         {
-            // Messages (tray and DPI changes) still wake this thread immediately.
-            uint wait=MsgWaitForMultipleObjects(1,new[]{p.Handle},false,1500,0x04ff);
-            if(wait==0)return true;
-            return wait==UInt32.MaxValue?p.WaitForExit(1500):p.HasExited;
+            // Messages (tray and DPI changes) still wake this thread immediately; 400ms allows rapid FG/BG governor response at ~0% CPU.
+            uint wait = MsgWaitForMultipleObjects(1, new[] { p.Handle }, false, 400, 0x04ff);
+            if (wait == 0) return true;
+            return wait == UInt32.MaxValue ? p.WaitForExit(400) : p.HasExited;
+        }
+        internal static int NormalizeRefreshHz(int rawHz)
+        {
+            // Windows EnumDisplaySettings truncates fractional modes (59.94->59, 119.88->119, 143.98->143, 164.96->164, 239.96->239).
+            switch (rawHz)
+            {
+                case 59: return 60;
+                case 74: return 75;
+                case 89: return 90;
+                case 99: return 100;
+                case 119: return 120;
+                case 143: return 144;
+                case 164: return 165;
+                case 179: return 180;
+                case 239: return 240;
+                case 299: return 300;
+                case 359: return 360;
+                default: return rawHz;
+            }
+        }
+        internal static int ActiveDisplayHz()
+        {
+            try
+            {
+                NativeMethods.DEVMODE current = new NativeMethods.DEVMODE();
+                current.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
+                if (NativeMethods.EnumDisplaySettings(null, -1, ref current))
+                {
+                    if (current.dmDisplayFrequency >= 30 && current.dmDisplayFrequency <= 360)
+                        return NormalizeRefreshHz(current.dmDisplayFrequency);
+                    int curW = current.dmPelsWidth;
+                    int curH = current.dmPelsHeight;
+                    int best = 0;
+                    NativeMethods.DEVMODE probe = new NativeMethods.DEVMODE();
+                    probe.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
+                    for (int i = 0; NativeMethods.EnumDisplaySettings(null, i, ref probe); i++)
+                    {
+                        if (probe.dmBitsPerPel == 32 && probe.dmPelsWidth == curW && probe.dmPelsHeight == curH
+                            && probe.dmDisplayFrequency >= 30 && probe.dmDisplayFrequency <= 360
+                            && probe.dmDisplayFrequency > best)
+                        {
+                            best = probe.dmDisplayFrequency;
+                        }
+                    }
+                    if (best >= 30) return NormalizeRefreshHz(best);
+                }
+            }
+            catch { }
+            return 0;
+        }
+        internal static int HarmonicDivisor(int displayHz, int maxCap)
+        {
+            if (displayHz <= 0) return Math.Max(30, maxCap);
+            if (displayHz <= maxCap) return displayHz;
+            for (int div = 2; div <= 6; div++)
+            {
+                if (displayHz % div == 0)
+                {
+                    int candidate = displayHz / div;
+                    if (candidate <= maxCap && candidate >= 30) return candidate;
+                }
+            }
+            return Math.Max(30, Math.Min(displayHz, maxCap));
+        }
+        internal static void ResolveFrameTarget(string profile, int displayHz, bool battery, string explicitFps,
+            bool matchMonitorHz, out int? targetFps, out int? physxHz)
+        {
+            targetFps = null;
+            physxHz = null;
+            if (profile == LaunchOptions.Baseline) return;
+            int resolved = 0;
+            if (!string.IsNullOrEmpty(explicitFps))
+            {
+                int parsed;
+                if (int.TryParse(explicitFps, NumberStyles.None, CultureInfo.InvariantCulture, out parsed)
+                    && parsed >= 30 && parsed <= 360)
+                {
+                    resolved = parsed;
+                }
+            }
+            else if (matchMonitorHz && displayHz >= 30 && profile != LaunchOptions.Existing)
+            {
+                if (profile == "potato-512mb-720p-30fps")
+                    resolved = HarmonicDivisor(displayHz, 45);
+                else if (battery || profile.IndexOf("-cool-", StringComparison.Ordinal) >= 0 || profile == "handheld-60hz-eco")
+                    resolved = HarmonicDivisor(displayHz, 60);
+                else
+                    // Match active display's exact native refresh rate (60/75/90/120/144/165/180/240Hz): zero wasted frames above Hz, full smoothness.
+                    resolved = displayHz;
+            }
+            if (resolved >= 30)
+            {
+                targetFps = resolved;
+                // Keep PhysX step strictly harmonic (1:1 up to 240Hz, 2:1 above 240Hz) to eliminate physics-vs-render frame-beat judder.
+                physxHz = resolved <= 240 ? resolved : Math.Max(120, resolved / 2);
+            }
+        }
+        internal static void QueryCpuTopology(out int physicalCores, out int logicalProcessors)
+        {
+            logicalProcessors = Math.Max(1, Environment.ProcessorCount);
+            physicalCores = logicalProcessors;
+            try
+            {
+                int cores = 0;
+                using (var q = new System.Management.ManagementObjectSearcher("SELECT NumberOfCores FROM Win32_Processor"))
+                using (var res = q.Get())
+                {
+                    foreach (System.Management.ManagementObject item in res)
+                        using (item) cores += Convert.ToInt32(item["NumberOfCores"], CultureInfo.InvariantCulture);
+                }
+                if (cores >= 1 && cores <= logicalProcessors) physicalCores = cores;
+            }
+            catch { }
+        }
+        internal static void ComputeAffinityMasks(int physicalCores, int logicalProcessors, out int gameMask, out int serverMask)
+        {
+            gameMask = 0;
+            serverMask = 0;
+            // x86 IntPtr is 32-bit signed: restrict bit indices strictly to [0..30].
+            int lp = Math.Min(logicalProcessors, 30);
+            if (lp < 6) return;
+            bool hasSmt = logicalProcessors > physicalCores;
+            bool isHybrid = hasSmt && logicalProcessors < physicalCores * 2;
+            if (isHybrid)
+            {
+                // Intel hybrid topology: P-cores occupy logical CPUs [0 .. 2*pCores-1] with SMT pairs (2i, 2i+1); E-cores follow.
+                int pCores = Math.Max(1, logicalProcessors - physicalCores);
+                if (pCores <= 2)
+                {
+                    // 2P+8E ultrabooks (e.g. i5-1235U/1335U): keep JFZR on all 4 P-core threads, zero E-core bounce.
+                    for (int bit = 0; bit < Math.Min(pCores * 2, lp); bit++) gameMask |= (1 << bit);
+                }
+                else
+                {
+                    int use = Math.Min(6, pCores);
+                    for (int i = 0; i < use && (i * 2) < lp; i++) gameMask |= (1 << (i * 2));
+                }
+            }
+            else if (hasSmt)
+            {
+                // Symmetric SMT (e.g. 4C/8T, 6C/12T, 8C/16T): pick 4-6 distinct even physical cores, leaving tail cores for OS + local server.
+                int use = physicalCores >= 8 ? 6 : 4;
+                for (int i = 0; i < use && (i * 2) < lp; i++) gameMask |= (1 << (i * 2));
+            }
+            else if (lp >= 8)
+            {
+                int use = Math.Min(6, lp - 2);
+                for (int i = 0; i < use; i++) gameMask |= (1 << i);
+            }
+            if (lp >= 8)
+            {
+                // Pin local Java server to the last 2 logical CPUs (E-cores on hybrid, tail CCD cores on symmetric) so it never preempts DX9 render thread.
+                int candidate = (1 << (lp - 1)) | (1 << (lp - 2));
+                if ((candidate & gameMask) == 0) serverMask = candidate;
+            }
         }
         internal static int Warmup(int requested)
         {
@@ -273,9 +483,164 @@ namespace KritikaOfflineLauncher
         }
         public static bool Eco(string profile)
         {
-            return profile.StartsWith("ultrabook-",StringComparison.Ordinal)
-                || profile.StartsWith("potato-",StringComparison.Ordinal)
-                || profile.StartsWith("legacy-",StringComparison.Ordinal);
+            return profile.StartsWith("ultrabook-", StringComparison.Ordinal)
+                || profile.StartsWith("potato-", StringComparison.Ordinal)
+                || profile.StartsWith("legacy-", StringComparison.Ordinal)
+                || profile.StartsWith("handheld-", StringComparison.Ordinal);
+        }
+    }
+
+    internal sealed class FramePacingGovernor : IDisposable
+    {
+        private readonly Process gameProc;
+        private readonly bool battery;
+        private readonly int gameMask;
+        private readonly LaunchTrace trace;
+        private bool timer1msActive;
+        private bool ntTimerActive;
+        private int lastState = -1; // -1=init, 1=foreground, 0=background
+        private int lastThermal = -1;
+
+        public FramePacingGovernor(Process game, Process server, bool onBattery, int gMask, int sMask, LaunchTrace log)
+        {
+            gameProc = game;
+            battery = onBattery;
+            gameMask = gMask;
+            trace = log;
+            if (server != null && sMask != 0)
+            {
+                try
+                {
+                    if (!server.HasExited)
+                    {
+                        server.ProcessorAffinity = new IntPtr(sMask);
+                        if (trace != null) trace.Mark("affinity_mask_server", sMask);
+                    }
+                }
+                catch { }
+            }
+            if (gameProc != null && gameMask != 0)
+            {
+                try
+                {
+                    if (!gameProc.HasExited)
+                    {
+                        gameProc.ProcessorAffinity = new IntPtr(gameMask);
+                        if (trace != null) trace.Mark("affinity_mask_game", gameMask);
+                    }
+                }
+                catch { }
+            }
+            ApplyState(true, 0);
+        }
+
+        public void Update(int thermalLevel)
+        {
+            if (gameProc == null) return;
+            try
+            {
+                if (gameProc.HasExited) return;
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                uint fgPid = 0;
+                if (fg != IntPtr.Zero) NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+                IntPtr mainWnd = gameProc.MainWindowHandle;
+                bool iconic = mainWnd != IntPtr.Zero && NativeMethods.IsIconic(mainWnd);
+                // While window handle isn't created yet (initial loading), treat as foreground for fast startup & stable pacing.
+                bool isFg = (mainWnd == IntPtr.Zero) || (fgPid == (uint)gameProc.Id && !iconic);
+                int want = isFg ? 1 : 0;
+                if (want != lastState || (isFg && thermalLevel != lastThermal))
+                    ApplyState(isFg, thermalLevel);
+            }
+            catch { }
+        }
+
+        private void ApplyState(bool foreground, int thermalLevel)
+        {
+            lastState = foreground ? 1 : 0;
+            lastThermal = thermalLevel;
+            if (foreground)
+            {
+                AcquireHighResTimer();
+                if (gameProc != null)
+                {
+                    try
+                    {
+                        if (!gameProc.HasExited)
+                        {
+                            bool ecoOff = NativeMethods.TrySetPowerThrottling(gameProc.Handle, false);
+                            gameProc.PriorityBoostEnabled = true;
+                            gameProc.PriorityClass = (battery || thermalLevel >= 2)
+                                ? ProcessPriorityClass.AboveNormal
+                                : ProcessPriorityClass.High;
+                            if (gameMask != 0) gameProc.ProcessorAffinity = new IntPtr(gameMask);
+                            if (trace != null) trace.Mark("fg_eco_qos_disabled", ecoOff ? 1 : 0);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            else
+            {
+                ReleaseHighResTimer();
+                if (gameProc != null)
+                {
+                    try
+                    {
+                        if (!gameProc.HasExited)
+                        {
+                            NativeMethods.TrySetPowerThrottling(gameProc.Handle, true);
+                            gameProc.PriorityClass = ProcessPriorityClass.BelowNormal;
+                            if (trace != null) trace.Mark("bg_eco_qos_enabled", 1);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private void AcquireHighResTimer()
+        {
+            if (!timer1msActive)
+            {
+                try
+                {
+                    if (NativeMethods.timeBeginPeriod(1) == 0) timer1msActive = true;
+                }
+                catch { }
+            }
+            if (!ntTimerActive)
+            {
+                try
+                {
+                    uint actual = 0;
+                    // Request 0.5 ms (5000 x 100ns) timer resolution to keep DX9 Sleep(1) frame pacing razor-flat for 1% Low.
+                    if (NativeMethods.NtSetTimerResolution(5000, true, out actual) == 0)
+                    {
+                        ntTimerActive = true;
+                        if (trace != null) trace.Mark("timer_resolution_100ns", actual);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void ReleaseHighResTimer()
+        {
+            if (ntTimerActive)
+            {
+                ntTimerActive = false;
+                try { uint actual; NativeMethods.NtSetTimerResolution(5000, false, out actual); } catch { }
+            }
+            if (timer1msActive)
+            {
+                timer1msActive = false;
+                try { NativeMethods.timeEndPeriod(1); } catch { }
+            }
+        }
+
+        public void Dispose()
+        {
+            ReleaseHighResTimer();
         }
     }
 
@@ -370,8 +735,11 @@ namespace KritikaOfflineLauncher
         public bool RepairOnly;
         public bool UseFastOverlay;
         public bool Diagnostic;
+        public bool MatchMonitorHz = true;
+        public bool NoEcoVram;
         public string Profile = Existing;
         public string SelfTestOut;
+        public string PerfDiagnoseOut;
         public string TracePath;
         public string DiagnosticFile = "Client.p4-session.log";
         public string Fps;
@@ -398,6 +766,9 @@ namespace KritikaOfflineLauncher
                     case "--self-test": options.SelfTest = true; break;
                     case "--repair-option": options.RepairOnly = true; break;
                     case "--fast-overlay": options.UseFastOverlay = true; break;
+                    case "--no-match-hz": options.MatchMonitorHz = false; break;
+                    case "--no-eco-vram": options.NoEcoVram = true; break;
+                    case "--perf-diagnose-out": options.PerfDiagnoseOut = Next(args, ref i); break;
                     case "--diagnostic": options.Diagnostic = true; break;
                     case "--diagnostic-log":
                         options.DiagnosticFile = Next(args, ref i);
@@ -420,9 +791,13 @@ namespace KritikaOfflineLauncher
                 RegexOptions.CultureInvariant)) throw new ArgumentException("诊断文件名不符合本地命名规则。");
             if (options.Profile != Existing && options.Profile != Baseline && !IsNamedProfile(options.Profile))
                 throw new ArgumentException("未知画质档位。");
-            if (options.Fps != null && options.Fps != "30" && options.Fps != "45" && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144"
-                && options.Fps != "165" && options.Fps != "240")
-                throw new ArgumentException("帧率仅允许 45 / 60 / 100 / 120 / 144 / 165 / 240。");
+            if (options.Fps != null)
+            {
+                int parsedFps;
+                if (!int.TryParse(options.Fps, NumberStyles.None, CultureInfo.InvariantCulture, out parsedFps)
+                    || parsedFps < 30 || parsedFps > 360)
+                    throw new ArgumentException("帧率仅允许 30 到 360 之间的整数。");
+            }
             if (options.RefreshLock != null && options.RefreshLock != "0" && options.RefreshLock != "1")
                 throw new ArgumentException("同步开关仅允许 0 或 1。");
             if (options.Profile == Baseline && (options.UseFastOverlay || options.Fps != null || options.RefreshLock != null))
@@ -593,7 +968,12 @@ namespace KritikaOfflineLauncher
                         case "Physx/enablevisualization":
                             if (!OneOf(v, "false")) throw new FormatException("布尔值不符合配置档规范。");
                             break;
-                        case "Physx/timestepinverse": if (!OneOf(v, "30", "45", "60", "90", "120", "144", "240")) throw new FormatException(k); break;
+                        case "Physx/timestepinverse":
+                            int stepHz;
+                            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out stepHz)
+                                || stepHz < 30 || stepHz > 240)
+                                throw new FormatException(k);
+                            break;
                         case "Physx/interation": if (!OneOf(v, "8", "10", "12", "16")) throw new FormatException(k); break;
                         case "Physx/gpuHeapSize": if (!OneOf(v, "32")) throw new FormatException(k); break;
                         case "Physx/hwPageMax": if (!OneOf(v, "256")) throw new FormatException(k); break;
@@ -601,7 +981,7 @@ namespace KritikaOfflineLauncher
                         default: throw new FormatException("预设包含未批准的系统节点：" + k);
                     }
                 }
-            if (caches > 256 * MiB) throw new FormatException("缓存总预算超过 256 MiB。");
+            if (caches > 384 * MiB) throw new FormatException("缓存总预算超过 384 MiB。");
         }
 
         private static IEnumerable<XmlElement> Elements(XmlElement node)
@@ -620,18 +1000,27 @@ namespace KritikaOfflineLauncher
             {
                 string type = child.GetAttribute("type");
                 string val = child.GetAttribute("value");
-                string expected = "uint32";
-                int min = 0, max = 1, value;
                 if (!seen.Add(child.Name) || child.HasChildNodes || child.Attributes.Count != 2)
                     throw new FormatException("重复或无效的 Option 值。");
+                if (child.Name == "EnableOffScreenEffect")
+                {
+                    if (type != "bool" || !OneOf(val, "true", "false"))
+                        throw new FormatException("Option 布尔值无效：" + child.Name);
+                    continue;
+                }
+                string expected = "uint32";
+                int min = 0, max = 1, value;
                 switch (child.Name)
                 {
-                    case "ForegroundMaxFrameRate": min = 20; max = 240; expected = "float"; break;
+                    case "ForegroundMaxFrameRate": min = 20; max = 360; expected = "float"; break;
                     case "BackgroundMaxFrameRate": min = 10; max = 60; expected = "float"; break;
                     case "RenderingDistance": min = 100; max = 1000; expected = "float"; break;
                     case "StarFilterQuality": case "BloomQuality": max = 3; expected = "int32"; break;
-                    case "ObjectQuantity": case "EffectPerformance": max = 2; break;
-                    case "FXAAEnable": case "ShadowRendering": case "BlurEffect": case "RefreshRateLock": break;
+                    case "LightMapQuality": max = 3; break;
+                    case "ObjectQuantity": case "EffectPerformance": case "TextureSize": max = 2; break;
+                    case "FXAAEnable": case "ShadowRendering": case "BlurEffect": case "RefreshRateLock":
+                    case "BackGlowEffect": case "DofEffect": case "DynamicLight": case "ClimateEffect":
+                    case "BillboardRendering": break;
                     default: throw new FormatException("未批准的 Option 节点：" + child.Name);
                 }
                 if (type != expected || !int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out value)
@@ -666,20 +1055,42 @@ namespace KritikaOfflineLauncher
             return true;
         }
 
-        public bool ApplyOption(XmlElement target, LaunchOptions flags)
+        public bool ApplyOption(XmlElement target, LaunchOptions flags, int? matchedFps)
         {
             bool changed = false;
             if (Option != null)
                 foreach (XmlElement o in Elements(Option))
                     changed |= SetOption(target, o.Name, o.GetAttribute("type"), o.GetAttribute("value"));
+            if (matchedFps.HasValue)
+                changed |= SetOption(target, "ForegroundMaxFrameRate", "float", matchedFps.Value.ToString(CultureInfo.InvariantCulture));
             if (flags.Fps != null) changed |= SetOption(target, "ForegroundMaxFrameRate", "float", flags.Fps);
             if (flags.RefreshLock != null) changed |= SetOption(target, "RefreshRateLock", "uint32", flags.RefreshLock);
             return changed;
         }
 
-        public string CreateSessionConfig(string source, string root, LaunchOptions flags)
+        private const string EcoVramDirectory = "fast_overlay_eco_vram";
+
+        public static bool HasEcoVramOverlay(string root)
         {
-            if (System == null && flags.Profile != LaunchOptions.Baseline && !flags.UseFastOverlay && !flags.Diagnostic)
+            try
+            {
+                string folder = Path.Combine(root, EcoVramDirectory);
+                string manifest = Path.Combine(folder, "eco_vram.manifest.json");
+                return Directory.Exists(folder)
+                    && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0
+                    && File.Exists(manifest)
+                    && (File.GetAttributes(manifest) & FileAttributes.ReparsePoint) == 0;
+            }
+            catch { return false; }
+        }
+
+        public string CreateSessionConfig(string source, string root, LaunchOptions flags, int? physxOverrideHz, out bool ecoVramMounted)
+        {
+            ecoVramMounted = false;
+            bool wantEcoVram = !flags.NoEcoVram && flags.Profile != LaunchOptions.Baseline
+                && P9Adapter.Eco(flags.Profile) && HasEcoVramOverlay(root);
+            if (System == null && flags.Profile != LaunchOptions.Baseline && !flags.UseFastOverlay
+                && !flags.Diagnostic && !physxOverrideHz.HasValue && !wantEcoVram)
                 return null;
             XmlDocument doc = ReadXml(source, 4 * MiB);
             XmlElement cfg = doc.DocumentElement;
@@ -691,6 +1102,11 @@ namespace KritikaOfflineLauncher
                     foreach (XmlElement val in Elements(section))
                         Child(to, val.Name, true).SetAttribute("value", val.GetAttribute("value"));
                 }
+            if (physxOverrideHz.HasValue && flags.Profile != LaunchOptions.Baseline)
+            {
+                XmlElement physx = Child(cfg, "Physx", true);
+                Child(physx, "timestepinverse", true).SetAttribute("value", physxOverrideHz.Value.ToString(CultureInfo.InvariantCulture));
+            }
             XmlElement resource = Child(cfg, "resource", false);
             if (resource != null && (flags.Profile == LaunchOptions.Baseline || flags.UseFastOverlay))
             {
@@ -705,6 +1121,15 @@ namespace KritikaOfflineLauncher
                 if (flags.UseFastOverlay) Child(resource, "path_6", true).SetAttribute("value", FastDirectory);
             }
             else if (flags.UseFastOverlay) throw new FormatException("原配置没有资源挂载区。");
+            if (resource != null && wantEcoVram)
+            {
+                XmlElement prev8 = Child(resource, "path_8", false);
+                if (prev8 == null || OneOf(prev8.GetAttribute("value"), "", EcoVramDirectory))
+                {
+                    Child(resource, "path_8", true).SetAttribute("value", EcoVramDirectory);
+                    ecoVramMounted = true;
+                }
+            }
             if (flags.Diagnostic)
             {
                 XmlElement logging = Child(cfg, "logging", true);
@@ -712,6 +1137,18 @@ namespace KritikaOfflineLauncher
                 Child(logging, "debuglogenable", true).SetAttribute("value", "true");
                 Child(logging, "debuglogfilebasename_client", true).SetAttribute("value", flags.DiagnosticFile);
                 // Never turn on packet or UI tracing that could include sensitive data.
+            }
+            else
+            {
+                XmlElement logging = Child(cfg, "logging", false);
+                if (logging != null)
+                {
+                    // Prevent disk log flushes from stalling the DX9 render thread in normal play.
+                    Child(logging, "enable", true).SetAttribute("value", "false");
+                    Child(logging, "debuglogenable", true).SetAttribute("value", "false");
+                    Child(logging, "uidebuglogenable", true).SetAttribute("value", "false");
+                    Child(logging, "uilogenable", true).SetAttribute("value", "false");
+                }
             }
             string path = Path.Combine(root, ".p4-session-" + Guid.NewGuid().ToString("N") + ".xml");
             try
@@ -884,7 +1321,7 @@ namespace KritikaOfflineLauncher
         private void RunSequential()
         {
             byte[] buffer = new byte[1024 * 1024];
-            while (!stopped && thermal.Level<2 && clock.ElapsedMilliseconds < 6000)
+            while (!stopped && thermal.Level<2 && clock.ElapsedMilliseconds < 9000)
             {
                 Work work;
                 lock (jobs) { if (jobs.Count == 0) return; work = jobs.Dequeue(); }
@@ -894,7 +1331,7 @@ namespace KritikaOfflineLauncher
                         FileShare.ReadWrite | FileShare.Delete, buffer.Length, FileOptions.SequentialScan))
                     {
                         long left = work.Bytes;
-                        while (left > 0 && !stopped && thermal.Level<2 && clock.ElapsedMilliseconds < 6000)
+                        while (left > 0 && !stopped && thermal.Level<2 && clock.ElapsedMilliseconds < 9000)
                         {
                             int n = f.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                             if (n == 0) break;
@@ -976,6 +1413,7 @@ namespace KritikaOfflineLauncher
                     catch (UnauthorizedAccessException) { return 9; }
                 }
                 if (flags.P6Combo != null) return RunP6Combo(baseDir, flags);
+                if (!string.IsNullOrEmpty(flags.PerfDiagnoseOut)) return RunPerfDiagnose(baseDir, flags);
                 if (flags.SelfTest) return RunSelfTest(baseDir, flags.SelfTestOut);
                 return RunWithDesktop(baseDir, flags);
             }
@@ -1153,17 +1591,128 @@ namespace KritikaOfflineLauncher
             return !selectedValid ? 9 : complete ? 0 : 7;
         }
 
+        private static int RunPerfDiagnose(string root, LaunchOptions flags)
+        {
+            int displayHz = P9Adapter.ActiveDisplayHz();
+            bool battery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
+            int? targetFps, physxHz;
+            P9Adapter.ResolveFrameTarget(flags.Profile, displayHz, battery, flags.Fps, flags.MatchMonitorHz, out targetFps, out physxHz);
+            int physicalCores, logicalProcessors, gameMask, serverMask;
+            P9Adapter.QueryCpuTopology(out physicalCores, out logicalProcessors);
+            P9Adapter.ComputeAffinityMasks(physicalCores, logicalProcessors, out gameMask, out serverMask);
+
+            bool timer1msOk = false;
+            bool ntTimerOk = false;
+            uint ntActual100ns = 0;
+            bool powerThrottleApiOk = false;
+            try
+            {
+                if (NativeMethods.timeBeginPeriod(1) == 0)
+                {
+                    timer1msOk = true;
+                    NativeMethods.timeEndPeriod(1);
+                }
+            }
+            catch { }
+            try
+            {
+                if (NativeMethods.NtSetTimerResolution(5000, true, out ntActual100ns) == 0)
+                {
+                    ntTimerOk = true;
+                    uint ignore;
+                    NativeMethods.NtSetTimerResolution(5000, false, out ignore);
+                }
+            }
+            catch { }
+            try
+            {
+                using (Process self = Process.GetCurrentProcess())
+                    powerThrottleApiOk = NativeMethods.TrySetPowerThrottling(self.Handle, false);
+            }
+            catch { }
+
+            List<string> validP9 = new List<string>();
+            List<string> invalidP9 = new List<string>();
+            foreach (string name in LaunchOptions.Names)
+            {
+                if (!LaunchOptions.IsP9Profile(name)) continue;
+                string f = Path.Combine(root, "profiles", "p9", name + ".xml");
+                if (!File.Exists(f)) continue;
+                if (ProfileIsValid(root, new LaunchOptions { Profile = name })) validP9.Add(name);
+                else invalidP9.Add(name);
+            }
+
+            bool ecoVramPresent = ProfileSettings.HasEcoVramOverlay(root);
+            bool warmupListPresent = File.Exists(Path.Combine(root, "p9_warmup_paths.txt"));
+            int warmupCount = 0;
+            if (warmupListPresent)
+            {
+                try { foreach (string line in File.ReadLines(Path.Combine(root, "p9_warmup_paths.txt"))) if (!string.IsNullOrWhiteSpace(line)) warmupCount++; }
+                catch { }
+            }
+
+            string json = "{\r\n" +
+                string.Format(CultureInfo.InvariantCulture,
+                "  \"perf_diagnose\": true,\r\n" +
+                "  \"selected_profile\": \"{0}\",\r\n" +
+                "  \"is_eco_profile\": {1},\r\n" +
+                "  \"on_battery\": {2},\r\n" +
+                "  \"active_display_hz\": {3},\r\n" +
+                "  \"match_monitor_hz\": {4},\r\n" +
+                "  \"resolved_target_fps\": {5},\r\n" +
+                "  \"resolved_physx_hz\": {6},\r\n" +
+                "  \"physical_cores\": {7},\r\n" +
+                "  \"logical_processors\": {8},\r\n" +
+                "  \"game_affinity_mask_hex\": \"0x{9:X}\",\r\n" +
+                "  \"server_affinity_mask_hex\": \"0x{10:X}\",\r\n" +
+                "  \"winmm_1ms_timer_ok\": {11},\r\n" +
+                "  \"nt_half_ms_timer_ok\": {12},\r\n" +
+                "  \"nt_actual_resolution_100ns\": {13},\r\n" +
+                "  \"power_throttling_api_ok\": {14},\r\n" +
+                "  \"eco_vram_overlay_ready\": {15},\r\n" +
+                "  \"warmup_paths_count\": {16},\r\n" +
+                "  \"valid_p9_profiles\": {17},\r\n" +
+                "  \"invalid_p9_profiles\": {18}\r\n",
+                flags.Profile,
+                JsonBool(P9Adapter.Eco(flags.Profile)),
+                JsonBool(battery),
+                displayHz,
+                JsonBool(flags.MatchMonitorHz),
+                targetFps.HasValue ? targetFps.Value.ToString(CultureInfo.InvariantCulture) : "null",
+                physxHz.HasValue ? physxHz.Value.ToString(CultureInfo.InvariantCulture) : "null",
+                physicalCores,
+                logicalProcessors,
+                gameMask,
+                serverMask,
+                JsonBool(timer1msOk),
+                JsonBool(ntTimerOk),
+                ntActual100ns,
+                JsonBool(powerThrottleApiOk),
+                JsonBool(ecoVramPresent),
+                warmupCount,
+                JsonStrings(validP9),
+                JsonStrings(invalidP9)) +
+                "}\r\n";
+
+            File.WriteAllText(flags.PerfDiagnoseOut, json, new UTF8Encoding(false));
+            return invalidP9.Count == 0 ? 0 : 9;
+        }
+
         private static int Launch(string baseDir, LaunchOptions flags, LaunchTrace trace)
         {
             trace.Mark("launcher_start");
             ProfileSettings profile = ProfileSettings.Read(baseDir, flags);
             trace.Mark("adapter_profile_index", Array.IndexOf(LaunchOptions.Names, flags.Profile));
             trace.Mark("sequential_warmup_mib", profile.WarmupMiB);
+            int activeHz = P9Adapter.ActiveDisplayHz();
+            bool onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
+            int? targetFps, physxHz;
+            P9Adapter.ResolveFrameTarget(flags.Profile, activeHz, onBattery, flags.Fps, flags.MatchMonitorHz, out targetFps, out physxHz);
             if (flags.RepairOnly)
             {
                 using (Process active = FindRunningGame(Path.Combine(baseDir, "JFZR.exe")))
                     if (active != null) throw new IOException("请先关闭当前本地客户端。");
-                EnsureSafeOptionXml(Path.Combine(baseDir, "option.xml"), profile, flags);
+                EnsureSafeOptionXml(Path.Combine(baseDir, "option.xml"), profile, flags, targetFps);
                 return 0;
             }
             string gameExe = Path.Combine(baseDir, "JFZR.exe");
@@ -1217,6 +1766,7 @@ namespace KritikaOfflineLauncher
                 SplashForm splash = null;
                 FileCacheWarmer warmer = null;
                 var thermal=new ThermalMonitor();
+                FramePacingGovernor governor = null;
                 NotifyIcon tray = null;
                 string sessionConfig = null;
                 Process gameProc = null;
@@ -1333,10 +1883,14 @@ namespace KritikaOfflineLauncher
                     }
 
                     trace.Mark("server_ports_ready");
-                    sessionConfig = profile.CreateSessionConfig(configXml, baseDir, flags);
-                    EnsureSafeOptionXml(optionXml, profile, flags);
+                    bool ecoVramMounted;
+                    sessionConfig = profile.CreateSessionConfig(configXml, baseDir, flags, physxHz, out ecoVramMounted);
+                    EnsureSafeOptionXml(optionXml, profile, flags, targetFps);
                     trace.Mark("display_option_prepared");
-                    trace.Mark("desktop_refresh_hz", DesktopRefreshRate());
+                    trace.Mark("desktop_refresh_hz", activeHz > 0 ? activeHz : DesktopRefreshRate());
+                    if (targetFps.HasValue) trace.Mark("target_fps_matched_hz", targetFps.Value);
+                    if (physxHz.HasValue) trace.Mark("physx_step_hz", physxHz.Value);
+                    if (ecoVramMounted) trace.Mark("eco_vram_overlay_mounted", 1);
                     trace.Status(splash, "服务端已就绪，正在启动客户端");
                     Application.DoEvents();
 
@@ -1353,6 +1907,13 @@ namespace KritikaOfflineLauncher
                         return 5;
                     }
                     trace.Mark("client_started", gameProc.Id);
+                    if (flags.Profile != LaunchOptions.Baseline)
+                    {
+                        int physCores, logProcs, gameMask, srvMask;
+                        P9Adapter.QueryCpuTopology(out physCores, out logProcs);
+                        P9Adapter.ComputeAffinityMasks(physCores, logProcs, out gameMask, out srvMask);
+                        governor = new FramePacingGovernor(gameProc, startedServerByMe ? serverProc : null, onBattery, gameMask, srvMask, trace);
+                    }
                     long hideDeadline = trace.Milliseconds + 120000;
                     int lastShown = -1;
                     bool shown = false;
@@ -1391,6 +1952,7 @@ namespace KritikaOfflineLauncher
                     while (!P9Adapter.WaitForExit(gameProc))
                     {
                         Application.DoEvents();
+                        if (governor != null) governor.Update(thermal.Level);
                         if (trace.Milliseconds < nextSample) continue;
                         nextSample = trace.Milliseconds + 1500;
                         int temperature=thermal.Level;
@@ -1434,6 +1996,7 @@ namespace KritikaOfflineLauncher
                 finally
                 {
                     CloseSplash(splash);
+                    if (governor != null) { try { governor.Dispose(); } catch { } }
                     thermal.Stop();
                     if (warmer != null) warmer.Dispose();
                     if (tray != null) { tray.Visible = false; tray.ContextMenuStrip.Dispose(); tray.Dispose(); }
@@ -1689,7 +2252,7 @@ namespace KritikaOfflineLauncher
             return options;
         }
 
-        private static void EnsureSafeOptionXml(string path, ProfileSettings profile, LaunchOptions flags)
+        private static void EnsureSafeOptionXml(string path, ProfileSettings profile, LaunchOptions flags, int? matchedFps)
         {
             int boundW, boundH, workW, workH;
             GetLogicalScreenMetrics(out boundW, out boundH, out workW, out workH);
@@ -1737,7 +2300,9 @@ namespace KritikaOfflineLauncher
             bool validRes = res != null && res.GetAttribute("type") == "int2" && m.Success &&
                 int.TryParse(m.Groups[1].Value, out w) && int.TryParse(m.Groups[2].Value, out h) &&
                 w >= 640 && h >= 480 && w <= maxW && h <= maxH && IsEnumeratedDisplayMode(w, h);
-            if (flags.Profile == "ultrabook-intel-cool-45fps")
+            if (flags.Profile == "ultrabook-intel-cool-45fps"
+                || flags.Profile == "ultrabook-igpu-cool-45fps"
+                || flags.Profile == "potato-512mb-720p-30fps")
             {
                 int[,] sizes = { { 1280, 720 }, { 1366, 768 }, { 1280, 768 } };
                 for (int i = 0; i < sizes.GetLength(0); ++i)
@@ -1757,7 +2322,7 @@ namespace KritikaOfflineLauncher
             }
             if (!validRes || !validMode)
                 forceWrite |= ProfileSettings.SetOption(opt, "ScreenMode", "uint32", "0");
-            forceWrite |= profile.ApplyOption(opt, flags);
+            forceWrite |= profile.ApplyOption(opt, flags, matchedFps);
             if (forceWrite) WriteUtf16LeXml(path, doc);
         }
 
