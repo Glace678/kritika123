@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <new>
 #include <vector>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 static size_t allocations = 0;
 void *operator new(std::size_t n)
 {
@@ -20,11 +23,15 @@ void *operator new(std::size_t n, std::align_val_t alignment)
 {
     ++allocations;
     size_t a = size_t(alignment);
-    if (void *p = std::aligned_alloc(a, (n + a - 1) / a * a))
+#ifdef _WIN32
+    void *p = _aligned_malloc((n + a - 1) / a * a, a);
+#else
+    void *p = std::aligned_alloc(a, (n + a - 1) / a * a);
+#endif
+    if (p)
     {
         return p;
     }
-
     throw std::bad_alloc{};
 }
 void operator delete(void *p) noexcept
@@ -37,11 +44,19 @@ void operator delete(void *p, std::size_t) noexcept
 }
 void operator delete(void *p, std::align_val_t) noexcept
 {
+#ifdef _WIN32
+    _aligned_free(p);
+#else
     std::free(p);
+#endif
 }
 void operator delete(void *p, std::size_t, std::align_val_t) noexcept
 {
+#ifdef _WIN32
+    _aligned_free(p);
+#else
     std::free(p);
+#endif
 }
 int main(int argc, char **argv)
 {

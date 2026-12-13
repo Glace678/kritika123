@@ -407,7 +407,11 @@ foreach ($file in $files) {
     $ternary = $tree.FindAll({param($node) $node.GetType().Name -eq 'TernaryExpressionAst'},$true)
     $modern = @($tokens | Where-Object { $modernKinds -contains $_.Kind.ToString() })
     $syntax = @($err | ForEach-Object {$_.Extent.StartLineNumber})
+    $modernErr = @($err | Where-Object {
+        $_.Extent.StartScriptPosition.Line -match '\?\?=|\?\?|\?\.|\?\[|&&|\|\|'
+    } | ForEach-Object {$_.Extent.StartLineNumber})
     $forbidden = @($modern + @($ternary) | ForEach-Object {$_.Extent.StartLineNumber})
+    $forbidden = @($forbidden + $modernErr | Sort-Object -Unique)
     $packed = @()
     for ($i = 0; $i -lt $tokens.Length - 1; $i++) {
         $token = $tokens[$i]
