@@ -1,8 +1,8 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Status','Install','Rollback')][string]$Action = 'Status',
-    [string]$DllPath = '',
-    [string]$GameDir = ''
+[ValidateSet('Status', 'Install', 'Rollback')][string]$Action = 'Status',
+[string]$DllPath = '',
+[string]$GameDir = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -19,12 +19,18 @@ function Test-Pe32X86([string]$Path) {
     $fs = [IO.File]::OpenRead($Path)
     try {
         $br = New-Object IO.BinaryReader($fs)
-        if ($fs.Length -lt 64 -or $br.ReadUInt16() -ne 0x5A4D) { return $false }
+        if ($fs.Length -lt 64 -or $br.ReadUInt16() -ne 0x5A4D) {
+            return $false
+        }
         $fs.Position = 60
         $off = $br.ReadUInt32()
-        if ($off -lt 64 -or $off -gt ($fs.Length - 26)) { return $false }
+        if ($off -lt 64 -or $off -gt ($fs.Length - 26)) {
+            return $false
+        }
         $fs.Position = $off
-        if ($br.ReadUInt32() -ne 0x00004550) { return $false }
+        if ($br.ReadUInt32() -ne 0x00004550) {
+            return $false
+        }
         $machine = $br.ReadUInt16()
         return ($machine -eq 0x014C)
     } finally {
@@ -36,7 +42,9 @@ if ($Action -eq 'Status') {
     $installed = [IO.File]::Exists($targetDll)
     $managed = [IO.File]::Exists($stateFile)
     $isX86 = $false
-    if ($installed) { $isX86 = Test-Pe32X86 $targetDll }
+    if ($installed) {
+        $isX86 = Test-Pe32X86 $targetDll
+    }
     $info = [ordered]@{
         game_dir = $GameDir
         d3d9_dll_present = $installed
@@ -56,12 +64,16 @@ if ($Action -eq 'Rollback') {
     $meta = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
     if ([IO.File]::Exists($targetDll)) {
         $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $targetDll).Hash.ToLowerInvariant()
-        if ($sha -cne $meta.dll_sha256) { throw 'Refusing rollback: d3d9.dll was modified outside manage-dxvk.ps1.' }
+        if ($sha -cne $meta.dll_sha256) {
+            throw 'Refusing rollback: d3d9.dll was modified outside manage-dxvk.ps1.'
+        }
         [IO.File]::Delete($targetDll)
     }
     if ([IO.File]::Exists($targetConf)) {
         $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $targetConf).Hash.ToLowerInvariant()
-        if ($sha -cne $meta.conf_sha256) { throw 'Refusing rollback: dxvk.conf was modified outside manage-dxvk.ps1.' }
+        if ($sha -cne $meta.conf_sha256) {
+            throw 'Refusing rollback: dxvk.conf was modified outside manage-dxvk.ps1.'
+        }
         [IO.File]::Delete($targetConf)
     }
     [IO.File]::Delete($stateFile)
@@ -79,17 +91,19 @@ if (!(Test-Pe32X86 $DllPath)) {
     throw 'Provided d3d9.dll is not a 32-bit x86 PE32 binary (JFZR.exe requires x32\d3d9.dll).'
 }
 $running = @(Get-Process -Name 'JFZR' -ErrorAction SilentlyContinue)
-if ($running.Count -gt 0) { throw 'Close JFZR.exe before installing DXVK.' }
+if ($running.Count -gt 0) {
+    throw 'Close JFZR.exe before installing DXVK.'
+}
 
 $confText = @(
-    '# Kritika (JFZR.exe 32-bit DX9) tuned DXVK config',
-    '# Frame rate cap & exact monitor-Hz lock are controlled by KritikaLauncher',
-    'd3d9.maxFrameRate = 0',
-    'd3d9.presentInterval = 0',
-    'd3d9.deferSurfaceCreation = True',
-    'd3d9.lenientClear = True',
-    'dxvk.enableGraphicsPipelineLibrary = Auto',
-    'dxvk.hud = 0'
+'# Kritika (JFZR.exe 32-bit DX9) tuned DXVK config',
+'# Frame rate cap & exact monitor-Hz lock are controlled by KritikaLauncher',
+'d3d9.maxFrameRate = 0',
+'d3d9.presentInterval = 0',
+'d3d9.deferSurfaceCreation = True',
+'d3d9.lenientClear = True',
+'dxvk.enableGraphicsPipelineLibrary = Auto',
+'dxvk.hud = 0'
 ) -join "`r`n"
 [IO.File]::Copy($DllPath, $targetDll, $true)
 [IO.File]::WriteAllText($targetConf, ($confText + "`r`n"), (New-Object Text.UTF8Encoding($false)))

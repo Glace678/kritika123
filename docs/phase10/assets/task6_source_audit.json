@@ -1,0 +1,77 @@
+{
+  "scope": "Task 6 only; parent repository-wide gate is separate",
+  "sources": {
+    "tools/p9_qem.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 107,
+      "maxFunctionEffectiveLines": 47,
+      "maxControlDepth": 3
+    },
+    "tools/p9_character_lod_compiler.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 109,
+      "maxFunctionEffectiveLines": 26,
+      "maxControlDepth": 2
+    },
+    "tools/p10_assets_bench.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 109,
+      "maxFunctionEffectiveLines": 30,
+      "maxControlDepth": 3
+    },
+    "tools/p10_assets_color.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 102,
+      "maxFunctionEffectiveLines": 20,
+      "maxControlDepth": 1
+    },
+    "tools/p10_assets_guard.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 106,
+      "maxFunctionEffectiveLines": 13,
+      "maxControlDepth": 1
+    },
+    "tools/p10_assets_mipmap.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 103,
+      "maxFunctionEffectiveLines": 30,
+      "maxControlDepth": 3
+    },
+    "tools/p10_assets_selftest.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 108,
+      "maxFunctionEffectiveLines": 39,
+      "maxControlDepth": 3
+    },
+    "tools/p10_assets_surface.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 107,
+      "maxFunctionEffectiveLines": 29,
+      "maxControlDepth": 3
+    },
+    "tools/p10_assets_topology.py": {
+      "nestedTernaries": 0,
+      "packedSemicolons": 0,
+      "oneLineCompoundBodies": 0,
+      "maxCodeLineLength": 108,
+      "maxFunctionEffectiveLines": 21,
+      "maxControlDepth": 3
+    }
+  }
+}

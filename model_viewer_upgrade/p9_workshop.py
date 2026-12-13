@@ -1,76 +1,91 @@
 """Loopback-only avatar and effects workshop. No external dependency/telemetry or filesystem browser."""
-from http.server import HTTPServer,BaseHTTPRequestHandler
+
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 import json
 import sys
 import tempfile
 
-ROOT=Path(__file__).resolve().parent
-sys.path.insert(0,str(ROOT.parent/'tools'))
-from p9_skeleton_anim_studio import sample,reconcile,write_glb
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "tools"))
+from p9_skeleton_anim_studio import sample, reconcile, write_glb
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self,*args):
+    def log_message(self, *args):
         pass
 
-    def reply(self,data,kind,status=200):
+    def reply(self, data, kind, status=200):
         self.send_response(status)
-        self.send_header('Content-Type',kind)
-        self.send_header('Content-Length',str(len(data)))
-        self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; "
-                          "frame-ancestors 'none'; base-uri 'none'; connect-src 'self'")
-        self.send_header('Cache-Control','no-store')
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; "
+            "frame-ancestors 'none'; base-uri 'none'; connect-src 'self'",
+        )
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
     def local(self):
-        addr='127.0.0.1:'+str(self.server.server_port)
-        return self.headers.get('Host')==addr and self.headers.get('Origin','http://'+addr)=='http://'+addr
+        addr = "127.0.0.1:" + str(self.server.server_port)
+        return (
+            self.headers.get("Host") == addr
+            and self.headers.get("Origin", "http://" + addr) == "http://" + addr
+        )
 
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if self.path=='/':
-            return self.reply((ROOT/'p9.html').read_bytes(),'text/html; charset=utf-8')
-        if self.path=='/view.js':
-            return self.reply((ROOT/'p9_view.js').read_bytes(),'application/javascript')
-        if self.path=='/sample':
-            return self.reply(json.dumps(reconcile(sample())[0]).encode(),'application/json')
+        if self.path == "/":
+            return self.reply((ROOT / "p9.html").read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/view.js":
+            return self.reply((ROOT / "p9_view.js").read_bytes(), "application/javascript")
+        if self.path == "/sample":
+            return self.reply(json.dumps(reconcile(sample())[0]).encode(), "application/json")
         self.send_error(404)
 
     def do_POST(self):
         if not self.local():
             return self.send_error(403)
-        if self.path not in ('/audit','/export'):
+        if self.path not in ("/audit", "/export"):
             return self.send_error(404)
-        if self.headers.get_content_type()!='application/json':
+        if self.headers.get_content_type() != "application/json":
             return self.send_error(415)
         try:
-            n=int(self.headers['Content-Length'])
-            if n<2 or n>4_194_304:
+            n = int(self.headers["Content-Length"])
+            if n < 2 or n > 4_194_304:
                 return self.send_error(413)
-            doc=json.loads(self.rfile.read(n))
-            if len(doc['bones'])>128 or sum(len(p['positions']) for p in doc['primitives'])>40000:
+            doc = json.loads(self.rfile.read(n))
+            if len(doc["bones"]) > 128 or sum(len(p["positions"]) for p in doc["primitives"]) > 40000:
                 return self.send_error(413)
-            fixed,score=reconcile(doc)
-            if self.path=='/audit':
-                result=json.dumps({'document':fixed,'report':score},allow_nan=False).encode()
-                return self.reply(result,'application/json')
+            fixed, score = reconcile(doc)
+            if self.path == "/audit":
+                result = json.dumps({"document": fixed, "report": score}, allow_nan=False).encode()
+                return self.reply(result, "application/json")
             with tempfile.TemporaryDirectory() as tmp:
-                path=Path(tmp)/'view.glb'
-                write_glb(fixed,path)
-                return self.reply(path.read_bytes(),'model/gltf-binary')
-        except (ValueError,TypeError,ArithmeticError,KeyError,IndexError,RecursionError,AttributeError):
-            self.reply(b'{"error":"unsupported or invalid rig"}','application/json',422)
+                path = Path(tmp) / "view.glb"
+                write_glb(fixed, path)
+                return self.reply(path.read_bytes(), "model/gltf-binary")
+        except (
+            ValueError,
+            TypeError,
+            ArithmeticError,
+            KeyError,
+            IndexError,
+            RecursionError,
+            AttributeError,
+        ):
+            self.reply(b'{"error":"unsupported or invalid rig"}', "application/json", 422)
 
 
 def server(port=0):
-    return HTTPServer(('127.0.0.1',port),Handler)
+    return HTTPServer(("127.0.0.1", port), Handler)
 
 
-if __name__=='__main__':
+if __name__ == "__main__":
     with server() as app:
-        print('Open http://127.0.0.1:'+str(app.server_port)+'/',flush=True)
+        print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
         app.serve_forever()

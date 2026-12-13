@@ -36,16 +36,16 @@ def no_links(path):
             attrs = p.lstat()
         except FileNotFoundError:
             continue
-        require(not stat.S_ISLNK(attrs.st_mode) and
-                not (getattr(attrs, "st_file_attributes", 0) & 0x400),
-                f"link/reparse point refused: {p.name}")
+        require(
+            not stat.S_ISLNK(attrs.st_mode) and not (getattr(attrs, "st_file_attributes", 0) & 0x400),
+            f"link/reparse point refused: {p.name}",
+        )
     return path
 
 
 def xml_text(path, maximum=4 * MIB):
     path = no_links(path)
-    require(path.is_file() and path.stat().st_size <= maximum,
-            f"missing or oversized XML: {path.name}")
+    require(path.is_file() and path.stat().st_size <= maximum, f"missing or oversized XML: {path.name}")
     raw = path.read_bytes()
     require(not raw.startswith(b"\xfe\xff"), f"unexpected UTF-16BE: {path.name}")
     if raw.startswith(b"\xff\xfe"):
@@ -54,9 +54,8 @@ def xml_text(path, maximum=4 * MIB):
         bom, encoding = b"\xef\xbb\xbf", "utf-8"
     else:
         bom, encoding = b"", "utf-8"
-    text = raw[len(bom):].decode(encoding)
-    require(not re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.I),
-            f"DTD/entity rejected: {path.name}")
+    text = raw[len(bom) :].decode(encoding)
+    require(not re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.I), f"DTD/entity rejected: {path.name}")
     return text, encoding, bom
 
 
@@ -68,12 +67,14 @@ def signed_pe(path):
     """Only the owner-supplied reference PE is accepted, and never executed."""
     require(digest(path) == BUILD, "wrong PE hash")
     with path.open("rb") as f:
-        f.seek(0x3c)
+        f.seek(0x3C)
         offset = int.from_bytes(f.read(4), "little")
         f.seek(offset)
         header = f.read(26)
-    require(header[:4] == b"PE\x00\x00" and header[4:6] == b"\x4c\x01"
-            and header[24:26] == b"\x0b\x01", "expected PE32/x86 reference")
+    require(
+        header[:4] == b"PE\x00\x00" and header[4:6] == b"\x4c\x01" and header[24:26] == b"\x0b\x01",
+        "expected PE32/x86 reference",
+    )
     return {"machine": "x86", "large_address_aware": bool(header[22] & 0x20), "sha256": BUILD}
 
 

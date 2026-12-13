@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inspect the three legacy FX files offline; optionally run official FXC on Windows."""
+
 import argparse
 import hashlib
 import os
@@ -21,16 +22,27 @@ def inspect(path):
     includes = re.findall(r'(?m)^[ \t]*#include[ \t]+"([^"]+)"', text)
     cleaned = re.sub(r"/\*[\s\S]*?\*/|//[^\r\n]*", "", text)
     match = ENTRY.search(cleaned)
-    require(match is not None and match[1] == "ps_2_0" and
-            len(list(ENTRY.finditer(cleaned))) == 1, f"unexpected pixel shader entry: {path.name}")
-    body = re.search(r"\b" + re.escape(match[2]) + r"\s*\([^)]*\)\s*:\s*\w+\s*\{([^{}]+)\}",
-                     cleaned, re.S)
+    require(
+        match is not None and match[1] == "ps_2_0" and len(list(ENTRY.finditer(cleaned))) == 1,
+        f"unexpected pixel shader entry: {path.name}",
+    )
+    body = re.search(
+        r"\b" + re.escape(match[2]) + r"\s*\([^)]*\)\s*:\s*\w+\s*\{([^{}]+)\}", cleaned, re.S
+    )
     require(body is not None, "unable to isolate source-level pixel entry")
     value = body[1]
-    return {"sha256": digest(path), "bytes": path.stat().st_size, "includes": includes,
-            "profile": match[1], "entry": match[2], "tex2d_sites": len(re.findall(r"\btex2D\s*\(", value)),
-            "pow_sites": len(re.findall(r"\bpow\s*\(", value)), "multiply_operators": value.count("*"),
-            "native_instruction_slots": None, "source_preserved": True}
+    return {
+        "sha256": digest(path),
+        "bytes": path.stat().st_size,
+        "includes": includes,
+        "profile": match[1],
+        "entry": match[2],
+        "tex2d_sites": len(re.findall(r"\btex2D\s*\(", value)),
+        "pow_sites": len(re.findall(r"\bpow\s*\(", value)),
+        "multiply_operators": value.count("*"),
+        "native_instruction_slots": None,
+        "source_preserved": True,
+    }
 
 
 def compile_exact(fxc, path, row):
@@ -39,11 +51,25 @@ def compile_exact(fxc, path, row):
     with tempfile.TemporaryDirectory(prefix="kritika-fxc-") as work:
         asm = Path(work) / "native.asm"
         obj = Path(work) / "native.bin"
-        args = [str(fxc), "/nologo", "/O3", "/T", row["profile"], "/E", row["entry"],
-                "/Fc", str(asm), "/Fo", str(obj), str(path)]
+        args = [
+            str(fxc),
+            "/nologo",
+            "/O3",
+            "/T",
+            row["profile"],
+            "/E",
+            row["entry"],
+            "/Fc",
+            str(asm),
+            "/Fo",
+            str(obj),
+            str(path),
+        ]
         proc = subprocess.run(args, cwd=path.parent, capture_output=True, check=False, timeout=45)
-        require(proc.returncode == 0 and asm.is_file() and obj.is_file(),
-                f"native FXC failed for {path.name}; check the original includes and the legacy SDK")
+        require(
+            proc.returncode == 0 and asm.is_file() and obj.is_file(),
+            f"native FXC failed for {path.name}; check the original includes and the legacy SDK",
+        )
         listing = asm.read_text(encoding="utf-8", errors="replace")
         m = SLOT.search(listing)
         require(m is not None, "FXC listing had no instruction-slot line")
@@ -62,8 +88,10 @@ def main():
     folder = root / "AppleMain/ClientShaders"
     fxc = no_links(args.fxc) if args.fxc else None
     if fxc is not None:
-        require(os.name == "nt" and fxc.name.casefold() == "fxc.exe" and fxc.is_file(),
-                "native instruction count requires an official Windows fxc.exe")
+        require(
+            os.name == "nt" and fxc.name.casefold() == "fxc.exe" and fxc.is_file(),
+            "native instruction count requires an official Windows fxc.exe",
+        )
     result = {}
     for name in NAMES:
         path = source_only(folder, name)
@@ -71,8 +99,11 @@ def main():
         if fxc:
             compile_exact(fxc, path, row)
         result[name] = row
-    doc = {"schema": 1, "shader_files": result,
-           "scope": "original FX sources only; exact engine runtime/GPU output is not simulated"}
+    doc = {
+        "schema": 1,
+        "shader_files": result,
+        "scope": "original FX sources only; exact engine runtime/GPU output is not simulated",
+    }
     if fxc:
         doc["fxc_sha256"] = digest(fxc)
     if args.output:

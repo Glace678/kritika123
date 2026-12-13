@@ -6,6 +6,7 @@ kritika_test\fast_overlay_eco_vram\ so KritikaLauncher.exe can mount it as
 <path_8> on Eco/Ultrabook/Legacy profiles (-75% VRAM & upload bandwidth on
 oversized 3D/effect/map textures while keeping UI/Fonts/Damage numbers untouched).
 """
+
 import argparse
 import hashlib
 import json
@@ -14,8 +15,17 @@ import struct
 from pathlib import Path
 
 BC = {
-    b"DXT1": 8, b"DXT2": 16, b"DXT3": 16, b"DXT4": 16, b"DXT5": 16,
-    b"ATI1": 8, b"ATI2": 16, b"BC4S": 8, b"BC4U": 8, b"BC5S": 16, b"BC5U": 16,
+    b"DXT1": 8,
+    b"DXT2": 16,
+    b"DXT3": 16,
+    b"DXT4": 16,
+    b"DXT5": 16,
+    b"ATI1": 8,
+    b"ATI2": 16,
+    b"BC4S": 8,
+    b"BC4U": 8,
+    b"BC5S": 16,
+    b"BC5U": 16,
 }
 DXGI = {x: 8 if x in (70, 71, 72, 79, 80, 81) else 16 for x in (*range(70, 85), *range(94, 100))}
 EXCLUDED_PREFIXES = ("ui2/", "fonts/", "guidebook/")
@@ -99,13 +109,7 @@ def is_excluded(rel_posix: str) -> bool:
     return False
 
 
-def build(apple_main: Path, out_dir: Path, min_bytes: int, max_files: int) -> dict:
-    if not apple_main.is_dir():
-        raise SystemExit(f"AppleMain directory not found: {apple_main}")
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+def collect_dds_candidates(apple_main, min_bytes):
     candidates = []
     scanned = 0
     for p in apple_main.rglob("*"):
@@ -118,8 +122,10 @@ def build(apple_main: Path, out_dir: Path, min_bytes: int, max_files: int) -> di
         sz = p.stat().st_size
         if sz >= min_bytes:
             candidates.append((-sz, rel, p))
+    return candidates, scanned
 
-    candidates.sort()
+
+def write_eco_mip_overlays(out_dir, candidates, max_files):
     written = []
     skipped = {}
     before_total = 0
@@ -138,14 +144,28 @@ def build(apple_main: Path, out_dir: Path, min_bytes: int, max_files: int) -> di
         dst.write_bytes(dropped)
         before_total += len(raw)
         after_total += len(dropped)
-        written.append({
-            "path": rel,
-            "orig_bytes": len(raw),
-            "eco_bytes": len(dropped),
-            "orig_sha256": sha256_bytes(raw),
-            "eco_sha256": sha256_bytes(dropped),
-        })
+        written.append(
+            {
+                "path": rel,
+                "orig_bytes": len(raw),
+                "eco_bytes": len(dropped),
+                "orig_sha256": sha256_bytes(raw),
+                "eco_sha256": sha256_bytes(dropped),
+            }
+        )
+    return written, skipped, before_total, after_total
 
+
+def build(apple_main: Path, out_dir: Path, min_bytes: int, max_files: int) -> dict:
+    if not apple_main.is_dir():
+        raise SystemExit(f"AppleMain directory not found: {apple_main}")
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    candidates, scanned = collect_dds_candidates(apple_main, min_bytes)
+    candidates.sort()
+    written, skipped, before_total, after_total = write_eco_mip_overlays(out_dir, candidates, max_files)
     saving_pct = round((1.0 - after_total / before_total) * 100.0, 2) if before_total else 0.0
     manifest = {
         "schema": "kritika.eco_vram_overlay.v1",
@@ -172,10 +192,16 @@ def build(apple_main: Path, out_dir: Path, min_bytes: int, max_files: int) -> di
 def main() -> int:
     default_client = Path(__file__).resolve().parent.parent
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--resource-applemain", type=Path, default=default_client.parent / "Resource" / "AppleMain")
+    ap.add_argument(
+        "--resource-applemain", type=Path, default=default_client.parent / "Resource" / "AppleMain"
+    )
     ap.add_argument("--out", type=Path, default=default_client / "fast_overlay_eco_vram")
-    ap.add_argument("--tier", choices=("standard", "ultra-eco"), default="standard",
-                    help="standard (>=512 KiB, 1080p crisp) or ultra-eco (>=256 KiB, max VRAM savings for 512MB-1GB GPUs)")
+    ap.add_argument(
+        "--tier",
+        choices=("standard", "ultra-eco"),
+        default="standard",
+        help="standard (>=512 KiB, 1080p crisp) or ultra-eco (>=256 KiB, max VRAM savings for 512MB-1GB GPUs)",
+    )
     ap.add_argument("--min-bytes", type=int, default=0, help="Override minimum source DDS size in bytes")
     ap.add_argument("--max-files", type=int, default=6000)
     ap.add_argument("--clean", action="store_true", help="Remove fast_overlay_eco_vram cleanly")
@@ -189,7 +215,13 @@ def main() -> int:
             print(f"ALREADY_CLEAN {args.out}")
         return 0
 
-    min_bytes = args.min_bytes if args.min_bytes > 0 else (262144 if args.tier == "ultra-eco" else 524288)
+    if args.min_bytes > 0:
+        min_bytes = args.min_bytes
+    else:
+        if args.tier == "ultra-eco":
+            min_bytes = 262144
+        else:
+            min_bytes = 524288
     m = build(args.resource_applemain.resolve(), args.out.resolve(), min_bytes, args.max_files)
     summary = {k: v for k, v in m.items() if k != "files"}
     print(json.dumps(summary, indent=2, ensure_ascii=False))

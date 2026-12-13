@@ -36,12 +36,12 @@ FAST_OV = GAME_ROOT / "kritika_test" / "fast_overlay"
 FAST_OV_P4 = GAME_ROOT / "kritika_test" / "fast_overlay_p4"
 OUT_ROOT = GAME_ROOT / "kritika_test" / "fast_overlay_turbo"
 
-XML_DECL_RE = re.compile(r'<\?xml\b[^?]*\?>', re.IGNORECASE)
-LEADING_PROLOG_RE = re.compile(r'^(?:\s*(?:<!--.*?-->|<\?xml\b[^?]*\?>)\s*)+', re.IGNORECASE | re.DOTALL)
-WS_BETWEEN_TAGS_RE = re.compile(r'>[ \t\r\n]+<')
+XML_DECL_RE = re.compile(r"<\?xml\b[^?]*\?>", re.IGNORECASE)
+LEADING_PROLOG_RE = re.compile(r"^(?:\s*(?:<!--.*?-->|<\?xml\b[^?]*\?>)\s*)+", re.IGNORECASE | re.DOTALL)
+WS_BETWEEN_TAGS_RE = re.compile(r">[ \t\r\n]+<")
 EMPTY_PAIR_RE = re.compile(r'<([A-Za-z0-9_:-]+)((?:\s+[^>"\']*="[^"]*")*)\s*></\1>')
 LEAF_TYPE_RE = re.compile(r'(<[A-Za-z0-9_:-]+)\s+type="[^"]*"(\s+value="[^"]*"\s*/>)')
-SPACE_CLOSE_RE = re.compile(r'\s+/>')
+SPACE_CLOSE_RE = re.compile(r"\s+/>")
 
 # Exact 1-to-1 container type= canonicalizations verified against JFZR.exe slot[7] (0x100792c0).
 # Matching expectedTypeName hits the instant fast path (0x10079371: je 0x1007987e), skipping
@@ -52,29 +52,74 @@ TYPE_FIXES: tuple[tuple[str, str], ...] = (
     ('type="Apple::StaticDatabase::Quest::Condition"', 'type="Apple::Condition"'),
     ('type="Apple::Sdb::ItemOptionInfo::Status"', 'type="Apple::Sdb::BasicItemOptionInfo::Status"'),
     ('type="Apple::Sdb::StageInfo::AmbientSoundEvent"', 'type="Apple::AmbientSoundEvent"'),
-    ('type="Apple::Sdb::DailyTodoInfo::AcceptConditionInfo"', 'type="Apple::Sdb::DailyTodoInfo::ConditionInfo"'),
-    ('type="Apple::Sdb::SkillInfo::CreateProjectileIds"', 'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo::ProjectileOverrideInfo"'),
-    ('type="Apple::Sdb::ItemOptionInfo::EventOption"', 'type="Apple::Sdb::BasicItemOptionInfo::EventOption"'),
+    (
+        'type="Apple::Sdb::DailyTodoInfo::AcceptConditionInfo"',
+        'type="Apple::Sdb::DailyTodoInfo::ConditionInfo"',
+    ),
+    (
+        'type="Apple::Sdb::SkillInfo::CreateProjectileIds"',
+        'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo::ProjectileOverrideInfo"',
+    ),
+    (
+        'type="Apple::Sdb::ItemOptionInfo::EventOption"',
+        'type="Apple::Sdb::BasicItemOptionInfo::EventOption"',
+    ),
     ('type="Apple::Sdb::Skill::ActionListInfo"', 'type="Apple::Sdb::SkillInfo::_ActionListInfo"'),
     ('type="Apple::Sdb::Skill::SkillDetailInfo"', 'type="Apple::Sdb::SkillInfo::SkillDetailInfo"'),
     ('type="Apple::Sdb::DescParams::Params"', 'type="Apple::Sdb::SkillInfo::DescParamsInfo::ParamInfo"'),
-    ('type="Apple::StaticDatabase::Quest::Condition::NpcCondition"', 'type="Apple::Condition::NpcCondition"'),
+    (
+        'type="Apple::StaticDatabase::Quest::Condition::NpcCondition"',
+        'type="Apple::Condition::NpcCondition"',
+    ),
     ('type="Apple::Sdb::RaidInfo::StepClearReward"', 'type="Apple::Sdb::RaidInfo:::StepClearReward"'),
     ('type="associtive_array"', 'type="associative_array"'),
     ('type="Apple::Sdb::ArmorOverrideInfo"', 'type="Apple::Sdb::SkillTooltipInfo::ArmorOverrideInfo"'),
-    ('type="Apple::Sdb::SuperArmorCrashOverrideInfo"', 'type="Apple::Sdb::SkillTooltipInfo::SuperArmorCrashOverrideInfo"'),
-    ('type="Apple::Sdb::CreateProjectileInfo"', 'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo"'),
+    (
+        'type="Apple::Sdb::SuperArmorCrashOverrideInfo"',
+        'type="Apple::Sdb::SkillTooltipInfo::SuperArmorCrashOverrideInfo"',
+    ),
+    (
+        'type="Apple::Sdb::CreateProjectileInfo"',
+        'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo"',
+    ),
     ('type="Apple::Sdb::CreateProjectileIdsOverrideInfo"', 'type="array"'),
-    ('type="Apple::Sdb::Skill::IncreaseStatusInfo"', 'type="Apple::Sdb::SkillInfo::SkillInfo::IncreaseStatusInfo"'),
+    (
+        'type="Apple::Sdb::Skill::IncreaseStatusInfo"',
+        'type="Apple::Sdb::SkillInfo::SkillInfo::IncreaseStatusInfo"',
+    ),
     ('type="MeshInfo"', 'type="Apple::Sdb::ClassInfo::CustomizingInfo::CustomizingPartInfo::MeshInfo"'),
-    ('type="Apple::Sdb::ItemOptionInfo::MasteryStatusInfo::MasteryStatus"', 'type="Apple::Sdb::BasicItemOptionInfo::MasteryStatusInfo::MasteryStatus"'),
+    (
+        'type="Apple::Sdb::ItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
+        'type="Apple::Sdb::BasicItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
+    ),
     ('type="Apple::Sdb::DescParams"', 'type="Apple::Sdb::SkillInfo::DescParamsInfo"'),
     ('type="Apple::Sdb::Effectinfo"', 'type="Apple::Sdb::EffectInfo"'),
-    ('type="Apple::Sdb::FixedNpcinfo::RandomStandingAnimationInfo::Pose"', 'type="Apple::Sdb::FixedNpcInfo::RandomStandingAnimationInfo::Pose"'),
-    ('type="Apple::Sdb::QuestInfo::EventInfo::CreateNpc"', 'type="Apple::Sdb::QuestInfo::CreateNpcInfo::CreateNpc"'),
+    (
+        'type="Apple::Sdb::FixedNpcinfo::RandomStandingAnimationInfo::Pose"',
+        'type="Apple::Sdb::FixedNpcInfo::RandomStandingAnimationInfo::Pose"',
+    ),
+    (
+        'type="Apple::Sdb::QuestInfo::EventInfo::CreateNpc"',
+        'type="Apple::Sdb::QuestInfo::CreateNpcInfo::CreateNpc"',
+    ),
     ('type="Apple::ItemInfo::Extend"', 'type="Apple::Sdb::ItemInfo::Extend"'),
-    ('type="Apple::Sdb::EnhanceSupportInfo::DestroyPreventItemInfo"', 'type="Apple::Sdb::DestroyPreventItemInfo"'),
+    (
+        'type="Apple::Sdb::EnhanceSupportInfo::DestroyPreventItemInfo"',
+        'type="Apple::Sdb::DestroyPreventItemInfo"',
+    ),
 )
+
+
+def update_xml_quote_state(character, quote, in_tag):
+    if quote:
+        if character == quote:
+            quote = ""
+        return quote, in_tag
+    if character in ('"', "'"):
+        quote = character
+    elif character == ">":
+        in_tag = False
+    return quote, in_tag
 
 
 def strip_xml_comments_safe(text: str) -> str:
@@ -108,21 +153,17 @@ def strip_xml_comments_safe(text: str) -> str:
             i += 1
         else:
             ch = text[i]
-            if quote:
-                if ch == quote:
-                    quote = ""
-            else:
-                if ch in ('"', "'"):
-                    quote = ch
-                elif ch == ">":
-                    in_tag = False
+            quote, in_tag = update_xml_quote_state(ch, quote, in_tag)
             out.append(ch)
             i += 1
     return "".join(out)
 
 
 def xml_signature(text: str) -> tuple[int, int, int, int] | None:
-    """Return (elem_count, non_leaf_type_attr_count, value_attr_count, text_nonws_len) if well-formed XML, else None."""
+    (
+        "Return (elem_count, non_leaf_type_attr_count, value_attr_count, "
+        "text_nonws_len) if well-formed XML, else None."
+    )
     try:
         root = ET.fromstring(text)
     except ET.ParseError:
@@ -133,7 +174,7 @@ def xml_signature(text: str) -> tuple[int, int, int, int] | None:
     tlen = 0
     for e in root.iter():
         elems += 1
-        is_leaf_val = (len(e) == 0 and not (e.text and e.text.strip()) and "value" in e.attrib)
+        is_leaf_val = len(e) == 0 and not (e.text and e.text.strip()) and "value" in e.attrib
         if "value" in e.attrib:
             val_attrs += 1
         for k in e.attrib:
@@ -216,8 +257,8 @@ def build_gpu_table(dst_path: Path) -> tuple[int, int]:
             '            <item type="pair">\n'
             '                <key type="string" value="amd radeon(tm) graphics" />\n'
             '                <value type="int32" value="5501" />\n'
-            '            </item>\n'
-            '        </AMD>'
+            "            </item>\n"
+            "        </AMD>"
         )
         txt = txt.replace("        </AMD>", entry, 1)
     if '"gameviewer virtual display adapter"' not in low:
@@ -225,8 +266,8 @@ def build_gpu_table(dst_path: Path) -> tuple[int, int]:
             '            <item type="pair">\n'
             '                <key type="string" value="gameviewer virtual display adapter" />\n'
             '                <value type="int32" value="5501" />\n'
-            '            </item>\n'
-            '        </Etc>'
+            "            </item>\n"
+            "        </Etc>"
         )
         txt = txt.replace("        </Etc>", entry, 1)
 
@@ -309,21 +350,7 @@ def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
     }
 
 
-def main() -> int:
-    t0 = time.perf_counter()
-    if not RES_COMMON_DB.is_dir():
-        print(f"ERROR: Missing {RES_COMMON_DB}", file=sys.stderr)
-        return 1
-
-    stage = OUT_ROOT.parent / (OUT_ROOT.name + ".staging")
-    if stage.exists():
-        shutil.rmtree(stage)
-    stage.mkdir(parents=True, exist_ok=True)
-
-    # 1. GPU PerformanceStateReferenceTable.xml (instant RTX 5060 Ti / AMD / GameViewer hit)
-    gpu_orig, gpu_new = build_gpu_table(stage / "PerformanceStateReferenceTable.xml")
-    print(f"[GPU Table] {gpu_orig:,} B -> {gpu_new:,} B (UTF-8 minified, RTX 5060 Ti + AMD + GameViewer)")
-
+def stage_turbo_extras(stage):
     # 2. Copy verified 144Hz quality presets & DropRuleInfos.xml (224 B)
     # NOTE: Do NOT place FontConfig.txt here without FontConfig_zh-Hans.txt — Scaleform resolves
     # FontConfig_<lang>.txt relative to the directory containing FontConfig.txt (already served by path_6=fast_overlay_p4).
@@ -341,11 +368,17 @@ def main() -> int:
 
     # Convert DropRuleInfos.xml stub to bare UTF-8 root tag too
     drop_raw = (FAST_OV / "Database" / "DropRuleInfos.xml").read_bytes()
-    drop_txt = drop_raw.decode("utf-16") if drop_raw[:2] in (b"\xff\xfe", b"\xfe\xff") else drop_raw.decode("utf-8-sig")
+    drop_txt = (
+        drop_raw.decode("utf-16")
+        if drop_raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+        else drop_raw.decode("utf-8-sig")
+    )
     drop_clean = LEADING_PROLOG_RE.sub("", drop_txt, count=1).lstrip()
     drop_min = WS_BETWEEN_TAGS_RE.sub("><", drop_clean).strip()
     (stage / "Database" / "DropRuleInfos.xml").write_bytes(drop_min.encode("utf-8"))
 
+
+def compact_database_jobs(stage):
     # 3. Collect ALL XML files in Resource\Common\Database (excluding DropRuleInfos.xml & DropRules/*)
     jobs: list[tuple[str, str]] = []
     skipped_drop = 0
@@ -358,7 +391,10 @@ def main() -> int:
         dst = stage / "Database" / rel
         jobs.append((str(src), str(dst)))
 
-    print(f"[Database XMLs] Processing {len(jobs)} files (skipped {skipped_drop} server-only DropRules files) with {os.cpu_count()} workers...")
+    print(
+        f"[Database XMLs] Processing {len(jobs)} files"
+        f" (skipped {skipped_drop} server-only DropRules files) with {os.cpu_count()} workers..."
+    )
     total_orig = 0
     total_new = 0
     modes: dict[str, int] = {}
@@ -368,7 +404,26 @@ def main() -> int:
             total_orig += olen
             total_new += nlen
             modes[mode] = modes.get(mode, 0) + 1
+    return jobs, skipped_drop, total_orig, total_new, modes
 
+
+def main() -> int:
+    t0 = time.perf_counter()
+    if not RES_COMMON_DB.is_dir():
+        print(f"ERROR: Missing {RES_COMMON_DB}", file=sys.stderr)
+        return 1
+
+    stage = OUT_ROOT.parent / (OUT_ROOT.name + ".staging")
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True, exist_ok=True)
+
+    # 1. GPU PerformanceStateReferenceTable.xml (instant RTX 5060 Ti / AMD / GameViewer hit)
+    gpu_orig, gpu_new = build_gpu_table(stage / "PerformanceStateReferenceTable.xml")
+    print(f"[GPU Table] {gpu_orig:,} B -> {gpu_new:,} B (UTF-8 minified, RTX 5060 Ti + AMD + GameViewer)")
+
+    stage_turbo_extras(stage)
+    jobs, skipped_drop, total_orig, total_new, modes = compact_database_jobs(stage)
     # 3b. Split ActionCommandList / OverrideCommandList and deduplicate ActionList
     acl_stats = optimize_action_command_lists(stage / "Database")
     print(f"[ActionList Split] {acl_stats}")
@@ -400,7 +455,9 @@ def main() -> int:
             "Movie/Intro.bik",
         ],
     }
-    (stage / "turbo_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    (stage / "turbo_manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
 
     # 5. Atomic swap into OUT_ROOT
     backup = OUT_ROOT.parent / (OUT_ROOT.name + ".old")

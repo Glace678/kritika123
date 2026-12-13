@@ -3,49 +3,54 @@ import http.client
 import subprocess
 import threading
 import sys
-from p9_workshop import server,ROOT
+from p9_workshop import server, ROOT
 
 
 def test():
     with server() as httpd:
-        t=threading.Thread(target=httpd.serve_forever,daemon=True)
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
-        def ask(route,payload=None,expect=200,extra=None):
-            conn=http.client.HTTPConnection('127.0.0.1',httpd.server_port,timeout=6)
-            headers={'Content-Type':'application/json'}
+
+        def ask(route, payload=None, expect=200, extra=None):
+            conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=6)
+            headers = {"Content-Type": "application/json"}
             headers.update(extra or {})
-            conn.request('GET' if payload is None else 'POST',route,payload,headers)
-            response=conn.getresponse()
-            data=response.read()
-            assert response.status==expect,(response.status,route)
+            conn.request("GET" if payload is None else "POST", route, payload, headers)
+            response = conn.getresponse()
+            data = response.read()
+            assert response.status == expect, (response.status, route)
             conn.close()
             return data
+
         try:
-            assert b'view.js' in ask('/')
-            assert b'webgl' in ask('/view.js')
-            ask('/unlisted',expect=404)
-            ask('/sample',extra={'Host':'other.invalid'},expect=403)
-            ask('/audit',b'{}',expect=422)
-            ask('/audit',b'{}',expect=415,extra={'Content-Type':'text/plain'})
-            doc=ask('/sample')
-            assert json.loads(ask('/audit',doc))['report']['bones']==2
-            assert ask('/export',doc).startswith(b'glTF')
-            js="""
+            assert b"view.js" in ask("/")
+            assert b"webgl" in ask("/view.js")
+            ask("/unlisted", expect=404)
+            ask("/sample", extra={"Host": "other.invalid"}, expect=403)
+            ask("/audit", b"{}", expect=422)
+            ask("/audit", b"{}", expect=415, extra={"Content-Type": "text/plain"})
+            doc = ask("/sample")
+            assert json.loads(ask("/audit", doc))["report"]["bones"] == 2
+            assert ask("/export", doc).startswith(b"glTF")
+            js = """
               const doc=JSON.parse(require('fs').readFileSync(0,'utf8'));
               const {pose,Ripple}=require('./p9_view.js');
               const u=pose(doc,0,1),v=pose(doc,.5,1);
-              const wave=new Ripple();wave.impulse(.5,.5);
-              for(let i=0;i<30;i++)wave.step();
+              const wave = new Ripple();
+              wave.impulse(.5, .5);
+              for (let index = 0; index < 30; index++) {
+                  wave.step();
+              }
               if(u.length!==96||Math.abs(v.at(-1)[0]-u.at(-1)[0])<.3 ||
                  wave.a.filter(x=>Math.abs(x)>.001).length<100||!wave.a.every(Number.isFinite))process.exit(1);
               console.log('PASS Node: 32 triangles, animated joint movement, ripple propagation');
             """
-            subprocess.run(['node','-e',js],input=doc,cwd=ROOT,check=True)
-            print('PASS 8 HTTP/JSON/GLB checks; no GPU rasterization claim')
+            subprocess.run(["node", "-e", js], input=doc, cwd=ROOT, check=True)
+            print("PASS 8 HTTP/JSON/GLB checks; no GPU rasterization claim")
         finally:
             httpd.shutdown()
             t.join()
 
 
-if __name__=='__main__':
+if __name__ == "__main__":
     test()

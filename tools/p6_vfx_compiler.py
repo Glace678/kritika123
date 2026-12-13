@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Audit and stage approved cosmetic changes without rewriting the source Resource tree."""
+
 import argparse
 from collections import Counter, defaultdict
 from decimal import Decimal as D, ROUND_HALF_UP
@@ -16,8 +17,21 @@ FORMATS = {".particleinfo2", ".effectinfo", ".trailinfo", ".decalinfo", ".zoombl
 EFFECT_REFS = FORMATS - {".fx", ".ascp"}
 CONTROL = {"aoevisualinfo.xml", "damagefontinfo.xml", "outlineinfo.xml"}
 MARKER = re.compile(r"boss|warning|telegraph|aoe", re.I)
-TRACK = {"EmitterLifeTime", "Spawn", "Interval", "Amount", "LifeTime", "DiffuseFactor", "Alpha", "RenderOrder",
-         "ParticleEvents", "PolygonEvents", "DynamicLightEvents", "LevelInterpolants", "SamplingInterval"}
+TRACK = {
+    "EmitterLifeTime",
+    "Spawn",
+    "Interval",
+    "Amount",
+    "LifeTime",
+    "DiffuseFactor",
+    "Alpha",
+    "RenderOrder",
+    "ParticleEvents",
+    "PolygonEvents",
+    "DynamicLightEvents",
+    "LevelInterpolants",
+    "SamplingInterval",
+}
 SIX = D(".000001")
 FLOAT = r"[+]?(?:\d+(?:\.\d*)?|\.\d+)"
 PAIR = re.compile(r"(\(\s*)(" + FLOAT + r")(\s*,\s*)(" + FLOAT + r")(\s*\))")
@@ -91,8 +105,11 @@ def particle(doc, cfg):
         is_int = not native or amount.get("type") in ("int32", "uint32")
         if is_int and a != a.to_integral_value():
             continue
-        newa = min(a, max(D(1), (a * factor).quantize(D(1), rounding=ROUND_HALF_UP))) if is_int else \
-            min(a, max(D(".25"), six(a * factor)))
+        newa = (
+            min(a, max(D(1), (a * factor).quantize(D(1), rounding=ROUND_HALF_UP)))
+            if is_int
+            else min(a, max(D(".25"), six(a * factor)))
+        )
         newi = six(i * D(str(cfg["interval"])))
         f = D(str(cfg["lifetime"]))
         if span:
@@ -115,31 +132,42 @@ def particle(doc, cfg):
     return [float(before), float(after)]
 
 
+def tune_trail(doc, cfg):
+    for n in doc.root.iter("LevelInterpolants"):
+        v = scalar(n)
+        if v and v == v.to_integral_value():
+            new = min(D(32), max(D(1), v * D(str(cfg["trail"]))))
+            write_value(doc, n, v, new.quantize(D(1), rounding=ROUND_HALF_UP), legacy=True)
+
+
+def tune_zoom_blur(doc, cfg):
+    for e in doc.root.iter("ZoomBlurData"):
+        n = e.find("Amount")
+        shape = pair(n)
+        if shape and shape[1] > 0:
+            write_pair(doc, n, shape, D(str(cfg["blur"])))
+
+
 def tune(raw, name, cfg):
     doc = XmlSource(raw, True)
     suffix = PurePosixPath(name.casefold()).suffix
-    budget = [0., 0.]
+    budget = [0.0, 0.0]
     if suffix == ".particleinfo2":
         budget = particle(doc, cfg)
     elif suffix == ".trailinfo":
-        for n in doc.root.iter("LevelInterpolants"):
-            v = scalar(n)
-            if v and v == v.to_integral_value():
-                new = min(D(32), max(D(1), v * D(str(cfg["trail"]))))
-                write_value(doc, n, v, new.quantize(D(1), rounding=ROUND_HALF_UP), legacy=True)
+        tune_trail(doc, cfg)
     elif suffix == ".zoomblurinfo":
-        for e in doc.root.iter("ZoomBlurData"):
-            n = e.find("Amount")
-            shape = pair(n)
-            if shape and shape[1] > 0:
-                write_pair(doc, n, shape, D(str(cfg["blur"])))
+        tune_zoom_blur(doc, cfg)
     return doc.finish(), budget
 
 
 # Mask comments and string contents without changing offsets. Only patch the named diffuse sampler.
 MASK = re.compile(r'//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.S)
-SAMPLER = re.compile(r"\bsampler\s+SamplerDiffuse\s*:\s*register\s*\(\s*(?:s\s*\[\s*0\s*\]|s0)\s*\)"
-                     r"\s*=\s*sampler_state\s*\{([^{}]*)\}\s*;", re.S)
+SAMPLER = re.compile(
+    r"\bsampler\s+SamplerDiffuse\s*:\s*register\s*\(\s*(?:s\s*\[\s*0\s*\]|s0)\s*\)"
+    r"\s*=\s*sampler_state\s*\{([^{}]*)\}\s*;",
+    re.S,
+)
 
 
 def shader_text(raw):
@@ -158,7 +186,9 @@ def shader(raw, name, cfg):
     if len(blocks) != 1:
         return raw
     block = blocks[0]
-    if any(len(re.findall(r"\b"+f+r"\s*=\s*Linear\s*;", block[1])) != 1 for f in ("MinFilter", "MagFilter")):
+    if any(
+        len(re.findall(r"\b" + f + r"\s*=\s*Linear\s*;", block[1])) != 1 for f in ("MinFilter", "MagFilter")
+    ):
         return raw
     if not re.search(r"\bSRGBTexture\s*=\s*1\s*;", block[1]):
         return raw
@@ -173,13 +203,55 @@ def shader(raw, name, cfg):
 
 def shader_audit(raw):
     _, s, _ = shader_text(raw)
-    return {"sha256": digest(raw),
-            "mip_point": len(re.findall(r"\bMipFilter\s*=\s*Point\b", s)),
-            "mip_linear": len(re.findall(r"\bMipFilter\s*=\s*Linear\b", s)),
-            "texture_call_tokens": len(re.findall(r"\btex(?:2D|CUBE|3D)(?:proj|lod|bias)?\s*\(", s, re.I)),
-            "matrix_palettes": [int(m) for m in re.findall(r"\bfloat4x3\s+\w+\s*\[\s*(\d+)\s*\]", s)],
-            "compile_profiles": sorted({v.lower() for v in re.findall(r"\b(?:ps|vs)_[123]_[0-9]\b", s, re.I)}),
-            "gpu_or_fxc_measured": False}
+    return {
+        "sha256": digest(raw),
+        "mip_point": len(re.findall(r"\bMipFilter\s*=\s*Point\b", s)),
+        "mip_linear": len(re.findall(r"\bMipFilter\s*=\s*Linear\b", s)),
+        "texture_call_tokens": len(re.findall(r"\btex(?:2D|CUBE|3D)(?:proj|lod|bias)?\s*\(", s, re.I)),
+        "matrix_palettes": [int(m) for m in re.findall(r"\bfloat4x3\s+\w+\s*\[\s*(\d+)\s*\]", s)],
+        "compile_profiles": sorted({v.lower() for v in re.findall(r"\b(?:ps|vs)_[123]_[0-9]\b", s, re.I)}),
+        "gpu_or_fxc_measured": False,
+    }
+
+
+def collect_asset_references(doc, name, p, index, refs, fields, roots, unresolved_by_origin):
+    for n in doc.root.iter():
+        if n.tag in TRACK:
+            fields[n.tag] += 1
+        if MARKER.search(n.tag):
+            roots.add(name)
+        for attr, v in n.attrib.items():
+            r = v.replace("\\", "/").strip().casefold()
+            # Labels/flags describe mechanical semantics; references to warning assets
+            # also protect their owner, even when the owner has an innocuous basename.
+            if (
+                attr.casefold() in ("value", "id", "name", "type")
+                and MARKER.search(r)
+                and PurePosixPath(r).suffix not in {".dds", ".cur"}
+            ):
+                roots.add(name)
+            if PurePosixPath(r).suffix not in FORMATS:
+                continue
+            hit = set().union(*(index[k] for k in alias_keys(r)))
+            if not r.startswith("/"):
+                hit.update(index[(p.parent / r).as_posix()])
+            if hit:
+                refs[name].update(hit)
+            else:
+                unresolved_by_origin[name].add(r)
+
+
+def protect_reachable_assets(roots, unresolved_by_origin, refs, seen, unreadable, opaque):
+    protected, queue = set(roots), sorted(roots)
+    missing = set()
+    while queue:
+        n = queue.pop()
+        missing.update((n, r) for r in unresolved_by_origin[n])
+        for ref in refs[n] - protected:
+            protected.add(ref)
+            queue.append(ref)
+    can_change = seen == CONTROL and not missing and not (protected & unreadable.keys()) and not opaque
+    return can_change, protected, missing
 
 
 def inventory(src):
@@ -204,42 +276,24 @@ def inventory(src):
             continue
         if p.name in CONTROL:
             seen.add(p.name)
-        for n in doc.root.iter():
-            if n.tag in TRACK:
-                fields[n.tag] += 1
-            if MARKER.search(n.tag):
-                roots.add(name)
-            for attr, v in n.attrib.items():
-                r = v.replace("\\", "/").strip().casefold()
-                # Labels/flags describe mechanical semantics; references to warning assets
-                # also protect their owner, even when the owner has an innocuous basename.
-                if (attr.casefold() in ("value", "id", "name", "type") and MARKER.search(r)
-                        and PurePosixPath(r).suffix not in {".dds", ".cur"}):
-                    roots.add(name)
-                if PurePosixPath(r).suffix not in FORMATS:
-                    continue
-                hit = set().union(*(index[k] for k in alias_keys(r)))
-                if not r.startswith("/"):
-                    hit.update(index[(p.parent / r).as_posix()])
-                if hit:
-                    refs[name].update(hit)
-                else:
-                    unresolved_by_origin[name].add(r)
-    protected, queue = set(roots), sorted(roots)
-    missing = set()
-    while queue:
-        n = queue.pop()
-        missing.update((n, r) for r in unresolved_by_origin[n])
-        for ref in refs[n] - protected:
-            protected.add(ref)
-            queue.append(ref)
-    can_change = seen == CONTROL and not missing and not (protected & unreadable.keys()) and not src.meta["opaque"]
-    audit = {"inventory": src.meta, "files_seen": len(src.items), "parsed_fields": dict(fields),
-             "read_errors": dict(sorted(unreadable.items())), "protected_nodes": len(protected),
-             "unresolved_refs": len(missing), "unresolved_protected_effect_refs": sorted(missing),
-             "unresolved_nonprotected_effect_refs": sum(len(r) for n, r in unresolved_by_origin.items()
-                                                        if n not in protected),
-             "missing_control_tables": sorted(CONTROL-seen), "shaders": shaders}
+        collect_asset_references(doc, name, p, index, refs, fields, roots, unresolved_by_origin)
+    can_change, protected, missing = protect_reachable_assets(
+        roots, unresolved_by_origin, refs, seen, unreadable, src.meta["opaque"]
+    )
+    audit = {
+        "inventory": src.meta,
+        "files_seen": len(src.items),
+        "parsed_fields": dict(fields),
+        "read_errors": dict(sorted(unreadable.items())),
+        "protected_nodes": len(protected),
+        "unresolved_refs": len(missing),
+        "unresolved_protected_effect_refs": sorted(missing),
+        "unresolved_nonprotected_effect_refs": sum(
+            len(r) for n, r in unresolved_by_origin.items() if n not in protected
+        ),
+        "missing_control_tables": sorted(CONTROL - seen),
+        "shaders": shaders,
+    }
     return can_change, protected, unreadable, audit
 
 
@@ -249,8 +303,10 @@ def candidate(name):
     except ValueError:
         return False
     p = PurePosixPath(name.casefold())
-    return p.suffix in {".particleinfo2", ".trailinfo", ".zoomblurinfo"} or \
-        name.casefold().removeprefix("applemain/") == "shaders/code/particlepixelvariable.ascp"
+    return (
+        p.suffix in {".particleinfo2", ".trailinfo", ".zoomblurinfo"}
+        or name.casefold().removeprefix("applemain/") == "shaders/code/particlepixelvariable.ascp"
+    )
 
 
 def scan(src):
@@ -276,12 +332,12 @@ def compile_at(src, approvals, preset, cfg):
     for n, h in sorted(approvals.items()):
         k = key(n).casefold()
         if not isinstance(h, str) or not re.fullmatch(r"[0-9a-f]{64}", h):
-            raise ValueError("not a lowercase SHA-256: "+n)
+            raise ValueError("not a lowercase SHA-256: " + n)
         if k not in src.items:
             reasons["missing"] += 1
             continue
         if n != src.items[k][0]:
-            raise ValueError("use the canonical path spelling: "+n)
+            raise ValueError("use the canonical path spelling: " + n)
         if n in protected:
             reasons["protected"] += 1
             continue
@@ -290,7 +346,7 @@ def compile_at(src, approvals, preset, cfg):
             continue
         raw = src.read(n)
         if digest(raw) != h:
-            raise ValueError("mismatching cosmetic source digest: "+n)
+            raise ValueError("mismatching cosmetic source digest: " + n)
         if not can_change:
             reasons["incomplete_safety_context"] += 1
             continue
@@ -303,12 +359,20 @@ def compile_at(src, approvals, preset, cfg):
             new += estimate[1]
         else:
             out = shader(raw, n, cfg)
-            shader_changes[n] = {"match": out != raw, "before": shader_audit(raw), "after": shader_audit(out)}
+            shader_changes[n] = {
+                "match": out != raw,
+                "before": shader_audit(raw),
+                "after": shader_audit(out),
+            }
         if out != raw:
             edits[n] = (raw, out)
-    report.update(preset=preset, authorization_skips=dict(reasons), edited=len(edits),
-                  shader_changes=shader_changes,
-                  occupancy_proxy={"before":old,"after":new,"not_gpu_measurement":True})
+    report.update(
+        preset=preset,
+        authorization_skips=dict(reasons),
+        edited=len(edits),
+        shader_changes=shader_changes,
+        occupancy_proxy={"before": old, "after": new, "not_gpu_measurement": True},
+    )
     return edits, report
 
 
@@ -318,13 +382,17 @@ def main(argv=None):
         argv[0] = "scan-candidates"
     p = argparse.ArgumentParser(description=__doc__)
     cmd = p.add_subparsers(dest="operation", required=True)
-    scanner = cmd.add_parser("scan-candidates", help="write reviewable, source-hash-bound candidates, not approvals")
+    scanner = cmd.add_parser(
+        "scan-candidates", help="write reviewable, source-hash-bound candidates, not approvals"
+    )
     scanner.add_argument("source", type=Path)
     scanner.add_argument("--out", type=Path)
     b = cmd.add_parser("build")
     for n in ("source", "out"):
         b.add_argument(n, type=Path)
-    b.add_argument("--preset", choices=["ultra-clarity", "esports-144hz", "cinematic-impact"], required=True)
+    b.add_argument(
+        "--preset", choices=["ultra-clarity", "esports-144hz", "cinematic-impact"], required=True
+    )
     b.add_argument("--approved-visuals", type=Path)
     for n in ("apply", "rollback"):
         a = cmd.add_parser(n)
@@ -332,7 +400,7 @@ def main(argv=None):
             a.add_argument(k, type=Path)
     a = p.parse_args(argv)
     if a.operation in ("apply", "rollback"):
-        print(switch(a.resource, a.bundle, a.backup, a.operation=="rollback"))
+        print(switch(a.resource, a.bundle, a.backup, a.operation == "rollback"))
         return
     if a.out and (a.source.resolve() == a.out.resolve() or a.source.resolve() in a.out.resolve().parents):
         p.error("write outputs outside the input Resource tree")
@@ -348,12 +416,12 @@ def main(argv=None):
             else:
                 sys.stdout.buffer.write(raw)
             return
-        config = Path(__file__).resolve().parents[1]/"config/p6-vfx-presets.json"
+        config = Path(__file__).resolve().parents[1] / "config/p6-vfx-presets.json"
         cfg = json.loads(config.read_bytes())["presets"][a.preset]
         auth = json.loads(a.approved_visuals.read_bytes()) if a.approved_visuals else {}
         edits, result = compile_at(src, auth, a.preset, cfg)
         emit(a.out, edits, result)
-        print(js({k:v for k,v in result.items() if k not in {"shaders","shader_changes"}}).decode())
+        print(js({k: v for k, v in result.items() if k not in {"shaders", "shader_changes"}}).decode())
     finally:
         src.close()
 

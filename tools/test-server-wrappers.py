@@ -1,4 +1,5 @@
 """Exit-code and installed-location regression for the Windows server control wrappers."""
+
 from pathlib import Path
 import hashlib
 import os
@@ -25,6 +26,20 @@ class ServerControlTest(unittest.TestCase):
             self.assertEqual(script[-1], "exit /b %rc%")
 
     @unittest.skipUnless(os.name == "nt", "requires actual cmd.exe")
+    def assert_delegated_exit(self, server, action, status, game):
+        (server / f"{action}-server.cmd").write_bytes(f"@echo off\r\nexit /b {status}\r\n".encode("ascii"))
+        result = subprocess.run(
+            ["cmd.exe", "/d", "/c", "wrapper.cmd"],
+            cwd=game,
+            input=b"\r\n",
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(result.returncode, status)
+        if action == "start":
+            self.assertEqual(b"Logs:" in result.stdout, status == 0)
+
     def test_delegated_results(self):
         with tempfile.TemporaryDirectory(prefix="Kritika wrapper ") as tmp:
             game = Path(tmp, "kritika_test")
@@ -35,16 +50,7 @@ class ServerControlTest(unittest.TestCase):
                 shutil.copyfile(ROOT / "kritika_test" / name, dest)
                 for status in (0, 17):
                     with self.subTest(action=action, status=status):
-                        (server / f"{action}-server.cmd").write_bytes(
-                            f"@echo off\r\nexit /b {status}\r\n".encode("ascii")
-                        )
-                        result = subprocess.run(
-                            ["cmd.exe", "/d", "/c", "wrapper.cmd"], cwd=game,
-                            input=b"\r\n", capture_output=True, timeout=20, check=False,
-                        )
-                        self.assertEqual(result.returncode, status)
-                        if action == "start":
-                            self.assertEqual(b"Logs:" in result.stdout, status == 0)
+                        self.assert_delegated_exit(server, action, status, game)
 
 
 if __name__ == "__main__":

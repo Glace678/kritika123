@@ -1,9 +1,11 @@
 ﻿[CmdletBinding()]
-param([string]$GameRoot = 'E:\疾风之刃',[switch]$DryRun)
+param([string]$GameRoot = 'E:\疾风之刃', [switch]$DryRun)
 . (Join-Path $PSScriptRoot 'tools/overlay-common.ps1')
 $repo = Resolve-OverlayRoot $PSScriptRoot
 $game = Resolve-OverlayRoot $GameRoot
-if ($repo -eq $game) { throw 'GameRoot must not be the overlay checkout itself.' }
+if ($repo -eq $game) {
+    throw 'GameRoot must not be the overlay checkout itself.'
+}
 # The old checkout config is legacy and is never an installation source.
 # Leave its Git history untouched; install only the credential-free template.
 function Overlay-Source([string]$Relative) {
@@ -14,58 +16,109 @@ function Overlay-Source([string]$Relative) {
 }
 $expected = @{}
 foreach ($line in [IO.File]::ReadAllLines((Join-Path $repo 'overlay.sha256'))) {
-    if ($line -cnotmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid overlay.sha256 line.' }
-    $sha = $Matches[1]; $rel = $Matches[2]; Validate-Rel $rel
-    $src = Overlay-Source $rel; $null = Checked-Child $game $rel
-    if ($expected.ContainsKey($rel) -or (File-Sha $src) -cne $sha) { throw "Duplicate or checksum mismatch: $rel" }
+    if ($line -cnotmatch '^([a-f0-9]{64})  (.+)$') {
+        throw 'Invalid overlay.sha256 line.'
+    }
+    $sha = $Matches[1]
+    $rel = $Matches[2]
+    Validate-Rel $rel
+    $src = Overlay-Source $rel
+    $null = Checked-Child $game $rel
+    if ($expected.ContainsKey($rel) -or (File-Sha $src) -cne $sha) {
+        throw "Duplicate or checksum mismatch: $rel"
+    }
     $expected[$rel] = $sha
 }
-if (!$expected.Count) { throw 'Empty overlay manifest.' }
-foreach ($sub in @('kritika_test','Resource')) {
+if (!$expected.Count) {
+    throw 'Empty overlay manifest.'
+}
+foreach ($sub in @('kritika_test', 'Resource')) {
     $dir = Checked-Child $repo $sub
     foreach ($item in Get-ChildItem -LiteralPath $dir -File -Force -Recurse) {
-        if ($item.Name -eq '.gitkeep') { continue }
-        $rel = $sub + '/' + $item.FullName.Substring($dir.Length+1).Replace('\','/')
-        if ($rel -ceq 'kritika_test/systemconfig.xml') { continue }
-        if (!$expected.ContainsKey($rel)) { throw "Unlisted overlay file: $rel" }
+        if ($item.Name -eq '.gitkeep') {
+            continue
+        }
+        $rel = $sub + '/' + $item.FullName.Substring($dir.Length + 1).Replace('\', '/')
+        if ($rel -ceq 'kritika_test/systemconfig.xml') {
+            continue
+        }
+        if (!$expected.ContainsKey($rel)) {
+            throw "Unlisted overlay file: $rel"
+        }
     }
 }
 if ($DryRun) {
-    foreach ($rel in ($expected.Keys | Sort-Object)) { Write-Output "[DRY-RUN] $rel" }
+    foreach ($rel in ($expected.Keys | Sort-Object)) {
+        Write-Output "[DRY-RUN] $rel"
+    }
     return
 }
 $lock = Open-OverlayLock $game
 try {
     Assert-ClientIdle $game
     $id = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N')
-    $backup = Checked-Child $game ('overlay-backups/'+$id)
+    $backup = Checked-Child $game ('overlay-backups/' + $id)
     $null = [IO.Directory]::CreateDirectory($backup)
-    $journal = [ordered]@{ version = 1; root = $game; state = 'preparing'; files = @() }
+    $journal = [ordered]@{
+        version = 1
+        root = $game
+        state = 'preparing'
+        files = @()
+    }
     $file = Join-Path $backup 'manifest.json'
     foreach ($rel in ($expected.Keys | Sort-Object)) {
-        $src = Overlay-Source $rel; $dst = Checked-Child $game $rel
+        $src = Overlay-Source $rel
+        $dst = Checked-Child $game $rel
         $old = File-Sha $dst
-        $stage = Checked-Child $backup ('staged/'+$rel); Install-Bytes $src $stage
-        if ((File-Sha $stage) -cne $expected[$rel]) { throw "Source changed while preparing: $rel" }
-        if ($null -ne $old) {
-            $copy = Checked-Child $backup ('original/'+$rel); Install-Bytes $dst $copy
-            if ((File-Sha $copy) -cne $old) { throw "Local file changed while backing up: $rel" }
-            if ($rel -ceq 'kritika_test/systemconfig.xml') { Preserve-LocalLogin $copy $stage }
+        $stage = Checked-Child $backup ('staged/' + $rel)
+        Install-Bytes $src $stage
+        if ((File-Sha $stage) -cne $expected[$rel]) {
+            throw "Source changed while preparing: $rel"
         }
-        $journal.files += [ordered]@{ path=$rel; before=$old; after=(File-Sha $stage) }
+        if ($null -ne $old) {
+            $copy = Checked-Child $backup ('original/' + $rel)
+            Install-Bytes $dst $copy
+            if ((File-Sha $copy) -cne $old) {
+                throw "Local file changed while backing up: $rel"
+            }
+            if ($rel -ceq 'kritika_test/systemconfig.xml') {
+                Preserve-LocalLogin $copy $stage
+            }
+        }
+        $journal.files += [ordered]@{
+            path = $rel
+            before = $old
+            after = (File-Sha $stage)
+        }
     }
-    $journal.state = 'staged'; Save-Journal $file $journal
+    $journal.state = 'staged'
+    Save-Journal $file $journal
     try {
         foreach ($e in $journal.files) {
             $dst = Checked-Child $game $e.path
-            if ((File-Sha $dst) -cne $e.before) { throw ("Local file changed before installation: "+$e.path) }
-            if ($e.before -ceq $e.after) { continue }
-            $stage = Checked-Child $backup ('staged/'+$e.path)
+            if ((File-Sha $dst) -cne $e.before) {
+                throw ("Local file changed before installation: " + $e.path)
+            }
+            if ($e.before -ceq $e.after) {
+                continue
+            }
+            $stage = Checked-Child $backup ('staged/' + $e.path)
             Install-Bytes $stage $dst
-            if ((File-Sha $dst) -cne $e.after) { throw ("Post-copy verification failed: "+$e.path) }
+            if ((File-Sha $dst) -cne $e.after) {
+                throw ("Post-copy verification failed: " + $e.path)
+            }
         }
-        $journal.state='installed'; Save-Journal $file $journal
-    } catch { Write-Warning ('Apply stopped. To restore unchanged installed files, use rollback-local.ps1 -BackupDir "'+$backup+'".'); throw }
+        $journal.state = 'installed'
+        Save-Journal $file $journal
+    } catch {
+        Write-Warning (('Apply stopped. To restore unchanged installed files, use ' + `
+            'rollback-local.ps1 -BackupDir "') + $backup + '".')
+        throw
+    }
     Write-Output ("Applied. BackupDir: " + $backup)
-    Write-Output 'Native launcher source/profiles installed. Existing EXE, option.xml and locally generated fast_overlay_p4 were not changed.'
-} finally { $lock.Dispose() }
+    Write-Output ('Native launcher source/profiles installed. Existing EXE, ' + `
+        'option.xml and locally generated fast_overlay_p4 were not ' + `
+        'changed.')
+} finally {
+    $lock.Dispose()
+}

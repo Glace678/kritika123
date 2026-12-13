@@ -1,0 +1,149 @@
+{
+  "rationalDistances": {
+    "exactSingleTriangleCases": 1200,
+    "exactMultiTriangleQueries": 128,
+    "maxIntervalWidth": 9.110646265186872e-13,
+    "maxAabbSearchIntervalWidth": 9.277951670827456e-13
+  },
+  "continuousGeometry": {
+    "parallelSquares": {
+      "hausdorff": {
+        "lower": 0.009999999999356874,
+        "upper": 0.010094916971366427,
+        "withinTolerance": true
+      },
+      "tolerance": 0.00014142489172702238,
+      "rms": {
+        "value": 0.01,
+        "lower": 0.009999999999350827,
+        "upper": 0.01002381350456713
+      },
+      "forward": {
+        "hausdorffLower": 0.009999999999356874,
+        "hausdorffUpper": 0.010094916971366425,
+        "evaluatedPatches": 4090,
+        "rms": {
+          "value": 0.01,
+          "lower": 0.009999999999350927,
+          "upper": 0.01002381350456713
+        },
+        "rmsPatches": 32
+      },
+      "reverse": {
+        "hausdorffLower": 0.009999999999356874,
+        "hausdorffUpper": 0.010094916971366427,
+        "evaluatedPatches": 4090,
+        "rms": {
+          "value": 0.01,
+          "lower": 0.009999999999350726,
+          "upper": 0.01002381350456713
+        },
+        "rmsPatches": 32
+      }
+    },
+    "sameSurfaceDifferentDiagonal": {
+      "hausdorff": {
+        "lower": 0.0,
+        "upper": 0.00017263349278687085,
+        "withinTolerance": true
+      },
+      "tolerance": 0.000282842712474619,
+      "rms": {
+        "value": 0.0,
+        "lower": 0.0,
+        "upper": 0.0001220703134095153
+      },
+      "forward": {
+        "hausdorffLower": 0.0,
+        "hausdorffUpper": 0.00017263349278687085,
+        "evaluatedPatches": 32762,
+        "rms": {
+          "value": 0.0,
+          "lower": 0.0,
+          "upper": 0.0001220703134095153
+        },
+        "rmsPatches": 8
+      },
+      "reverse": {
+        "hausdorffLower": 0.0,
+        "hausdorffUpper": 0.00017263349278687085,
+        "evaluatedPatches": 32762,
+        "rms": {
+          "value": 0.0,
+          "lower": 0.0,
+          "upper": 0.0001220703134095153
+        },
+        "rmsPatches": 8
+      }
+    },
+    "interiorSquareHole": {
+      "hausdorff": {
+        "lower": 0.39999999999871366,
+        "upper": 0.40000000000257246,
+        "withinTolerance": true
+      },
+      "tolerance": 0.000282842712474619,
+      "rms": {
+        "value": 0.046169581180879514,
+        "lower": 0.03737500870904539,
+        "upper": 0.04795763208225167
+      },
+      "forward": {
+        "hausdorffLower": 0.39999999999871366,
+        "hausdorffUpper": 0.40000000000257246,
+        "evaluatedPatches": 50,
+        "rms": {
+          "value": 0.06529364787508542,
+          "lower": 0.05285624421014453,
+          "upper": 0.06782233371001936
+        },
+        "rmsPatches": 512
+      },
+      "reverse": {
+        "hausdorffLower": 0.0,
+        "hausdorffUpper": 2.5724394843074972e-12,
+        "evaluatedPatches": 8,
+        "rms": {
+          "value": 0.0,
+          "lower": 0.0,
+          "upper": 1.2863244020072756e-12
+        },
+        "rmsPatches": 2048
+      },
+      "analyticalRms": 0.04618802153517007
+    }
+  },
+  "halfEdge": {
+    "specificCounterexamples": 6
+  },
+  "materialsAndTopology": {
+    "seededMaterialDisks": 12,
+    "acceptedCollapses": 242
+  },
+  "regularizedQem": {
+    "solves": 2,
+    "heightError": 0.0
+  },
+  "animatedSeamWedges": {
+    "pairedCollapses": 2,
+    "remainingCoLocatedEqualSkinWedges": 5
+  },
+  "transfer": {
+    "samplesPerDirection": 306,
+    "maxDecodeDifference": 3.3306690738754696e-16,
+    "maxEncodeDifference": 3.3306690738754696e-16
+  },
+  "kaiser": {
+    "referenceRows": 18,
+    "maximumWeightError": 1.6653345369377348e-16
+  },
+  "filterBehaviors": {
+    "caseFamilies": 4,
+    "sRGBBoxMidpoint": 0.5,
+    "physicalMidpoint": 0.7353569830524495
+  },
+  "ciede2000": {
+    "referencePairs": 34,
+    "maximumAbsoluteError": 4.9498977271467126e-05
+  }
+}

@@ -9,220 +9,419 @@
 #include <immintrin.h>
 #define KP_INTEL 1
 #endif
-namespace body {
-constexpr int B=KP_BODY_COUNT;
-constexpr float step=1.f/120.f;
-constexpr V radius{.155f,.155f,.155f};
-struct Box{
-    V lo,hi;
-    float area()const {V e=hi-lo;return e.x*e.y+e.y*e.z+e.z*e.x;}
-    Box join(Box b)const{return {low(lo,b.lo),high(hi,b.hi)};}
-    bool meets(Box b)const {
-        return lo.x<=b.hi.x&&lo.y<=b.hi.y&&lo.z<=b.hi.z&&hi.x>=b.lo.x&&hi.y>=b.lo.y&&hi.z>=b.lo.z;
+namespace body
+{
+constexpr int B = KP_BODY_COUNT;
+constexpr float step = 1.f / 120.f;
+constexpr V radius{.155f, .155f, .155f};
+struct Box
+{
+    V lo, hi;
+    float area() const
+    {
+        V e = hi - lo;
+        return e.x * e.y + e.y * e.z + e.z * e.x;
+    }
+    Box join(Box b) const
+    {
+        return {low(lo, b.lo), high(hi, b.hi)};
+    }
+    bool meets(Box b) const
+    {
+        return lo.x <= b.hi.x && lo.y <= b.hi.y && lo.z <= b.hi.z && hi.x >= b.lo.x && hi.y >= b.lo.y &&
+               hi.z >= b.lo.z;
     }
 };
-struct Node{Box box;int left=-1,right=-1,start=0,end=0;};
-struct Accel {
-    std::array<Box,B> boxes{};
-    std::array<int,B> order{};
+struct Node
+{
+    Box box;
+    int left = -1, right = -1, start = 0, end = 0;
+};
+struct Accel
+{
+    std::array<Box, B> boxes{};
+    std::array<int, B> order{};
     std::vector<Node> nodes;
-    int build(int start,int end){
-        int index=static_cast<int>(nodes.size());
-        Box whole=boxes[order[start]];
-        for(int j=start+1;j<end;++j)whole=whole.join(boxes[order[j]]);
-        nodes.push_back({whole,-1,-1,start,end});
-        if(end-start<=4)return index;
+    int build(int start, int end)
+    {
+        int index = static_cast<int>(nodes.size());
+        Box whole = boxes[order[start]];
+        for (int j = start + 1; j < end; ++j)
+        {
+            whole = whole.join(boxes[order[j]]);
+        }
+
+        nodes.push_back({whole, -1, -1, start, end});
+        if (end - start <= 4)
+        {
+            return index;
+        }
+
         // Exact surface-area splits; build infrequently and refit swept bounds every tick.
-        int axis=0,cut=(start+end)/2;
-        float best=std::numeric_limits<float>::max();
-        std::vector<Box> suffix(end-start);
-        auto sort=[&](int a){std::sort(order.begin()+start,order.begin()+end,[&](int i,int j){
-            float x=boxes[i].lo.axis(a),y=boxes[j].lo.axis(a);
-            return x==y?i<j:x<y;
-        });};
-        for(int a=0;a<3;++a){
+        int axis = 0, cut = (start + end) / 2;
+        float best = std::numeric_limits<float>::max();
+        std::vector<Box> suffix(end - start);
+        auto sort = [&](int a) {
+            std::sort(order.begin() + start, order.begin() + end, [&](int i, int j) {
+                float x = boxes[i].lo.axis(a), y = boxes[j].lo.axis(a);
+                return x == y ? i < j : x < y;
+            });
+        };
+        for (int a = 0; a < 3; ++a)
+        {
             sort(a);
-            Box tail=boxes[order[end-1]];
-            for(int i=end-1;i>start;--i) suffix[i-start]=tail=tail.join(boxes[order[i]]);
-            Box head=boxes[order[start]];
-            for(int i=start+1;i<end;++i){
-                head=head.join(boxes[order[i-1]]);
-                float score=(i-start)*head.area()+(end-i)*suffix[i-start].area();
-                if(score<best){axis=a;cut=i;best=score;}
+            Box tail = boxes[order[end - 1]];
+            for (int i = end - 1; i > start; --i)
+            {
+                suffix[i - start] = tail = tail.join(boxes[order[i]]);
+            }
+
+            Box head = boxes[order[start]];
+            for (int i = start + 1; i < end; ++i)
+            {
+                head = head.join(boxes[order[i - 1]]);
+                float score = (i - start) * head.area() + (end - i) * suffix[i - start].area();
+                if (score < best)
+                {
+                    axis = a;
+                    cut = i;
+                    best = score;
+                }
             }
         }
         sort(axis);
-        int left=build(start,cut),right=build(cut,end);
-        nodes[index].left=left;nodes[index].right=right;
+        int left = build(start, cut), right = build(cut, end);
+        nodes[index].left = left;
+        nodes[index].right = right;
         return index;
     }
-    void refit(){
-        for(auto it=nodes.rbegin();it!=nodes.rend();++it){
-            Node& n=*it;
-            if(n.left>=0)n.box=nodes[n.left].box.join(nodes[n.right].box);
-            else{
-                n.box=boxes[order[n.start]];
-                for(int i=n.start+1;i<n.end;++i)n.box=n.box.join(boxes[order[i]]);
+    void refit()
+    {
+        for (auto it = nodes.rbegin(); it != nodes.rend(); ++it)
+        {
+            Node &n = *it;
+            if (n.left >= 0)
+            {
+                n.box = nodes[n.left].box.join(nodes[n.right].box);
+            }
+
+            else
+            {
+                n.box = boxes[order[n.start]];
+                for (int i = n.start + 1; i < n.end; ++i)
+                {
+                    n.box = n.box.join(boxes[order[i]]);
+                }
             }
         }
     }
-    template<class F>void pairs(int first,int second,F& f)const{
-        const Node& a=nodes[first];const Node& b=nodes[second];
-        if(!a.box.meets(b.box))return;
-        if(first==second && a.left>=0){
-            pairs(a.left,a.left,f);pairs(a.left,a.right,f);pairs(a.right,a.right,f);
-        } else if(a.left>=0 && (b.left<0||a.end-a.start>b.end-b.start)){
-            pairs(a.left,second,f);pairs(a.right,second,f);
-        } else if(b.left>=0){
-            pairs(first,b.left,f);pairs(first,b.right,f);
-        } else {
-            for(int i=a.start;i<a.end;++i)for(int j=first==second?i+1:b.start;j<b.end;++j)
-                if(boxes[order[i]].meets(boxes[order[j]])) f(order[i],order[j]);
+    template <class F> void pairs(int first, int second, F &f) const
+    {
+        const Node &a = nodes[first];
+        const Node &b = nodes[second];
+        if (!a.box.meets(b.box))
+        {
+            return;
+        }
+
+        if (first == second && a.left >= 0)
+        {
+            pairs(a.left, a.left, f);
+            pairs(a.left, a.right, f);
+            pairs(a.right, a.right, f);
+        }
+        else if (a.left >= 0 && (b.left < 0 || a.end - a.start > b.end - b.start))
+        {
+            pairs(a.left, second, f);
+            pairs(a.right, second, f);
+        }
+        else if (b.left >= 0)
+        {
+            pairs(first, b.left, f);
+            pairs(first, b.right, f);
+        }
+        else
+        {
+            for (int i = a.start; i < a.end; ++i)
+            {
+                for (int j = first == second ? i + 1 : b.start; j < b.end; ++j)
+                {
+                    if (boxes[order[i]].meets(boxes[order[j]]))
+                    {
+                        f(order[i], order[j]);
+                    }
+                }
+            }
         }
     }
 };
 
-inline void scalar(float* p,float* v,float g,int start=0){
-    for(int i=start;i<B;++i){v[i]+=g;p[i]+=v[i]*step;}
+inline void scalar(float *p, float *v, float g, int start = 0)
+{
+    for (int i = start; i < B; ++i)
+    {
+        v[i] += g;
+        p[i] += v[i] * step;
+    }
 }
 #ifdef KP_INTEL
-__attribute__((target("avx2"))) inline void simd8(float* p,float* v,float g){
-    for(int i=0;i<B;i+=8){
-        auto vel=_mm256_add_ps(_mm256_load_ps(v+i),_mm256_set1_ps(g));
-        _mm256_store_ps(v+i,vel);
-        _mm256_store_ps(p+i,_mm256_add_ps(_mm256_load_ps(p+i),_mm256_mul_ps(vel,_mm256_set1_ps(step))));
+__attribute__((target("avx2"))) inline void simd8(float *p, float *v, float g)
+{
+    for (int i = 0; i < B; i += 8)
+    {
+        auto vel = _mm256_add_ps(_mm256_load_ps(v + i), _mm256_set1_ps(g));
+        _mm256_store_ps(v + i, vel);
+        _mm256_store_ps(p + i,
+                        _mm256_add_ps(_mm256_load_ps(p + i), _mm256_mul_ps(vel, _mm256_set1_ps(step))));
     }
 }
-__attribute__((target("avx512f"))) inline void simd16(float* p,float* v,float g){
-    int i=0;
-    for(;i+16<=B;i+=16){
-        auto vel=_mm512_add_ps(_mm512_load_ps(v+i),_mm512_set1_ps(g));
-        _mm512_store_ps(v+i,vel);
-        _mm512_store_ps(p+i,_mm512_add_ps(_mm512_load_ps(p+i),_mm512_mul_ps(vel,_mm512_set1_ps(step))));
+__attribute__((target("avx512f"))) inline void simd16(float *p, float *v, float g)
+{
+    int i = 0;
+    for (; i + 16 <= B; i += 16)
+    {
+        auto vel = _mm512_add_ps(_mm512_load_ps(v + i), _mm512_set1_ps(g));
+        _mm512_store_ps(v + i, vel);
+        _mm512_store_ps(p + i,
+                        _mm512_add_ps(_mm512_load_ps(p + i), _mm512_mul_ps(vel, _mm512_set1_ps(step))));
     }
-    scalar(p,v,g,i);
+    scalar(p, v, g, i);
 }
 #endif
-struct alignas(64) Channel {float f[B]{};};
-struct XYZ{
-    Channel c[3];
-    V get(int i)const{return {c[0].f[i],c[1].f[i],c[2].f[i]};}
-    void set(int i,V x){c[0].f[i]=x.x;c[1].f[i]=x.y;c[2].f[i]=x.z;}
+struct alignas(64) Channel
+{
+    float f[B]{};
 };
-struct Contact{
-    int a,b;V n;float depth;
-    float impulse=0;
+struct XYZ
+{
+    Channel c[3];
+    V get(int i) const
+    {
+        return {c[0].f[i], c[1].f[i], c[2].f[i]};
+    }
+    void set(int i, V x)
+    {
+        c[0].f[i] = x.x;
+        c[1].f[i] = x.y;
+        c[2].f[i] = x.z;
+    }
+};
+struct Contact
+{
+    int a, b;
+    V n;
+    float depth;
+    float impulse = 0;
     V friction{};
 };
 // Slab TOI for the whole relative sweep, not just the end positions.
-inline bool sweep(V delta,V travel,V half,float& enter,V& normal){
-    float leave=1.f;enter=0.f;
-    bool outside=false;
-    for(int j=0;j<3;++j){
-        float u=delta.axis(j),v=travel.axis(j),h=half.axis(j);
-        outside|=std::abs(u)>h;
-        if(std::abs(v)<1e-10f){if(std::abs(u)>h)return false;continue;}
-        float a=(-h-u)/v,b=(h-u)/v;
-        if(a>b)std::swap(a,b);
-        if(a>enter){normal=along(j,v>0?-1.f:1.f);enter=a;}
-        leave=std::min(b,leave);
-        if(enter>leave)return false;
+inline bool sweep(V delta, V travel, V half, float &enter, V &normal)
+{
+    float leave = 1.f;
+    enter = 0.f;
+    bool outside = false;
+    for (int j = 0; j < 3; ++j)
+    {
+        float u = delta.axis(j), v = travel.axis(j), h = half.axis(j);
+        outside |= std::abs(u) > h;
+        if (std::abs(v) < 1e-10f)
+        {
+            if (std::abs(u) > h)
+            {
+                return false;
+            }
+            continue;
+        }
+        float a = (-h - u) / v, b = (h - u) / v;
+        if (a > b)
+        {
+            std::swap(a, b);
+        }
+
+        if (a > enter)
+        {
+            normal = along(j, v > 0 ? -1.f : 1.f);
+            enter = a;
+        }
+        leave = std::min(b, leave);
+        if (enter > leave)
+        {
+            return false;
+        }
     }
-    return outside&&enter>=0.f&&enter<=1.f;
+    return outside && enter >= 0.f && enter <= 1.f;
 }
-struct Rigid {
-    XYZ p,v;
+struct Rigid
+{
+    XYZ p, v;
     Accel tree;
     std::vector<Contact> contacts;
-    std::array<Contact,B*4> cache{};
-    int lane=1;
-    uint64_t collisions=0;
-    explicit Rigid(bool scalar_only){
+    std::array<Contact, B * 4> cache{};
+    int lane = 1;
+    uint64_t collisions = 0;
+    explicit Rigid(bool scalar_only)
+    {
         (void)scalar_only;
 #ifdef KP_INTEL
-        if(!scalar_only)lane=__builtin_cpu_supports("avx512f")?16:(__builtin_cpu_supports("avx2")?8:1);
-#endif
-        tree.nodes.reserve(B*2);contacts.reserve(B*2);
-        for(int i=0;i<B;++i){
-            V a{.6f*(i%25),.25f+.51f*(i/500),.6f*((i/25)%20)};
-            p.set(i,a);tree.boxes[i]={a-radius,a+radius};tree.order[i]=i;
+        if (!scalar_only)
+        {
+            if (__builtin_cpu_supports("avx512f"))
+            {
+                lane = 16;
+            }
+            else if (__builtin_cpu_supports("avx2"))
+            {
+                lane = 8;
+            }
         }
-        tree.build(0,B);
+
+#endif
+        tree.nodes.reserve(B * 2);
+        contacts.reserve(B * 2);
+        for (int i = 0; i < B; ++i)
+        {
+            V a{.6f * (i % 25), .25f + .51f * (i / 500), .6f * ((i / 25) % 20)};
+            p.set(i, a);
+            tree.boxes[i] = {a - radius, a + radius};
+            tree.order[i] = i;
+        }
+        tree.build(0, B);
     }
-    static int slot(int a,int b){return (a*61+(b+1)*389)%(4*B);}
-    void add(int a,int b,V n,float depth){
-        Contact c{a,b,n,depth};
-        auto cached=cache[slot(a,b)];
-        if(cached.a==a&&cached.b==b&&dot(cached.n,n)>.99f){
-            c.impulse=cached.impulse*.9f;c.friction=cached.friction*.9f;
+    static int slot(int a, int b)
+    {
+        return (a * 61 + (b + 1) * 389) % (4 * B);
+    }
+    void add(int a, int b, V n, float depth)
+    {
+        Contact c{a, b, n, depth};
+        auto cached = cache[slot(a, b)];
+        if (cached.a == a && cached.b == b && dot(cached.n, n) > .99f)
+        {
+            c.impulse = cached.impulse * .9f;
+            c.friction = cached.friction * .9f;
         }
         contacts.push_back(c);
     }
-    void pair(int a,int b,const XYZ& prev){
-        V d=p.get(a)-p.get(b),before=prev.get(a)-prev.get(b),n{};
-        V h=radius*2.f;
+    void pair(int a, int b, const XYZ &prev)
+    {
+        V d = p.get(a) - p.get(b), before = prev.get(a) - prev.get(b), n{};
+        V h = radius * 2.f;
         float t;
-        if(sweep(before,d-before,h,t,n)){
-            float overshoot=dot((d-before)*(1-t),n)*.5f;
-            p.set(a,p.get(a)-n*overshoot);p.set(b,p.get(b)+n*overshoot);
-            add(a,b,n,0);return;
+        if (sweep(before, d - before, h, t, n))
+        {
+            float overshoot = dot((d - before) * (1 - t), n) * .5f;
+            p.set(a, p.get(a) - n * overshoot);
+            p.set(b, p.get(b) + n * overshoot);
+            add(a, b, n, 0);
+            return;
         }
-        int axis=0;float penetration=h.x-std::abs(d.x);
-        for(int i=1;i<3;++i){
-            float space=h.axis(i)-std::abs(d.axis(i));
-            if(space<penetration){axis=i;penetration=space;}
+        int axis = 0;
+        float penetration = h.x - std::abs(d.x);
+        for (int i = 1; i < 3; ++i)
+        {
+            float space = h.axis(i) - std::abs(d.axis(i));
+            if (space < penetration)
+            {
+                axis = i;
+                penetration = space;
+            }
         }
-        if(penetration>=0)add(a,b,along(axis,d.axis(axis)<0?-1.f:1.f),penetration);
+        if (penetration >= 0)
+        {
+            add(a, b, along(axis, d.axis(axis) < 0 ? -1.f : 1.f), penetration);
+        }
     }
-    void apply(const Contact& c,V impulse){
-        v.set(c.a,v.get(c.a)+impulse);
-        if(c.b>=0)v.set(c.b,v.get(c.b)-impulse);
+    void apply(const Contact &c, V impulse)
+    {
+        v.set(c.a, v.get(c.a) + impulse);
+        if (c.b >= 0)
+        {
+            v.set(c.b, v.get(c.b) - impulse);
+        }
     }
-    void solve(){
-        for(auto& c:contacts){
-            apply(c,c.n*c.impulse+c.friction);
+    void solve()
+    {
+        for (auto &c : contacts)
+        {
+            apply(c, c.n * c.impulse + c.friction);
             // Split position correction does not inject energy into stored velocities.
-            V shift=c.n*(.78f*std::max(0.f,c.depth-.0002f)*(c.b<0?1.f:.5f));
-            p.set(c.a,p.get(c.a)+shift);
-            if(c.b>=0)p.set(c.b,p.get(c.b)-shift);
+            V shift = c.n * (.78f * std::max(0.f, c.depth - .0002f) * (c.b < 0 ? 1.f : .5f));
+            p.set(c.a, p.get(c.a) + shift);
+            if (c.b >= 0)
+            {
+                p.set(c.b, p.get(c.b) - shift);
+            }
         }
-        for(int pass=0;pass<5;++pass)for(auto& c:contacts){
-            float inv=c.b<0?1.f:.5f;
-            V dv=v.get(c.a)-(c.b<0?V{}:v.get(c.b));
-            float vn=dot(dv,c.n),prev=c.impulse;
-            c.impulse=std::max(0.f,prev-inv*vn);
-            V f=c.friction-(dv-c.n*vn)*inv;
-            float limit=.55f*c.impulse;
-            if(mag2(f)>limit*limit)f=unit(f)*limit;
-            apply(c,c.n*(c.impulse-prev)+(f-c.friction));
-            c.friction=f;
+        for (int pass = 0; pass < 5; ++pass)
+        {
+            for (auto &c : contacts)
+            {
+                float inv = c.b < 0 ? 1.f : .5f;
+                V dv = v.get(c.a) - (c.b < 0 ? V{} : v.get(c.b));
+                float vn = dot(dv, c.n), prev = c.impulse;
+                c.impulse = std::max(0.f, prev - inv * vn);
+                V f = c.friction - (dv - c.n * vn) * inv;
+                float limit = .55f * c.impulse;
+                if (mag2(f) > limit * limit)
+                {
+                    f = unit(f) * limit;
+                }
+
+                apply(c, c.n * (c.impulse - prev) + (f - c.friction));
+                c.friction = f;
+            }
         }
-        for(auto& c:contacts)cache[slot(c.a,c.b)]=c;
-        collisions+=contacts.size();
+
+        for (auto &c : contacts)
+        {
+            cache[slot(c.a, c.b)] = c;
+        }
+
+        collisions += contacts.size();
     }
-    void tick(uint32_t frame){
-        if(frame%180==0)v.set((frame/180)%B,{.05f,1.8f,0});
-        XYZ prev=p;
-        for(int a=0;a<3;++a){
-            auto pos=p.c[a].f;auto vel=v.c[a].f;
-            float g=a==1?-9.81f*step:0;
+    void tick(uint32_t frame)
+    {
+        if (frame % 180 == 0)
+        {
+            v.set((frame / 180) % B, {.05f, 1.8f, 0});
+        }
+
+        XYZ prev = p;
+        for (int a = 0; a < 3; ++a)
+        {
+            auto pos = p.c[a].f;
+            auto vel = v.c[a].f;
+            float g = a == 1 ? -9.81f * step : 0;
 #ifdef KP_INTEL
-            if(lane==16)simd16(pos,vel,g);
-            else if(lane==8)simd8(pos,vel,g);
-            else
+            if (lane == 16)
+            {
+                simd16(pos, vel, g);
+                continue;
+            }
+            if (lane == 8)
+            {
+                simd8(pos, vel, g);
+                continue;
+            }
 #endif
-            scalar(pos,vel,g);
+            scalar(pos, vel, g);
         }
         contacts.clear();
-        for(int i=0;i<B;++i){
-            V q=p.get(i),old=prev.get(i);
-            tree.boxes[i]={low(q,old)-radius,high(q,old)+radius};
-            if(q.y<radius.y)add(i,-1,{0,1,0},radius.y-q.y);
+        for (int i = 0; i < B; ++i)
+        {
+            V q = p.get(i), old = prev.get(i);
+            tree.boxes[i] = {low(q, old) - radius, high(q, old) + radius};
+            if (q.y < radius.y)
+            {
+                add(i, -1, {0, 1, 0}, radius.y - q.y);
+            }
         }
         tree.refit();
-        auto callback=[&](int a,int b){pair(a,b,prev);};
-        tree.pairs(0,0,callback);
+        auto callback = [&](int a, int b) {
+            pair(a, b, prev);
+        };
+        tree.pairs(0, 0, callback);
         solve();
     }
 };
-}
+} // namespace body

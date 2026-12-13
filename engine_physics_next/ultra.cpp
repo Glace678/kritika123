@@ -6,116 +6,324 @@
 #include <cstring>
 
 using namespace ultra;
-namespace {
+namespace
+{
 std::atomic<int> living{0};
-using Clock=std::chrono::steady_clock;
-struct Room {
-    Random random;Water lake;Solid blocks;Cloth fabric;Mannequin dolls[R];
-    uint32_t tick=0;uint64_t nanos=0;bool bad=false;
-    explicit Room(uint32_t seed):random{seed},lake(random),blocks(random){
-        for(int i=0;i<R;++i)dolls[i].seed(i);
-    }
-    void advance(){
-        if(tick%97==0)lake.displace(128*N+128,.19f);
-        blocks.step(lake,random,tick);
-        for(int j=0;j<R;++j)dolls[j].move(tick,j,lake);
-        fabric.step(tick,lake);lake.step(tick,random);++tick;
-    }
-    bool valid()const{
-        for(int i=0;i<S;i++)if(!std::isfinite(lake.h[i]+lake.u[i]+lake.v[i]+lake.foam[i]))return false;
-        for(int i=0;i<D;i++)if(!finite(lake.p[i]+lake.w[i]))return false;
-        for(int i=0;i<C;i++)if(!finite(fabric.p[i]+fabric.old[i]))return false;
-        for(int i=0;i<L*H;i++)if(!finite(fabric.hair[i]+fabric.last[i]))return false;
-        for(int i=0;i<blocks.active;i++){
-            auto q=blocks.q[i];float length=q.s*q.s+mag2(q.a);
-            if(!finite(blocks.p[i]+blocks.v[i]+blocks.w[i])||!(std::abs(length-1)<.0001f))return false;
+using Clock = std::chrono::steady_clock;
+struct Room
+{
+    Random random;
+    Water lake;
+    Solid blocks;
+    Cloth fabric;
+    Mannequin dolls[R];
+    uint32_t tick = 0;
+    uint64_t nanos = 0;
+    bool bad = false;
+    explicit Room(uint32_t seed) : random{seed}, lake(random), blocks(random)
+    {
+        for (int i = 0; i < R; ++i)
+        {
+            dolls[i].seed(i);
         }
-        for(const auto& doll:dolls)for(auto& b:doll.bone)
-            if(!finite(b.p+b.omega+b.v+b.q.a)||!std::isfinite(b.q.s))return false;
+    }
+    void advance()
+    {
+        if (tick % 97 == 0)
+        {
+            lake.displace(128 * N + 128, .19f);
+        }
+
+        blocks.step(lake, random, tick);
+        for (int j = 0; j < R; ++j)
+        {
+            dolls[j].move(tick, j, lake);
+        }
+
+        fabric.step(tick, lake);
+        lake.step(tick, random);
+        ++tick;
+    }
+    bool valid() const
+    {
+        for (int i = 0; i < S; i++)
+        {
+            if (!std::isfinite(lake.h[i] + lake.u[i] + lake.v[i] + lake.foam[i]))
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < D; i++)
+        {
+            if (!finite(lake.p[i] + lake.w[i]))
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < C; i++)
+        {
+            if (!finite(fabric.p[i] + fabric.old[i]))
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < L * H; i++)
+        {
+            if (!finite(fabric.hair[i] + fabric.last[i]))
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < blocks.active; i++)
+        {
+            auto q = blocks.q[i];
+            float length = q.s * q.s + mag2(q.a);
+            if (!finite(blocks.p[i] + blocks.v[i] + blocks.w[i]) || !(std::abs(length - 1) < .0001f))
+            {
+                return false;
+            }
+        }
+        for (const auto &doll : dolls)
+        {
+            for (auto &b : doll.bone)
+            {
+                if (!finite(b.p + b.omega + b.v + b.q.a) || !std::isfinite(b.q.s))
+                {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
-    uint64_t value(int j)const{
-        switch(j){
-            case 0:return tick;
-            case 1:return nanos;
-            case 2:return lake.emitted;
-            case 3:return lake.landings;
-            case 4:return blocks.hits;
-            case 5:return blocks.manifolds;
-            case 6:return blocks.convex;
-            case 7:return blocks.epa;
-            case 8:return blocks.unstable;
-            case 9:return blocks.wasWet;
-            case 10:return blocks.applied;
-            case 11:return blocks.asleep;
-            case 12:return blocks.awake;
-            case 13:return blocks.active-B;
-            case 14:return uint64_t(blocks.block.total*1000000.f);
-            case 15:return fabric.self;
-            case 16:return fabric.waterHits;
-            case 17:return lake.sprayed;
-            case 18:return lake.wet;
-            default:return 0;
+    uint64_t value(int j) const
+    {
+        switch (j)
+        {
+        case 0:
+            return tick;
+        case 1:
+            return nanos;
+        case 2:
+            return lake.emitted;
+        case 3:
+            return lake.landings;
+        case 4:
+            return blocks.hits;
+        case 5:
+            return blocks.manifolds;
+        case 6:
+            return blocks.convex;
+        case 7:
+            return blocks.epa;
+        case 8:
+            return blocks.unstable;
+        case 9:
+            return blocks.wasWet;
+        case 10:
+            return blocks.applied;
+        case 11:
+            return blocks.asleep;
+        case 12:
+            return blocks.awake;
+        case 13:
+            return blocks.active - B;
+        case 14:
+            return uint64_t(blocks.block.total * 1000000.f);
+        case 15:
+            return fabric.self;
+        case 16:
+            return fabric.waterHits;
+        case 17:
+            return lake.sprayed;
+        case 18:
+            return lake.wet;
+        default:
+            return 0;
         }
     }
-    size_t dump(void* dest,size_t n)const{
-        static_assert(sizeof(V)==12&&sizeof(Q)==16&&sizeof(Mannequin::Joint)==52);
-        size_t end=0;
-        auto copy=[&](const auto& a){
-            if(dest&&end+sizeof(a)<=n)std::memcpy(static_cast<char*>(dest)+end,&a,sizeof(a));
-            end+=sizeof(a);
+    size_t dump(void *dest, size_t n) const
+    {
+        static_assert(sizeof(V) == 12 && sizeof(Q) == 16 && sizeof(Mannequin::Joint) == 52);
+        size_t end = 0;
+        auto copy = [&](const auto &a) {
+            if (dest && end + sizeof(a) <= n)
+            {
+                std::memcpy(static_cast<char *>(dest) + end, &a, sizeof(a));
+            }
+
+            end += sizeof(a);
         };
-        auto xyz=[&](const auto& a){copy(a.x);copy(a.y);copy(a.z);};
-        copy(tick);copy(random.state);copy(lake.h);copy(lake.u);copy(lake.v);copy(lake.foam);
-        xyz(lake.p);xyz(lake.w);copy(fabric.p);copy(fabric.old);copy(fabric.hair);copy(fabric.last);
-        xyz(blocks.p);xyz(blocks.v);xyz(blocks.w);copy(blocks.q);copy(dolls);
-        copy(blocks.sleep);copy(blocks.quiet);
-        for(auto& c:blocks.cache){copy(c.a);copy(c.b);copy(c.key);copy(c.jn);copy(c.jt);copy(c.n);}
-        for(auto& e:blocks.block.pieces){
-            copy(e.verts);copy(e.triangles);copy(e.n);copy(e.t);copy(e.volume);copy(e.rest);copy(e.bound);
+        auto xyz = [&](const auto &a) {
+            copy(a.x);
+            copy(a.y);
+            copy(a.z);
+        };
+        copy(tick);
+        copy(random.state);
+        copy(lake.h);
+        copy(lake.u);
+        copy(lake.v);
+        copy(lake.foam);
+        xyz(lake.p);
+        xyz(lake.w);
+        copy(fabric.p);
+        copy(fabric.old);
+        copy(fabric.hair);
+        copy(fabric.last);
+        xyz(blocks.p);
+        xyz(blocks.v);
+        xyz(blocks.w);
+        copy(blocks.q);
+        copy(dolls);
+        copy(blocks.sleep);
+        copy(blocks.quiet);
+        for (auto &c : blocks.cache)
+        {
+            copy(c.a);
+            copy(c.b);
+            copy(c.key);
+            copy(c.jn);
+            copy(c.jt);
+            copy(c.n);
         }
-        copy(lake.next);copy(blocks.rho);copy(blocks.inertia);copy(blocks.massInv);copy(blocks.rad);
+        for (auto &e : blocks.block.pieces)
+        {
+            copy(e.verts);
+            copy(e.triangles);
+            copy(e.n);
+            copy(e.t);
+            copy(e.volume);
+            copy(e.rest);
+            copy(e.bound);
+        }
+        copy(lake.next);
+        copy(blocks.rho);
+        copy(blocks.inertia);
+        copy(blocks.massInv);
+        copy(blocks.rad);
         copy(fabric.capsules);
-        for(auto& tube:fabric.cage){copy(tube.a);copy(tube.b);copy(tube.radius);}
-        for(int i=2;i<=18;++i)copy(value(i));
+        for (auto &tube : fabric.cage)
+        {
+            copy(tube.a);
+            copy(tube.b);
+            copy(tube.radius);
+        }
+        for (int i = 2; i <= 18; ++i)
+        {
+            copy(value(i));
+        }
+
         return end;
     }
 };
+} // namespace
+extern "C" void *kpu_create(uint32_t seed)
+{
+    try
+    {
+        auto p = new Room(seed);
+        ++living;
+        return p;
+    }
+    catch (...)
+    {
+        return nullptr;
+    }
 }
-extern "C" void* kpu_create(uint32_t seed){
-    try{auto p=new Room(seed);++living;return p;}catch(...){return nullptr;}
+extern "C" void kpu_release(void *obj)
+{
+    if (obj)
+    {
+        delete static_cast<Room *>(obj);
+        --living;
+    }
 }
-extern "C" void kpu_release(void* obj){if(obj){delete static_cast<Room*>(obj);--living;}}
-extern "C" int kpu_live(){return living.load();}
-extern "C" int kpu_step(void* obj){
-    Room* p=static_cast<Room*>(obj);
-    if(!p||p->bad)return 0;
-    auto start=Clock::now();
-    try{
+extern "C" int kpu_live()
+{
+    return living.load();
+}
+extern "C" int kpu_step(void *obj)
+{
+    Room *p = static_cast<Room *>(obj);
+    if (!p || p->bad)
+    {
+        return 0;
+    }
+
+    auto start = Clock::now();
+    try
+    {
         p->advance();
-        p->nanos+=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
+        p->nanos += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
         return 1;
-    }catch(...){p->bad=true;return 0;}
-}
-extern "C" int kpu_valid(void* obj){auto* p=static_cast<Room*>(obj);return p&&!p->bad&&p->valid();}
-extern "C" uint64_t kpu_metric(void* obj,int i){return obj?static_cast<Room*>(obj)->value(i):0;}
-extern "C" size_t kpu_snapshot(void* obj,void* dst,size_t n){return obj?static_cast<Room*>(obj)->dump(dst,n):0;}
-extern "C" int kpu_cage(void* obj,const float* tubes,int count){
-    Room* p=static_cast<Room*>(obj);
-    if(!p||p->tick||count<1||count>8||!tubes)return 0;
-    for(int i=0;i<count;++i){
-        for(int j=0;j<7;j++)if(!std::isfinite(tubes[i*7+j])||std::abs(tubes[i*7+j])>3.f)return 0;
-        if(tubes[7*i+6]<.005f||tubes[7*i+6]>.42f)return 0;
     }
-    for(int i=0;i<count;++i){
-        auto t=tubes+7*i;p->fabric.cage[i]={{t[0],t[1],t[2]},{t[3],t[4],t[5]},t[6]};
+    catch (...)
+    {
+        p->bad = true;
+        return 0;
     }
-    p->fabric.capsules=count;return 1;
 }
-extern "C" int kpu_wall(float start,float speed,float radius,float* pos){
-    if(!pos||!std::isfinite(start+speed+radius)||radius<=0||radius>2||std::abs(speed)>500)return -1;
-    V side{};float toi;
-    const float distance=speed*dt;
-    bool hit=body::sweep({start,0,0},{distance,0,0},{.025f+radius,8,8},toi,side);
-    *pos=hit?start+distance*toi+side.x*.000001f:start+distance;return hit?1:0;
+extern "C" int kpu_valid(void *obj)
+{
+    auto *p = static_cast<Room *>(obj);
+    return p && !p->bad && p->valid();
+}
+extern "C" uint64_t kpu_metric(void *obj, int i)
+{
+    return obj ? static_cast<Room *>(obj)->value(i) : 0;
+}
+extern "C" size_t kpu_snapshot(void *obj, void *dst, size_t n)
+{
+    return obj ? static_cast<Room *>(obj)->dump(dst, n) : 0;
+}
+extern "C" int kpu_cage(void *obj, const float *tubes, int count)
+{
+    Room *p = static_cast<Room *>(obj);
+    if (!p || p->tick || count < 1 || count > 8 || !tubes)
+    {
+        return 0;
+    }
+
+    for (int i = 0; i < count; ++i)
+    {
+        for (int j = 0; j < 7; j++)
+        {
+            if (!std::isfinite(tubes[i * 7 + j]) || std::abs(tubes[i * 7 + j]) > 3.f)
+            {
+                return 0;
+            }
+        }
+
+        if (tubes[7 * i + 6] < .005f || tubes[7 * i + 6] > .42f)
+        {
+            return 0;
+        }
+    }
+    for (int i = 0; i < count; ++i)
+    {
+        auto t = tubes + 7 * i;
+        p->fabric.cage[i] = {{t[0], t[1], t[2]}, {t[3], t[4], t[5]}, t[6]};
+    }
+    p->fabric.capsules = count;
+    return 1;
+}
+extern "C" int kpu_wall(float start, float speed, float radius, float *pos)
+{
+    if (!pos || !std::isfinite(start + speed + radius) || radius <= 0 || radius > 2 ||
+        std::abs(speed) > 500)
+    {
+        return -1;
+    }
+
+    V side{};
+    float toi;
+    const float distance = speed * dt;
+    bool hit = body::sweep({start, 0, 0}, {distance, 0, 0}, {.025f + radius, 8, 8}, toi, side);
+    *pos = hit ? start + distance * toi + side.x * .000001f : start + distance;
+    return hit ? 1 : 0;
 }

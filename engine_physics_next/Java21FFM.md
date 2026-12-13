@@ -26,6 +26,26 @@ try (var arena = Arena.ofConfined()) {
 }
 ```
 
-This is a blueprint, not a tested or linked FFM runtime. The shipped real binding
-is Python ctypes. Never pass net packets, user paths or pointers from another
-world to this adapter. Copy snapshot bytes before returning to the network loop.
+The snippet above documents the original `kp_` ABI. The separately shipped
+`NativePhysicsBridge.java` exercises the newer `kpu_` ABI. From an isolated build
+directory containing the sources and the library, run:
+
+```sh
+make ultra
+javac --enable-preview --release 21 -d . NativePhysicsBridge.java
+java --enable-preview --enable-native-access=ALL-UNNAMED NativePhysicsBridge ./libkritika_physics_next.so
+```
+
+On a Java 21 runtime image that contains `jdk.compiler` but not the `javac`
+launcher or cross-release symbol archive, use the Java 21 compiler module:
+
+```sh
+java -m jdk.compiler/com.sun.tools.javac.Main --enable-preview -source 21 -target 21 -d . NativePhysicsBridge.java
+```
+
+Phase 10 ran the standalone bridge with OpenJDK 21.0.13.1 on Linux: its warmup
+and measured 1,000-tick pass, native world release, and 100,000 FFM counter reads
+per pass succeeded. This is not implicit production-server linkage or Windows
+certification. The other binding is Python ctypes. Never pass net packets, user
+paths or pointers from another world to this adapter. Copy snapshot bytes before
+returning to the network loop.
