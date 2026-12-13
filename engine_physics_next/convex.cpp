@@ -1,7 +1,7 @@
 #include "kritika_phys_next.h"
 #include "math3.hpp"
 #include <array>
-#include <vector>
+#include <algorithm>
 #include <utility>
 #include <limits>
 
@@ -73,10 +73,21 @@ struct Simplex {
         return false;
     }
 };
+// Fixed-capacity EPA workspace. A polytope with 100 vertices needs at most 196 faces.
+template<class T,int N>struct Scratch {
+    T pool[N];int used=0;
+    T* begin(){return pool;}
+    T* end(){return pool+used;}
+    T& operator[](int i){return pool[i];}
+    bool empty()const{return used==0;}
+    int size()const{return used;}
+    void push_back(T item){if(used>=N)throw "EPA capacity";pool[used++]=item;}
+    void erase(T* where){*where=pool[--used];}
+};
 struct Face {int a,b,c;V n;float distance;};
 int epa(const Minkowski& support,const Simplex& simplex,float* out){
-    std::vector<V> v(simplex.p.begin(),simplex.p.end());
-    std::vector<Face> faces;
+    Scratch<V,100> v;for(V p:simplex.p)v.push_back(p);
+    Scratch<Face,256> faces;
     auto add=[&](int a,int b,int c){
         V n=cross(v[b]-v[a],v[c]-v[a]);
         if(mag2(n)<1e-18f) return;
@@ -91,16 +102,17 @@ int epa(const Minkowski& support,const Simplex& simplex,float* out){
         if(dot(f.n,p)-f.distance<1e-5f){
             out[0]=f.n.x;out[1]=f.n.y;out[2]=f.n.z;out[3]=f.distance;return 1;
         }
-        std::vector<std::pair<int,int>> edges;
+        Scratch<std::pair<int,int>,768> edges;
         auto edge=[&](int a,int b){
             auto it=std::find(edges.begin(),edges.end(),std::pair{b,a});
-            if(it==edges.end()) edges.emplace_back(a,b);
+            if(it==edges.end()) edges.push_back({a,b});
             else edges.erase(it);
         };
-        std::erase_if(faces,[&](Face face){
+        auto finish=std::remove_if(faces.begin(),faces.end(),[&](Face face){
             if(dot(face.n,p-v[face.a])<1e-7f) return false;
             edge(face.a,face.b);edge(face.b,face.c);edge(face.c,face.a);return true;
         });
+        faces.used=static_cast<int>(finish-faces.begin());
         int index=static_cast<int>(v.size());v.push_back(p);
         for(auto [a,b]:edges) add(a,b,index);
     }

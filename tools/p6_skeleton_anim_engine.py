@@ -127,6 +127,11 @@ def write_glb(doc,path):
                "NORMAL":binary([unit(q) for q in p["normals"]],3,"f",5126,"VEC3",target=34962),
                "WEIGHTS_0":binary([[x/sum(row) for x in row] for row in p["weights"]],4,"f",5126,"VEC4",target=34962),
                "JOINTS_0":binary(js0,4,"H",5123,"VEC4",target=34962)}
+        for key,label,width in [('uv','TEXCOORD_0',2),('smooth','_SMOOTH_NORMAL',3)]:
+            if key not in p:continue
+            require(len(p[key])==len(p['positions']),'attribute length')
+            for row in p[key]:vec(row,width)
+            attrs[label]=binary(p[key],width,'f',5126,'VEC'+str(width),target=34962)
         primitives.append({"attributes":attrs,"indices":binary([[x] for x in p["indices"]],1,"I",5125,"SCALAR",target=34963)})
     require(primitives,"empty mesh");ibm=binary([b["inverseBindMatrix"] for b in doc["bones"]],16,"f",5126,"MAT4")
     for a in doc.get("animations",[]):

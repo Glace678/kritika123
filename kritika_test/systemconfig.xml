@@ -1,5 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Local-server config for JFZR.exe (tencent 1.5.93 engine). Gateway 3332 / WorldStatus 3333 / Game 3331.
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Local-server config for JFZR.exe (tencent 1.5.93 engine). Gateway 23332 / WorldStatus 23333 / Game 23331.
      Resources: sibling ..\Resource. Original vfun config backed up in backup_vfun\. -->
 <config>
   <publisher>
@@ -7,9 +7,9 @@
   </publisher>
   <publisher_tencent>
     <standalone value="true" />
-    <accountid value="10001" />
+    <accountid value="" />
     <serverip value="127.0.0.1" />
-    <serverport value="3332" />
+    <serverport value="23332" />
     <loginmodule_enable value="false" />
     <worldmonitor_enable value="false" />
     <itcaddresses value="" />
@@ -23,13 +23,26 @@
   </dev>
   <gateway>
     <ip value="127.0.0.1" />
-    <port value="3332" />
+    <port value="23332" />
   </gateway>
+  <Graphics>
+    <BackgroundLoadMipmap value="true" />
+  </Graphics>
+  <Cache>
+    <AnimationFormatCacheMemory value="104857600" />
+    <SharedTextureCacheMemory value="134217728" />
+  </Cache>
+  <errorReportingSystem>
+    <reporturl value="" />
+  </errorReportingSystem>
   <logging>
-    <enable value="true" />
+    <enable value="false" />
+    <!-- The native client has separate general-debug and UI-debug switches. -->
+    <debuglogenable value="false" />
+    <uidebuglogenable value="false" />
     <debuglogfilebasename_client value="Client.ktest.log" />
     <ExceptionLogFile value="true" />
-    <uilogenable value="true" />
+    <uilogenable value="false" />
     <uilogfilebasename value="storage-ui.local.apl" />
   </logging>
   <lua>
@@ -50,8 +63,8 @@
     <addCameraHeight value="2.5" />
   </camera>
   <autologin>
-    <id value="10001" />
-    <password value="1" />
+    <id value="" />
+    <password value="" />
   </autologin>
   <resource>
     <path_1 value="../Resource/AppleMain" />
@@ -59,6 +72,8 @@
     <path_3 value="../Resource/Common/Script" />
     <path_4 value="../Resource/DummyRdb" />
     <path_5 value="../Resource/AppleMain/UI2" />
+    <path_6 value="fast_overlay" />
+    <path_7 value="fast_overlay_turbo" />
   </resource>
   <ui>
     <entry value="main.swf" />

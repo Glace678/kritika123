@@ -73,7 +73,7 @@ def build(root, output, tier, archive=False):
             if not all(binding.encode() in b for b in (original,new)):
                 raise ValueError('binding mismatch: '+binding)
         changes[path] = (original,new)
-    if (root/'Code').is_dir():
+    if (root/'Mesh/Code').is_dir():
         from p9_toon import compile_toon
         changes.update(compile_toon(root,tier))
     if archive:

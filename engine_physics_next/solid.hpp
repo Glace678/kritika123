@@ -1,0 +1,224 @@
+#pragma once
+#include "fracture.hpp"
+namespace ultra {
+constexpr int bodies=B+F;
+struct Solid {
+    struct Hull{
+        V xyz[64];int count;
+        V support(V dir)const{
+            V q=xyz[0];for(int i=1;i<count;i++)if(dot(xyz[i],dir)>dot(q,dir))q=xyz[i];
+            return q;
+        }
+    };
+    struct Contact{
+        int a,b,key;
+        V arm,armB,n;
+        float depth,mass,jn;
+        V jt;
+    };
+    struct Cached{int a=-2,b=-2,key=0;float jn=0;V jt{},n{};};
+    XYZ<bodies> p,v,w;
+    Q q[bodies]{};
+    alignas(64) float massInv[bodies]{},inertia[bodies]{},rad[bodies]{},rho[bodies]{};
+    int quiet[bodies]{},leader[bodies]{};
+    bool sleep[bodies]{};
+    static constexpr int cap=16384;
+    Cached cache[cap]{};
+    Contact list[8192];
+    int count=0,awake=0,active=B;
+    Fracture block;
+    uint64_t hits=0,convex=0,epa=0,unstable=0,wasWet=0,applied=0,manifolds=0,asleep=0;
+    static constexpr float half=.071f;
+    explicit Solid(Random& r){
+        for(int i=0;i<B;++i){
+            int x=i%32,z=i/32;
+            float a=.24f+x*.393f,b=.24f+z*.393f;
+            if(std::abs(a-6.4f)<1.1f&&std::abs(b-6.4f)<1.1f)a-=.135f;
+            p.set(i,{a,.31f+.2f*r.next(),b});
+            v.set(i,{.11f*r.both(),-.45f*r.next(),.11f*r.both()});
+            w.set(i,{r.both()*5,r.both()*6,r.both()*7});
+            rho[i]=i%3?.73f:1.64f;rad[i]=half*1.73206f;
+            massInv[i]=1;inertia[i]=1.5f/(half*half);
+        }
+    }
+    void impact(V pos,V change,Random& r){
+        if(block.broken||mag2(change)<25.f)return;
+        block.split(r);active=bodies;
+        for(int i=B;i<bodies;i++){
+            auto& shard=block.pieces[i-B];
+            V outward=shard.rest;
+            p.set(i,pos+outward*1.011f);
+            v.set(i,unit(outward)*2.5f+change*.3f);
+            w.set(i,{r.both()*6,r.both()*5,r.both()*4});
+            rho[i]=i%2?.54f:2.05f;rad[i]=shard.bound;
+            massInv[i]=.003f/(rho[i]*shard.volume);inertia[i]=2.5f*massInv[i]/(rad[i]*rad[i]);
+        }
+    }
+    void shape(int i,Hull& out)const{
+        if(i<B){
+            V x=q[i].rotate({half,0,0}),y=q[i].rotate({0,half,0}),z=q[i].rotate({0,0,half});
+            out.count=8;
+            for(int k=0;k<8;k++)out.xyz[k]=p[i]+(k&1?x:-x)+(k&2?y:-y)+(k&4?z:-z);
+        }else{
+            auto& shard=block.pieces[i-B];out.count=shard.n;
+            for(int k=0;k<out.count;++k)out.xyz[k]=p[i]+q[i].rotate(shard.verts[k]);
+        }
+    }
+    static int slot(int i,int j,int k){return ((i*4051)^(j+1)*227^(k*67))&(cap-1);}
+    int root(int i){
+        while(i!=leader[i]){leader[i]=leader[leader[i]];i=leader[i];}return i;
+    }
+    void add(int a,int b,V pos,V n,float depth,int k){
+        if(count>=8192)throw "contact capacity";
+        V ra=pos-p[a],rb=b>=0?pos-p[b]:V{};
+        float denom=massInv[a]+mag2(cross(ra,n))*inertia[a];
+        if(b>=0){
+            int s=root(a),t=root(b);if(s!=t)leader[t]=s;
+            denom+=massInv[b]+mag2(cross(rb,n))*inertia[b];
+            if(sleep[a]!=sleep[b]){sleep[a]=sleep[b]=false;quiet[a]=quiet[b]=0;}
+        }
+        Contact& c=list[count++];c={a,b,k,ra,rb,n,depth,1.f/denom,0,{}};
+        auto& old=cache[slot(a,b,k)];
+        if(old.a==a&&old.b==b&&old.key==k&&dot(n,old.n)>.98f){
+            c.jn=old.jn*.76f;c.jt=(old.jt-n*dot(old.jt,n))*.76f;++applied;
+        }
+    }
+    void floor(int i){
+        if(p.y[i]-rad[i]>-.39f||sleep[i])return;
+        Hull h;shape(i,h);
+        int ids[4]={},n=0;
+        for(int j=0;j<h.count;j++){
+            if(h.xyz[j].y>-.3898f)continue;
+            int k=n;
+            while(k>0&&h.xyz[j].y<h.xyz[ids[k-1]].y){if(k<4)ids[k]=ids[k-1];--k;}
+            if(k<4)ids[k]=j;
+            n=std::min(n+1,4);
+        }
+        manifolds+=n==4;
+        for(int j=0;j<n;j++){
+            V contact=h.xyz[ids[j]];
+            add(i,-1,contact,{0,1,0},std::max(0.f,-.39f-contact.y),ids[j]);
+        }
+    }
+    void collide(int a,int b,const XYZ<bodies>& old){
+        if(sleep[a]&&sleep[b])return;
+        const float radius=rad[a]+rad[b];V ab=p[a]-p[b];
+        if(mag2(ab)>radius*radius){
+            if(a>=B||b>=B||mag2(v[a]-v[b])<100.f)return;
+            V previous=old[a]-old[b];
+            if(mag2(ab-previous)<.01f)return;
+            float t;V n{};
+            if(!body::sweep(previous,ab-previous,{2*half,2*half,2*half},t,n))return;
+            V shift=(ab-previous)*((1-t)*.5f);
+            p.set(a,p[a]-shift);p.set(b,p[b]+shift);
+            add(a,b,(p[a]+p[b])*.5f,n,0,0);return;
+        }
+        if(a<B && b<B){
+            // Separating planes on either OBB reject circumsphere false positives cheaply.
+            auto apart=[&](V local){
+                float h=half+rad[a];return std::max({std::abs(local.x),std::abs(local.y),std::abs(local.z)})>h;
+            };
+            if(apart(q[a].conj().rotate(ab))||apart(q[b].conj().rotate(ab)))return;
+        }
+        Hull x,y;shape(a,x);shape(b,y);float info[4]{};
+        ++convex;
+        int hit=kp_convex(&x.xyz[0].x,x.count,&y.xyz[0].x,y.count,info);
+        if(hit<0)hit=kp_convex(&y.xyz[0].x,y.count,&x.xyz[0].x,x.count,info);
+        if(hit<0){++unstable;return;}
+        if(!hit)return;
+        ++epa;
+        V n{info[0],info[1],info[2]};if(dot(n,ab)<0)n=-n;
+        V sx=x.support(-n),sy=y.support(n);
+        // Select incident vertices in the reference slab. Edge/edge contacts get one point.
+        int used=0;
+        for(int j=0;j<x.count&&used<4;++j){
+            V point=x.xyz[j];if(dot(point-sx,n)>.001f)continue;
+            V candidate=point+n*(info[3]*.5f);
+            if(b<B){
+                V r=q[b].conj().rotate(candidate-p[b]);
+                if(std::max({std::abs(r.x),std::abs(r.y),std::abs(r.z)})>half+.001f)continue;
+            }
+            add(a,b,candidate,n,info[3],j);++used;
+        }
+        if(!used)add(a,b,(sx+sy)*.5f,n,info[3],64);
+        manifolds+=used==4;
+    }
+    void impulse(int a,V arm,V d){
+        v.set(a,v[a]+d*massInv[a]);w.set(a,w[a]+cross(arm,d)*inertia[a]);
+    }
+    void impulse(const Contact& c,V d){
+        impulse(c.a,c.arm,d);if(c.b>=0)impulse(c.b,c.armB,-d);
+    }
+    void solve(){
+        for(int j=0;j<count;j++){
+            auto& c=list[j];impulse(c,c.n*c.jn+c.jt);
+        }
+        for(int pass=0;pass<4;pass++)for(int j=0;j<count;++j){
+            auto& c=list[j];V dv=v[c.a]+cross(w[c.a],c.arm);
+            if(c.b>=0)dv-=v[c.b]+cross(w[c.b],c.armB);
+            float normal=dot(dv,c.n),prev=c.jn;
+            float bias=std::min(.65f,std::max(0.f,c.depth-.0003f)*(.16f/dt));
+            c.jn=std::max(0.f,c.jn-(normal-bias)*c.mass);
+            V f=limited(c.jt-(dv-c.n*normal)*(.6f*c.mass),.55f*c.jn);
+            impulse(c,c.n*(c.jn-prev)+(f-c.jt));c.jt=f;
+        }
+        hits+=count;
+        for(int j=0;j<count;j++){
+            auto& c=list[j];cache[slot(c.a,c.b,c.key)]={c.a,c.b,c.key,c.jn,c.jt,c.n};
+        }
+        bool moving[bodies]{};
+        for(int i=0;i<active;++i){
+            if(mag2(v[i])+.01f*mag2(w[i])>.0016f||p.y[i]>-.08f)quiet[i]=0;
+            else quiet[i]=std::min(90,quiet[i]+1);
+            moving[root(i)]|=quiet[i]<90;
+        }
+        awake=0;
+        for(int i=0;i<active;++i){
+            sleep[i]=!moving[root(i)];
+            if(sleep[i]){v.set(i,{});w.set(i,{});++asleep;}else ++awake;
+        }
+    }
+    void step(Water& water,Random& r,uint32_t tick){
+        if(tick==18)impact({6.4f,1.65f,6.4f},{2,-7,0},r);
+        count=0;
+        int head[32*32],next[bodies];std::fill_n(head,1024,-1);
+        XYZ<bodies> old=p;
+        for(int i=0;i<active;++i){
+            leader[i]=i;
+            if(tick%19==0&&i==int((tick/19)%B)){sleep[i]=false;v.y[i]=2.25f;w.x[i]+=2.6f;}
+            if(!sleep[i]){
+                V a=p[i],vel=v[i],omega=w[i];
+                int k=Water::cell(a);float surface=water.h[k];
+                float depth=i<B?half:rad[i]*.6f;
+                float immersion=water.bed[k]>0?sat(.5f+(surface-a.y)*(.5f/depth),0.f,1.f):0;
+                vel.y-=g*dt;
+                if(immersion>0){
+                    ++wasWet;
+                    float force=g*immersion/rho[i];
+                    V relative=vel-V{water.u[k],0,water.v[k]}*(.8f/std::max(.03f,water.bed[k]));
+                    V drag=relative*(-immersion*len(relative)*2.1f);
+                    vel+=limited(drag+V{0,force,0},50.f)*dt;
+                    V normal=unit({water.h[k-1]-water.h[k+1],2*dx,water.h[k-N]-water.h[k+N]});
+                    omega+=cross(q[i].rotate({0,1,0}),normal)*(force*dt*2.1f*(1-immersion));
+                    omega=omega*(1-.04f*immersion);
+                    if(immersion<1&&std::abs(relative.y)>.035f)
+                        water.displace(k,-relative.y*std::min(.035f,depth*.056f));
+                }
+                vel=limited(vel,25);a+=vel*dt;omega=limited(omega,33);
+                if(a.x<.18f||a.x>12.5f){a.x=sat(a.x,.18f,12.5f);vel.x*=-.6f;}
+                if(a.z<.18f||a.z>12.5f){a.z=sat(a.z,.18f,12.5f);vel.z*=-.6f;}
+                q[i]=q[i].advance(omega);p.set(i,a);v.set(i,vel);w.set(i,omega);
+            }
+            floor(i);
+            int x=int(p.x[i]*2.5f),z=int(p.z[i]*2.5f);
+            if(x<0||z<0||x>31||z>31)throw "invalid location";
+            int span=i<B?1:std::min(5,int((rad[i]+1.f)*2.5f)+1);
+            for(int y=std::max(0,z-span);y<=std::min(31,z+span);++y)
+                for(int h=std::max(0,x-span);h<=std::min(31,x+span);++h)
+                    for(int j=head[h+32*y];j!=-1;j=next[j])collide(i,j,old);
+            next[i]=head[x+32*z];head[x+32*z]=i;
+        }
+        solve();
+    }
+};
+}

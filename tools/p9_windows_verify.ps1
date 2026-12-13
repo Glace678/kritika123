@@ -63,14 +63,29 @@ foreach ($file in @('Common.fx','Fog.fx','GlobalParameters.fx')) {
 $fxc=(Get-Command $FxcExe -CommandType Application -ErrorAction Stop).Source
 foreach ($flavour in @('gpu-max','intel-eco')) {
     $dest=Join-Path $Output $flavour
-    $water=Join-Path $dest 'Water'
-    [void][IO.Directory]::CreateDirectory($water)
+    $pack=Join-Path $Output ($flavour+'-source')
+    Python-Step @((Join-Path $PSScriptRoot 'p9_shader_packager.py'),$ShaderRoot,$pack,'--tier',$flavour)
+    [void][IO.Directory]::CreateDirectory($dest)
     Copy-Item -LiteralPath $include -Destination (Join-Path $dest 'Include') -Recurse
-    foreach ($unit in @('Water','Wave')) {
-        $fx=Join-Path $water ($unit+'.fx')
-        Copy-Item -LiteralPath (Join-Path $repo ('shaders/p9_water/'+$flavour+'/'+$unit+'.fx')) -Destination $fx
-        & $fxc /nologo /T fx_2_0 /I (Join-Path $dest 'Include') /Fo ($fx+'.fxo') /Fc ($fx+'.asm') $fx
-        if ($LASTEXITCODE -ne 0) { throw ('FXC failed for '+$flavour+'/'+$unit+'; inspect stock include mounts.') }
+    $units=(Get-Content -LiteralPath (Join-Path $pack 'manifest.json') -Raw | ConvertFrom-Json).files
+    if ($units.Count -ne 9) {throw 'Expected nine verified shader sources, including both Mesh/Code snippets.'}
+    foreach ($entry in $units) {
+        $target=Join-Path $dest $entry.path
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+        Copy-Item -LiteralPath (Join-Path (Join-Path $pack 'files') $entry.path) -Destination $target -Force
+    }
+    # Include and Mesh snippets are not standalone effects; FXAA embeds the FXAA include.
+    foreach ($rel in @('Water/Water.fx','Water/Wave.fx','HDR/BloomCopy.fx','HDR/BloomBlend.fx',
+                      'Glow/BackGlowRender.fx','Misc/FXAA.fx','Misc/FXAAWithAlpha.fx')) {
+        $fx=Join-Path $dest $rel
+        if (!(Test-Path -LiteralPath $fx)) {
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $fx))
+            Copy-Item -LiteralPath (Join-Path $ShaderRoot $rel) -Destination $fx
+        }
+        $bytecode=[IO.Path]::ChangeExtension($fx,'.fxc')
+        & $fxc /nologo /T fx_2_0 /I (Join-Path $dest 'Include') /Fo $bytecode /Fc ($fx+'.asm') $fx
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $bytecode -PathType Leaf)) {throw "FXC failed: $fx"}
+        if ((Get-Item -LiteralPath $bytecode).Length -eq 0) {throw "Empty bytecode: $fx"}
     }
 }
-Write-Output 'PASS: four water effects compiled. No driver run is implied.'
+Write-Output 'PASS: effects compiled; mesh includes still require material binding. No driver run is implied.'

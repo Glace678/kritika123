@@ -46,32 +46,83 @@ class Map:
             xyz = struct.unpack_from('<3f', self.body, transform+60)
             yield index, name, xyz, transform+64
 
-    def pools(self):
-        for pool in self.array('ExportedWater', 'Pools'):
-            # Only a level, ordered polygon in explicit XYZ coordinates is recognized.
-            if not pool.field('Positions'):
-                continue
-            entry = pool.child('Positions').field('item')
-            if not entry or not 3 <= len(entry.vec_a) <= 1024:
-                continue
-            points = [struct.unpack_from('<3f', self.body, off) for off in entry.vec_a]
-            y = points[0][1]
-            if all(abs(p[1]-y) < 1e-4 for p in points):
-                yield dict(polygon=[[p[0], p[2]] for p in points], y=y)
-
-    def depth(self, x, z, y):
+    def terrain(self):
         m = self.root.child('MapFormat')
         w, h = [self.value(m, n, 'I')[0] for n in ('GridWidth', 'GridHeight')]
         dx, dz = [self.value(m, n, 'f')[0] for n in ('GridTileWidth', 'GridTileHeight')]
         at, = m.field('Grids').vec_a
-        if self.value(m, 'Grids', 'I')[0] != w*h*36 or not dx > 0 or not dz > 0:
+        if (self.value(m, 'Grids', 'I')[0] != w*h*36 or not dx > 0 or not dz > 0
+                or w < 2 or h < 2 or at+4+w*h*36 > len(self.body)):
             raise ValueError('grid format mismatch')
+        return w, h, dx, dz, at
+
+    def pools(self):
+        """Expose only planar cells aligned with the terrain (no bbox filling across islands)."""
+        self.rims, self.patches, self.excluded = [], {}, 0
+        width, height, dx, dz, _ = self.terrain()
+        for index, pool in enumerate(self.array('ExportedWater', 'Pools')):
+            field = next((e for e in pool.entries if e.name_hash == 0x363890f), None)
+            if not field:
+                if pool.field('Positions'):
+                    pts = pool.child('Positions').field('item')
+                    if pts and 3 <= len(pts.vec_a) <= 1024:
+                        xyz = [struct.unpack_from('<3f', self.body, p) for p in pts.vec_a]
+                        if all(abs(p[1]-xyz[0][1]) < 1e-4 for p in xyz):
+                            yield dict(polygon=[[x, z] for x, _, z in xyz], y=xyz[0][1])
+                continue
+            tree = pool.children[field.vec_b[0]]
+            entries = tree.field('item')
+            if not entries:
+                continue
+            edges, seen = {}, set()
+            for at, child in zip(entries.vec_a, entries.vec_b):
+                _, ver, flags, cols, rows, mark, pad, end = struct.unpack_from('<8I', self.body, at)
+                n = (cols+1)*(rows+1)
+                if ((ver, flags, mark, pad, end) != (1, 0, 0x42393c, 0, 0)
+                        or not 1 <= rows <= 32 or not 1 <= cols <= 32):
+                    raise ValueError('unsupported surface patch')
+                node = tree.children[child]
+                entry = next(e for e in node.entries if e.name_hash == 0xfb849f)
+                offsets = node.children[entry.vec_b[0]].field('item').vec_a
+                if offsets != tuple(range(at+32, at+32+n*16, 16)) or at+32+n*16 > len(self.body):
+                    raise ValueError('unaligned or truncated patch')
+                verts = [struct.unpack_from('<4f', self.body, o) for o in offsets]
+                x0, y, z0, _ = verts[0]
+                ix, iz = round(x0/dx), round(z0/dz)
+                for k, (x, sy, z, alpha) in enumerate(verts):
+                    u, v = divmod(k, rows+1)
+                    if (not math.isfinite(x+sy+z+alpha) or abs(sy-y) > 1e-4
+                            or abs(x-(ix+u)*dx) > 1e-3 or abs(z-(iz+v)*dz) > 1e-3):
+                        raise ValueError('surface is not an aligned horizontal grid')
+                size = f'{cols}x{rows}'
+                self.patches[size] = self.patches.get(size, 0)+1
+                for a in range(ix, ix+cols):
+                    for b in range(iz, iz+rows):
+                        if not (0 <= a < width-1 and 0 <= b < height-1):
+                            self.excluded += 1
+                            continue
+                        if (a,b) in seen:
+                            continue
+                        seen.add((a,b))
+                        quad = [(a,b), (a+1,b), (a+1,b+1), (a,b+1)]
+                        for p, q in zip(quad, quad[1:]+quad[:1]):
+                            if (q,p) in edges:
+                                del edges[(q,p)]
+                            else:
+                                edges[(p,q)] = y
+                        yield dict(polygon=[[u*dx,v*dz] for u,v in quad], y=y, pool=index)
+            self.rims.append(dict(pool=index, edges=[[a*dx,b*dz,c*dx,d*dz,y]
+                for ((a,b),(c,d)),y in sorted(edges.items())]))
+
+    def depth(self, x, z, y):
+        w,h,dx,dz,at = self.terrain()
         u, v = x/dx, z/dz
-        if not (0 <= u < w-1 and 0 <= v < h-1):
+        if not (0 <= u <= w-1 and 0 <= v <= h-1):
             raise ValueError('out of terrain bounds')
-        return y - sum(struct.unpack_from('<f', self.body, at+36*(1+i+w*j))[0]
-                       * (1-abs(i-u)) * (1-abs(j-v))
-                       for i in (int(u), int(u)+1) for j in (int(v), int(v)+1))
+        i, j = min(int(u),w-2), min(int(v),h-2)
+        return y - sum(struct.unpack_from('<f', self.body, at+36*(1+a+w*b))[0]
+                       * (1-abs(a-u)) * (1-abs(b-v))
+                       for a in (i,i+1) for b in (j,j+1))
 
 
 def inside(x, z, poly):
@@ -111,12 +162,17 @@ def compile_map(name, data, evidence=None, limit=1.2):
         if len(poly) < 3 or not all(math.isfinite(v) for pt in poly for v in pt) or not math.isfinite(y):
             raise ValueError('invalid pool bounds')
         depth = [m.depth(x, z, y) for x, z in poly]
+        if not all(math.isfinite(d) for d in depth):
+            raise ValueError('nonfinite depth')
+        if max(depth) <= 0 or min(depth) > limit:
+            continue
         zones.append(dict(map=name, polygon=poly, surfaceY=y, depth=depth, drag=0.72, limit=limit))
     if evidence and evidence.get('zones_reviewed') is True:
         for wall in evidence['walls']:
             index, obj, (x, _, z), height = items[wall['index']]
             box = wall['bounds']
-            if (obj != wall['model'] or wall['role'] != 'shallow-air-wall'
+            if (obj.rsplit('/',1)[-1] != 'static_collisionbox01_normal01.modelinfo'
+                    or obj != wall['model'] or wall['role'] != 'shallow-air-wall'
                     or not (box[0] <= x <= box[2] and box[1] <= z <= box[3])):
                 continue
             for zone in zones:
@@ -132,6 +188,9 @@ def compile_map(name, data, evidence=None, limit=1.2):
     out = m.dump()
     Map(out)
     return out, zones, dict(map=name, before=m.sha, after=digest(out), roundtrip=True,
+        patches=m.patches, excluded_cells=m.excluded, perimeter=m.rims,
+        collision_centres=[dict(index=i, depth=[m.depth(x,v,z['y']) for z in native
+                if inside(x,v,z['polygon'])]) for i,t,(x,_,v),_ in items if '/collisionbox/' in t],
         objects=len(items), collision_box_models=sum('/collisionbox/' in r[1] for r in items),
         pool_entries=len(m.array('ExportedWater','Pools')), zones=len(zones), moved=changed,
         status='reviewed' if zones else 'no verified surface; protected')
@@ -148,8 +207,17 @@ def build(root, out, proof=None, limit=1.2):
         changes[path] = (data, result)
         zones.extend(nav)
         rows.append(stats)
+    catalog = root/'real_23_water_pool_maps.json'
+    index = []
+    if catalog.exists():
+        for item in json.loads(catalog.read_text('utf-8-sig')):
+            matched = next((r for r in rows if r['map'] == Path(item['path']).stem), None)
+            if matched and (matched['before'] != item['sha256'] or matched['pool_entries'] != item['pool_count']):
+                raise ValueError('map does not match owner inventory')
+            index.append(dict(path=item['path'], sha256=item['sha256'], pools=item['pool_count'],
+                              verified=matched is not None))
     stage(out, changes)
-    (out/'water_zones_nav.json').write_bytes(js(dict(version=1, zones=zones)))
+    (out/'water_zones_nav.json').write_bytes(js(dict(version=2, index=index, zones=zones)))
     (out/'map-audit.json').write_bytes(js(rows))
     return rows
 
@@ -161,4 +229,5 @@ if __name__ == '__main__':
     p.add_argument('--evidence', type=Path)
     p.add_argument('--limit', type=float, default=1.2)
     a = p.parse_args()
-    print(json.dumps(build(a.maps, a.out, json.loads(a.evidence.read_text('utf8')) if a.evidence else {}, a.limit)))
+    for r in build(a.maps, a.out, json.loads(a.evidence.read_text('utf8')) if a.evidence else {}, a.limit):
+        print(json.dumps({k:v for k,v in r.items() if k!='perimeter'}))

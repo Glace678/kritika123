@@ -37,21 +37,48 @@ def classify(action):
     return next((n for n in ('ex','break','heavy') if n in labels),'light'), labels
 
 
-def eligible(a, labels):
+def markers(action,tier,labels):
+    """Timed visual cues, not assertions that a server hit was registered."""
     if 'grab' in labels or re.search(
-        'victory|idle|stand|stageclear|intro|dying|death|appear|warp|movie|tutorial|loading|greeting|dead',
-        field(a,'Id'), re.I
-    ):
-        return None,'protected'
-    if a.find('Effects/item') is None or a.find('.//AoeVisualInfo') is not None:
-        return None,'no safe slot'
-    duration = float(field(a,'PlayTime','-1'))
-    times = [float(field(s,'StartTime','-1')) for s in a.findall('States/item') if field(s,'Id')=='CreateProjectile']
-    if not times:
-        return None,'no unambiguous cast'
-    if duration<=0 or min(times)<0 or min(times)+.04>duration:
-        return None,'sentinel or tail'
-    return min(times),'eligible'
+            'victory|idle|stand|stageclear|intro|dying|death|appear|warp|movie|tutorial|loading|greeting|dead',
+            field(action,'Id'),re.I):
+        return [],'protected'
+    fx=action.find('Effects')
+    if fx is None or fx.get('type')!='array' or action.find('.//AoeVisualInfo') is not None:
+        return [],'no safe slot'
+    if field(action,'ActionType').casefold()!='all':return [],'passive'
+    span=float(field(action,'PlayTime','-1'))
+    if not math.isfinite(span) or not 0<span<=60:return [],'sentinel or tail'
+    candidate=[]
+    for s in action.findall('States/item'):
+        tag=field(s,'Id')
+        if not tag.startswith('CreateProjectile') and tag!='ProjectilesActionChange':continue
+        if re.search('ByBuff|HasBuff|SkillLearn|StatusCondition|TrueFalse|SwitchBy',tag):continue
+        params={field(e,'key'):field(e,'value') for e in s.findall('Params/item')}
+        source=params.get('ProjectileId','')
+        if not source and tag=='CreateProjectileByImprinting':
+            # Inline marker, no change to conditional selection between original variants.
+            source=params.get('ProjectileId_Imprinting','') if params.get('ProjectileId_NoImprinting') else ''
+        start=float(field(s,'StartTime','-1'))
+        if not source or not 0<=start<=span-.04:continue
+        if re.search('boss|warning|redcircle|danger|telegraph',source,re.I):continue
+        level=tier
+        if level=='light' and re.search(
+            'smash|crush|impact|final|punch|kick|blast|pierc|explosion|charge|slam|crash|heavy|burst|thunder|bomb|'
+            'meteor|uppercut|hammer|shatter|super|finish|big|explode|counter|dragon|overrev|power|rampage|full',
+            field(action,'Id')+' '+source,re.I):
+            level='heavy'
+        candidate.append((round(start,3),tag,source,level))
+    markers=[]
+    for t,tag,source,layer in sorted(candidate):
+        if markers and round(t-markers[-1]['at'],3)<.10:continue
+        markers.append(dict(at=t,state=tag,projectile=source,layer=layer))
+        if len(markers)>=4:break
+    return markers,'eligible' if markers else 'no unambiguous cast'
+
+def eligible(a,labels):
+    marks,reason=markers(a,classify(a)[0],labels)
+    return (marks[0]['at'] if marks else None),reason
 
 
 class Effects:
@@ -130,15 +157,16 @@ def compile_actions(data, effects):
     before=fingerprint(root)
     for action in root.findall('Actions/item'):
         tier,labels=classify(action)
-        time,reason=eligible(action,labels)
+        cues,reason=markers(action,tier,labels)
         stats[reason]=stats.get(reason,0)+1
-        if time is not None:
+        for cue in cues:
             extra=ET.Element('item',{'type':'Apple::Sdb::EffectInfo'})
-            for tag,value in [('FilePath',effects.create(tier,time)),('PositionType','ACTOR'),
+            for tag,value in [('FilePath',effects.create(cue['layer'],cue['at'])),('PositionType','ACTOR'),
                               ('DirectionType','DEFAULT'),('ScaleType','ACTOR'),('PauseWhenFreeze','true')]:
                 ET.SubElement(extra,tag,value=value)
             action.find('Effects').append(extra)
-        entries.append(dict(action=field(action,'Id'),layer=tier,labels=labels,at=time,reason=reason))
+        entries.append(dict(action=field(action,'Id'),layer=tier,labels=labels,at=cues[0]['at'] if cues else None,
+                            markers=cues,reason=reason))
     raw=ET.tostring(root,encoding='utf8',xml_declaration=False)
     # Remove just our own elements, then require exact structural identity including original effects.
     rt=ET.fromstring(raw)
@@ -166,7 +194,7 @@ def build(root, out):
             raise ValueError('no verified attachment: '+f.name)
         row=dict(name=f.stem,actions=len(items),stats=stats,before=digest(data),after=digest(result))
         row['protected_fields_verified']=True
-        row['layers']={t:sum(i['layer']==t and i['at'] is not None for i in items) for t in RULES['layers']}
+        row['layers']={t:sum(m['layer']==t for i in items for m in i['markers']) for t in RULES['layers']}
         rows.append(row)
         bindings[f.stem]={'socket':'actor origin','left':'water_step_walk','right':'water_step_sprint',
                           'landing':'water_impact_heavy','actions':items}

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from p9_bundle import js
+from p9_gpu_bands import BANDS,POLICY,rules
 
 PROFILES={
     'ultrabook-intel-cool-45fps':(45,15,(16,16,16,16),24,0),
@@ -11,6 +12,7 @@ PROFILES={
     'desktop-gpu-balanced-144hz':(144,30,(60,80,24,24),72,2),
     'desktop-gpu-max-144hz':(144,30,(72,112,32,40),100,3)
 }
+PROFILES.update(BANDS)
 PHYSX={30:8,45:8,60:10,120:10,144:12,240:16}
 CACHE=['AnimationFormatCacheMemory','SharedTextureCacheMemory','SharedEffectTextureCacheMemory','SharedMapObjectTextureCacheMemory']
 
@@ -41,7 +43,10 @@ def aliases():
     for n in ('610m','660m','680m','740m','760m','780m','820m','840m','860m','880m','890m'):
         for prefix in ('amd radeon ','radeon ','amd radeon(tm) '):
             amd[prefix+n]=1600 if n=='610m' else 3600 if n in ('680m','780m','880m','890m') else 2600
-    return {'Etc':intel,'AMD':amd}
+    mapping={'Etc':intel,'AMD':amd,'Nvidia':{}}
+    for vendor,entries in rules().items():
+        for model,score in entries.items():mapping[vendor].setdefault(model,score)
+    return mapping
 
 
 def update_gpu(raw):
@@ -64,7 +69,8 @@ def update_gpu(raw):
             raise ValueError('ambiguous vendor')
         s=s.replace(close,items+close)
         stats[tag]=len(new)
-    data=s.encode(encoding)
+    data=s.lstrip('\ufeff').replace('\r\n','\n').encode('utf-8')
+    if not data.startswith(b'<allm'):raise ValueError('expected a BOM-free allm file')
     check=ET.fromstring(data)[0]
     for branch in table:
         for old,current in zip(branch,check.find(branch.tag)):
@@ -105,10 +111,14 @@ def build(client,catalog):
     stats={}
     for profile,values in PROFILES.items():
         xml=specify_eco(template,catalog,profile,values)
+        if profile in BANDS:xml=xml.replace(b"encoding='utf8'",b"encoding='utf-8'")
         (profiles/(profile+'.xml')).write_bytes(xml)
         stats[profile]=dict(cacheMiB=sum(values[2]),foreground=values[0],background=values[1],
                             shaders='intel-eco' if values[4]<2 else 'gpu-max',
                             renderTarget='1280x720 or 1366x768 if enumerated' if values[4]==0 else 'keep valid mode')
+    for name,(lod,count,mips,particles,sm) in zip(BANDS,POLICY):
+        stats[name].update(faceBudget=lod,largeTextureCandidates=count,mipDrop=mips,
+               particleFillBudget=particles,shaderModel=sm,warmupMiB=BANDS[name][3])
     for hz,iterations in PHYSX.items():
         root=ET.Element('Physx')
         ET.SubElement(root,'timestepinverse',value=str(hz))

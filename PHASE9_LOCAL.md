@@ -11,7 +11,7 @@
     .\tools\p9_windows_verify.ps1 -Action CSC -GameRoot 'D:\GameCopy'
     .\tools\p9_windows_verify.ps1 -Action Rollback -GameRoot 'D:\GameCopy' -BackupDir 'D:\GameCopy\overlay-backups\<本次日志目录>'
 
-安装与回滚按字节校验；检测到本地编辑会拒绝覆盖。CSC 是另一个明确的本地编译步骤，安装日志不覆盖手动构建产物，请另留旧启动器。四档包含核显节流、核显插电和两种 144 Hz 目标。程序按电源和枚举显示适配器选择配置，托盘设置下次启动生效。档位是目标而非实测帧率。
+安装与回滚按字节校验；检测到本地编辑会拒绝覆盖。CSC 是另一个明确的本地编译步骤，安装日志不覆盖手动构建产物，请另留旧启动器。二轮新增老卡、轻薄本和高端配置，八档分组通过硬件矩阵选取。程序按电源和枚举显示适配器选择配置，托盘设置下次启动生效。档位是目标而非实测帧率。
 
 ## 2. 仅对拥有原始数据且哈希匹配的测试树使用
 
@@ -45,3 +45,35 @@ xml --out 为单独可撤销覆层，内存需容纳变更前后字节。不要�
     .\tools\p9_bench_thermal_ab.ps1 -GameRoot 'D:\GameCopy' -Destination 'D:\FreshAB' -Pairs 3 -Profile ultrabook-intel-cool-45fps
 
 可传 -PresentMonExe 指向本地工具。所有测量均保持原基线检查。缺失温度/帧时间传感器时不能推算功耗、发热或帧率。不同配置测试需重复同一场景并保留原始日志。
+
+## 5. R2 的输入与验收边界
+
+1. [GM 观察台](gm_app/README.md) 使用本地服务端内置的控制面，默认关闭。仓库不携带测试数据库或口令。
+2. 组合旧资料包与新资料包时，请在新目录复制 database_all_32_classes、fx_samples、database_villages；
+   以真实的 Shaders 源码树作为 shaders_extracted，保留 Include、Mesh/Code 等完整相对路径。
+   将新增的三张地图连同水图索引保存在 maps/sample_water_maps。旧示例目录只有部分着色器，不能混用。
+3. 先验证两档，再对副本做正式分层。以下所有输出都应指向不存在的新路径。
+
+       python tools/p9_client_checks.py CombinedKit review
+       python tools/p9_test_v4.py CombinedKit layers.json
+       python tools/p9_map_water_unlocker.py CombinedKit/maps/sample_water_maps nav-output
+       python tools/p9_hardware_matrix_sim.py --output estimates.json
+       python tools/p9_texture_budget_auditor.py test
+
+4. 水深候选不等于可拆碰撞墙。缺完整外包框、保护区或深度证明时，正确结果是保留碰撞。
+   未实编的 HLSL 不作为 FXC 通过；对本地源码副本调用第 2 节 FXC 命令，并在 Windows 检查生成的
+   .asm、着色器目标、算术指令、材质绑定和旧驱动行为。不要把生成的代码强行塞进未知索引或直接覆盖原资源。
+5. 模拟器使用的 60 档样本不会给出真实设备市占率、低帧或功耗。合成 DDS 压力样本也不能代表整个游戏包。
+   大小审计、实际带宽采样和用户端跑图耗时应独立记录。
+6. 新的骨骼导出器使用两套已有输入的原生结构。DQS 是离线对照；SDF 示例以程序化头部为输入，
+   不是角色原画。engine_physics_next 和 vfx_engine_next 中的计算及演示是独立测试，未修改游戏二进制。
+
+### 回读导出的 GLB，而不是只检查源模型
+
+同一目录应包含两个角色子目录、各自的标准文件名以及 LOD0 至 LOD3 副本。安装 Python 3 与 NumPy 后运行：
+
+    python tools/p9_verify_lod_export.py MyRigOutput
+
+校验器不导入导出器或资源原件。它按小端读取二进制块，重建关节树、TRS 及逆绑定矩阵，在每个实际关键帧
+对四档网格蒙皮，检查权重、三角形、边、相同位置且同一权重的描边断缝。服装开口保留边界；
+同一位置不同骨权重另计，不据此推断整个人体、所有换装或游戏中所有视角绝无裂缝。

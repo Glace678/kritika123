@@ -170,37 +170,177 @@ namespace KritikaOfflineLauncher
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice info, uint flags);
 
-        public static string Choose(bool battery, IEnumerable<string> adapters)
-        {
-            bool discrete = false, flagship = false, integrated = false;
-            foreach (string device in adapters)
-            {
-                string d = device.ToLowerInvariant();
-                bool dgpu = d.Contains("nvidia") || d.Contains("geforce") || d.Contains("radeon rx ")
-                    || Regex.IsMatch(d, @"arc(?:\(tm\))? [ab]\d{3}");
-                discrete |= dgpu;
-                integrated |= !dgpu && (d.Contains("intel") || d.Contains("radeon"));
-                flagship |= Regex.IsMatch(d, @"rtx [45][89]0[0-9]|rx [79]9[07]0");
-            }
-            if (battery) return "ultrabook-intel-cool-45fps";
-            if (discrete) return flagship ? "desktop-gpu-max-144hz" : "desktop-gpu-balanced-144hz";
-            return integrated ? "ultrabook-intel-60fps" : LaunchOptions.Existing;
-        }
+        // Exact device classes only. If a vendor exposes a 32-bit AdapterRAM, 4 GiB+ is a tier, not a byte count.
+        [DllImport("kernel32.dll")]
+        private static extern bool GetPhysicallyInstalledSystemMemory(out ulong kb);
+        [DllImport("user32.dll")]
+        private static extern uint MsgWaitForMultipleObjects(uint n,IntPtr[] handles,bool all,uint ms,uint mask);
 
+        internal static int MemoryMiB()
+        {
+            ulong kb;
+            try {if(GetPhysicallyInstalledSystemMemory(out kb))return (int)Math.Min(1048576UL,kb/1024);}
+            catch(EntryPointNotFoundException) { }
+            return 4096;
+        }
+        internal static bool WaitForExit(Process p)
+        {
+            // Messages (tray and DPI changes) still wake this thread immediately.
+            uint wait=MsgWaitForMultipleObjects(1,new[]{p.Handle},false,1500,0x04ff);
+            if(wait==0)return true;
+            return wait==UInt32.MaxValue?p.WaitForExit(1500):p.HasExited;
+        }
+        internal static int Warmup(int requested)
+        {
+            int memory=MemoryMiB();
+            int allowed=memory<6144?64:memory<10000?256:memory<16000?512:1024;
+            return Math.Min(requested,allowed);
+        }
+        private static int Score(string label,long vramMiB,bool battery,int ram)
+        {
+            string d=label.ToLowerInvariant().Replace("(r)","").Replace("(tm)","");
+            bool arcCard=Regex.IsMatch(d,@"arc\s+[ab]\d{3}");
+            bool integrated=!arcCard && (d.Contains("intel")||Regex.IsMatch(d,@"vega\s+(\d+)|radeon\s+\d{3}m\b")
+                ||d.Contains("radeon graphics"));
+            if(ram<=4096 || (!integrated && vramMiB>0 && vramMiB<900) ||
+                Regex.IsMatch(d,@"gt (630|640|710|730|740)\b|radeon (hd (6670|6770|6850)|r[57] 240)\b|hd graphics (4000|4400|4600|500|510|5500)\b|uhd graphics 600\b"))
+                return 0;
+            if(integrated || battery)
+                return !battery && Regex.IsMatch(d,@"iris xe|arc |radeon (680m|760m|780m|880m|890m)")?3:2;
+            if(vramMiB>0 && vramMiB<1800 || Regex.IsMatch(d,@"gtx (650|660|670|680|750(?! ti)|850m|860m)\b|gt (650m|1030)\b|hd 7\d{3}|260x|mx150"))
+                return 1;
+            if(vramMiB>0 && vramMiB<3000 || Regex.IsMatch(d,@"gtx (750 ti|760|9\d\d|1050)|mx\d+|rx (4\d\d|5[567]0)\b|arc a3"))
+                return 4;
+            if(Regex.IsMatch(d,@"rtx (40[789]0|50[789]0|5060 ti)|rx (7900|9070)"))return 7;
+            if(Regex.IsMatch(d,@"rtx (30[6789]0|40\d\d|50\d\d)|rx (6[789]|7[78])|arc (a7|b5)"))return 6;
+            if(d.Contains("nvidia")||d.Contains("geforce")||d.Contains("radeon")||arcCard)return 5;
+            return -1;
+        }
+        internal static string SelectTier(string model,long vramMiB,bool battery,int memory)
+        {
+            int tier=Score(model,vramMiB,battery,memory);
+            return tier<0?LaunchOptions.Existing:LaunchOptions.Names[11+tier];
+        }
+        public static string Choose(bool battery,IEnumerable<string> adapters)
+        {
+            int band=-1,ram=MemoryMiB();
+            foreach(string name in adapters)band=Math.Max(band,Score(name,0,battery,ram));
+            return band<0?LaunchOptions.Existing:LaunchOptions.Names[11+band];
+        }
+        private static long Dedicated(string label,uint raw)
+        {
+            // HardwareInformation.qwMemorySize, where supplied, handles adapters with > 4 GiB correctly.
+            try{
+                using(var root=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")){
+                    if(root!=null)foreach(string slot in root.GetSubKeyNames()){
+                        if(!Regex.IsMatch(slot,@"^\d{4}$"))continue;
+                        using(var entry=root.OpenSubKey(slot)){
+                            if(entry==null || !String.Equals(label,entry.GetValue("DriverDesc") as string,
+                                    StringComparison.OrdinalIgnoreCase))continue;
+                            object n=entry.GetValue("HardwareInformation.qwMemorySize");
+                            if(n is long && (long)n>0)return (long)n/1048576;
+                        }
+                    }
+                }
+            }catch(System.Security.SecurityException){}catch(UnauthorizedAccessException){}catch(IOException){}
+            return raw>=0xfff00000U?4096:raw/1048576L;
+        }
         public static string Probe()
         {
-            List<string> adapters = new List<string>();
-            for (uint i = 0; i < 32; i++)
-            {
-                DisplayDevice item = new DisplayDevice();
-                item.cb = Marshal.SizeOf(typeof(DisplayDevice));
-                if (!EnumDisplayDevices(null, i, ref item, 0)) break;
-                if (!String.IsNullOrEmpty(item.Description)) adapters.Add(item.Description);
+            bool battery=SystemInformation.PowerStatus.PowerLineStatus==PowerLineStatus.Offline;
+            int best=-1,ram=MemoryMiB();
+            try{
+                using(var q=new System.Management.ManagementObjectSearcher(
+                        "SELECT Name,AdapterRAM FROM Win32_VideoController"))
+                using(var result=q.Get()){
+                    foreach(System.Management.ManagementObject item in result)using(item){
+                        string label=Convert.ToString(item["Name"],CultureInfo.InvariantCulture);
+                        uint bytes=Convert.ToUInt32(item["AdapterRAM"]??0U,CultureInfo.InvariantCulture);
+                        best=Math.Max(best,Score(label,Dedicated(label,bytes),battery,ram));
+                    }
+                }
+            }catch(Exception e){if(e is OutOfMemoryException)throw;}
+            if(best>=0)return LaunchOptions.Names[11+best];
+            var adapters=new List<string>();
+            for(uint i=0;i<32;i++){
+                DisplayDevice item=new DisplayDevice();
+                item.cb=Marshal.SizeOf(typeof(DisplayDevice));
+                if(!EnumDisplayDevices(null,i,ref item,0))break;
+                if(!String.IsNullOrEmpty(item.Description))adapters.Add(item.Description);
             }
-            return Choose(SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline, adapters);
+            return Choose(battery,adapters);
         }
+        public static bool Eco(string profile)
+        {
+            return profile.StartsWith("ultrabook-",StringComparison.Ordinal)
+                || profile.StartsWith("potato-",StringComparison.Ordinal)
+                || profile.StartsWith("legacy-",StringComparison.Ordinal);
+        }
+    }
 
-        public static bool Eco(string profile) { return profile.StartsWith("ultrabook-", StringComparison.Ordinal); }
+    // ACPI reports a thermal zone, not necessarily the GPU. Missing sensors never become fake zero readings.
+    internal sealed class ThermalMonitor
+    {
+        private volatile bool stopped;
+        private int level;
+        internal int Level { get {return Thread.VolatileRead(ref level);} }
+        internal static int Step(int old,double c)
+        {
+            if(Double.IsNaN(c)||c<0||c>125)return old;
+            if(c>=88)return 2;
+            if(old==2 && c>=80)return 2;
+            if(c>=74)return 1;
+            if(old>=1 && c>=66)return 1;
+            return 0;
+        }
+        private void Poll()
+        {
+            while(!stopped){
+                try{
+                    double hottest=Double.NaN;
+                    using(var q=new System.Management.ManagementObjectSearcher(
+                            @"root\WMI","SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
+                    using(var values=q.Get()){
+                        foreach(System.Management.ManagementObject v in values)using(v){
+                            double c=Convert.ToDouble(v["CurrentTemperature"],CultureInfo.InvariantCulture)/10.0-273.15;
+                            if(c>=0 && c<=125 && (Double.IsNaN(hottest)||c>hottest))hottest=c;
+                        }
+                    }
+                    if(Double.IsNaN(hottest))return;
+                    Interlocked.Exchange(ref level,Step(Level,hottest));
+                }catch(Exception){return;}
+                Thread.Sleep(7500);
+            }
+        }
+        public void Start(){new Thread(Poll){IsBackground=true,Priority=ThreadPriority.Lowest}.Start();}
+        public void Stop(){stopped=true;}
+        public static int FrameReport(string path,string destination)
+        {
+            // Read one frame duration in milliseconds per line, from an owner's display instrumentation.
+            if(new FileInfo(path).Length>33554432L || File.Exists(destination))return 9;
+            var samples=new List<double>();
+            foreach(string row in File.ReadLines(path)){
+                double ms;
+                if(!Double.TryParse(row,NumberStyles.Float,CultureInfo.InvariantCulture,out ms) ||
+                    !(ms>=0.001 && ms<60000) || samples.Count>=1000000)return 9;
+                samples.Add(ms);
+            }
+            if(samples.Count<1000)return 9;
+            samples.Sort();samples.Reverse();
+            using(var f=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var writer=new StreamWriter(f,new UTF8Encoding(false))){
+                writer.WriteLine("{" + String.Format(CultureInfo.InvariantCulture,
+                    "\"frames\":{0},\"low_1pct\":{1:F3},\"low_0_1pct\":{2:F3}",
+                    samples.Count,Slow(samples,.01),Slow(samples,.001)) + "}");
+            }
+            return 0;
+        }
+        private static double Slow(List<double> times,double fraction)
+        {
+            int n=(int)Math.Ceiling(fraction*times.Count);double sum=0;
+            for(int i=0;i<n;i++)sum+=times[i];return 1000*n/sum;
+        }
     }
 
     internal sealed class LaunchOptions
@@ -210,7 +350,15 @@ namespace KritikaOfflineLauncher
         public static readonly string[] Names = { "balanced-144hz", "ultra-144hz", "low-latency-physx",
             "flagship-144hz-rtx", "esports-240hz-lowlatency", "balanced-120hz-physx", "handheld-60hz-eco",
             "ultrabook-intel-cool-45fps", "ultrabook-intel-60fps",
-            "desktop-gpu-balanced-144hz", "desktop-gpu-max-144hz" };
+            "desktop-gpu-balanced-144hz", "desktop-gpu-max-144hz",
+            "potato-512mb-720p-30fps",
+            "legacy-1gb-gtx650-hd7750-60fps",
+            "ultrabook-igpu-cool-45fps",
+            "ultrabook-igpu-60fps",
+            "legacy-2gb-gtx750ti-rx550-60fps",
+            "desktop-mid-120fps",
+            "desktop-high-144hz",
+            "desktop-ultra-240hz" };
         // Keep existing P4 and P6 profile ordering intact.
         public static IEnumerable<string> P6Profiles()
         {
@@ -272,7 +420,7 @@ namespace KritikaOfflineLauncher
                 RegexOptions.CultureInvariant)) throw new ArgumentException("诊断文件名不符合本地命名规则。");
             if (options.Profile != Existing && options.Profile != Baseline && !IsNamedProfile(options.Profile))
                 throw new ArgumentException("未知画质档位。");
-            if (options.Fps != null && options.Fps != "45" && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144"
+            if (options.Fps != null && options.Fps != "30" && options.Fps != "45" && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144"
                 && options.Fps != "165" && options.Fps != "240")
                 throw new ArgumentException("帧率仅允许 45 / 60 / 100 / 120 / 144 / 165 / 240。");
             if (options.RefreshLock != null && options.RefreshLock != "0" && options.RefreshLock != "1")
@@ -378,7 +526,7 @@ namespace KritikaOfflineLauncher
                 result.System = RequiredChild(spec, "System");
                 result.Option = RequiredChild(spec, "Option");
                 if (!int.TryParse(spec.GetAttribute("warmupMiB"), out result.WarmupMiB) ||
-                    result.WarmupMiB < 0 || result.WarmupMiB > 128)
+                    result.WarmupMiB < 0 || result.WarmupMiB > 1024)
                     throw new FormatException("配置档预热预算超界。");
                 ValidateSystem(result.System);
                 ValidateOption(result.Option);
@@ -645,9 +793,34 @@ namespace KritikaOfflineLauncher
             public long Bytes;
         }
 
-        public FileCacheWarmer(string baseDir, bool fast, int budgetMiB)
+        private readonly ThermalMonitor thermal;
+        [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
+        [DllImport("kernel32.dll")] private static extern bool SetThreadPriority(IntPtr thread,int mode);
+        private static IEnumerable<string> Indexed(string baseDir,string root)
+        {
+            string path=Path.Combine(baseDir,"p9_warmup_paths.txt");
+            if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0 ||
+                new FileInfo(path).Length>4*1024*1024)yield break;
+            string prefix=root.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+            int count=0;
+            foreach(string s in File.ReadLines(path)){
+                if(++count>20000)yield break;
+                if(!Regex.IsMatch(s,@"^[\w /.-]{1,224}\.(?:dds|mesh|exportedmap|modelinfo)$",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant) || s.Contains("..") || s.StartsWith("/"))continue;
+                string file=Path.GetFullPath(Path.Combine(root,s));
+                if(file.Length>250 || !file.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))continue;
+                bool safe=true;
+                for(string parent=Path.GetDirectoryName(file);!String.IsNullOrEmpty(parent);parent=Path.GetDirectoryName(parent)){
+                    if(!Directory.Exists(parent) || (File.GetAttributes(parent)&FileAttributes.ReparsePoint)!=0){safe=false;break;}
+                    if(String.Equals(root,parent,StringComparison.OrdinalIgnoreCase))break;
+                }
+                if(safe)yield return file;
+            }
+        }
+        public FileCacheWarmer(string baseDir, bool fast, int budgetMiB,ThermalMonitor sensor)
         {
             string resource = Path.GetFullPath(Path.Combine(baseDir, "..", "Resource"));
+            thermal=sensor;
             string root = Path.GetPathRoot(resource);
             if (budgetMiB <= 0 || string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal)
                 || new DriveInfo(root).DriveType == DriveType.Network)
@@ -667,9 +840,12 @@ namespace KritikaOfflineLauncher
                 Pick(Path.Combine(overlay, "Database", "FontConfig.txt"), Path.Combine(database, "FontConfig.txt")),
                 Path.Combine(database, "DBList.xml")
             };
-            long budget = Math.Min(budgetMiB, 128) * 1024L * 1024L;
+            long budget=P9Adapter.Warmup(budgetMiB)*1024L*1024L;
+            var items=new List<string>(keys);
+            try{items.AddRange(Indexed(baseDir,resource));}
+            catch(IOException){}catch(UnauthorizedAccessException){}
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string path in keys)
+            foreach (string path in items)
             {
                 if (budget <= 0 || path == null || !seen.Add(path)) continue;
                 try
@@ -682,7 +858,7 @@ namespace KritikaOfflineLauncher
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
-            threads = new Thread[Math.Min(budgetMiB <= 40 ? 1 : 2, jobs.Count)];
+            threads = new Thread[Math.Min(1, jobs.Count)];
             for (int i = 0; i < threads.Length; i++)
             {
                 threads[i] = new Thread(Run);
@@ -700,8 +876,15 @@ namespace KritikaOfflineLauncher
 
         private void Run()
         {
-            byte[] buffer = new byte[128 * 1024];
-            while (!stopped && clock.ElapsedMilliseconds < 6000)
+            bool background=SetThreadPriority(GetCurrentThread(),0x00010000);
+            try { RunSequential(); }
+            finally { if(background)SetThreadPriority(GetCurrentThread(),0x00020000); }
+        }
+
+        private void RunSequential()
+        {
+            byte[] buffer = new byte[1024 * 1024];
+            while (!stopped && thermal.Level<2 && clock.ElapsedMilliseconds < 6000)
             {
                 Work work;
                 lock (jobs) { if (jobs.Count == 0) return; work = jobs.Dequeue(); }
@@ -711,11 +894,12 @@ namespace KritikaOfflineLauncher
                         FileShare.ReadWrite | FileShare.Delete, buffer.Length, FileOptions.SequentialScan))
                     {
                         long left = work.Bytes;
-                        while (left > 0 && !stopped && clock.ElapsedMilliseconds < 6000)
+                        while (left > 0 && !stopped && thermal.Level<2 && clock.ElapsedMilliseconds < 6000)
                         {
                             int n = f.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                             if (n == 0) break;
                             left -= n;
+                            if(thermal.Level==1)Thread.Sleep(10);
                             Interlocked.Add(ref readBytes, n);
                         }
                         if (left == 0) Interlocked.Increment(ref completeFiles);
@@ -781,6 +965,8 @@ namespace KritikaOfflineLauncher
             string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
             try
             {
+                if(args.Length==3 && args[0]=="--p9-frame-report")
+                    return ThermalMonitor.FrameReport(args[1],args[2]);
                 LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
                 if (flags.P6Health)
                 {
@@ -1030,6 +1216,7 @@ namespace KritikaOfflineLauncher
                 StreamWriter consoleErr = null;
                 SplashForm splash = null;
                 FileCacheWarmer warmer = null;
+                var thermal=new ThermalMonitor();
                 NotifyIcon tray = null;
                 string sessionConfig = null;
                 Process gameProc = null;
@@ -1042,7 +1229,8 @@ namespace KritikaOfflineLauncher
                     splash.Show();
                     Application.DoEvents();
                     trace.Mark("server_probe");
-                    try { warmer = new FileCacheWarmer(baseDir, flags.UseFastOverlay, profile.WarmupMiB); }
+                    if(LaunchOptions.IsP9Profile(flags.Profile))thermal.Start();
+                    try { warmer = new FileCacheWarmer(baseDir, flags.UseFastOverlay, profile.WarmupMiB,thermal); }
                     catch (IOException) { trace.Mark("warmup_unavailable"); }
                     catch (UnauthorizedAccessException) { trace.Mark("warmup_unavailable"); }
 
@@ -1069,7 +1257,10 @@ namespace KritikaOfflineLauncher
                         ProcessStartInfo psi = new ProcessStartInfo();
                         psi.FileName = javaExe;
                         string heap = P9Adapter.Eco(flags.Profile)
-                            ? "-Xms96m -Xmx256m -XX:+UseSerialGC -Djfzr.p9.eco=true "
+                            ? "-Xms24m -Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 " +
+                            "-XX:MinHeapFreeRatio=5 -XX:MaxHeapFreeRatio=20 -XX:-ShrinkHeapInSteps " +
+                            "-XX:PerfDataSamplingInterval=5000 -XX:ReservedCodeCacheSize=48m -Djfzr.p9.eco=true " +
+                            "-Dio.netty.allocator.numHeapArenas=1 -Dio.netty.allocator.numDirectArenas=1 "
                             : "-Xms256m -Xmx1024m ";
                         psi.Arguments = heap + "-Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED " +
                             "-Djfzr.config=config.properties -Djfzr.log.dir=server-source/logs " +
@@ -1196,11 +1387,18 @@ namespace KritikaOfflineLauncher
                     // Keep only this session's launcher alive to clean up resources it owns.
                     long nextSample = 0, peakVirtualBytes = 0;
                     bool alerted = false;
-                    while (!gameProc.WaitForExit(150))
+                    int priorThermal=0;
+                    while (!P9Adapter.WaitForExit(gameProc))
                     {
                         Application.DoEvents();
                         if (trace.Milliseconds < nextSample) continue;
-                        nextSample = trace.Milliseconds + 1000;
+                        nextSample = trace.Milliseconds + 1500;
+                        int temperature=thermal.Level;
+                        if(temperature!=priorThermal){
+                            trace.Mark("acpi_thermal_level",temperature);priorThermal=temperature;
+                            if(temperature==2 && tray!=null)tray.ShowBalloonTip(4500,"温度提示",
+                                    "检测到 ACPI 热区温度偏高，请留意散热。",ToolTipIcon.Warning);
+                        }
                         try
                         {
                             gameProc.Refresh();
@@ -1236,6 +1434,7 @@ namespace KritikaOfflineLauncher
                 finally
                 {
                     CloseSplash(splash);
+                    thermal.Stop();
                     if (warmer != null) warmer.Dispose();
                     if (tray != null) { tray.Visible = false; tray.ContextMenuStrip.Dispose(); tray.Dispose(); }
                     if (gameProc != null) gameProc.Dispose();
