@@ -126,9 +126,176 @@ namespace KritikaOfflineLauncher
         public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass,
             ref MEMORY_PRIORITY_INFORMATION ProcessInformation, uint ProcessInformationSize);
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct RTL_OSVERSIONINFOW
+        {
+            public uint dwOSVersionInfoSize;
+            public uint dwMajorVersion;
+            public uint dwMinorVersion;
+            public uint dwBuildNumber;
+            public uint dwPlatformId;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string szCSDVersion;
+        }
+
+        [DllImport("ntdll.dll")]
+        private static extern int RtlGetVersion(ref RTL_OSVERSIONINFOW lpVersionInformation);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        private static bool osVersionCached;
+        private static int osMajor, osMinor, osBuild;
+
+        public static void GetTrueWindowsVersion(out int major, out int minor, out int build)
+        {
+            if (!osVersionCached)
+            {
+                try
+                {
+                    RTL_OSVERSIONINFOW info = new RTL_OSVERSIONINFOW();
+                    info.dwOSVersionInfoSize = (uint)Marshal.SizeOf(typeof(RTL_OSVERSIONINFOW));
+                    if (RtlGetVersion(ref info) == 0 && info.dwMajorVersion > 0)
+                    {
+                        osMajor = (int)info.dwMajorVersion;
+                        osMinor = (int)info.dwMinorVersion;
+                        osBuild = (int)info.dwBuildNumber;
+                        osVersionCached = true;
+                    }
+                }
+                catch { }
+                if (!osVersionCached)
+                {
+                    Version v = Environment.OSVersion.Version;
+                    osMajor = v.Major;
+                    osMinor = v.Minor;
+                    osBuild = v.Build;
+                    osVersionCached = true;
+                }
+            }
+            major = osMajor;
+            minor = osMinor;
+            build = osBuild;
+        }
+
+        public static string OsFriendlyName()
+        {
+            int maj, min, bld;
+            GetTrueWindowsVersion(out maj, out min, out bld);
+            if (maj == 5 && min == 1) return "Windows XP (NT 5.1)";
+            if (maj == 5 && min == 2) return "Windows XP x64 / Server 2003 (NT 5.2)";
+            if (maj == 6 && min == 0) return "Windows Vista (NT 6.0)";
+            if (maj == 6 && min == 1) return "Windows 7 (NT 6.1)";
+            if (maj == 6 && min == 2) return "Windows 8 (NT 6.2)";
+            if (maj == 6 && min == 3) return "Windows 8.1 (NT 6.3)";
+            if (maj == 10 && bld >= 22000) return "Windows 11 (NT 10.0." + bld + ")";
+            if (maj >= 10) return "Windows 10 (NT " + maj + "." + min + "." + bld + ")";
+            return "Windows NT " + maj + "." + min + "." + bld;
+        }
+
+        public static bool IsVistaOrLater()
+        {
+            int maj, min, bld;
+            GetTrueWindowsVersion(out maj, out min, out bld);
+            return maj >= 6;
+        }
+
+        public static bool IsWin8OrLater()
+        {
+            int maj, min, bld;
+            GetTrueWindowsVersion(out maj, out min, out bld);
+            return maj > 6 || (maj == 6 && min >= 2);
+        }
+
+        public static bool SupportsZgcOnWindows()
+        {
+            // ZGC on Windows requires VirtualAlloc2/MapViewOfFile3 (Windows 10 1803 / Build 17134+).
+            int maj, min, bld;
+            GetTrueWindowsVersion(out maj, out min, out bld);
+            return maj > 10 || (maj == 10 && bld >= 17134);
+        }
+
+        public static bool SupportsWin10FlipUpgrade()
+        {
+            int maj, min, bld;
+            GetTrueWindowsVersion(out maj, out min, out bld);
+            return maj > 10 || (maj == 10 && bld >= 19041);
+        }
+
+        public static bool SupportsLocalBundledJava()
+        {
+            // Bundled OpenJDK 25 x64 is Subsystem 6.0 (Vista/Win7 SP1 x64+). XP and 32-bit Windows use remote-server mode.
+            return IsVistaOrLater() && Environment.Is64BitOperatingSystem;
+        }
+
+        public static Font PickUiFont(float size, FontStyle style)
+        {
+            string[] candidates = { "Microsoft YaHei UI", "Microsoft YaHei", "SimSun", "Tahoma" };
+            try
+            {
+                using (var installed = new System.Drawing.Text.InstalledFontCollection())
+                {
+                    foreach (string want in candidates)
+                    {
+                        foreach (FontFamily fam in installed.Families)
+                        {
+                            if (string.Equals(fam.Name, want, StringComparison.OrdinalIgnoreCase))
+                                return new Font(want, size, style);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return new Font(SystemFonts.MessageBoxFont.FontFamily, size, style);
+        }
+
+        public static void SafeReplaceFile(string tempPath, string targetPath)
+        {
+            if (!File.Exists(targetPath))
+            {
+                File.Move(tempPath, targetPath);
+                return;
+            }
+            try
+            {
+                File.Replace(tempPath, targetPath, null);
+                return;
+            }
+            catch (IOException) { }
+            catch (PlatformNotSupportedException) { }
+            catch (UnauthorizedAccessException) { }
+            // Windows XP / FAT32 fallback: atomic-like swap via temporary backup.
+            string bak = targetPath + ".bak-" + Guid.NewGuid().ToString("N");
+            File.Move(targetPath, bak);
+            try
+            {
+                File.Move(tempPath, targetPath);
+                try { File.Delete(bak); } catch { }
+            }
+            catch
+            {
+                try { if (!File.Exists(targetPath) && File.Exists(bak)) File.Move(bak, targetPath); } catch { }
+                throw;
+            }
+        }
+
         public static bool TrySetMemoryPriority(IntPtr processHandle, uint priority)
         {
-            if (processHandle == IntPtr.Zero) return false;
+            if (processHandle == IntPtr.Zero || !IsWin8OrLater()) return false;
             try
             {
                 MEMORY_PRIORITY_INFORMATION info = new MEMORY_PRIORITY_INFORMATION();
@@ -142,6 +309,7 @@ namespace KritikaOfflineLauncher
 
         public static bool EnsureWin11FlipPreference(string exePath, bool preferPowerSavingGpu)
         {
+            if (!SupportsWin10FlipUpgrade()) return false;
             try
             {
                 string full = Path.GetFullPath(exePath);
@@ -166,6 +334,7 @@ namespace KritikaOfflineLauncher
 
         public static string ReadWin11FlipPreference(string exePath)
         {
+            if (!SupportsWin10FlipUpgrade()) return "not_applicable_legacy_os";
             try
             {
                 string full = Path.GetFullPath(exePath);
@@ -182,7 +351,7 @@ namespace KritikaOfflineLauncher
 
         public static bool TrySetPowerThrottling(IntPtr processHandle, bool enableEcoQos)
         {
-            if (processHandle == IntPtr.Zero) return false;
+            if (processHandle == IntPtr.Zero || !IsWin8OrLater()) return false;
             uint size = (uint)Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE));
             try
             {
@@ -248,7 +417,7 @@ namespace KritikaOfflineLauncher
             statusLabel = new Label();
             statusLabel.Dock = DockStyle.Fill;
             statusLabel.ForeColor = Color.FromArgb(235, 240, 248);
-            statusLabel.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            statusLabel.Font = NativeMethods.PickUiFont(9.5f, FontStyle.Regular);
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
             statusLabel.Text = "正在启动《疾风之刃》本地服务端，请稍候...";
 
@@ -301,8 +470,20 @@ namespace KritikaOfflineLauncher
         internal static int MemoryMiB()
         {
             ulong kb;
-            try {if(GetPhysicallyInstalledSystemMemory(out kb))return (int)Math.Min(1048576UL,kb/1024);}
-            catch(EntryPointNotFoundException) { }
+            try
+            {
+                if (NativeMethods.IsVistaOrLater() && GetPhysicallyInstalledSystemMemory(out kb))
+                    return (int)Math.Min(1048576UL, kb / 1024);
+            }
+            catch (EntryPointNotFoundException) { }
+            try
+            {
+                NativeMethods.MEMORYSTATUSEX st = new NativeMethods.MEMORYSTATUSEX();
+                st.dwLength = (uint)Marshal.SizeOf(typeof(NativeMethods.MEMORYSTATUSEX));
+                if (NativeMethods.GlobalMemoryStatusEx(ref st) && st.ullTotalPhys > 0)
+                    return (int)Math.Min(1048576UL, st.ullTotalPhys / (1024UL * 1024UL));
+            }
+            catch { }
             return 4096;
         }
         internal static bool WaitForExit(Process p)
@@ -808,12 +989,49 @@ namespace KritikaOfflineLauncher
         public bool NoEcoVram;
         public bool NoFlipOpt;
         public string Profile = Existing;
+        public string RemoteServer;
         public string SelfTestOut;
         public string PerfDiagnoseOut;
+        public string CompatReportOut;
         public string TracePath;
         public string DiagnosticFile = "Client.p4-session.log";
         public string Fps;
         public string RefreshLock;
+
+        public static bool IsValidHost(string host)
+        {
+            if (string.IsNullOrEmpty(host) || host.Length > 128) return false;
+            return Regex.IsMatch(host, @"^[A-Za-z0-9.-]+$", RegexOptions.CultureInvariant)
+                && !host.StartsWith("-", StringComparison.Ordinal)
+                && !host.StartsWith(".", StringComparison.Ordinal)
+                && !host.EndsWith(".", StringComparison.Ordinal)
+                && !host.Contains("..");
+        }
+
+        public static bool IsLocalHost(string host)
+        {
+            return string.IsNullOrEmpty(host)
+                || string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void SaveServerHost(string root, string host)
+        {
+            string target = Path.Combine(root, "launcher-server.txt");
+            if (IsLocalHost(host))
+            {
+                if (File.Exists(target)) File.Delete(target);
+                return;
+            }
+            if (!IsValidHost(host)) throw new ArgumentException("服务器地址格式无效。");
+            string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, host.Trim() + "\r\n", new UTF8Encoding(false));
+                NativeMethods.SafeReplaceFile(temp, target);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
 
         public static LaunchOptions Parse(string[] args, string root)
         {
@@ -826,6 +1044,12 @@ namespace KritikaOfflineLauncher
             }
             else if (args.Length == 0 && Directory.Exists(Path.Combine(root, "profiles", "p9")))
                 options.Profile = "auto";
+            string srvPref = Path.Combine(root, "launcher-server.txt");
+            if (File.Exists(srvPref) && new FileInfo(srvPref).Length < 256)
+            {
+                string host = File.ReadAllText(srvPref).Trim();
+                if (!IsLocalHost(host) && IsValidHost(host)) options.RemoteServer = host;
+            }
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i].ToLowerInvariant())
@@ -839,7 +1063,12 @@ namespace KritikaOfflineLauncher
                     case "--no-match-hz": options.MatchMonitorHz = false; break;
                     case "--no-eco-vram": options.NoEcoVram = true; break;
                     case "--no-flip-opt": options.NoFlipOpt = true; break;
+                    case "--server":
+                        string h = Next(args, ref i).Trim();
+                        options.RemoteServer = IsLocalHost(h) ? null : h;
+                        break;
                     case "--perf-diagnose-out": options.PerfDiagnoseOut = Next(args, ref i); break;
+                    case "--compat-report-out": options.CompatReportOut = Next(args, ref i); break;
                     case "--diagnostic": options.Diagnostic = true; break;
                     case "--diagnostic-log":
                         options.DiagnosticFile = Next(args, ref i);
@@ -862,6 +1091,8 @@ namespace KritikaOfflineLauncher
                 RegexOptions.CultureInvariant)) throw new ArgumentException("诊断文件名不符合本地命名规则。");
             if (options.Profile != Existing && options.Profile != Baseline && !IsNamedProfile(options.Profile))
                 throw new ArgumentException("未知画质档位。");
+            if (options.RemoteServer != null && !IsValidHost(options.RemoteServer))
+                throw new ArgumentException("远程服务器地址格式无效（仅允许 IPv4 或域名）。");
             if (options.Fps != null)
             {
                 int parsedFps;
@@ -907,8 +1138,7 @@ namespace KritikaOfflineLauncher
             try
             {
                 File.WriteAllText(temp, profile + "\r\n", new UTF8Encoding(false));
-                if (File.Exists(target)) File.Replace(temp, target, null);
-                else File.Move(temp, target);
+                NativeMethods.SafeReplaceFile(temp, target);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
@@ -1177,13 +1407,16 @@ namespace KritikaOfflineLauncher
             catch { return false; }
         }
 
-        public string CreateSessionConfig(string source, string root, LaunchOptions flags, int? physxOverrideHz, out bool ecoVramMounted)
+        public string CreateSessionConfig(string source, string root, LaunchOptions flags, int? physxOverrideHz,
+            string remoteHost, int wsPort, out bool ecoVramMounted, out string sessionWorldList)
         {
             ecoVramMounted = false;
+            sessionWorldList = null;
+            bool hasRemote = !string.IsNullOrEmpty(remoteHost);
             bool wantEcoVram = !flags.NoEcoVram && flags.Profile != LaunchOptions.Baseline
                 && P9Adapter.Eco(flags.Profile) && HasEcoVramOverlay(root);
             if (System == null && flags.Profile != LaunchOptions.Baseline && !flags.UseFastOverlay
-                && !flags.Diagnostic && !physxOverrideHz.HasValue && !wantEcoVram)
+                && !flags.Diagnostic && !physxOverrideHz.HasValue && !wantEcoVram && !hasRemote)
                 return null;
             XmlDocument doc = ReadXml(source, 4 * MiB);
             XmlElement cfg = doc.DocumentElement;
@@ -1199,6 +1432,29 @@ namespace KritikaOfflineLauncher
             {
                 XmlElement physx = Child(cfg, "Physx", true);
                 Child(physx, "timestepinverse", true).SetAttribute("value", physxOverrideHz.Value.ToString(CultureInfo.InvariantCulture));
+            }
+            if (hasRemote)
+            {
+                XmlElement gw = Child(cfg, "gateway", true);
+                Child(gw, "ip", true).SetAttribute("value", remoteHost);
+                XmlElement pub = Child(cfg, "publisher_tencent", false);
+                if (pub != null) Child(pub, "serverip", true).SetAttribute("value", remoteHost);
+                string wlName = ".p4-worldlist-" + Guid.NewGuid().ToString("N") + ".xml";
+                string wlPath = Path.Combine(root, wlName);
+                string wlXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+                    "<allm>\r\n" +
+                    "  <WorldStatusServerList type=\"array\">\r\n" +
+                    "    <item type=\"WorldStatusServiceInfo\">\r\n" +
+                    "      <WorldNumber type=\"int\" value=\"1\" />\r\n" +
+                    "      <WorldName type=\"wstring\" value=\"疾风之刃\" />\r\n" +
+                    "      <WorldStatusServiceAddress type=\"wstring\" value=\"" + remoteHost + ":" + wsPort.ToString(CultureInfo.InvariantCulture) + "\" />\r\n" +
+                    "    </item>\r\n" +
+                    "  </WorldStatusServerList>\r\n" +
+                    "</allm>\r\n";
+                File.WriteAllText(wlPath, wlXml, new UTF8Encoding(false));
+                sessionWorldList = wlPath;
+                XmlElement dev = Child(cfg, "dev", true);
+                Child(dev, "worldlisturl", true).SetAttribute("value", wlName);
             }
             XmlElement resource = Child(cfg, "resource", false);
             if (resource != null && (flags.Profile == LaunchOptions.Baseline || flags.UseFastOverlay))
@@ -1406,9 +1662,9 @@ namespace KritikaOfflineLauncher
 
         private void Run()
         {
-            bool background=SetThreadPriority(GetCurrentThread(),0x00010000);
+            bool background = NativeMethods.IsVistaOrLater() && SetThreadPriority(GetCurrentThread(), 0x00010000);
             try { RunSequential(); }
-            finally { if(background)SetThreadPriority(GetCurrentThread(),0x00020000); }
+            finally { if (background) SetThreadPriority(GetCurrentThread(), 0x00020000); }
         }
 
         private void RunSequential()
@@ -1506,6 +1762,7 @@ namespace KritikaOfflineLauncher
                     catch (UnauthorizedAccessException) { return 9; }
                 }
                 if (flags.P6Combo != null) return RunP6Combo(baseDir, flags);
+                if (!string.IsNullOrEmpty(flags.CompatReportOut)) return RunCompatReport(baseDir, flags);
                 if (!string.IsNullOrEmpty(flags.PerfDiagnoseOut)) return RunPerfDiagnose(baseDir, flags);
                 if (flags.SelfTest) return RunSelfTest(baseDir, flags.SelfTestOut);
                 return RunWithDesktop(baseDir, flags);
@@ -1519,7 +1776,10 @@ namespace KritikaOfflineLauncher
 
         private static int RunWithDesktop(string root, LaunchOptions flags)
         {
-            try { NativeMethods.SetProcessDPIAware(); } catch { }
+            if (NativeMethods.IsVistaOrLater())
+            {
+                try { NativeMethods.SetProcessDPIAware(); } catch { }
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (LaunchTrace trace = new LaunchTrace(flags.TracePath))
@@ -1682,6 +1942,145 @@ namespace KritikaOfflineLauncher
                     profiles, invalidProfiles, modules, debug);
             }
             return !selectedValid ? 9 : complete ? 0 : 7;
+        }
+
+        private static string ReadPeSubsystem(string file)
+        {
+            try
+            {
+                if (!File.Exists(file)) return "missing";
+                using (BinaryReader r = new BinaryReader(File.OpenRead(file)))
+                {
+                    if (r.BaseStream.Length < 64 || r.ReadUInt16() != 0x5A4D) return "invalid";
+                    r.BaseStream.Position = 60;
+                    uint off = r.ReadUInt32();
+                    if (off < 64 || off + 80 > r.BaseStream.Length) return "invalid";
+                    r.BaseStream.Position = off;
+                    if (r.ReadUInt32() != 0x00004550) return "invalid";
+                    ushort machine = r.ReadUInt16();
+                    r.BaseStream.Position = off + 24 + 48;
+                    ushort subMaj = r.ReadUInt16();
+                    ushort subMin = r.ReadUInt16();
+                    string arch = machine == 0x014C ? "x86" : (machine == 0x8664 ? "x64" : "other");
+                    return arch + "_subsys_" + subMaj + "." + subMin;
+                }
+            }
+            catch { return "error"; }
+        }
+
+        private static int RunCompatReport(string root, LaunchOptions flags)
+        {
+            int maj, min, bld;
+            NativeMethods.GetTrueWindowsVersion(out maj, out min, out bld);
+            bool is64 = Environment.Is64BitOperatingSystem;
+            bool localJavaOk = NativeMethods.SupportsLocalBundledJava();
+            bool zgcOk = NativeMethods.SupportsZgcOnWindows();
+            bool ecoServer = P9Adapter.Eco(flags.Profile);
+            string selectedGc = !localJavaOk ? "remote_server_only"
+                : (ecoServer ? "SerialGC" : (zgcOk ? "ZGC" : "G1GC_Win7_Win8_Safe"));
+            string serBin = Path.Combine(root, @"ser\runtime\bin");
+            bool ucrtBundled = File.Exists(Path.Combine(serBin, "ucrtbase.dll"))
+                && File.Exists(Path.Combine(serBin, "vcruntime140.dll"));
+            bool clientDllsBundled = File.Exists(Path.Combine(root, "d3dx9_43.dll"))
+                && File.Exists(Path.Combine(root, "XINPUT1_3.dll"))
+                && File.Exists(Path.Combine(root, "MSVCR100.dll"))
+                && File.Exists(Path.Combine(root, "PhysXLoader.dll"));
+            string jfzrPe = ReadPeSubsystem(Path.Combine(root, "JFZR.exe"));
+            string javaPe = ReadPeSubsystem(Path.Combine(serBin, "java.exe"));
+            string uiFontName;
+            using (Font f = NativeMethods.PickUiFont(9.5f, FontStyle.Regular)) uiFontName = f.Name;
+            uiFontName = Regex.Replace(uiFontName, "[^A-Za-z0-9 _.-]", "");
+
+            string json = "{\r\n" +
+                string.Format(CultureInfo.InvariantCulture,
+                "  \"compat_report\": true,\r\n" +
+                "  \"os_friendly\": \"{0}\",\r\n" +
+                "  \"os_major\": {1},\r\n" +
+                "  \"os_minor\": {2},\r\n" +
+                "  \"os_build\": {3},\r\n" +
+                "  \"os_64bit\": {4},\r\n" +
+                "  \"clr_version\": \"{5}\",\r\n" +
+                "  \"ram_mib\": {6},\r\n" +
+                "  \"ui_font\": \"{7}\",\r\n" +
+                "  \"client_xp_compatible\": {8},\r\n" +
+                "  \"client_dlls_bundled\": {9},\r\n" +
+                "  \"jfzr_pe\": \"{10}\",\r\n" +
+                "  \"local_java_supported_on_this_os\": {11},\r\n" +
+                "  \"java_pe\": \"{12}\",\r\n" +
+                "  \"ucrt_bundled_for_win7\": {13},\r\n" +
+                "  \"zgc_supported_on_this_os\": {14},\r\n" +
+                "  \"selected_server_gc\": \"{15}\",\r\n" +
+                "  \"win10_flip_upgrade_supported\": {16},\r\n" +
+                "  \"remote_server_configured\": \"{17}\"\r\n",
+                NativeMethods.OsFriendlyName(),
+                maj, min, bld,
+                JsonBool(is64),
+                Environment.Version.ToString(),
+                P9Adapter.MemoryMiB(),
+                uiFontName,
+                JsonBool(jfzrPe.StartsWith("x86_subsys_5.", StringComparison.Ordinal) || jfzrPe.StartsWith("x86_subsys_4.", StringComparison.Ordinal)),
+                JsonBool(clientDllsBundled),
+                jfzrPe,
+                JsonBool(localJavaOk),
+                javaPe,
+                JsonBool(ucrtBundled),
+                JsonBool(zgcOk),
+                selectedGc,
+                JsonBool(NativeMethods.SupportsWin10FlipUpgrade()),
+                string.IsNullOrEmpty(flags.RemoteServer) ? "local" : flags.RemoteServer) +
+                "}\r\n";
+            File.WriteAllText(flags.CompatReportOut, json, new UTF8Encoding(false));
+            return 0;
+        }
+
+        private static string PromptRemoteServerHost(string currentHost, bool legacyOsNotice)
+        {
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "《疾风之刃》服务器地址设置";
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterScreen;
+                dlg.ClientSize = new Size(460, legacyOsNotice ? 225 : 170);
+                dlg.Font = NativeMethods.PickUiFont(9.5f, FontStyle.Regular);
+
+                Label lbl = new Label();
+                lbl.Left = 16;
+                lbl.Top = 14;
+                lbl.Width = 428;
+                lbl.Height = legacyOsNotice ? 96 : 44;
+                lbl.Text = legacyOsNotice
+                    ? "检测到当前为 " + NativeMethods.OsFriendlyName() + (Environment.Is64BitOperatingSystem ? " (64位)" : " (32位)") + "。\r\n" +
+                      "客户端 JFZR.exe 可在本机原生流畅运行，但内置 64 位 Java 25 服务端需 64 位 Windows 7 SP1 及以上系统。\r\n" +
+                      "请输入局域网/云端服务端 IP（如 192.168.1.100）直接联机开玩："
+                    : "输入局域网/远程服务器 IP（留空或填 127.0.0.1 恢复本机离线单机模式）：";
+
+                TextBox box = new TextBox();
+                box.Left = 16;
+                box.Top = legacyOsNotice ? 118 : 66;
+                box.Width = 428;
+                box.Text = string.IsNullOrEmpty(currentHost) ? (legacyOsNotice ? "" : "127.0.0.1") : currentHost;
+
+                Button ok = new Button();
+                ok.Text = "确定";
+                ok.Left = 276;
+                ok.Top = legacyOsNotice ? 168 : 114;
+                ok.Width = 80;
+                ok.DialogResult = DialogResult.OK;
+
+                Button cancel = new Button();
+                cancel.Text = "取消";
+                cancel.Left = 364;
+                cancel.Top = legacyOsNotice ? 168 : 114;
+                cancel.Width = 80;
+                cancel.DialogResult = DialogResult.Cancel;
+
+                dlg.Controls.AddRange(new Control[] { lbl, box, ok, cancel });
+                dlg.AcceptButton = ok;
+                dlg.CancelButton = cancel;
+                return dlg.ShowDialog() == DialogResult.OK ? box.Text.Trim() : null;
+            }
         }
 
         private static int RunPerfDiagnose(string root, LaunchOptions flags)
@@ -1872,13 +2271,27 @@ namespace KritikaOfflineLauncher
                 FramePacingGovernor governor = null;
                 NotifyIcon tray = null;
                 string sessionConfig = null;
+                string sessionWorldList = null;
                 Process gameProc = null;
 
                 try
                 {
                     // Show official splash immediately (<50ms) so double-clicking .lnk/.exe gives instant visual feedback.
                     splash = new SplashForm(splashPng, iconIco);
-                    trace.Status(splash, "正在检测本地服务端状态");
+                    string targetHost = flags.RemoteServer;
+                    bool isRemote = !string.IsNullOrEmpty(targetHost);
+                    if (!isRemote && !NativeMethods.SupportsLocalBundledJava())
+                    {
+                        string entered = PromptRemoteServerHost("", true);
+                        if (string.IsNullOrEmpty(entered) || LaunchOptions.IsLocalHost(entered) || !LaunchOptions.IsValidHost(entered))
+                        {
+                            return 2;
+                        }
+                        try { LaunchOptions.SaveServerHost(baseDir, entered); } catch { }
+                        targetHost = entered;
+                        isRemote = true;
+                    }
+                    trace.Status(splash, isRemote ? ("正在连接远程服务端 " + targetHost) : "正在检测本地服务端状态");
                     splash.Show();
                     Application.DoEvents();
                     trace.Mark("server_probe");
@@ -1888,7 +2301,17 @@ namespace KritikaOfflineLauncher
                     catch (UnauthorizedAccessException) { trace.Mark("warmup_unavailable"); }
 
                     int[] serverPorts = ReadServerPorts(baseDir);
-                    if (!IsServerReady(serverPorts))
+                    if (isRemote)
+                    {
+                        if (!IsPortListening(targetHost, serverPorts[1]) && !IsPortListening(targetHost, serverPorts[2]))
+                        {
+                            CloseSplash(splash);
+                            ShowError("无法连接远程服务端 " + targetHost + "（端口 " + serverPorts[1] + "/" + serverPorts[2] + "）。\r\n" +
+                                "请确认服务端已启动并放行防火墙，或在托盘菜单中重新设置服务器地址。");
+                            return 4;
+                        }
+                    }
+                    else if (!IsServerReady("127.0.0.1", serverPorts))
                     {
                         if (!File.Exists(javaExe) || !File.Exists(serverJar))
                         {
@@ -1914,13 +2337,26 @@ namespace KritikaOfflineLauncher
                         string navFlags = (hasWaterNav && flags.Profile != "potato-512mb-720p-30fps")
                             ? "-Djfzr.p9.physics=true -Djfzr.p9.waterNav=data/water_zones_nav.json "
                             : "";
-                        string heap = ecoServer
-                            ? "-Xms24m -Xmx160m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 " +
-                            "-XX:MinHeapFreeRatio=5 -XX:MaxHeapFreeRatio=20 -XX:-ShrinkHeapInSteps " +
-                            "-XX:PerfDataSamplingInterval=5000 -XX:ReservedCodeCacheSize=48m -Djfzr.p9.eco=true -Djfzr.p9.aoi=true " +
-                            "-Dio.netty.allocator.numHeapArenas=1 -Dio.netty.allocator.numDirectArenas=1 "
-                            : "-XX:+UseZGC -Xms48m -Xmx512m -XX:ZUncommitDelay=30 -XX:ActiveProcessorCount=4 " +
-                            "-Dio.netty.allocator.numHeapArenas=2 -Dio.netty.allocator.numDirectArenas=2 -Djfzr.p9.aoi=true ";
+                        // ZGC on Windows requires Windows 10 1803 (Build 17134+); Win7 SP1 / Win8 / Win8.1 / early Win10 use low-pause G1GC.
+                        string heap;
+                        if (ecoServer)
+                        {
+                            heap = "-Xms24m -Xmx160m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=2 " +
+                                "-XX:MinHeapFreeRatio=5 -XX:MaxHeapFreeRatio=20 -XX:-ShrinkHeapInSteps " +
+                                "-XX:PerfDataSamplingInterval=5000 -XX:ReservedCodeCacheSize=48m -Djfzr.p9.eco=true -Djfzr.p9.aoi=true " +
+                                "-Dio.netty.allocator.numHeapArenas=1 -Dio.netty.allocator.numDirectArenas=1 ";
+                        }
+                        else if (NativeMethods.SupportsZgcOnWindows())
+                        {
+                            heap = "-XX:+UseZGC -Xms48m -Xmx512m -XX:ZUncommitDelay=30 -XX:ActiveProcessorCount=4 " +
+                                "-Dio.netty.allocator.numHeapArenas=2 -Dio.netty.allocator.numDirectArenas=2 -Djfzr.p9.aoi=true ";
+                        }
+                        else
+                        {
+                            heap = "-XX:+UseG1GC -XX:MaxGCPauseMillis=10 -Xms48m -Xmx384m -XX:ActiveProcessorCount=4 " +
+                                "-XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 " +
+                                "-Dio.netty.allocator.numHeapArenas=2 -Dio.netty.allocator.numDirectArenas=2 -Djfzr.p9.aoi=true ";
+                        }
                         psi.Arguments = heap + navFlags + "-Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED " +
                             "-Djfzr.config=config.properties -Djfzr.log.dir=server-source/logs " +
                             "-Djfzr.control.file=server-source/run/control.json " +
@@ -1969,7 +2405,7 @@ namespace KritikaOfflineLauncher
                                 ShowError("本地服务端启动意外退出（退出码 " + serverProc.ExitCode + "）。\r\n请查看日志：" + Path.Combine(logDir, "console-error.log"));
                                 return 3;
                             }
-                            if (IsServerReady(serverPorts))
+                            if (IsServerReady("127.0.0.1", serverPorts))
                             {
                                 ready = true;
                                 break;
@@ -1993,7 +2429,8 @@ namespace KritikaOfflineLauncher
 
                     trace.Mark("server_ports_ready");
                     bool ecoVramMounted;
-                    sessionConfig = profile.CreateSessionConfig(configXml, baseDir, flags, physxHz, out ecoVramMounted);
+                    sessionConfig = profile.CreateSessionConfig(configXml, baseDir, flags, physxHz,
+                        isRemote ? targetHost : null, serverPorts[2], out ecoVramMounted, out sessionWorldList);
                     EnsureSafeOptionXml(optionXml, profile, flags, targetFps);
                     trace.Mark("display_option_prepared");
                     trace.Mark("desktop_refresh_hz", activeHz > 0 ? activeHz : DesktopRefreshRate());
@@ -2124,6 +2561,11 @@ namespace KritikaOfflineLauncher
                         try { File.Delete(sessionConfig); } catch (IOException) { }
                         catch (UnauthorizedAccessException) { }
                     }
+                    if (sessionWorldList != null)
+                    {
+                        try { File.Delete(sessionWorldList); } catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
                     if (startedServerByMe) TryGracefulStopServer(controlJson, serverProc);
                     if (consoleOut != null) { try { consoleOut.Dispose(); } catch { } }
                     if (consoleErr != null) { try { consoleErr.Dispose(); } catch { } }
@@ -2173,6 +2615,20 @@ namespace KritikaOfflineLauncher
             tray.ContextMenuStrip.Items.Add(p6Menu);
             foreach (string name in LaunchOptions.P6Profiles())
                 AddTrayChoice(p6Menu.DropDownItems, root, tray, name, name);
+            tray.ContextMenuStrip.Items.Add("联机/远程服务器地址（XP/32位或局域网）...", null, delegate
+            {
+                try
+                {
+                    string srvFile = Path.Combine(root, "launcher-server.txt");
+                    string cur = File.Exists(srvFile) ? File.ReadAllText(srvFile).Trim() : "";
+                    string next = PromptRemoteServerHost(cur, false);
+                    if (next == null) return;
+                    LaunchOptions.SaveServerHost(root, next);
+                    tray.ShowBalloonTip(2500, "服务器地址已保存（下次启动生效）",
+                        LaunchOptions.IsLocalHost(next) ? "本机离线单机模式 (127.0.0.1)" : next, ToolTipIcon.Info);
+                }
+                catch (Exception ex) { tray.ShowBalloonTip(2500, "保存服务器地址失败", ex.Message, ToolTipIcon.Warning); }
+            });
             tray.ContextMenuStrip.Items.Add("诊断：本机日志与转储位置", null, delegate
             {
                 try { Process.Start("explorer.exe", "\"" + root + "\""); } catch { }
@@ -2458,14 +2914,7 @@ namespace KritikaOfflineLauncher
                 {
                     doc.Save(xw);
                 }
-                if (File.Exists(path))
-                {
-                    File.Replace(tmp, path, null);
-                }
-                else
-                {
-                    File.Move(tmp, path);
-                }
+                NativeMethods.SafeReplaceFile(tmp, path);
             }
             finally
             {
@@ -2473,15 +2922,15 @@ namespace KritikaOfflineLauncher
             }
         }
 
-        private static bool IsPortListening(int port)
+        private static bool IsPortListening(string host, int port)
         {
             try
             {
                 using (TcpClient tcp = new TcpClient())
                 {
-                    IAsyncResult ar = tcp.BeginConnect("127.0.0.1", port, null, null);
+                    IAsyncResult ar = tcp.BeginConnect(host, port, null, null);
                     using (WaitHandle wait = ar.AsyncWaitHandle)
-                        if (!wait.WaitOne(250, false)) return false;
+                        if (!wait.WaitOne(500, false)) return false;
                     tcp.EndConnect(ar);
                     return tcp.Connected;
                 }
@@ -2492,13 +2941,18 @@ namespace KritikaOfflineLauncher
             }
         }
 
-        private static bool IsServerReady(int[] ports)
+        private static bool IsServerReady(string host, int[] ports)
         {
             for (int i = 0; i < ports.Length; i++)
             {
-                if (!IsPortListening(ports[i])) return false;
+                if (!IsPortListening(host, ports[i])) return false;
             }
             return true;
+        }
+
+        private static bool IsServerReady(int[] ports)
+        {
+            return IsServerReady("127.0.0.1", ports);
         }
 
         private static bool SendControlVerb(string controlJsonPath, string verb, int? ownPid = null)

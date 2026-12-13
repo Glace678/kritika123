@@ -94,11 +94,23 @@ namespace Kritika
             c.Text=text;c.Width=width;c.BackColor=Night;c.ForeColor=Color.White;
             c.Margin=new Padding(4,7,4,0);
         }
+        static Font PickUiFont(float size, FontStyle style)
+        {
+            string[] candidates = { "Microsoft YaHei UI", "Microsoft YaHei", "SimSun", "Tahoma" };
+            try {
+                using (var installed = new System.Drawing.Text.InstalledFontCollection())
+                    foreach (string want in candidates)
+                        foreach (FontFamily fam in installed.Families)
+                            if (string.Equals(fam.Name, want, StringComparison.OrdinalIgnoreCase))
+                                return new Font(want, size, style);
+            } catch { }
+            return new Font(SystemFonts.MessageBoxFont.FontFamily, size, style);
+        }
         public GMApp()
         {
             Text="Kritika  /  GM 实时运营管理端";AutoScaleMode=AutoScaleMode.Dpi;
             StartPosition=FormStartPosition.CenterScreen;Size=new Size(1280,780);MinimumSize=new Size(880,600);
-            Font=new Font("Microsoft YaHei UI",10);BackColor=Night;ForeColor=Color.White;
+            Font=PickUiFont(10f, FontStyle.Regular);BackColor=Night;ForeColor=Color.White;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             var top=new FlowLayoutPanel { Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(14),BackColor=Slate };
             var save=new Button();Style(save,"收藏地址"); Style(login,"连接");
