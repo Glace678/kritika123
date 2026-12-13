@@ -1,0 +1,133 @@
+"""Compile resource-only profile deltas from known keys; scores are policy tiers, never benchmarks."""
+import argparse
+import json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+from p9_bundle import js
+
+PROFILES={
+    'ultrabook-intel-cool-45fps':(45,15,(16,16,16,16),24,0),
+    'ultrabook-intel-60fps':(60,20,(24,40,16,16),40,1),
+    'desktop-gpu-balanced-144hz':(144,30,(60,80,24,24),72,2),
+    'desktop-gpu-max-144hz':(144,30,(72,112,32,40),100,3)
+}
+PHYSX={30:8,45:8,60:10,120:10,144:12,240:16}
+CACHE=['AnimationFormatCacheMemory','SharedTextureCacheMemory','SharedEffectTextureCacheMemory','SharedMapObjectTextureCacheMemory']
+
+
+def aliases():
+    intel={}
+    amd={}
+    # Canonical product spellings plus the matching adapter strings with and without trademarks.
+    for group,numbers,band in [
+        ('hd graphics','400 405 500 505 510 515 520 530 610 615 620 630',1400),
+        ('uhd graphics','600 605 610 615 617 620 630 710 730 750 770',1750),
+        ('iris graphics','540 550',1750), ('iris plus graphics','640 645 650 655',2150),
+        ('iris pro graphics','580',2200),('arc','130t 140t 130v 140v',4650)]:
+        for n in numbers.split():
+            tail=group+' '+n+(' graphics' if group=='arc' else '')
+            for prefix in ('intel ','intel(r) ',''):
+                intel[prefix+tail]=band
+    for name in ('uhd graphics','iris plus graphics','uhd graphics g1','iris plus graphics g4',
+                 'iris plus graphics g7','iris xe graphics','iris xe graphics 80eu','iris xe graphics 96eu',
+                 'iris xe graphics g7 80eus','iris xe graphics g7 96eus','iris(r) xe graphics',
+                 'graphics','arc graphics','arc(tm) graphics','arc 7-core graphics','arc 8-core graphics',
+                 'arc(tm) 130v gpu','arc(tm) 140v gpu','arc(tm) 130t gpu','arc(tm) 140t gpu'):
+        for prefix in ('intel ','intel(r) '):
+            intel[prefix+name]=4250 if name.startswith('arc') else 2650 if name.startswith('iris') else 1500
+    for soc in ('n95','n97','n100','n200'):
+        # CPU/product aliases; the generic driver name is also listed independently.
+        intel['intel uhd graphics ('+soc+')']=1500
+    for n in ('610m','660m','680m','740m','760m','780m','820m','840m','860m','880m','890m'):
+        for prefix in ('amd radeon ','radeon ','amd radeon(tm) '):
+            amd[prefix+n]=1600 if n=='610m' else 3600 if n in ('680m','780m','880m','890m') else 2600
+    return {'Etc':intel,'AMD':amd}
+
+
+def update_gpu(raw):
+    encoding='utf-16' if raw.startswith(b'\xff\xfe') else 'utf8'
+    s=raw.decode(encoding)
+    table=ET.fromstring(raw)[0]
+    stats={}
+    for tag,models in aliases().items():
+        branch=table.find(tag)
+        if branch is None:
+            raise ValueError('missing vendor '+tag)
+        known={row.find('key').get('value').casefold() for row in branch}
+        new={n:v for n,v in models.items() if n.casefold() not in known}
+        items=''.join(f'<item type="pair"><key value="{n}"/><value value="{v}"/></item>' for n,v in sorted(new.items()))
+        close='</'+tag+'>'
+        if not len(branch) and close not in s:
+            import re
+            s=re.sub(r"(<"+tag+r"\b[^>]*)\/>",lambda m:m[1]+">"+close,s,count=1)
+        if s.count(close)!=1:
+            raise ValueError('ambiguous vendor')
+        s=s.replace(close,items+close)
+        stats[tag]=len(new)
+    data=s.encode(encoding)
+    check=ET.fromstring(data)[0]
+    for branch in table:
+        for old,current in zip(branch,check.find(branch.tag)):
+            if [e.attrib for e in old]!=[e.attrib for e in current]:
+                raise ValueError('changed a legacy row')
+    return data,stats
+
+
+def specify_eco(template, catalog, profile, values):
+    fps,bg,budgets,warmup,quality=values
+    root=ET.fromstring(template)
+    root.set('name',profile)
+    root.set('warmupMiB',str(warmup))
+    for tag,mib in zip(CACHE,budgets):
+        root.find('System/Cache/'+tag).set('value',str(mib*1048576))
+    physx=root.find('System/Physx')
+    physx.find('timestepinverse').set('value',str(fps))
+    physx.find('interation').set('value',str(PHYSX[fps]))
+    valid={item['key'] for item in catalog['registrations'] if item['section'].casefold()=='physx'}
+    if set(n.tag for n in physx)-valid:
+        raise ValueError('undocumented Physx key')
+    options=dict(ForegroundMaxFrameRate=fps,BackgroundMaxFrameRate=bg,FXAAEnable=int(quality>0),
+                 ShadowRendering=int(quality>=2),BlurEffect=int(quality>=3),ObjectQuantity=1+int(quality>=2),
+                 EffectPerformance=1+int(quality>=2),RenderingDistance=[610,750,920,1000][quality],
+                 StarFilterQuality=max(0,quality-1),BloomQuality=max(0,quality-1))
+    for node in root.find('Option'):
+        if not catalog['option_reader_evidence'][node.tag]['profile_writable']:
+            raise ValueError('unverified Option path: '+node.tag)
+        if node.tag in options:
+            node.set('value',str(options[node.tag]))
+    return ET.tostring(root,encoding='utf8',xml_declaration=True)+b'\n'
+
+
+def build(client,catalog):
+    profiles=client/'profiles'/'p9'
+    profiles.mkdir(exist_ok=True)
+    template=(client/'profiles/p6/handheld-60hz-eco.xml').read_bytes()
+    stats={}
+    for profile,values in PROFILES.items():
+        xml=specify_eco(template,catalog,profile,values)
+        (profiles/(profile+'.xml')).write_bytes(xml)
+        stats[profile]=dict(cacheMiB=sum(values[2]),foreground=values[0],background=values[1],
+                            shaders='intel-eco' if values[4]<2 else 'gpu-max',
+                            renderTarget='1280x720 or 1366x768 if enumerated' if values[4]==0 else 'keep valid mode')
+    for hz,iterations in PHYSX.items():
+        root=ET.Element('Physx')
+        ET.SubElement(root,'timestepinverse',value=str(hz))
+        ET.SubElement(root,'interation',value=str(iterations))
+        (profiles/f'physx-{hz}.xml').write_bytes(ET.tostring(root,encoding='utf8')+b'\n')
+    (profiles/'hardware-matrix.json').write_bytes(js(stats))
+    for sub in ('fast_overlay_turbo','fast_overlay'):
+        f=client/sub/'PerformanceStateReferenceTable.xml'
+        data,counts=update_gpu(f.read_bytes())
+        if update_gpu(data)[0]!=data:
+            raise ValueError('GPU update not idempotent')
+        f.write_bytes(data)
+        stats[sub]=counts
+    return stats
+
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser()
+    ap.add_argument('catalog',type=Path)
+    ap.add_argument('--client',type=Path,default=Path(__file__).resolve().parents[1]/'kritika_test')
+    args=ap.parse_args()
+    print(json.dumps(build(args.client,json.loads(args.catalog.read_text('utf-8-sig'))),indent=2))

@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>涟光｜Kritika 3D 工坊</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,sans-serif;background:#0e1624;color:#eff4f7}
+main{max-width:1150px;margin:auto;padding:4vw}header,nav,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}h1{margin:12px 0;font-size:clamp(24px,4vw,40px)}small{color:#8ca2bb;letter-spacing:1.4px}
+nav{margin:20px 0}button,select,.pick{font:inherit;background:#1b2b41;color:inherit;border-radius:8px;border:1px solid #344961;padding:8px 15px;cursor:pointer}
+button[aria-pressed=true],.accent{background:#92f4d6;color:#0f2031;border-color:#92f4d6}button:hover,.pick:hover{border-color:#92f4d6}
+canvas{display:block;width:100%;height:auto;background:#091421;border:1px solid #31445b;border-radius:14px;touch-action:none}
+footer{padding-top:19px}input{accent-color:#92f4d6;flex:1;min-width:90px}p{color:#a9bed5}output{font:14px monospace;color:#92f4d6}
+</style><main>
+<header><div><small>KRITIKA • LOCAL STUDIO / 09</small><h1>涟光 · 3D 工坊</h1></div>
+<div class="row"><label class="pick">打开骨骼 JSON<input id="file" type="file" accept=".json" hidden></label><button id="save">导出 GLB</button></div></header>
+<nav><button data-scene="rig" aria-pressed="true">权重与蒙皮</button><button data-scene="water">浅水波</button>
+<button data-scene="cloth">布料</button><button data-scene="hit">打击粒子</button>
+<label>骨骼 <select id="joint"></select></label></nav>
+<canvas width="1024" height="550" aria-label="实时 WebGL 预览"></canvas>
+<footer><button id="play" class="accent">暂停</button><output id="clock"></output>
+<input id="time" type="range" min="0" max="1" value="0" step=".001" aria-label="时间轴">
+<select id="rate" aria-label="播放速度"><option>.25</option><option>.5</option><option selected>1</option><option>1.5</option><option>2</option></select>倍速</footer>
+<p id="notice">示例为原创关节带。青色表示低权重，橙色表示高权重。点按水面或打击视图可施加脉冲。</p></main>
+<script src="view.js"></script></html>

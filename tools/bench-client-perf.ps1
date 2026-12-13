@@ -2,7 +2,7 @@
 param(
     [string]$GameRoot,
     [ValidateRange(1,20)][int]$Pairs=5,
-    [ValidateSet('balanced-144hz','ultra-144hz','low-latency-physx','flagship-144hz-rtx','esports-240hz-lowlatency','balanced-120hz-physx','handheld-60hz-eco')][string]$Profile='balanced-144hz',
+    [ValidateSet('balanced-144hz','ultra-144hz','low-latency-physx','flagship-144hz-rtx','esports-240hz-lowlatency','balanced-120hz-physx','handheld-60hz-eco','ultrabook-intel-cool-45fps','ultrabook-intel-60fps','desktop-gpu-balanced-144hz','desktop-gpu-max-144hz')][string]$Profile='balanced-144hz',
     [ValidateRange(30,900)][int]$TrialTimeoutSeconds=240,
     [ValidateRange(5,120)][int]$VillageSampleSeconds=15,
     [string]$PresentMonExe,
@@ -21,7 +21,7 @@ $markRegex=[ordered]@{
     stage_load_request='(?i)\bStageLoadRequest\b'
     village_load_end='(?i)(?:\bVillageLoadEnd\b|\bvillage load end[.]|\b(?:opcode|packet|recv)\b.{0,40}\b0x305a\b)'
 }
-$traceRegex='^(\d+),(launcher_start|server_probe|server_start|server_ports_ready|display_option_prepared|desktop_refresh_hz|client_launch_requested|client_started|window_visible|window_timeout|warmup_bytes|warmup_completed_files|client_exit),(-?\d+)$'
+$traceRegex='^(\d+),(launcher_start|adapter_profile_index|sequential_warmup_mib|server_probe|server_start|server_ports_ready|display_option_prepared|desktop_refresh_hz|client_launch_requested|client_started|window_visible|window_timeout|warmup_bytes|warmup_completed_files|client_exit),(-?\d+)$'
 
 function New-Reader([string]$Path,[long]$Base=0) {
     return @{ path=$Path; at=$Base; original_at=$Base; tail=''; decoder=$null; capped=$false }

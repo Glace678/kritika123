@@ -1,0 +1,11 @@
+{
+  "version": 9,
+  "layers": {
+    "light": {"hitStopMs": 18, "shakeMs": 52, "amplitude": 0.019, "flashMs": 40, "gain": 1.0, "sparks": 2},
+    "heavy": {"hitStopMs": 33, "shakeMs": 84, "amplitude": 0.033, "flashMs": 52, "gain": 1.14, "sparks": 3},
+    "break": {"hitStopMs": 45, "shakeMs": 110, "amplitude": 0.049, "flashMs": 62, "gain": 1.26, "sparks": 5},
+    "ex": {"hitStopMs": 60, "shakeMs": 140, "amplitude": 0.062, "flashMs": 74, "gain": 1.38, "sparks": 7}
+  },
+  "decay": 3.1, "lateralRatio": 0.36, "minimumGapMs": 155,
+  "policy": "Presentation only. Preserve gameplay timing, invulnerability, shields, grabs, cues and state transitions."
+}
