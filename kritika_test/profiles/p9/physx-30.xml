@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf8'?>
+<Physx><timestepinverse value="30" /><interation value="8" /></Physx>

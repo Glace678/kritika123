@@ -1,0 +1,30 @@
+{
+  "desktop-gpu-balanced-144hz": {
+    "background": 30,
+    "cacheMiB": 188,
+    "foreground": 144,
+    "renderTarget": "keep valid mode",
+    "shaders": "gpu-max"
+  },
+  "desktop-gpu-max-144hz": {
+    "background": 30,
+    "cacheMiB": 256,
+    "foreground": 144,
+    "renderTarget": "keep valid mode",
+    "shaders": "gpu-max"
+  },
+  "ultrabook-intel-60fps": {
+    "background": 20,
+    "cacheMiB": 96,
+    "foreground": 60,
+    "renderTarget": "keep valid mode",
+    "shaders": "intel-eco"
+  },
+  "ultrabook-intel-cool-45fps": {
+    "background": 15,
+    "cacheMiB": 64,
+    "foreground": 45,
+    "renderTarget": "1280x720 or 1366x768 if enumerated",
+    "shaders": "intel-eco"
+  }
+}

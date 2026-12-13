@@ -1,5 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Local-server config for JFZR.exe (tencent 1.5.93 engine). Gateway 3332 / WorldStatus 3333 / Game 3331.
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Local-server config for JFZR.exe (tencent 1.5.93 engine). Gateway 23332 / WorldStatus 23333 / Game 23331.
      Resources: sibling ..\Resource. Original vfun config backed up in backup_vfun\. -->
 <config>
   <publisher>
@@ -9,7 +9,7 @@
     <standalone value="true" />
     <accountid value="" />
     <serverip value="127.0.0.1" />
-    <serverport value="3332" />
+    <serverport value="23332" />
     <loginmodule_enable value="false" />
     <worldmonitor_enable value="false" />
     <itcaddresses value="" />
@@ -23,7 +23,7 @@
   </dev>
   <gateway>
     <ip value="127.0.0.1" />
-    <port value="3332" />
+    <port value="23332" />
   </gateway>
   <Graphics>
     <BackgroundLoadMipmap value="true" />
@@ -73,6 +73,7 @@
     <path_4 value="../Resource/DummyRdb" />
     <path_5 value="../Resource/AppleMain/UI2" />
     <path_6 value="fast_overlay" />
+    <path_7 value="fast_overlay_turbo" />
   </resource>
   <ui>
     <entry value="main.swf" />

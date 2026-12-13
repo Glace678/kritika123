@@ -154,13 +154,64 @@ namespace KritikaOfflineLauncher
         }
     }
 
+    internal static class P9Adapter
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DisplayDevice
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public int State;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice info, uint flags);
+
+        public static string Choose(bool battery, IEnumerable<string> adapters)
+        {
+            bool discrete = false, flagship = false, integrated = false;
+            foreach (string device in adapters)
+            {
+                string d = device.ToLowerInvariant();
+                bool dgpu = d.Contains("nvidia") || d.Contains("geforce") || d.Contains("radeon rx ")
+                    || Regex.IsMatch(d, @"arc(?:\(tm\))? [ab]\d{3}");
+                discrete |= dgpu;
+                integrated |= !dgpu && (d.Contains("intel") || d.Contains("radeon"));
+                flagship |= Regex.IsMatch(d, @"rtx [45][89]0[0-9]|rx [79]9[07]0");
+            }
+            if (battery) return "ultrabook-intel-cool-45fps";
+            if (discrete) return flagship ? "desktop-gpu-max-144hz" : "desktop-gpu-balanced-144hz";
+            return integrated ? "ultrabook-intel-60fps" : LaunchOptions.Existing;
+        }
+
+        public static string Probe()
+        {
+            List<string> adapters = new List<string>();
+            for (uint i = 0; i < 32; i++)
+            {
+                DisplayDevice item = new DisplayDevice();
+                item.cb = Marshal.SizeOf(typeof(DisplayDevice));
+                if (!EnumDisplayDevices(null, i, ref item, 0)) break;
+                if (!String.IsNullOrEmpty(item.Description)) adapters.Add(item.Description);
+            }
+            return Choose(SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline, adapters);
+        }
+
+        public static bool Eco(string profile) { return profile.StartsWith("ultrabook-", StringComparison.Ordinal); }
+    }
+
     internal sealed class LaunchOptions
     {
         public const string Baseline = "baseline";
         public const string Existing = "existing";
         public static readonly string[] Names = { "balanced-144hz", "ultra-144hz", "low-latency-physx",
-            "flagship-144hz-rtx", "esports-240hz-lowlatency", "balanced-120hz-physx", "handheld-60hz-eco" };
-        // The four P6 choices are the suffix of Names. Keep existing profile ordering intact.
+            "flagship-144hz-rtx", "esports-240hz-lowlatency", "balanced-120hz-physx", "handheld-60hz-eco",
+            "ultrabook-intel-cool-45fps", "ultrabook-intel-60fps",
+            "desktop-gpu-balanced-144hz", "desktop-gpu-max-144hz" };
+        // Keep existing P4 and P6 profile ordering intact.
         public static IEnumerable<string> P6Profiles()
         {
             foreach (string name in Names) if (IsP6Profile(name)) yield return name;
@@ -185,8 +236,10 @@ namespace KritikaOfflineLauncher
             if (File.Exists(pref) && new FileInfo(pref).Length < 80)
             {
                 string value = File.ReadAllText(pref).Trim();
-                if (IsNamedProfile(value)) options.Profile = value;
+                if (IsNamedProfile(value) || value == Existing || value == "auto") options.Profile = value;
             }
+            else if (args.Length == 0 && Directory.Exists(Path.Combine(root, "profiles", "p9")))
+                options.Profile = "auto";
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i].ToLowerInvariant())
@@ -210,13 +263,18 @@ namespace KritikaOfflineLauncher
                     default: throw new ArgumentException("不支持的启动参数。");
                 }
             }
+            if (options.Profile == "auto")
+            {
+                string chosen = P9Adapter.Probe();
+                options.Profile = File.Exists(Path.Combine(root, "profiles", "p9", chosen + ".xml")) ? chosen : Existing;
+            }
             if (!Regex.IsMatch(options.DiagnosticFile, @"^Client\.p4-[a-z0-9-]{1,50}\.log$",
                 RegexOptions.CultureInvariant)) throw new ArgumentException("诊断文件名不符合本地命名规则。");
             if (options.Profile != Existing && options.Profile != Baseline && !IsNamedProfile(options.Profile))
                 throw new ArgumentException("未知画质档位。");
-            if (options.Fps != null && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144"
+            if (options.Fps != null && options.Fps != "45" && options.Fps != "60" && options.Fps != "100" && options.Fps != "120" && options.Fps != "144"
                 && options.Fps != "165" && options.Fps != "240")
-                throw new ArgumentException("帧率仅允许 60 / 100 / 120 / 144 / 165 / 240。");
+                throw new ArgumentException("帧率仅允许 45 / 60 / 100 / 120 / 144 / 165 / 240。");
             if (options.RefreshLock != null && options.RefreshLock != "0" && options.RefreshLock != "1")
                 throw new ArgumentException("同步开关仅允许 0 或 1。");
             if (options.Profile == Baseline && (options.UseFastOverlay || options.Fps != null || options.RefreshLock != null))
@@ -231,7 +289,13 @@ namespace KritikaOfflineLauncher
 
         public static bool IsP6Profile(string name)
         {
-            return Array.IndexOf(Names, name) >= 3;
+            int i = Array.IndexOf(Names, name);
+            return i >= 3 && i < 7;
+        }
+
+        public static bool IsP9Profile(string name)
+        {
+            return Array.IndexOf(Names, name) >= 7;
         }
 
         private static string Next(string[] args, ref int index)
@@ -243,7 +307,7 @@ namespace KritikaOfflineLauncher
 
         public static void SaveChoice(string root, string profile)
         {
-            if (profile != Existing && !IsNamedProfile(profile)) return;
+            if (profile != Existing && profile != "auto" && !IsNamedProfile(profile)) return;
             string target = Path.Combine(root, "launcher-profile.txt");
             string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -304,6 +368,8 @@ namespace KritikaOfflineLauncher
             if (LaunchOptions.IsNamedProfile(options.Profile))
             {
                 string file = Path.Combine(root, "profiles", options.Profile + ".xml");
+                if (LaunchOptions.IsP9Profile(options.Profile))
+                    file = Path.Combine(root, "profiles", "p9", options.Profile + ".xml");
                 if (LaunchOptions.IsP6Profile(options.Profile))
                     file = Path.Combine(root, "profiles", "p6", options.Profile + ".xml");
                 XmlElement spec = ReadXml(file, 65536).DocumentElement;
@@ -379,7 +445,7 @@ namespace KritikaOfflineLauncher
                         case "Physx/enablevisualization":
                             if (!OneOf(v, "false")) throw new FormatException("布尔值不符合配置档规范。");
                             break;
-                        case "Physx/timestepinverse": if (!OneOf(v, "60", "90", "120")) throw new FormatException(k); break;
+                        case "Physx/timestepinverse": if (!OneOf(v, "30", "45", "60", "90", "120", "144", "240")) throw new FormatException(k); break;
                         case "Physx/interation": if (!OneOf(v, "8", "10", "12", "16")) throw new FormatException(k); break;
                         case "Physx/gpuHeapSize": if (!OneOf(v, "32")) throw new FormatException(k); break;
                         case "Physx/hwPageMax": if (!OneOf(v, "256")) throw new FormatException(k); break;
@@ -616,7 +682,7 @@ namespace KritikaOfflineLauncher
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
-            threads = new Thread[Math.Min(2, jobs.Count)];
+            threads = new Thread[Math.Min(budgetMiB <= 40 ? 1 : 2, jobs.Count)];
             for (int i = 0; i < threads.Length; i++)
             {
                 threads[i] = new Thread(Run);
@@ -905,6 +971,8 @@ namespace KritikaOfflineLauncher
         {
             trace.Mark("launcher_start");
             ProfileSettings profile = ProfileSettings.Read(baseDir, flags);
+            trace.Mark("adapter_profile_index", Array.IndexOf(LaunchOptions.Names, flags.Profile));
+            trace.Mark("sequential_warmup_mib", profile.WarmupMiB);
             if (flags.RepairOnly)
             {
                 using (Process active = FindRunningGame(Path.Combine(baseDir, "JFZR.exe")))
@@ -1000,7 +1068,10 @@ namespace KritikaOfflineLauncher
 
                         ProcessStartInfo psi = new ProcessStartInfo();
                         psi.FileName = javaExe;
-                        psi.Arguments = "-Xms256m -Xmx1024m -Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED " +
+                        string heap = P9Adapter.Eco(flags.Profile)
+                            ? "-Xms96m -Xmx256m -XX:+UseSerialGC -Djfzr.p9.eco=true "
+                            : "-Xms256m -Xmx1024m ";
+                        psi.Arguments = heap + "-Dfile.encoding=UTF-8 --enable-native-access=ALL-UNNAMED " +
                             "-Djfzr.config=config.properties -Djfzr.log.dir=server-source/logs " +
                             "-Djfzr.control.file=server-source/run/control.json " +
                             "-cp \"server-source/build/server.jar;app/lib/*\" org.jfzr.Bootstrap";
@@ -1166,7 +1237,7 @@ namespace KritikaOfflineLauncher
                 {
                     CloseSplash(splash);
                     if (warmer != null) warmer.Dispose();
-                    if (tray != null) { tray.Visible = false; tray.ContextMenu.Dispose(); tray.Dispose(); }
+                    if (tray != null) { tray.Visible = false; tray.ContextMenuStrip.Dispose(); tray.Dispose(); }
                     if (gameProc != null) gameProc.Dispose();
                     if (sessionConfig != null)
                     {
@@ -1210,17 +1281,19 @@ namespace KritikaOfflineLauncher
             NotifyIcon tray = new NotifyIcon();
             tray.Text = "疾风之刃本地启动器：下次启动档位";
             tray.Icon = SystemIcons.Application;
-            tray.ContextMenu = new ContextMenu();
-            tray.ContextMenu.MenuItems.Add("下次启动：保留原设置", delegate { SaveTrayChoice(root, LaunchOptions.Existing, tray); });
+            tray.ContextMenuStrip = new ContextMenuStrip();
+            tray.ContextMenuStrip.Items.Add("下次启动：保留原设置", null, delegate { SaveTrayChoice(root, LaunchOptions.Existing, tray); });
             foreach (string name in LaunchOptions.Names)
             {
                 if (LaunchOptions.IsP6Profile(name)) continue;
-                AddTrayChoice(tray.ContextMenu.MenuItems, root, tray, name, "下次启动：" + name);
+                AddTrayChoice(tray.ContextMenuStrip.Items, root, tray, name, "下次启动：" + name);
             }
-            MenuItem p6Menu = tray.ContextMenu.MenuItems.Add("P6 档位（下次启动生效）");
+            AddTrayChoice(tray.ContextMenuStrip.Items, root, tray, "auto", "下次启动：自动识别显卡和供电");
+            ToolStripMenuItem p6Menu = new ToolStripMenuItem("P6 档位（下次启动生效）");
+            tray.ContextMenuStrip.Items.Add(p6Menu);
             foreach (string name in LaunchOptions.P6Profiles())
-                AddTrayChoice(p6Menu.MenuItems, root, tray, name, name);
-            tray.ContextMenu.MenuItems.Add("诊断：本机日志与转储位置", delegate
+                AddTrayChoice(p6Menu.DropDownItems, root, tray, name, name);
+            tray.ContextMenuStrip.Items.Add("诊断：本机日志与转储位置", null, delegate
             {
                 try { Process.Start("explorer.exe", "\"" + root + "\""); } catch { }
             });
@@ -1228,10 +1301,10 @@ namespace KritikaOfflineLauncher
             return tray;
         }
 
-        private static void AddTrayChoice(Menu.MenuItemCollection items, string root, NotifyIcon tray,
+        private static void AddTrayChoice(ToolStripItemCollection items, string root, NotifyIcon tray,
             string profile, string label)
         {
-            items.Add(label, delegate { SaveTrayChoice(root, profile, tray); });
+            items.Add(label, null, delegate { SaveTrayChoice(root, profile, tray); });
         }
 
         private static void SaveTrayChoice(string root, string choice, NotifyIcon tray)
@@ -1465,6 +1538,18 @@ namespace KritikaOfflineLauncher
             bool validRes = res != null && res.GetAttribute("type") == "int2" && m.Success &&
                 int.TryParse(m.Groups[1].Value, out w) && int.TryParse(m.Groups[2].Value, out h) &&
                 w >= 640 && h >= 480 && w <= maxW && h <= maxH && IsEnumeratedDisplayMode(w, h);
+            if (flags.Profile == "ultrabook-intel-cool-45fps")
+            {
+                int[,] sizes = { { 1280, 720 }, { 1366, 768 }, { 1280, 768 } };
+                for (int i = 0; i < sizes.GetLength(0); ++i)
+                {
+                    int x = sizes[i, 0], y = sizes[i, 1];
+                    if (x > maxW || y > maxH || !IsEnumeratedDisplayMode(x, y)) continue;
+                    forceWrite |= ProfileSettings.SetOption(opt, "Resolution", "int2", string.Format("({0}, {1} )", x, y));
+                    validRes = true;
+                    break;
+                }
+            }
             if (!validRes)
             {
                 int safeW, safeH;
