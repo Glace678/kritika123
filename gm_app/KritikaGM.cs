@@ -12,19 +12,19 @@ using Json = System.Collections.Generic.Dictionary<string,object>;
 
 namespace Kritika
 {
-    // No embedded web view, external libraries, or stored credentials.
+    // Standalone Windows Desktop GM Management App (C# 5 / .NET Framework 4.0+, zero third-party deps).
     internal sealed class GMApp : Form
     {
         static readonly Color Night=Color.FromArgb(16,21,24), Slate=Color.FromArgb(24,34,38);
-        static readonly Color Mint=Color.FromArgb(172,246,165);
-        static readonly string[] Keys={"live","players","characters","fairplay","tuning","world","backups","audit","patches"};
-        static readonly string[] Titles={"运行总览","在线会话","角色档案","公平性记录","参数参考","活跃场景","备份校验","访问审计","补丁清单"};
+        static readonly Color Mint=Color.FromArgb(172,246,165), Amber=Color.FromArgb(245,194,107);
+        static readonly string[] Keys={"live","players","characters","fairplay","tuning","world","backups","audit","patches","bans"};
+        static readonly string[] Titles={"运行总览","在线会话","角色档案","公平性记录","参数倍率","活跃场景","备份校验","访问审计","补丁清单","封禁列表"};
         readonly string bookmarks=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "KritikaViewer","servers.txt");
         readonly ComboBox server=new ComboBox();
         readonly TextBox user=new TextBox(), password=new TextBox(), search=new TextBox();
-        readonly Button login=new Button(), refresh=new Button(), lab=new Button();
-        readonly Button[] tabs=new Button[9];
+        readonly Button login=new Button(), refresh=new Button(), lab=new Button(), gmBtn=new Button(), backupBtn=new Button();
+        readonly Button[] tabs=new Button[10];
         readonly DataGridView grid=new DataGridView();
         readonly Label info=new Label(), title=new Label();
         readonly Plot live=new Plot();
@@ -38,12 +38,14 @@ namespace Kritika
             public readonly CookieContainer Cookies=new CookieContainer();
             public volatile HttpWebRequest Stream;
             public volatile bool Stopped;
-            public string Role,Csrf;public bool Practice;
+            public string Role,Csrf,Mode;
+            public bool Practice { get { return Role=="SUPER_ADMIN" && Mode=="isolated-fixture"; } }
+            public bool CanWrite { get { return (Role=="SUPER_ADMIN" || Role=="GM_OPERATOR") && Mode=="read-write"; } }
             public Connection(Uri root) { Root=root; }
             public HttpWebRequest Request(string suffix)
             {
                 var r=(HttpWebRequest)WebRequest.Create(new Uri(Root,"api/"+suffix));
-                r.Proxy=null; r.AllowAutoRedirect=false; r.Timeout=r.ReadWriteTimeout=6500;
+                r.Proxy=null; r.AllowAutoRedirect=false; r.Timeout=r.ReadWriteTimeout=8000;
                 r.CookieContainer=Cookies; r.ServicePoint.ConnectionLimit=6;
                 return r;
             }
@@ -63,19 +65,27 @@ namespace Kritika
             }
         }
         static Json Decode(string json) { return new JavaScriptSerializer().Deserialize<Json>(json); }
-        static string Url(string s) { return Uri.EscapeDataString(s); }
-        static Uri Local(string input)
+        static string Url(string s) { return Uri.EscapeDataString(s ?? ""); }
+        static bool IsAllowedHost(string host)
+        {
+            if(host=="127.0.0.1" || host=="localhost")return true;
+            IPAddress ip;
+            if(!IPAddress.TryParse(host,out ip) || ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork)return false;
+            byte[] b=ip.GetAddressBytes();
+            return b[0]==10 || (b[0]==192 && b[1]==168) || (b[0]==172 && b[1]>=16 && b[1]<=31);
+        }
+        static Uri ParseServer(string input)
         {
             Uri u;
             if(!Uri.TryCreate(input.Trim(),UriKind.Absolute,out u) || u.Scheme!="http" ||
-                (u.Host!="127.0.0.1" && u.Host!="localhost") || u.Port<1024 ||
+                !IsAllowedHost(u.Host) || u.Port<1024 ||
                 u.UserInfo!="" || u.PathAndQuery!="/" || u.Fragment!="")
-                throw new FormatException("仅接受 http://127.0.0.1:端口/ 或 localhost");
+                throw new FormatException("仅接受本机或局域网地址（如 http://127.0.0.1:28080/ 或 192.168.x.x）");
             return u;
         }
         static void Style(Button b,string text)
         {
-            b.Text=text;b.Width=108;b.Height=35;b.BackColor=Slate;b.ForeColor=Color.White;
+            b.Text=text;b.Width=112;b.Height=35;b.BackColor=Slate;b.ForeColor=Color.White;
             b.FlatStyle=FlatStyle.Flat;b.FlatAppearance.BorderColor=Color.FromArgb(54,72,76);
             b.Cursor=Cursors.Hand;
         }
@@ -86,37 +96,43 @@ namespace Kritika
         }
         public GMApp()
         {
-            Text="Kritika  /  运行中心";AutoScaleMode=AutoScaleMode.Dpi;
-            StartPosition=FormStartPosition.CenterScreen;Size=new Size(1240,760);MinimumSize=new Size(850,575);
+            Text="Kritika  /  GM 实时运营管理端";AutoScaleMode=AutoScaleMode.Dpi;
+            StartPosition=FormStartPosition.CenterScreen;Size=new Size(1280,780);MinimumSize=new Size(880,600);
             Font=new Font("Microsoft YaHei UI",10);BackColor=Night;ForeColor=Color.White;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             var top=new FlowLayoutPanel { Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(14),BackColor=Slate };
             var save=new Button();Style(save,"收藏地址"); Style(login,"连接");
-            StyleInput(server,232,"http://127.0.0.1:28080/");StyleInput(user,108,"admin");StyleInput(password,185,"");
+            StyleInput(server,240,"http://127.0.0.1:28080/");StyleInput(user,108,"admin");StyleInput(password,195,"");
             password.UseSystemPasswordChar=true;
-            server.AccessibleName="本机服务器地址";user.AccessibleName="账号";password.AccessibleName="一次性口令";
+            server.AccessibleName="服务器地址";user.AccessibleName="账号";password.AccessibleName="管理员口令";
             top.Controls.AddRange(new Control[]{server,save,user,password,login});
             LoadBookmarks();save.Click+=delegate{SaveBookmark();};login.Click+=delegate{Link();};
-            var nav=new FlowLayoutPanel { Dock=DockStyle.Left,Width=180,Padding=new Padding(10),
+            var nav=new FlowLayoutPanel { Dock=DockStyle.Left,Width=188,Padding=new Padding(10),
                 FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true };
             for(int i=0;i<tabs.Length;i++){
-                int j=i;var b=tabs[i]=new Button();Style(b,"  0"+(j+1)+"   "+Titles[i]);b.Width=142;
-                b.Height=45;b.Enabled=false;b.TextAlign=ContentAlignment.MiddleLeft;
+                int j=i;var b=tabs[i]=new Button();
+                string num=(j<9?"0":"")+(j+1);
+                Style(b,"  "+num+"   "+Titles[i]);b.Width=150;
+                b.Height=42;b.Enabled=false;b.TextAlign=ContentAlignment.MiddleLeft;
                 b.Click+=delegate{SelectTab(j);};nav.Controls.Add(b);
             }
             var surface=new Panel { Dock=DockStyle.Fill,Padding=new Padding(18) };
             var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,Padding=new Padding(0,0,0,12)};
             title.Font=new Font(Font.FontFamily,16,FontStyle.Bold);title.AutoSize=true;title.ForeColor=Mint;
-            title.Margin=new Padding(0,4,24,0);title.Text="本机只读监控";
-            StyleInput(search,225,"");search.AccessibleName="角色名或 ID";search.Visible=false;
+            title.Margin=new Padding(0,4,20,0);title.Text="GM 实时管理控制台";
+            StyleInput(search,215,"");search.AccessibleName="角色名或 ID";search.Visible=false;
             Style(refresh,"刷新");refresh.Enabled=false;refresh.Click+=delegate{ReadView(null);};
+            Style(gmBtn,"GM 操作");gmBtn.Visible=false;gmBtn.ForeColor=Mint;gmBtn.FlatAppearance.BorderColor=Mint;
+            gmBtn.Click+=delegate{OpenGmDialog();};
+            Style(backupBtn,"立即备份 WAL");backupBtn.Width=124;backupBtn.Visible=false;backupBtn.ForeColor=Amber;
+            backupBtn.Click+=delegate{RunQuickGm("action=backup","在线 WAL 备份");};
             Style(lab,"隔离演练");lab.Visible=false;lab.Click+=delegate{Rehearse(null);};
-            bar.Controls.AddRange(new Control[]{title,search,refresh,lab});
+            bar.Controls.AddRange(new Control[]{title,search,refresh,gmBtn,backupBtn,lab});
             live.Dock=DockStyle.Top;live.Height=176;
             SetupGrid();
             surface.Controls.Add(grid);surface.Controls.Add(live);surface.Controls.Add(bar);
-            info.Dock=DockStyle.Bottom;info.Height=42;info.Padding=new Padding(18,8,0,0);
-            info.Text="输入本次启动生成的凭据。仅收藏本机地址，不保存口令。";
+            info.Dock=DockStyle.Bottom;info.Height=44;info.Padding=new Padding(18,8,0,0);
+            info.Text="输入本次启动管理员口令连接自建服。仅收藏地址，不保存口令。";
             Controls.Add(surface);Controls.Add(nav);Controls.Add(info);Controls.Add(top);
             FormClosing+=delegate{quitting=true;Disconnect();};AcceptButton=login;
         }
@@ -124,10 +140,11 @@ namespace Kritika
         {
             grid.Dock=DockStyle.Fill;grid.AllowUserToAddRows=false;grid.AllowUserToDeleteRows=false;
             grid.ReadOnly=true;grid.RowHeadersVisible=false;grid.BorderStyle=BorderStyle.None;
+            grid.SelectionMode=DataGridViewSelectionMode.FullRowSelect;grid.MultiSelect=false;
             grid.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.DisplayedCells;
             grid.BackgroundColor=Night;grid.DefaultCellStyle.BackColor=Slate;grid.GridColor=Night;
             grid.DefaultCellStyle.ForeColor=Color.WhiteSmoke;grid.DefaultCellStyle.SelectionBackColor=Color.Teal;
-            grid.EnableHeadersVisualStyles=false;grid.RowTemplate.Height=36;
+            grid.EnableHeadersVisualStyles=false;grid.RowTemplate.Height=35;
             grid.ColumnHeadersDefaultCellStyle.BackColor=Color.FromArgb(37,51,56);
             grid.ColumnHeadersDefaultCellStyle.ForeColor=Mint;
             grid.CellDoubleClick+=(s,e)=>{
@@ -138,22 +155,28 @@ namespace Kritika
                     ReadView(Convert.ToString(grid.Rows[e.RowIndex].Cells["id"].Value));
             };
         }
+        string SelectedCell(string col)
+        {
+            if(grid.CurrentRow==null || !grid.Columns.Contains(col))return "";
+            var v=grid.CurrentRow.Cells[col].Value;
+            return v==null?"":Convert.ToString(v);
+        }
         void LoadBookmarks()
         {
             try{
                 if(File.Exists(bookmarks))foreach(var s in File.ReadAllLines(bookmarks))
-                    if(server.Items.Count<32)server.Items.Add(Local(s).AbsoluteUri);
-            }catch(Exception){info.Text="地址收藏加载失败，仍可直接输入本机地址。";}
+                    if(server.Items.Count<32)server.Items.Add(ParseServer(s).AbsoluteUri);
+            }catch(Exception){info.Text="地址收藏加载失败，仍可直接输入服务器地址。";}
         }
         void SaveBookmark()
         {
             try{
-                string addr=Local(server.Text).AbsoluteUri;
+                string addr=ParseServer(server.Text).AbsoluteUri;
                 if(!server.Items.Contains(addr)&&server.Items.Count<32)server.Items.Add(addr);
                 var list=new List<string>();foreach(string s in server.Items)list.Add(s);
                 Directory.CreateDirectory(Path.GetDirectoryName(bookmarks));
-                File.WriteAllLines(bookmarks,list);info.Text="已保存本机地址";
-            }catch(Exception){info.Text="无法收藏：请检查本机地址和文件权限。";}
+                File.WriteAllLines(bookmarks,list);info.Text="已保存服务器地址";
+            }catch(Exception){info.Text="无法收藏：请检查本机或局域网地址格式。";}
         }
         void Post(int id, Action f)
         {
@@ -164,11 +187,12 @@ namespace Kritika
         static string Error(Exception ex)
         {
             var web=ex as WebException;
-            if(web==null||web.Response==null)return "连接失败。请核对本机地址和服务状态。";
+            if(web==null||web.Response==null)return "连接失败。请核对服务器地址与启动状态。";
             using(var r=(HttpWebResponse)web.Response){
-                if((int)r.StatusCode==403)return "当前身份无权读取此视图。";
+                if((int)r.StatusCode==403)return "当前身份或模式无权执行此操作。";
                 if((int)r.StatusCode==401)return "凭据无效或会话已过期。";
-                if((int)r.StatusCode==429)return "请稍后重试。";
+                if((int)r.StatusCode==400)return "参数校验未通过，请核对输入范围。";
+                if((int)r.StatusCode==429)return "请求频繁，请稍后重试。";
                 return "HTTP "+(int)r.StatusCode;
             }
         }
@@ -176,17 +200,19 @@ namespace Kritika
         {
             if(active!=null){Disconnect();return;}
             Connection c;
-            try{c=new Connection(Local(server.Text));}catch(FormatException e){info.Text=e.Message;return;}
+            try{c=new Connection(ParseServer(server.Text));}catch(FormatException e){info.Text=e.Message;return;}
             int id=++generation;login.Enabled=false;
             string form="user="+Url(user.Text)+"&password="+Url(password.Text);password.Clear();
             ThreadPool.QueueUserWorkItem(delegate{
                 try{
-                    var result=c.Call("login",form);c.Role=(string)result["role"];c.Csrf=(string)result["csrf"];
-                    c.Practice=c.Role=="SUPER_ADMIN" && (string)result["mode"]=="isolated-fixture";
+                    var result=c.Call("login",form);
+                    c.Role=(string)result["role"];c.Csrf=(string)result["csrf"];c.Mode=(string)result["mode"];
                     Post(id,delegate{
-                        active=c;lab.Visible=c.Practice;lab.Enabled=true;login.Enabled=refresh.Enabled=true;login.Text="退出";AcceptButton=refresh;
+                        active=c;lab.Visible=c.Practice;lab.Enabled=true;
+                        gmBtn.Visible=c.CanWrite;gmBtn.Enabled=c.CanWrite;
+                        login.Enabled=refresh.Enabled=true;login.Text="退出";AcceptButton=refresh;
                         user.Enabled=server.Enabled=password.Enabled=false;
-                        for(int j=0;j<9;j++)tabs[j].Enabled=c.Role!="VIEWER"||j==0||j==4||j==5||j==8;
+                        for(int j=0;j<tabs.Length;j++)tabs[j].Enabled=c.Role!="VIEWER"||j==0||j==4||j==5||j==8;
                         SelectTab(0);ThreadPool.QueueUserWorkItem(delegate{Listen(c,id);});
                     });
                 }catch(Exception ex){string msg=Error(ex);Post(id,delegate{login.Enabled=true;info.Text=msg;});}
@@ -201,20 +227,22 @@ namespace Kritika
             }
             login.Enabled=user.Enabled=password.Enabled=server.Enabled=true;login.Text="连接";AcceptButton=login;
             foreach(var b in tabs)b.Enabled=false;
-            lab.Visible=false;info.Text="已断开";refresh.Enabled=false;grid.Columns.Clear();live.Clear();
+            lab.Visible=gmBtn.Visible=backupBtn.Visible=false;
+            info.Text="已断开";refresh.Enabled=false;grid.Columns.Clear();live.Clear();
         }
         void SelectTab(int i)
         {
             selected=i;title.Text=Titles[i];search.Visible=i==2;live.Visible=i==0;
+            backupBtn.Visible=active!=null && active.CanWrite && active.Role=="SUPER_ADMIN" && i==6;
             for(int j=0;j<tabs.Length;j++)tabs[j].ForeColor=j==i?Mint:Color.WhiteSmoke;
             ReadView(null);
         }
-        void ReadView(string inventory)
+        void ReadView(string detailKey)
         {
             int id=generation,revisionAtRequest=++revision;var c=active;if(c==null)return;
-            string view=inventory==null?Keys[selected]:
-                (selected==6?"inspect&manifest=":"inventory&id=")+Url(inventory);
-            if(selected==2 && inventory==null)view+="&q="+Url(search.Text);
+            string view=detailKey==null?Keys[selected]:
+                (selected==6?"inspect&manifest=":"inventory&id=")+Url(detailKey);
+            if(selected==2 && detailKey==null)view+="&q="+Url(search.Text);
             grid.Columns.Clear();info.Text="读取中…";
             ThreadPool.QueueUserWorkItem(delegate{
                 try{
@@ -230,9 +258,118 @@ namespace Kritika
                 foreach(string k in row.Keys)if(!grid.Columns.Contains(k))grid.Columns.Add(k,k);
                 int i=grid.Rows.Add();foreach(var x in row)grid.Rows[i].Cells[x.Key].Value=x.Value;
             }
-            info.Text=active.Role+(active.Practice?" · 临时演练 · ":" · 只读 · ")+grid.Rows.Count+" 条记录 · "+DateTime.Now.ToLongTimeString()+
+            string modeTxt=active.Practice?"临时演练":(active.CanWrite?"GM 读写":"只读");
+            info.Text=active.Role+" · "+modeTxt+" · "+grid.Rows.Count+" 条记录 · "+DateTime.Now.ToLongTimeString()+
                 (selected==1||selected==2?" · 双击角色查看背包":
                  selected==6 && active.Role=="SUPER_ADMIN" && grid.Columns.Contains("manifest")?" · 双击清单逐块复核":"");
+        }
+        void RunQuickGm(string form,string label)
+        {
+            int id=generation;var c=active;if(c==null || !c.CanWrite)return;
+            gmBtn.Enabled=backupBtn.Enabled=false;info.Text="正在执行 "+label+"…";
+            ThreadPool.QueueUserWorkItem(delegate{
+                try{
+                    Json res=c.Call("gm",form);
+                    Post(id,delegate{
+                        gmBtn.Enabled=backupBtn.Enabled=true;
+                        ReadView(null);
+                        info.Text=label+" 已完成 · 审计 #"+(res.ContainsKey("auditId")?Convert.ToString(res["auditId"]):"OK");
+                    });
+                }catch(Exception ex){
+                    string msg=Error(ex);
+                    Post(id,delegate{gmBtn.Enabled=backupBtn.Enabled=true;info.Text=label+" 失败："+msg;});
+                }
+            });
+        }
+        void OpenGmDialog()
+        {
+            var c=active;if(c==null || !c.CanWrite)return;
+            var ops=new List<string>{"edit_character","send_mail","recall_mail","rates","kick","mute","ban","unban","broadcast"};
+            var names=new List<string>{"编辑角色（等级/金币/点券/VIP）","GM 发放邮件/道具（0=全服）","撤回未领 GM 邮件",
+                "热更新倍率/公平性阈值","在线踢人下线","禁言 / 解禁","封禁账号/角色/IP","按编号一键解封","全服系统广播"};
+            if(c.Role=="SUPER_ADMIN"){
+                ops.Add("backup");names.Add("立即执行在线 WAL 备份");
+                ops.Add("rollback");names.Add("按回滚令牌一键撤销");
+            }
+            int defOp=0;
+            if(selected==4)defOp=3;else if(selected==1)defOp=4;else if(selected==3||selected==9)defOp=6;
+            else if(selected==5)defOp=8;else if(selected==6 && c.Role=="SUPER_ADMIN")defOp=9;
+            else if(selected==7 && c.Role=="SUPER_ADMIN")defOp=10;
+
+            string selId=SelectedCell("id"), selOwner=SelectedCell("owner"), selKey=SelectedCell("key"),
+                   selVal=SelectedCell("default"), selTok=SelectedCell("rollback_token"),
+                   selLevel=SelectedCell("level"), selGold=SelectedCell("gold");
+
+            using(var f=new Form()){
+                f.Text="Kritika GM 实时控制台 · "+c.Role;
+                f.Size=new Size(680,450);f.BackColor=Night;f.ForeColor=Mint;f.Font=Font;
+                f.StartPosition=FormStartPosition.CenterParent;
+                var root=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(16)};
+                var pick=new ComboBox{Width=460,DropDownStyle=ComboBoxStyle.DropDownList};
+                pick.Items.AddRange(names.ToArray());pick.SelectedIndex=Math.Min(defOp,names.Count-1);
+                var fields=new FlowLayoutPanel{Width=610,Height=265,AutoScroll=true};
+                var go=new Button{DialogResult=DialogResult.OK};Style(go,"立即执行");go.ForeColor=Mint;
+                var cancel=new Button{DialogResult=DialogResult.Cancel};Style(cancel,"取消");
+                var inputs=new Dictionary<string,Control>();
+                Action<string,string,string> addBox=(k,lbl,val)=>{
+                    var tb=new TextBox();StyleInput(tb,170,val);
+                    fields.Controls.Add(new Label{Text=lbl,Width=125,Margin=new Padding(4,9,0,0),ForeColor=Color.WhiteSmoke});
+                    inputs[k]=tb;fields.Controls.Add(tb);
+                };
+                Action<string,string,string[]> addDrop=(k,lbl,items)=>{
+                    var cb=new ComboBox{Width=170,DropDownStyle=ComboBoxStyle.DropDownList,BackColor=Night,ForeColor=Color.White};
+                    cb.Items.AddRange(items);if(cb.Items.Count>0)cb.SelectedIndex=0;
+                    fields.Controls.Add(new Label{Text=lbl,Width=125,Margin=new Padding(4,9,0,0),ForeColor=Color.WhiteSmoke});
+                    inputs[k]=cb;fields.Controls.Add(cb);
+                };
+                Action rebuild=delegate{
+                    fields.Controls.Clear();inputs.Clear();
+                    string op=ops[pick.SelectedIndex];
+                    if(op=="edit_character"){
+                        addBox("id","角色 ID",selId!=""?selId:"1");addBox("level","等级(留空不改)",selLevel);
+                        addBox("gold","金币(留空不改)",selGold);addBox("cash_point","点券(留空不改)","");
+                        addBox("vip_step","VIP(留空不改)","");
+                    }else if(op=="send_mail"){
+                        addBox("owner","角色 ID(0=全服)",selId!=""?selId:"0");addBox("title","邮件标题","GM 发放奖励");
+                        addBox("message","邮件正文","自建服管理员发放");addBox("gold","附带金币","0");
+                        addBox("item","物品 ID(可空)","");addBox("qty","物品数量","1");
+                    }else if(op=="recall_mail"){
+                        addBox("mail_id","邮件 ID","");
+                    }else if(op=="rates"){
+                        addDrop("key","配置项",new string[]{"experience","gold","drop","enhance","raid","water","fishing","fatigue","enforce","observe","correct","quarantine","suspend"});
+                        if(selKey!=""){var cb=(ComboBox)inputs["key"];int idx=cb.Items.IndexOf(selKey);if(idx>=0)cb.SelectedIndex=idx;}
+                        addBox("value","新数值",selVal!=""?selVal:"1");
+                    }else if(op=="kick"){
+                        addDrop("target_type","目标类型",new string[]{"CHARACTER","ACCOUNT","IP"});
+                        addBox("target_value","目标标识",selId);
+                    }else if(op=="mute"){
+                        addBox("id","角色 ID",selId!=""?selId:"1");addBox("seconds","禁言秒(0=解禁)","300");
+                    }else if(op=="ban"){
+                        addDrop("target_type","封禁类型",new string[]{"ACCOUNT","CHARACTER","IP"});
+                        addBox("target_value","目标标识",selOwner!=""?selOwner:selId);
+                        addBox("duration","时长秒(0=永久)","3600");addBox("reason","封禁原因","公平性校验/GM 处置");
+                    }else if(op=="unban"){
+                        addBox("ban_id","封禁记录 ID",selId);
+                    }else if(op=="broadcast"){
+                        addBox("message","全服公告","服务器运行正常，祝游戏愉快！");
+                    }else if(op=="backup"){
+                        fields.Controls.Add(new Label{Width=560,Height=60,ForeColor=Color.WhiteSmoke,Text="将通过 SaveGuardian 立即执行在线去重 WAL 备份快照，不中断玩家连接。"});
+                    }else if(op=="rollback"){
+                        addBox("token","回滚令牌",selTok);
+                    }
+                };
+                pick.SelectedIndexChanged+=delegate{rebuild();};
+                root.Controls.AddRange(new Control[]{pick,fields,go,cancel});f.Controls.Add(root);rebuild();
+                if(f.ShowDialog(this)!=DialogResult.OK)return;
+                string opChosen=ops[pick.SelectedIndex];
+                var sb=new StringBuilder("action="+Url(opChosen));
+                foreach(var kv in inputs){
+                    string val=kv.Value.Text.Trim();
+                    if(opChosen=="edit_character" && kv.Key!="id" && val=="")continue;
+                    sb.Append("&").Append(kv.Key).Append("=").Append(Url(val));
+                }
+                RunQuickGm(sb.ToString(),names[pick.SelectedIndex]);
+            }
         }
         void Rehearse(string command)
         {
