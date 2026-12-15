@@ -113,15 +113,18 @@ def apply_sources(labels, cells, sources):
         target.hv += number(event["hv"])
 
 
-def measure(key, tiles, entry, sources, settings):
+def measure(key, tiles, entry, sources, settings, wading=None):
     name, surface, spacing = key
     width, height, labels, cells, mask = build_grid(tiles)
     scratch = (WaterCell * len(cells))()
-    apply_sources(labels, cells, sources)
+    apply_sources(labels, cells, sources if wading is None else wading.pulses)
     initial = math.fsum(cells[index].h for index in labels.values())
     initial_dry = sum(cells[index].h == 0 for index in labels.values())
     for tick in range(settings["steps"]):
-        success = entry(cells, width, height, spacing, settings["seconds"], scratch, len(cells), mask)
+        if wading and tick in wading.frames:
+            success = wading.step(tick, width, height, cells, scratch, mask)
+        else:
+            success = entry(cells, width, height, spacing, settings["seconds"], scratch, len(cells), mask)
         if not success:
             raise ArithmeticError(f"layer {key}: shallow water rejected step {tick + 1}")
     final = math.fsum(cells[index].h for index in labels.values())
@@ -140,6 +143,8 @@ def measure(key, tiles, entry, sources, settings):
         "min_h": min(cell.h for cell in active), "moving": changed,
         "state_sha256": hashlib.sha256(bytes(mask) + bytes(cells)).hexdigest(),
     }
+    if wading:
+        result["footsteps"] = wading.report()
     if settings["emit_cells"]:
         result["cells"] = [
             {"x": coord[0], "z": coord[1], "state": cells[index].values()} for coord, index in labels.items()
@@ -159,7 +164,11 @@ def solve_catalog(api, source, events, settings):
     entry = region_entry(api)
     rows = []
     for key, tiles in sorted(layers.items()):
-        row = measure(key, tiles, entry, grouped[key], settings)
+        wading = None
+        if any("sole" in event for event in grouped[key]):
+            from zenith_physics_wading import Wading
+            wading = Wading(api, key, tiles, grouped[key], settings)
+        row = measure(key, tiles, entry, grouped[key], settings, wading)
         row["declared_map_sha256"] = maps[key[0]]["sha256"]
         rows.append(row)
     return {

@@ -8,6 +8,7 @@ EXPORTS
     kpu_rotation_step
     kpu_water_step
     kpu_water_region
+    kpu_water_stride
     kpu_water_lanes
     kpu_duel_backends
     kpu_duel_create

@@ -6,6 +6,7 @@
 #include "../zenith/physics/contact.hpp"
 #include "../zenith/physics/rotation.hpp"
 #include "../zenith/physics/shallow_water.hpp"
+#include "../zenith/physics/wading_force.hpp"
 
 namespace
 {
@@ -72,23 +73,23 @@ extern "C" int kpu_rotation_step(double *state, const double *principal, double 
 }
 
 // 两块存储区均由调用者管理。在工作区求解，全部子步成功后才覆盖原网格。
-static int waterStep(KpuWaterCell *grid, uint32_t width, uint32_t height, double spacing, double seconds,
-                     KpuWaterCell *scratch, uint32_t capacity, const uint8_t *present)
+static bool waterInputs(KpuWaterCell *grid, uint32_t width, uint32_t height, KpuWaterCell *scratch,
+                        uint32_t capacity, const uint8_t *present)
 {
     if (!grid || !scratch || width < 2 || height < 2)
     {
-        return 0;
+        return false;
     }
     if (width > zenith::water::maxSize || height > zenith::water::maxSize || capacity < width * height)
     {
-        return 0;
+        return false;
     }
     const auto first = reinterpret_cast<uintptr_t>(grid);
     const auto second = reinterpret_cast<uintptr_t>(scratch);
     const auto separation = first > second ? first - second : second - first;
     if (separation < sizeof(KpuWaterCell) * width * height)
     {
-        return 0;
+        return false;
     }
     if (present)
     {
@@ -98,7 +99,7 @@ static int waterStep(KpuWaterCell *grid, uint32_t width, uint32_t height, double
         {
             if (start < origin ? origin - start < width * height : start - origin < extent)
             {
-                return 0;
+                return false;
             }
         }
         uint32_t used = 0;
@@ -106,14 +107,24 @@ static int waterStep(KpuWaterCell *grid, uint32_t width, uint32_t height, double
         {
             if (present[i] > 1)
             {
-                return 0;
+                return false;
             }
             used += present[i];
         }
         if (!used)
         {
-            return 0;
+            return false;
         }
+    }
+    return true;
+}
+
+static int waterStep(KpuWaterCell *grid, uint32_t width, uint32_t height, double spacing, double seconds,
+                     KpuWaterCell *scratch, uint32_t capacity, const uint8_t *present)
+{
+    if (!waterInputs(grid, width, height, scratch, capacity, present))
+    {
+        return 0;
     }
     std::copy_n(grid, width * height, scratch);
     if (!zenith::water::advance(scratch, width, height, spacing, seconds, present))
@@ -153,4 +164,63 @@ extern "C" const KpuPhysicsV1 *kpu_register_v1(uint32_t abi, uint32_t bytes)
 extern "C" uint32_t kpu_water_lanes(void)
 {
     return zenith::water::denseLanes();
+}
+
+namespace
+{
+struct Buffer
+{
+    const void *address;
+    size_t length;
+
+    bool touches(Buffer other) const
+    {
+        const auto a = reinterpret_cast<uintptr_t>(address);
+        const auto b = reinterpret_cast<uintptr_t>(other.address);
+        return a < b ? b - a < length : a - b < other.length;
+    }
+};
+} // namespace
+
+extern "C" int kpu_water_stride(KpuWaterCell *grid, uint32_t width, uint32_t height,
+                                double spacing, double seconds, KpuWaterCell *scratch, uint32_t capacity,
+                                const uint8_t *present, const KpuFootPath *paths, uint32_t count,
+                                KpuFootExchange *results, uint32_t bytes)
+{
+    namespace swim = zenith::water::wading;
+    if (!present || !paths || !results || !count || count > swim::limit || bytes < sizeof(*results) * count)
+    {
+        return 0;
+    }
+    if (!waterInputs(grid, width, height, scratch, capacity, present))
+    {
+        return 0;
+    }
+    const size_t cells = width * height;
+    const Buffer input{paths, sizeof(*paths) * count};
+    const Buffer output{results, sizeof(*results) * count};
+    const Buffer stores[] = {
+        {grid, sizeof(*grid) * cells}, {scratch, sizeof(*scratch) * cells}, {present, cells},
+    };
+    if (input.touches(output))
+    {
+        return 0;
+    }
+    for (auto buffer : stores)
+    {
+        if (buffer.touches(input) || buffer.touches(output))
+        {
+            return 0;
+        }
+    }
+    std::copy_n(grid, cells, scratch);
+    KpuFootExchange temporary[swim::limit]{};
+    swim::Layer lake{scratch, present, int(width), int(height), spacing, seconds};
+    if (!swim::drive(lake, paths, count, temporary))
+    {
+        return 0;
+    }
+    std::copy_n(scratch, cells, grid);
+    std::copy_n(temporary, count, results);
+    return 1;
 }

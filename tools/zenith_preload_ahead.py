@@ -13,6 +13,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from p9_turbo_v5_mapload_compiler import PRIVATE_TYPES, asset_index
+from zenith_preload_actors import ActorGraph
 from zenith_preload_class import avatar, merge_profile
 from zenith_preload_schedule import build_schedules, quantity, require
 from zenith_preload_store import sha
@@ -24,6 +25,9 @@ def entry_stats(plan, sizes):
 
 
 def prepare(args):
+    actors = None
+    if getattr(args, "actors", None) is not None:
+        actors = ActorGraph(args.actors)
     totals = Counter()
     requested = {}
     stats = {}
@@ -36,6 +40,8 @@ def prepare(args):
     for stage, plan, sizes in build_schedules(args):
         if chosen is not None:
             merge_profile(plan, chosen)
+        if actors is not None:
+            actors.apply(plan, sizes)
         totals.update(plan.counts)
         distinct.update(plan.maps)
         stats[stage] = entry_stats(plan, sizes)
@@ -44,6 +50,8 @@ def prepare(args):
     require(requested.keys() == set(args.exercise), "unknown stage to exercise")
     result = dict(stages=stats, totals=dict(totals), referenced_maps=len(distinct))
     result["class_profile"] = details
+    if actors is not None:
+        result["actor_graph"] = actors.audit()
     return result, requested
 
 
@@ -106,6 +114,8 @@ def report(args):
     result["not_measured"] = [
         "equipped avatar and current pose", "HUD", "all descendants", "GPU uploads", "first rendered frame"
     ]
+    if "actor_graph" in result:
+        result["scope"] = "entry terrain and static actor closure; dynamic appearance is unresolved"
     if chosen:
         result["exercise"] = exercise(args, chosen)
     result["stage_count"] = len(result["stages"])
@@ -119,6 +129,7 @@ def cli():
     parser.add_argument("--preview-out", type=Path, required=True)
     parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--exercise", action="append", default=[])
+    parser.add_argument("--actors", type=Path, help="AppleMain folder for model and mesh declarations")
     parser.add_argument("--avatar", type=int)
     parser.add_argument("--class-xml", type=Path)
     parser.add_argument("--cache", type=Path)

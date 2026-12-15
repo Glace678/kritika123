@@ -10,6 +10,7 @@ SRC = world.cpp convex.cpp
 CORE = ../zenith/physics/contact.hpp contact_frame.hpp
 CORE += ../zenith/physics/rotation.hpp ../zenith/physics/vectors.hpp
 CORE += ../zenith/physics/water_wide.hpp ../zenith/physics/manifold.hpp
+CORE += zenith_wading_types.h ../zenith/physics/wading_force.hpp ../zenith/physics/wading_path.hpp
 CORE += ../zenith/physics/shallow_water.hpp ../zenith/physics/water_flux.hpp zenith_bridge.h
 HDR = kritika_phys_next.h kritika_phys_next_declarations.h math3.hpp rigid.hpp $(CORE)
 ULTRA = ultra.cpp convex.cpp zenith_bridge.cpp zenith_arena.cpp zenith_slice.cpp zenith_motion.cpp

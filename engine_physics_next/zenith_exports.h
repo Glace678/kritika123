@@ -14,6 +14,13 @@ int kpu_water_region(KpuWaterCell *grid, uint32_t width, uint32_t height, double
                      KpuWaterCell *scratch, uint32_t capacity, const uint8_t *present);
 // 查询八行整倍数、稠密区域的分派能力；其余区域逐行标量推进。
 uint32_t kpu_water_lanes(void);
+
+// 脚部耦合：显式掩码，1..8 条路径，输出容量以字节计。0 失败不提交 grid 与结果，scratch 未定义。
+#include "zenith_wading_types.h"
+int kpu_water_stride(KpuWaterCell *grid, uint32_t width, uint32_t height, double spacing, double seconds,
+                     KpuWaterCell *scratch, uint32_t capacity, const uint8_t *present,
+                     const KpuFootPath *paths, uint32_t count, KpuFootExchange *results, uint32_t bytes);
+
 // 双人练习室：mode=0 标量、1 SSE2、2 AVX2；backends 的第 mode 位表示该路径实际可用。
 // 输入字：x、z 各两位 (0=静止,1=正向,2=负向)，按钮四位，RTT 毫秒十一位，插值毫秒七位。
 // 读取 [tick-31,tick] 内的指定 304 字节帧；只能修正最近 150ms 内本人已核准的动作。

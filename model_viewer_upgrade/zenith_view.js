@@ -487,7 +487,44 @@ function drawFace() {
   status.textContent = '源掩码采用精确欧氏距离；过渡使用相邻方向插值。';
 }
 
+async function takeTemporalPhoto() {
+  const motion = state.motion;
+  const report = byId('temporal-report');
+  const button = byId('temporal-take');
+  if (!motion?.faceOnly) {
+    report.value = '请先打开已授权原脸。';
+    return;
+  }
+  button.disabled = true;
+  try {
+    const prior = byId('temporal-prior').value;
+    const mode = byId('temporal-enabled').checked ? 'on' : 'off';
+    const prefix = '/zenith/temporal-photo/';
+    const request = prefix + [motion.token, motion.frame, prior, mode].join('/');
+    const data = await fetchData(request);
+    if (state.motion !== motion) {
+      return;
+    }
+    const bytes = unpack(data.image);
+    const image = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+    if (state.motion !== motion) {
+      image.close();
+      return;
+    }
+    const canvas = byId('temporal-picture');
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    image.close();
+    canvas.hidden = false;
+    report.value = data.mode + ' · 历史像素 ' + data.historyPixels;
+  } catch (error) {
+    report.value = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function controls() {
+  byId('temporal-take').addEventListener('click', takeTemporalPhoto);
   byId('mesh-file').addEventListener('change', selectFile);
   byId('subdivide').addEventListener('click', refineFile);
   byId('motion-file').addEventListener('change', selectMotion);
@@ -536,6 +573,7 @@ async function start() {
     const data = await fetchData('/zenith/sample');
     const access = await fetchData('/zenith/recovery-status');
     byId('recover-motion').hidden = !access.enabled;
+    byId('temporal-photo-controls').hidden = !access.temporalPhoto;
     if (state.generation === 0 && state.scene === 'mesh') {
       accepted(data);
       if (painter) {

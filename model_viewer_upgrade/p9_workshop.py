@@ -108,7 +108,10 @@ def main():
     parser.add_argument("--motion-bone")
     parser.add_argument("--motion-clip")
     parser.add_argument("--face-capture", type=Path)
+    parser.add_argument("--temporal-photo", action="store_true")
     args = parser.parse_args()
+    if args.temporal_photo and args.face_capture is None:
+        parser.error("--temporal-photo requires --face-capture")
     scope = (args.selection, args.rig_reference, args.motion_mesh, args.motion_bone, args.motion_clip)
     recovery = None
     if args.face_capture is not None:
@@ -120,6 +123,7 @@ def main():
             parser.error("Provide a verified selection, rig reference and all three explicit raw source names")
         recovery = authority(*scope)
     with server(args.port, recovery) as app:
+        app.zenith_temporal_photo = args.temporal_photo
         print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
         app.serve_forever()
 

@@ -7,6 +7,7 @@
 import base64
 from functools import lru_cache
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -77,6 +78,27 @@ def face_preview():
             "littleEndianFloat32": base64.b64encode(field.astype("<f4").tobytes()).decode("ascii")}
 
 
+TEMPORAL = re.compile(r"/zenith/temporal-photo/([0-9a-f]{32})/([0-9]{1,3})/(-1|[0-9]{1,3})/(on|off)")
+
+
+def temporal_photo(handler):
+    match = TEMPORAL.fullmatch(handler.path)
+    if match is None or not getattr(handler.server, "zenith_temporal_photo", False):
+        return reply(handler, {"error": "Temporal photograph not authorized"}, 404)
+    from zenith.optics.temporal_photo import photo
+
+    token, number, older, mode = match.groups()
+    try:
+        motion = motion_view.temporal_subject(token)
+        current, prior = int(number), int(older)
+        if not 0 <= current < len(motion.skin) or not -1 <= prior < len(motion.skin):
+            raise ValueError("Frame outside authorized clip")
+        result = photo(motion, current, prior, mode == "on")
+    except (ValueError, RuntimeError, OSError):
+        return reply(handler, {"error": "Temporal photograph rejected or software backend unavailable"}, 422)
+    return reply(handler, result)
+
+
 def get(handler):
     path = handler.path
     if path in ASSETS:
@@ -96,8 +118,14 @@ def get(handler):
     if path.startswith("/zenith/pose/"):
         fetch_pose(handler, path)
         return True
+    if path.startswith("/zenith/temporal-photo/"):
+        temporal_photo(handler)
+        return True
     if path == "/zenith/recovery-status":
-        reply(handler, {"enabled": getattr(handler.server, "zenith_recovery", None) is not None})
+        state = {"enabled": getattr(handler.server, "zenith_recovery", None) is not None}
+        if getattr(handler.server, "zenith_temporal_photo", False):
+            state["temporalPhoto"] = True
+        reply(handler, state)
         return True
     if path == "/zenith/recovered":
         recovered(handler)

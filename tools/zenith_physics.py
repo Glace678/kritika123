@@ -253,7 +253,7 @@ def options(parser):
     parser.add_argument("--map", type=Path, help="read-only original FE126 exportedmap")
     parser.add_argument("--maps", type=Path, help="directory with original, flat FE126 map files")
     parser.add_argument("--inventory", type=Path, help="require exact map hashes and successful roundtrip")
-    parser.add_argument("--sources", type=Path, help="optional water-zones momentum events in JSON")
+    parser.add_argument("--sources", type=Path, help="initial water momentum or timed sole paths in JSON")
     parser.add_argument("--steps", type=int, default=1, help="water-zones steps")
     parser.add_argument("--seconds", type=float, default=1 / 120, help="water-zones step in seconds")
     parser.add_argument("--emit-cells", action="store_true", help="include each active water-zones state")

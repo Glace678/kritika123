@@ -79,6 +79,7 @@ class Provision:
     later: set = field(default_factory=set)
     counts: Counter = field(default_factory=Counter)
     maps: set = field(default_factory=set)
+    start_waves: set = field(default_factory=set)
 
 
 def model_set(zone, group, linked, declared_keys, counts):
@@ -111,6 +112,7 @@ def route(graph, sectors, linked):
         if sector.name == graph["start"]:
             result.entry.add(resource)
             result.entry.update(initial)
+            result.start_waves.update(waves)
         else:
             result.later.add(resource)
             result.later.update(initial)

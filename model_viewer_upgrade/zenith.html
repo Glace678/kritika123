@@ -53,6 +53,14 @@
 <label>3D 内部分辨率 <select id="optic-scale"><option value="0.50">50%</option>
 <option value="0.67">67%</option><option value="0.77">77%</option><option value="1.00">100%</option></select></label>
 <output id="optic-report">关闭</output>
+<div id="temporal-photo-controls" hidden>
+<label>历史帧（-1 表示切镜） <input id="temporal-prior" type="number" min="-1" max="164" value="-1"></label>
+<label>合成历史 <input id="temporal-enabled" type="checkbox" checked></label>
+<button id="temporal-take" type="button">生成原脸时域诊断照</button>
+<output id="temporal-report"></output>
+<canvas id="temporal-picture" width="1000" height="640" hidden></canvas>
+<p>原脸几何的独立诊断配色，非原作材质。此照不替换工坊主画布。</p>
+</div>
 <p>2D 控件独立于低分辨率 3D；尚无训练残差、原版材质或游戏时域标签。</p></details>
 </div>
 <div id="face-tools" hidden>

@@ -94,3 +94,13 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
             "scope": scope, "audit": audit,
             "motion": {"token": token, "fps": motion.fps, "frame": frame,
                        "frames": motion.report["frames"], "method": mode, "faceOnly": face_only}}
+
+
+
+def temporal_subject(token):
+    clear_old()
+    entry = SESSIONS.get(token)
+    require(entry is not None, "Temporal face session expired")
+    motion = entry[1]
+    require("faceDependencyBones" in motion.report, "Temporal photograph requires the authorized original face")
+    return motion
