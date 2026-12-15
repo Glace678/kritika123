@@ -38,8 +38,8 @@ def spring(native, data):
     return dict(state=state[:], signed_peak_per_channel=peak[:])
 
 
-def trajectory(native, points, up, rate, intervals, half_width):
-    function = native.kpu_ribbon
+def trajectory(native, points, up, rate, intervals, half_width, source_rate=None):
+    function = native.kpu_ribbon if source_rate is None else native.kpu_ribbon_keys
     function.restype = ct.c_int
     function.argtypes = [
         Vector, ct.c_uint32, Vector, ct.c_uint32, ct.c_uint32, ct.c_double, ct.POINTER(Sample), ct.c_uint32,
@@ -53,14 +53,20 @@ def trajectory(native, points, up, rate, intervals, half_width):
         flat.extend(vector(point, 3))
     xyz = (ct.c_double * len(flat))(*flat)
     samples = (Sample * (intervals + 1))()
-    if not function(xyz, len(points), vector(up, 3), rate, intervals, number(half_width), samples, len(samples)):
+    parameter = intervals
+    if source_rate is not None:
+        parameter = integer(source_rate, 1, 480)
+        if rate % parameter or intervals != (len(points) - 1) * (rate // parameter):
+            raise ValueError("source rate and interval count disagree")
+    if not function(xyz, len(points), vector(up, 3), rate, parameter, number(half_width), samples, len(samples)):
         raise ValueError("invalid rate, width or singular curve")
     return samples
 
 
 def trail(native, data):
     rate = data["rate"]
-    samples = trajectory(native, data["points"], data["up"], rate, data["intervals"], data["half_width"])
+    samples = trajectory(native, data["points"], data["up"], rate, data["intervals"], data["half_width"],
+                         data.get("source_rate"))
     rows = [
         dict(time=row.time, distance=row.distance, center=row.center[:], tangent=row.tangent[:],
              normal=row.normal[:], left=row.left[:], right=row.right[:]) for row in samples

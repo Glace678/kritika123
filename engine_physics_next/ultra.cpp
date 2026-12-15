@@ -343,12 +343,27 @@ extern "C" int kpu_wall(float start, float speed, float radius, float *pos)
         return -1;
     }
 
-    V side{};
-    float toi;
-    const float distance = speed * dt;
-    bool hit = body::sweep({start, 0, 0}, {distance, 0, 0}, {.025f + radius, 8, 8}, toi, side);
-    *pos = hit ? start + distance * toi + side.x * .000001f : start + distance;
-    return hit ? 1 : 0;
+    using namespace zenith::geometry;
+    const double travel = speed * double(dt);
+    const double extent = .025 + radius;
+    if (std::abs(start) <= extent)
+    {
+        // 旧接口只报告从外向内的穿越；起点已在板内的查询仍允许离开。
+        *pos = float(start + travel);
+        return 0;
+    }
+    const Vector center{};
+    const auto corners = boxVertices({extent, 8, 8});
+    const Travel moving{{&center, 1}, {start, 0, 0}, {travel, 0, 0}, {}, {}, 0};
+    const Travel fixed{corners, {}, {}, {}, {}, corners.front().norm()};
+    const auto found = sweep(moving, fixed, 0.);
+    if (found.status < 0)
+    {
+        return -1;
+    }
+    const double separation = found.status ? std::copysign(.000001, start) : 0.;
+    *pos = float(start + travel * found.fraction + separation);
+    return found.status;
 }
 
 // 只读输出该房间的局部碎块几何。渲染位置与旋转单独给出，不将浮点变换误差烘入原拓扑。

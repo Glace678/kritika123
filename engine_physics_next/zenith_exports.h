@@ -80,3 +80,30 @@ typedef struct KpuRibbonSample
 // xyz 有 count 组点，生成 intervals+1 个等弧长采样；仅接受 240 或 480 Hz。
 int kpu_ribbon(const double *xyz, uint32_t count, const double *up, uint32_t rate, uint32_t intervals,
                double half_width, KpuRibbonSample *samples, uint32_t capacity);
+// 逐帧等弧细分：保持原始控制帧时刻，原样率须整除输出率；停留帧也分配独立时间。
+int kpu_ribbon_keys(const double *xyz, uint32_t count, const double *up, uint32_t rate, uint32_t source_rate,
+                    double half_width, KpuRibbonSample *samples, uint32_t capacity);
+
+// 两个局部凸块在同一世界坐标系中运动，姿态 w,x,y,z。velocity 和 angular 分别是 m/s 与世界轴 rad/s。
+typedef struct KpuMovingHull
+{
+    const double *xyz;
+    uint32_t count;
+    double center[3];
+    double velocity[3];
+    double rotation[4];
+    double angular[3];
+} KpuMovingHull;
+typedef struct KpuSweepResult
+{
+    double fraction;
+    double normal[3];
+    double point[3];
+    double lower;
+    double upper;
+    uint32_t advances;
+    uint32_t gjk;
+} KpuSweepResult;
+// 返回 1=发生接触，0=确认分离，-1=数值未裁决，-2=输入不合法；负值不得当作无接触。
+int kpu_hull_sweep(const KpuMovingHull *a, const KpuMovingHull *b, double seconds, double skin,
+                   KpuSweepResult *result);

@@ -162,6 +162,14 @@ def map_water(api, data, source):
 
 
 def dispatch(api, data, args):
+    if args.operator == "water-refresh":
+        from zenith_physics_rebuild import refresh
+
+        if args.map or args.emit_cells or args.sources:
+            raise ValueError("water-refresh requires whole maps, without synthetic sources")
+        return refresh(api, data, args)
+    if args.maps:
+        raise ValueError("--maps only applies to water-refresh")
     if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
         raise ValueError("catalog options require water-zones")
     if args.map and args.operator != "map-water":
@@ -178,6 +186,10 @@ def dispatch(api, data, args):
         from zenith_physics_slice import slice_mesh
 
         return slice_mesh(api, data, args.operator == "slice-room")
+    if args.operator == "sweep":
+        from zenith_physics_sweep import sweep
+
+        return sweep(api, data)
     if args.operator == "duel":
         from zenith_physics_duel import duel
 
@@ -213,11 +225,12 @@ def run(args):
 
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
-    parser.add_argument("operator", choices=modes + ("blend", "spring", "trail"))
+    parser.add_argument("operator", choices=modes + ("blend", "spring", "trail", "sweep", "water-refresh"))
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")
     parser.add_argument("--map", type=Path, help="read-only original FE126 exportedmap")
+    parser.add_argument("--maps", type=Path, help="directory with original, flat FE126 map files")
     parser.add_argument("--inventory", type=Path, help="require exact map hashes and successful roundtrip")
     parser.add_argument("--sources", type=Path, help="optional water-zones momentum events in JSON")
     parser.add_argument("--steps", type=int, default=1, help="water-zones steps")

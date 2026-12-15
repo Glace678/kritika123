@@ -172,6 +172,7 @@ struct Bishop
 struct Ribbon
 {
     std::vector<Segment> path;
+    std::vector<unsigned> keys;
     std::vector<double> cumulative{0};
     std::vector<KpuRibbonSample> samples;
 
@@ -189,6 +190,7 @@ struct Ribbon
             {
                 points.push_back(value);
             }
+            keys.push_back(static_cast<unsigned>(points.size() - 1));
         }
         if (points.size() < 2)
         {
@@ -211,7 +213,21 @@ struct Ribbon
         return true;
     }
 
-    bool build(Vector up, unsigned intervals, unsigned rate, double halfWidth)
+    // 按原始关键帧时间等分；静止区间保持位置，不把停顿移到其他时间。
+    double keyDistance(unsigned index, unsigned stride) const
+    {
+        const auto key = index / stride;
+        if (key + 1 == keys.size())
+        {
+            return cumulative.back();
+        }
+        const double progress = double(index % stride) / stride;
+        const double a = cumulative[keys[key]];
+        const double b = cumulative[keys[key + 1]];
+        return a + (b - a) * progress;
+    }
+
+    bool build(Vector up, unsigned intervals, unsigned rate, double halfWidth, unsigned stride)
     {
         Bishop frame;
         samples.resize(intervals + 1);
@@ -220,7 +236,7 @@ struct Ribbon
         {
             auto &sample = samples[i];
             const double u = double(i) / intervals;
-            sample.distance = u * cumulative.back();
+            sample.distance = stride ? keyDistance(i, stride) : u * cumulative.back();
             sample.time = double(i) / rate;
             while (segment + 1 < path.size() && sample.distance > cumulative[segment + 1])
             {

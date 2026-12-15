@@ -1,8 +1,9 @@
-# 【模块职责】以独立边计数和原点四面体求和检验两侧网格，不借用生产引擎的邻接表或体积函数。
+# 【模块职责】以独立边计数和整数三重积求和检验两侧网格，不借用生产引擎的邻接表或体积函数。
 # 【上游入口与下游输出】slice_check.py 和用户原件只读审计传入局部点、面及剖切结果。
 # 【线程模型与不变量】保留顶点编号，禁止按容差合点掩盖开边；只有单独标注的同位诊断例外。
 # 【安全修改指南（供人类与轻量 AI 阅读）】若调整阈值，需复核被删盖面、同向双边、退化三角形三类反例。
 from collections import Counter
+from itertools import chain
 import math
 
 
@@ -34,8 +35,14 @@ def triple(a, b, c):
 
 
 def volume(mesh):
-    v = mesh["positions"]
-    return math.fsum(triple(v[i], v[j], v[k]) for i, j, k in mesh["triangles"]) / 6
+    # 每个有限浮点数都有以二次幂为分母的精确表示。统一分母后用任意精度整数计算所有行列式，
+    # 防止离原点较远的模型在每个三重积内部先丢失精度，最后 fsum 也无法挽回。
+    ratios = [float(x).as_integer_ratio() for x in chain.from_iterable(mesh["positions"])]
+    denominator = max(divisor for _, divisor in ratios)
+    integers = [numerator * (denominator // divisor) for numerator, divisor in ratios]
+    v = [integers[i:i + 3] for i in range(0, len(integers), 3)]
+    six = sum(triple(v[i], v[j], v[k]) for i, j, k in mesh["triangles"])
+    return six / (6 * denominator ** 3)
 
 
 def attributes(mesh):

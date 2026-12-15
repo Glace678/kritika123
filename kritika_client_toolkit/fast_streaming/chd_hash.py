@@ -1,0 +1,91 @@
+# 【模块职责】规范化私有资源键；以固定字节序计算 XXH64 和 Castagnoli 完整性校验。
+# 【上游入口与下游输出】合法相对路径转为小写 UTF-8；调用方负责核实归属，禁止用路径拼出工作目录。
+# 【线程模型与不变量】纯函数，显式截断至无符号 64 位；指纹冲突必须由构建器拒绝。
+# 【安全修改指南（供人类与轻量 AI 阅读）】同步测试独立原生读取器和公开短向量，禁止以 Python 进程哈希代替。
+import struct
+
+
+MASK = (1 << 64) - 1
+P1 = 11400714785074694791
+P2 = 14029467366897019727
+P3 = 1609587929392839161
+P4 = 9650029242287828579
+P5 = 2870177450012600261
+
+
+def canonical(name):
+    if not isinstance(name, str) or not 0 < len(name) <= 2048:
+        raise ValueError("invalid key length")
+    path = name.replace("\\", "/").lower()
+    if ":" in path or any(ord(c) < 32 for c in path):
+        raise ValueError("invalid key")
+    if any(not part or part.strip(" .") != part for part in path.split("/")):
+        raise ValueError("noncanonical key")
+    return path
+
+
+def rotate(word, bits):
+    word &= MASK
+    return ((word << bits) | (word >> (64 - bits))) & MASK
+
+
+def lane(state, word):
+    return rotate(state + word * P2, 31) * P1 & MASK
+
+
+def avalanche(value):
+    value &= MASK
+    value = (value ^ (value >> 33)) * P2 & MASK
+    value = (value ^ (value >> 29)) * P3 & MASK
+    return value ^ (value >> 32)
+
+
+def stripe_state(data, seed, end):
+    a = seed + P1 + P2
+    b = seed + P2
+    c = seed
+    d = seed - P1
+    for pos in range(0, end, 32):
+        words = struct.unpack_from("<4Q", data, pos)
+        a = lane(a, words[0])
+        b = lane(b, words[1])
+        c = lane(c, words[2])
+        d = lane(d, words[3])
+    value = rotate(a, 1) + rotate(b, 7) + rotate(c, 12) + rotate(d, 18)
+    for state in (a, b, c, d):
+        value = ((value ^ lane(0, state)) * P1 + P4) & MASK
+    return value
+
+
+def xxh64(data, seed=0):
+    end = len(data) & ~31
+    value = stripe_state(data, seed, end) if end else seed + P5
+    value = (value + len(data)) & MASK
+    while end + 8 <= len(data):
+        word = struct.unpack_from("<Q", data, end)[0]
+        value = (rotate(value ^ lane(0, word), 27) * P1 + P4) & MASK
+        end += 8
+    if end + 4 <= len(data):
+        word = struct.unpack_from("<I", data, end)[0]
+        value = (rotate(value ^ (word * P1), 23) * P2 + P3) & MASK
+        end += 4
+    for byte in data[end:]:
+        value = rotate(value ^ (byte * P5), 11) * P1 & MASK
+    return avalanche(value)
+
+
+def crc_remainder(value):
+    for _ in range(8):
+        carry = 0x82F63B78 if value & 1 else 0
+        value = (value >> 1) ^ carry
+    return value
+
+
+REMAINDERS = tuple(crc_remainder(byte) for byte in range(256))
+
+
+def crc32c(data):
+    value = 0xffffffff
+    for byte in data:
+        value = (value >> 8) ^ REMAINDERS[(value ^ byte) & 255]
+    return value ^ 0xffffffff

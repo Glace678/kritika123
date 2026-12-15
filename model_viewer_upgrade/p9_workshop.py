@@ -1,4 +1,8 @@
-"""Loopback-only avatar and effects workshop. No external dependency/telemetry or filesystem browser."""
+"""【模块职责】本机骨骼动画、曲率几何和方向 SDF 预览的独立 HTTP 工坊。
+【上游入口与下游输出】p9.html 和 zenith.html 仅连接 127.0.0.1，旧骨骼交换和新网格路由并存。
+【线程模型与不变量】请求先核本机 Host/Origin；不接收任意文件路径，不发布资产。
+【安全修改指南（供人类与轻量 AI 阅读）】新增端点须经过同一回环守卫，运行旧工坊及新浏览器验收。
+"""
 
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -7,8 +11,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
+import zenith_geometry
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -39,6 +45,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
+        if zenith_geometry.get(self):
+            return
         if self.path == "/":
             return self.reply((ROOT / "p9.html").read_bytes(), "text/html; charset=utf-8")
         if self.path == "/view.js":
@@ -50,6 +58,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_error(403)
+        if zenith_geometry.post(self):
+            return
         if self.path not in ("/audit", "/export"):
             return self.send_error(404)
         if self.headers.get_content_type() != "application/json":

@@ -1,0 +1,374 @@
+/* 【模块职责】在 WebGL 重建 Oct16 外扩方向并显示真实网格，独立 2D 显示方向 SDF。
+ * 【上游入口与下游输出】zenith.html 连接本地预览路由，只在本页内存持有源网格及加载结果。
+ * 【线程模型与不变量】无外链、无资产写盘，旧异步响应不能覆盖新文件；内外边界以精确距离定义。
+ * 【安全修改指南（供人类与轻量 AI 阅读）】修改顶点布局或光源插值后，跑离线浏览器真实上传及像素测试。
+ */
+'use strict';
+
+const byId = id => document.getElementById(id);
+const status = byId('status');
+const metrics = byId('metrics');
+const scope = byId('scope');
+const state = {file: null, view: null, atlas: null, generation: 0, scene: 'mesh'};
+let painter;
+
+const GLSL_VERTEX = `#version 300 es
+layout(location=0) in vec3 point;
+layout(location=1) in vec3 shadeNormal;
+layout(location=2) in vec2 outlineCode;
+layout(location=3) in vec2 textureUV;
+uniform vec2 rotation;
+uniform float aspect;
+uniform float shell;
+out vec3 normalView;
+out vec2 uvPreview;
+vec3 octDirection(vec2 code) {
+  float h = 1.0 - abs(code.x) - abs(code.y);
+  vec2 signs = mix(vec2(-1.0), vec2(1.0), greaterThanEqual(code, vec2(0.0)));
+  return normalize(vec3(code - max(-h, 0.0) * signs, h));
+}
+vec3 rotate(vec3 x) {
+  float cs = cos(rotation.x);
+  float sn = sin(rotation.x);
+  vec3 yaw = vec3(cs*x.x+sn*x.z, x.y, cs*x.z-sn*x.x);
+  cs = cos(rotation.y);
+  sn = sin(rotation.y);
+  return vec3(yaw.x, cs*yaw.y-sn*yaw.z, cs*yaw.z+sn*yaw.y);
+}
+void main() {
+  vec3 vertex = rotate(point + shell * octDirection(outlineCode));
+  normalView = rotate(shadeNormal);
+  uvPreview = textureUV;
+  gl_Position = vec4(vertex.x * 2.02 / aspect, vertex.y * 2.02, -vertex.z, 1.0);
+}
+`;
+
+const GLSL_FRAGMENT = `#version 300 es
+precision highp float;
+in vec3 normalView;
+in vec2 uvPreview;
+uniform float shell;
+out vec4 color;
+void main() {
+  if (shell > 0.0) {
+    color = vec4(0.029, 0.058, 0.078, 1.0);
+    return;
+  }
+  vec3 normal = normalize(normalView);
+  if (!gl_FrontFacing) {
+    normal = -normal;
+  }
+  float diffuse = clamp(dot(normal, normalize(vec3(0.44, 0.69, 0.6))), 0.0, 1.0);
+  float stepped = 0.20 + 0.37 * smoothstep(0.23, 0.27, diffuse);
+  stepped += 0.33 * smoothstep(0.71, 0.75, diffuse);
+  float rim = pow(1.0 - abs(normal.z), 4.0) * 0.12;
+  color = vec4(vec3(0.37, 0.76, 0.82) * (stepped + rim), 1.0);
+}
+`;
+
+function shader(gl, type, source) {
+  const result = gl.createShader(type);
+  gl.shaderSource(result, source);
+  gl.compileShader(result);
+  if (!gl.getShaderParameter(result, gl.COMPILE_STATUS)) {
+    throw Error(gl.getShaderInfoLog(result));
+  }
+  return result;
+}
+
+function program(gl) {
+  const value = gl.createProgram();
+  gl.attachShader(value, shader(gl, gl.VERTEX_SHADER, GLSL_VERTEX));
+  gl.attachShader(value, shader(gl, gl.FRAGMENT_SHADER, GLSL_FRAGMENT));
+  gl.linkProgram(value);
+  if (!gl.getProgramParameter(value, gl.LINK_STATUS)) {
+    throw Error(gl.getProgramInfoLog(value));
+  }
+  return value;
+}
+
+class GeometryViewport {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.gl = canvas.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true});
+    if (!this.gl) {
+      throw Error('此电脑的本机浏览器没有 WebGL2。距离场视图仍可用。');
+    }
+    const gl = this.gl;
+    this.program = program(gl);
+    gl.useProgram(this.program);
+    this.uniform = {};
+    for (const name of ['rotation', 'aspect', 'shell']) {
+      this.uniform[name] = gl.getUniformLocation(this.program, name);
+    }
+    this.vao = gl.createVertexArray();
+    this.buffers = Array.from({length: 5}, () => gl.createBuffer());
+    this.count = 0;
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(.037, .073, .105, 1);
+  }
+
+  attribute(slot, values, size, kind, normalized) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[slot]);
+    gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, size, kind, normalized, 0, 0);
+  }
+
+  upload(mesh) {
+    const gl = this.gl;
+    this.attribute(0, new Float32Array(mesh.positions), 3, gl.FLOAT, false);
+    this.attribute(1, new Float32Array(mesh.normals), 3, gl.FLOAT, false);
+    this.attribute(2, new Int16Array(mesh.oct), 2, gl.SHORT, true);
+    this.attribute(3, new Float32Array(mesh.uv), 2, gl.FLOAT, false);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(mesh.indices), gl.STATIC_DRAW);
+    this.count = mesh.indices.length;
+    this.draw();
+  }
+
+  draw() {
+    const gl = this.gl;
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    const radians = Math.PI / 180;
+    gl.viewport(0, 0, width, height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniform1f(this.uniform.aspect, width / height);
+    gl.uniform2f(this.uniform.rotation, Number(byId('rotation').value) * radians,
+      Number(byId('tilt').value) * radians);
+    if (byId('outline').checked) {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      gl.uniform1f(this.uniform.shell, .0055);
+      gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+      gl.disable(gl.CULL_FACE);
+    }
+    gl.uniform1f(this.uniform.shell, 0);
+    gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+  }
+}
+
+async function fetchData(path, file) {
+  const options = {cache: 'no-store'};
+  if (file) {
+    options.method = 'POST';
+    options.headers = {'Content-Type': 'application/octet-stream'};
+    options.body = file;
+  }
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) {
+    throw Error(data.error || '本机预览失败');
+  }
+  return data;
+}
+
+function renderMesh() {
+  if (!state.view) {
+    return;
+  }
+  const choice = byId('mesh-version').value;
+  const mesh = state.view[choice] || state.view.source;
+  if (painter) {
+    painter.upload(mesh);
+  }
+  metrics.value = mesh.name + ' · ' + mesh.vertices + ' 顶点 / ' + mesh.triangles + ' 面 · ' +
+    mesh.outline.duplicates + ' 重合描边位置';
+  scope.value = mesh.sourceSha256 ? 'FE126 · 仅本机几何' : '原创几何样例';
+}
+
+function accepted(data) {
+  state.view = data;
+  byId('mesh-version').options[1].disabled = !data.refined;
+  byId('mesh-version').value = data.refined ? 'refined' : 'source';
+  renderMesh();
+}
+
+async function selectFile(event) {
+  const file = event.target.files[0];
+  if (!file) {
+    return;
+  }
+  const generation = ++state.generation;
+  state.file = null;
+  byId('subdivide').disabled = true;
+  status.textContent = '正在核验本机网格…';
+  try {
+    const data = await fetchData('/zenith/inspect', file);
+    if (generation === state.generation) {
+      state.file = file;
+      accepted(data);
+      byId('subdivide').disabled = false;
+      status.textContent = '已读入原始三角、UV 与法线。未编辑源文件。';
+    }
+  } catch (error) {
+    if (generation === state.generation) {
+      status.textContent = error.message + ' 上次预览未被覆盖。';
+    }
+  }
+}
+
+async function refineFile() {
+  if (!state.file) {
+    return;
+  }
+  const generation = ++state.generation;
+  const button = byId('subdivide');
+  button.disabled = true;
+  status.textContent = '正在做共边细分、保棱与双调和权重扩散…';
+  try {
+    const data = await fetchData('/zenith/refine', state.file);
+    if (generation === state.generation) {
+      accepted(data);
+      const audit = data.audit;
+      status.textContent = '曲率细分已完成。实际保棱段：' + audit.measuredCreaseSegments + '。';
+    }
+  } catch (error) {
+    if (generation === state.generation) {
+      status.textContent = error.message + ' 原几何仍可查看。';
+    }
+  } finally {
+    if (generation === state.generation) {
+      button.disabled = false;
+    }
+  }
+}
+
+function unpack(value) {
+  return Uint8Array.from(atob(value), character => character.charCodeAt(0));
+}
+
+async function switchScene(scene) {
+  state.scene = scene;
+  const active = scene === 'mesh';
+  byId('mesh-tools').hidden = !active;
+  byId('mesh-canvas').hidden = !active;
+  byId('face-tools').hidden = active;
+  byId('sdf-canvas').hidden = active;
+  byId('mesh-tab').setAttribute('aria-pressed', active.toString());
+  byId('face-tab').setAttribute('aria-pressed', (!active).toString());
+  if (active) {
+    renderMesh();
+    return;
+  }
+  try {
+    if (!state.atlas) {
+      const data = await fetchData('/zenith/face');
+      data.inside = unpack(data.head);
+      data.distance = new DataView(unpack(data.littleEndianFloat32).buffer);
+      state.atlas = data;
+    }
+    if (state.scene === 'face') {
+      drawFace();
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+function colorize(pixel, distance, softness, debug) {
+  let blend = Math.max(0, Math.min(1, .5 + distance / (2 * softness)));
+  blend = blend * blend * (3 - 2 * blend);
+  if (debug) {
+    pixel[0] = 35 + 220 * blend;
+    pixel[1] = 120 + 90 * (1 - blend);
+    pixel[2] = 230 - 102 * blend;
+    return;
+  }
+  pixel[0] = 84 + 159 * blend;
+  pixel[1] = 92 + 115 * blend;
+  pixel[2] = 130 + 53 * blend;
+}
+
+function faceImage(context, data, angle, softness, debug) {
+  const phase = ((angle + 360) % 360) * data.frames / 360;
+  const first = Math.floor(phase);
+  const factor = phase - first;
+  const second = (first + 1) % data.frames;
+  const size = data.width * data.height;
+  const image = context.createImageData(data.width, data.height);
+  for (let index = 0; index < size; index += 1) {
+    const pixel = image.data.subarray(index * 4, index * 4 + 4);
+    if (data.inside[index]) {
+      const left = data.distance.getFloat32(4 * (first * size + index), true);
+      const right = data.distance.getFloat32(4 * (second * size + index), true);
+      colorize(pixel, left * (1 - factor) + right * factor, softness, debug);
+      pixel[3] = 255;
+    }
+  }
+  return image;
+}
+
+function drawFace() {
+  if (!state.atlas) {
+    return;
+  }
+  const data = state.atlas;
+  const canvas = byId('sdf-canvas');
+  const context = canvas.getContext('2d');
+  const source = document.createElement('canvas');
+  source.width = data.width;
+  source.height = data.height;
+  const angle = Number(byId('azimuth').value);
+  const mixSize = Number(byId('softness').value);
+  source.getContext('2d').putImageData(faceImage(context, data, angle, mixSize, byId('field').checked), 0, 0);
+  context.fillStyle = '#0a1520';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  const side = Math.min(canvas.width, canvas.height) * .92;
+  context.drawImage(source, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side);
+  metrics.value = angle + '° · ' + data.frames + ' 方向 · ' + data.width + '² 精确像素距离';
+  scope.value = '原创示意 · 角度循环';
+  status.textContent = '源掩码采用精确欧氏距离；过渡使用相邻方向插值。';
+}
+
+function controls() {
+  byId('mesh-file').addEventListener('change', selectFile);
+  byId('subdivide').addEventListener('click', refineFile);
+  byId('mesh-version').addEventListener('change', renderMesh);
+  byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
+  byId('face-tab').addEventListener('click', () => switchScene('face'));
+  for (const key of ['outline', 'rotation', 'tilt']) {
+    byId(key).addEventListener('input', () => painter?.draw());
+  }
+  for (const key of ['azimuth', 'softness', 'field']) {
+    byId(key).addEventListener('input', drawFace);
+  }
+  const canvas = byId('mesh-canvas');
+  canvas.addEventListener('pointerdown', event => canvas.setPointerCapture(event.pointerId));
+  canvas.addEventListener('pointermove', event => {
+    if (!canvas.hasPointerCapture(event.pointerId)) {
+      return;
+    }
+    const rotation = byId('rotation');
+    const angle = Number(rotation.value) + event.movementX * .7;
+    rotation.value = String(((angle + 540) % 360) - 180);
+    painter?.draw();
+  });
+}
+
+async function start() {
+  controls();
+  try {
+    painter = new GeometryViewport(byId('mesh-canvas'));
+  } catch (error) {
+    status.textContent = error.message;
+  }
+  try {
+    const data = await fetchData('/zenith/sample');
+    if (state.generation === 0 && state.scene === 'mesh') {
+      accepted(data);
+      if (painter) {
+        status.textContent = '本机几何预览已就绪。可打开已持有的 FE126 网格。';
+      }
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+start();

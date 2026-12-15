@@ -50,8 +50,8 @@ extern "C" int kpu_camera_spring(double *state8, const double *kick4, double sec
     return 1;
 }
 
-extern "C" int kpu_ribbon(const double *xyz, uint32_t count, const double *up, uint32_t rate, uint32_t intervals,
-                          double half_width, KpuRibbonSample *samples, uint32_t capacity)
+static int ribbon(const double *xyz, uint32_t count, const double *up, uint32_t rate, uint32_t intervals,
+                  double half_width, KpuRibbonSample *samples, uint32_t capacity, uint32_t stride)
 {
     if (!xyz || !up || !samples || count < 2 || count > 4096 || (rate != 240 && rate != 480))
     {
@@ -69,7 +69,7 @@ extern "C" int kpu_ribbon(const double *xyz, uint32_t count, const double *up, u
     try
     {
         zenith::motion::Ribbon curve;
-        if (!curve.prepare(xyz, count) || !curve.build(preferred, intervals, rate, half_width))
+        if (!curve.prepare(xyz, count) || !curve.build(preferred, intervals, rate, half_width, stride))
         {
             return 0;
         }
@@ -80,4 +80,26 @@ extern "C" int kpu_ribbon(const double *xyz, uint32_t count, const double *up, u
     {
         return 0;
     }
+}
+
+extern "C" int kpu_ribbon(const double *xyz, uint32_t count, const double *up, uint32_t rate, uint32_t intervals,
+                          double half_width, KpuRibbonSample *samples, uint32_t capacity)
+{
+    return ribbon(xyz, count, up, rate, intervals, half_width, samples, capacity, 0);
+}
+
+extern "C" int kpu_ribbon_keys(const double *xyz, uint32_t count, const double *up, uint32_t rate,
+                               uint32_t source_rate, double half_width, KpuRibbonSample *samples,
+                               uint32_t capacity)
+{
+    if (source_rate < 1 || source_rate > 480 || rate % source_rate || count < 2 || count > 4096)
+    {
+        return 0;
+    }
+    if (rate != 240 && rate != 480)
+    {
+        return 0;
+    }
+    const uint32_t stride = rate / source_rate;
+    return ribbon(xyz, count, up, rate, (count - 1) * stride, half_width, samples, capacity, stride);
 }

@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】更改接触参数后运行 make ultra 与 tools/zenith_physics_tests/verify.py。
 #pragma once
 #include "fracture.hpp"
+#include "../zenith/physics/sweep.hpp"
 namespace ultra
 {
 constexpr int bodies = B + F;
@@ -208,39 +209,105 @@ struct Solid
             add(i, -1, contact, {0, 1, 0}, std::max(0.f, -.39f - contact.y), ids[j]);
         }
     }
-    void collide(int a, int b, const XYZ<bodies> &old)
+    using Rotations = std::array<zenith::physics::Rotation, bodies>;
+    using Local = std::array<Site, 64>;
+
+    static Site precise(V v)
     {
-        if (sleep[a] && sleep[b])
+        return {v.x, v.y, v.z};
+    }
+    static V narrow(Site v)
+    {
+        return {float(v.x), float(v.y), float(v.z)};
+    }
+    zenith::geometry::Travel moving(int i, V old, zenith::physics::Rotation start, Local &out) const
+    {
+        using namespace zenith::geometry;
+        int size = 8;
+        if (i < B)
+        {
+            const auto vertices = boxVertices({half, half, half});
+            std::copy(vertices.begin(), vertices.end(), out.begin());
+        }
+        else
+        {
+            const auto &piece = block.pieces[i - B];
+            size = piece.n;
+            for (int j = 0; j < size; ++j)
+            {
+                out[j] = precise(piece.verts[j]);
+            }
+        }
+        const auto turn = logTurn(orientation[i] * start.inverse());
+        const auto shift = precise(p[i]) - precise(old);
+        double radius = rad[i];
+        for (int j = 0; j < size; ++j)
+        {
+            radius = std::max(radius, out[j].norm());
+        }
+        return {{out.data(), static_cast<unsigned>(size)}, precise(old), shift, start, turn, radius};
+    }
+    void moveTo(int i, const zenith::geometry::Convex &pose)
+    {
+        p.set(i, narrow(pose.center));
+        orientation[i] = pose.attitude;
+        q[i] = Q::render(pose.attitude);
+    }
+    // 两个包围球的相对中心线离得过远时直接排除；其余高速邻近对须考虑两端姿态。
+    bool continuous(int a, int b, const XYZ<bodies> &old, const Rotations &previous)
+    {
+        const V initial = old[a] - old[b];
+        const V travel = p[a] - p[b] - initial;
+        const float squared = mag2(travel);
+        const float speedA = mag2(w[a]) * rad[a] * rad[a];
+        const float speedB = mag2(w[b]) * rad[b] * rad[b];
+        if (squared < .0025f && (speedA + speedB) * dt * dt < .0025f)
+        {
+            return false;
+        }
+        const float t = squared > 0 ? sat(-dot(initial, travel) / squared, 0.f, 1.f) : 0.f;
+        const float bound = rad[a] + rad[b] + .00002f;
+        if (mag2(initial + travel * t) > bound * bound)
+        {
+            return false;
+        }
+        Local x, y;
+        const auto left = moving(a, old[a], previous[a], x);
+        const auto right = moving(b, old[b], previous[b], y);
+        const auto found = zenith::geometry::sweep(left, right, 1.e-6);
+        if (found.status == 0)
+        {
+            return false;
+        }
+        if (found.status < 0)
+        {
+            // 无法证明分离时停在已经验证的时刻，并统计未裁决；不允许高速物体穿过后当作成功。
+            ++unstable;
+            moveTo(a, left.at(found.fraction));
+            moveTo(b, right.at(found.fraction));
+            return true;
+        }
+        if (found.fraction == 0 && dot(initial, initial + travel) >= 0)
+        {
+            // 初始重叠但未跨过对方中心，交给端点流形修正，避免把正在分开的物体锁死。
+            return false;
+        }
+        moveTo(a, left.at(found.fraction));
+        moveTo(b, right.at(found.fraction));
+        const V axis = found.fraction == 0 ? unit(initial) : unit(narrow(found.normal));
+        add(a, b, narrow(found.point), axis, 0, 65);
+        return true;
+    }
+    void collide(int a, int b, const XYZ<bodies> &old, const Rotations &previous)
+    {
+        if ((sleep[a] && sleep[b]) || continuous(a, b, old, previous))
         {
             return;
         }
-
         const float radius = rad[a] + rad[b];
-        V ab = p[a] - p[b];
+        const V ab = p[a] - p[b];
         if (mag2(ab) > radius * radius)
         {
-            if (a >= B || b >= B || mag2(v[a] - v[b]) < 100.f)
-            {
-                return;
-            }
-
-            V previous = old[a] - old[b];
-            if (mag2(ab - previous) < .01f)
-            {
-                return;
-            }
-
-            float t;
-            V n{};
-            if (!body::sweep(previous, ab - previous, {2 * half, 2 * half, 2 * half}, t, n))
-            {
-                return;
-            }
-
-            V shift = (ab - previous) * ((1 - t) * .5f);
-            p.set(a, p[a] - shift);
-            p.set(b, p[b] + shift);
-            add(a, b, (p[a] + p[b]) * .5f, n, 0, 0);
             return;
         }
         if (a < B && b < B)
@@ -478,6 +545,42 @@ struct Solid
             }
         }
     }
+    struct Grid
+    {
+        int head[32 * 32];
+        int next[bodies];
+        float maxExtent = 0;
+        Grid()
+        {
+            std::fill_n(head, 1024, -1);
+        }
+    };
+    // 将运动段中点登记在网格中，用扫掠球的半径决定搜索跨度；不能仅比较最终位置。
+    void scanGrid(Grid &grid, int i, const XYZ<bodies> &old, const Rotations &previous)
+    {
+        const V mid = (p[i] + old[i]) * .5f;
+        const int x = int(mid.x * 2.5f);
+        const int z = int(mid.z * 2.5f);
+        if (x < 0 || z < 0 || x > 31 || z > 31)
+        {
+            throw "invalid location";
+        }
+        const float extent = rad[i] + len(p[i] - old[i]) * .5f + .00001f;
+        const int span = std::min(31, int((extent + grid.maxExtent) * 2.5f) + 1);
+        grid.maxExtent = std::max(grid.maxExtent, extent);
+        for (int y = std::max(0, z - span); y <= std::min(31, z + span); ++y)
+        {
+            for (int h = std::max(0, x - span); h <= std::min(31, x + span); ++h)
+            {
+                for (int j = grid.head[h + 32 * y]; j != -1; j = grid.next[j])
+                {
+                    collide(i, j, old, previous);
+                }
+            }
+        }
+        grid.next[i] = grid.head[x + 32 * z];
+        grid.head[x + 32 * z] = i;
+    }
     void step(Water &water, Random &r, uint32_t tick)
     {
         if (tick == 18)
@@ -486,9 +589,10 @@ struct Solid
         }
 
         count = 0;
-        int head[32 * 32], next[bodies];
-        std::fill_n(head, 1024, -1);
-        XYZ<bodies> old = p;
+        Grid grid;
+        const XYZ<bodies> old = p;
+        Rotations previous;
+        std::copy_n(orientation, active, previous.begin());
         for (int i = 0; i < active; ++i)
         {
             leader[i] = i;
@@ -544,26 +648,7 @@ struct Solid
                 w.set(i, omega);
             }
             floor(i);
-            int x = int(p.x[i] * 2.5f), z = int(p.z[i] * 2.5f);
-            if (x < 0 || z < 0 || x > 31 || z > 31)
-            {
-                throw "invalid location";
-            }
-
-            int span = i < B ? 1 : std::min(5, int((rad[i] + 1.f) * 2.5f) + 1);
-            for (int y = std::max(0, z - span); y <= std::min(31, z + span); ++y)
-            {
-                for (int h = std::max(0, x - span); h <= std::min(31, x + span); ++h)
-                {
-                    for (int j = head[h + 32 * y]; j != -1; j = next[j])
-                    {
-                        collide(i, j, old);
-                    }
-                }
-            }
-
-            next[i] = head[x + 32 * z];
-            head[x + 32 * z] = i;
+            scanGrid(grid, i, old, previous);
         }
         solve();
     }

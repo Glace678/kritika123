@@ -21,3 +21,5 @@ EXPORTS
     kpu_blend
     kpu_ribbon
     kpu_camera_spring
+    kpu_ribbon_keys
+    kpu_hull_sweep

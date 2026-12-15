@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- 【模块职责】提供真实本机网格 A/B 和原创方向 SDF 预览的无外链界面。
+【上游入口与下游输出】既有 p9_workshop 回环路由；读取用户显式选文件，画到 WebGL 与 2D 画布。
+【线程模型与不变量】不缓存商业内容、不声称原生蒙皮或原版面部复刻。
+【安全修改指南（供人类与轻量 AI 阅读）】布局改动后以真实 FE126、空文件与 360° 循环场景回归。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>穹极 · 网格观察室</title>
+<link rel="stylesheet" href="/zenith-ui.css">
+</head>
+<body>
+<main>
+<header><div><small>ZHENITH / LOCAL MESH STUDIO</small><h1>穹极 · 网格观察室</h1></div>
+<a href="/">返回骨骼与动效工坊 ↗</a></header>
+<section class="workspace">
+<aside>
+<nav aria-label="视图">
+<button type="button" id="mesh-tab" aria-pressed="true">网格预览</button>
+<button type="button" id="face-tab" aria-pressed="false">方向距离场</button>
+</nav>
+<div id="mesh-tools">
+<label class="file">打开本机 FE126 网格 <input id="mesh-file" type="file" accept=".Mesh,.mesh" hidden></label>
+<button type="button" id="subdivide" disabled>执行曲率细分</button>
+<label>几何 <select id="mesh-version"><option value="source">原始</option>
+<option value="refined" disabled>细分</option></select></label>
+<label>轮廓 <input id="outline" type="checkbox" checked></label>
+<label>水平转角 <input id="rotation" type="range" min="-180" max="180" value="0"></label>
+<label>俯仰 <input id="tilt" type="range" min="-80" max="80" value="9"></label>
+<p>使用鼠标拖动改变视角。仅展示几何，不改写原始文件。</p>
+</div>
+<div id="face-tools" hidden>
+<label>光源方位 <input id="azimuth" type="range" min="-180" max="180" value="0"></label>
+<label>边界软度 <input id="softness" type="range" min="0.2" max="4" value="1.1" step=".1"></label>
+<label>原始距离分布 <input id="field" type="checkbox"></label>
+<p>24 帧环状插值。这里使用原创程序脸部，不代表游戏内贴图。</p>
+</div>
+</aside>
+<div class="viewport">
+<canvas id="mesh-canvas" width="1000" height="640" aria-label="本地三角网预览"></canvas>
+<canvas id="sdf-canvas" width="1000" height="640" aria-label="方向 SDF 预览" hidden></canvas>
+<div class="readout"><output id="metrics" aria-live="polite"></output><output id="scope"></output></div>
+</div>
+</section>
+<p id="status" role="status">正在准备本机预览…</p>
+</main>
+<script type="module" src="/zenith.js"></script>
+</body>
+</html>

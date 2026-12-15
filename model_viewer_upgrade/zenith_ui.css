@@ -1,0 +1,28 @@
+/* 【模块职责】设置几何工作台的深色读图配色与窄屏布局。
+【上游入口与下游输出】只供 zenith.html，本机给画布、原始指标和控制区。
+【线程模型与不变量】不加载外部资源；隐藏视图不占空间。
+【安全修改指南（供人类与轻量 AI 阅读）】验证键盘焦点、对比度和窄屏渲染。 */
+:root{color-scheme:dark;--ink:#e5eef3;--muted:#9ab0c4;--mint:#8ce7c2;--rule:#263e50}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#0b1723;color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+main{width:min(1320px,100%);margin:auto;padding:clamp(16px,4vw,52px)}
+header{display:flex;justify-content:space-between;align-items:end;gap:14px;margin-bottom:24px;flex-wrap:wrap}
+h1{font-size:clamp(28px,5vw,50px);line-height:1.05;margin:8px 0 0;letter-spacing:-.03em}
+small,a{color:var(--mint);letter-spacing:.08em}
+.workspace{display:grid;grid-template-columns:minmax(180px,230px) minmax(0,1fr);gap:12px}
+aside,.viewport{border:1px solid var(--rule);border-radius:16px;background:#142435;overflow:hidden}
+aside{padding:14px}
+nav{display:grid;gap:6px;margin-bottom:16px}
+label{display:grid;gap:5px;margin:10px 0;color:var(--muted)}
+button,select,.file{padding:8px;border:1px solid #416277;border-radius:7px;color:var(--ink);font:inherit}
+button,select,.file{background:#192f43;cursor:pointer}
+button[aria-pressed=true]{background:var(--mint);color:#102733}
+button:disabled{opacity:.45;cursor:default}
+.file:focus-within,:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+input{accent-color:var(--mint);min-width:0}
+canvas{width:100%;height:auto;display:block;background:#0a1520;touch-action:none}
+.readout{min-height:51px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 14px}
+#scope,p{color:var(--muted)}
+#metrics{font:13px/1.6 ui-monospace,monospace;color:var(--mint)}
+@media(max-width:700px){.workspace{grid-template-columns:1fr}nav{grid-template-columns:1fr 1fr}aside p{margin:6px 0}}
