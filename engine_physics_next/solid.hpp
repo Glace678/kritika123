@@ -1,3 +1,7 @@
+// 【模块职责】求解三维场景物体接触、破碎物落水与刚体睡眠岛。
+// 【上游入口与下游输出】Room::advance 调用 step，真实冲量更新速度，位置投影仅修正穿透。
+// 【线程模型与不变量】单写，无步内堆分配；一个接触岛不能靠热启动增加机械动能。
+// 【安全修改指南（供人类与轻量 AI 阅读）】更改接触参数后运行 make ultra 与 tools/zenith_physics_tests/verify.py。
 #pragma once
 #include "fracture.hpp"
 namespace ultra
@@ -29,6 +33,8 @@ struct Solid
         V arm, armB, n;
         float depth, mass, jn;
         V jt;
+        body::ContactFrame frame;
+        float pseudo;
     };
     struct Cached
     {
@@ -38,6 +44,7 @@ struct Solid
     };
     XYZ<bodies> p, v, w;
     Q q[bodies]{};
+    zenith::physics::Rotation orientation[bodies]{};
     alignas(64) float massInv[bodies]{}, inertia[bodies]{}, rad[bodies]{}, rho[bodies]{};
     int quiet[bodies]{}, leader[bodies]{};
     bool sleep[bodies]{};
@@ -133,7 +140,9 @@ struct Solid
         }
 
         V ra = pos - p[a], rb = b >= 0 ? pos - p[b] : V{};
-        float denom = massInv[a] + mag2(cross(ra, n)) * inertia[a];
+        const auto frame = body::ContactFrame::from(n);
+        zenith::physics::Mobility mobility;
+        mobility.add(massInv[a], inertia[a], frame.components(n, ra));
         if (b >= 0)
         {
             int s = root(a), t = root(b);
@@ -142,7 +151,7 @@ struct Solid
                 leader[t] = s;
             }
 
-            denom += massInv[b] + mag2(cross(rb, n)) * inertia[b];
+            mobility.add(massInv[b], inertia[b], frame.components(n, rb));
             if (sleep[a] != sleep[b])
             {
                 sleep[a] = sleep[b] = false;
@@ -150,7 +159,7 @@ struct Solid
             }
         }
         Contact &c = list[count++];
-        c = {a, b, k, ra, rb, n, depth, 1.f / denom, 0, {}};
+        c = {a, b, k, ra, rb, n, depth, float(mobility.relaxation()), 0, {}, frame, 0};
         auto &old = cache[slot(a, b, k)];
         if (old.a == a && old.b == b && old.key == k && dot(n, old.n) > .98f)
         {
@@ -317,33 +326,121 @@ struct Solid
             impulse(c.b, c.armB, -d);
         }
     }
-    void solve()
+    // 位置冲量不写 v 或 w。把法向穿透拆到整个接触岛，避免四个接触点反复推同一物体。
+    void splitPosition()
     {
-        for (int j = 0; j < count; j++)
-        {
-            auto &c = list[j];
-            impulse(c, c.n * c.jn + c.jt);
-        }
-        for (int pass = 0; pass < 4; pass++)
+        XYZ<bodies> shift{};
+        for (int pass = 0; pass < 4; ++pass)
         {
             for (int j = 0; j < count; ++j)
             {
                 auto &c = list[j];
+                const V other = c.b < 0 ? V{} : shift[c.b];
+                const float mass = massInv[c.a] + (c.b < 0 ? 0.f : massInv[c.b]);
+                const float gap = dot(c.n, shift[c.a] - other);
+                const float target = .65f * std::max(0.f, c.depth - .0003f);
+                const float previous = c.pseudo;
+                c.pseudo = std::max(0.f, previous + (target - gap) / mass);
+                const V displacement = c.n * (c.pseudo - previous);
+                shift.set(c.a, shift[c.a] + displacement * massInv[c.a]);
+                if (c.b >= 0)
+                {
+                    shift.set(c.b, shift[c.b] - displacement * massInv[c.b]);
+                }
+            }
+        }
+        for (int i = 0; i < active; ++i)
+        {
+            p.set(i, p[i] + shift[i]);
+        }
+    }
+    void relax(const bool *islands)
+    {
+        for (int pass = 0; pass < 8; ++pass)
+        {
+            for (int j = 0; j < count; ++j)
+            {
+                auto &c = list[j];
+                if (islands && !islands[root(c.a)])
+                {
+                    continue;
+                }
                 V dv = v[c.a] + cross(w[c.a], c.arm);
                 if (c.b >= 0)
                 {
                     dv -= v[c.b] + cross(w[c.b], c.armB);
                 }
-
-                float normal = dot(dv, c.n), prev = c.jn;
-                float bias = std::min(.65f, std::max(0.f, c.depth - .0003f) * (.16f / dt));
-                c.jn = std::max(0.f, c.jn - (normal - bias) * c.mass);
-                V f = limited(c.jt - (dv - c.n * normal) * (.6f * c.mass), .55f * c.jn);
-                impulse(c, c.n * (c.jn - prev) + (f - c.jt));
-                c.jt = f;
+                impulse(c, c.frame.update(c.n, dv, c.mass, c.jn, c.jt));
             }
         }
-
+    }
+    // 速度 velocity [m/s]，角速度 spin [rad/s]，动能 kinetic energy [J]。
+    double energy(int i, V velocity, V spin) const
+    {
+        auto norm2 = [](V vector) {
+            return double(vector.x) * vector.x + double(vector.y) * vector.y + double(vector.z) * vector.z;
+        };
+        return .5 * (norm2(velocity) / massInv[i] + norm2(spin) / inertia[i]);
+    }
+    bool restoreGains(const XYZ<bodies> &start, const XYZ<bodies> &spin, bool *rejected)
+    {
+        double before[bodies]{}, after[bodies]{};
+        for (int i = 0; i < active; ++i)
+        {
+            const int group = root(i);
+            before[group] += energy(i, start[i], spin[i]);
+            after[group] += energy(i, v[i], w[i]);
+            if (!std::isfinite(after[group]))
+            {
+                throw "invalid contact velocity";
+            }
+        }
+        bool changed = false;
+        for (int i = 0; i < active; ++i)
+        {
+            const int group = root(i);
+            rejected[group] = after[group] > before[group];
+            if (rejected[group])
+            {
+                v.set(i, start[i]);
+                w.set(i, spin[i]);
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            for (int j = 0; j < count; ++j)
+            {
+                auto &c = list[j];
+                if (rejected[root(c.a)])
+                {
+                    c.jn = 0;
+                    c.jt = {};
+                }
+            }
+        }
+        return changed;
+    }
+    void solve()
+    {
+        if (count > 0)
+        {
+            splitPosition();
+            const auto start = v;
+            const auto spin = w;
+            for (int j = 0; j < count; j++)
+            {
+                const auto &c = list[j];
+                impulse(c, c.n * c.jn + c.jt);
+            }
+            relax(nullptr);
+            bool rejected[bodies]{};
+            if (restoreGains(start, spin, rejected))
+            {
+                relax(rejected);
+                restoreGains(start, spin, rejected);
+            }
+        }
         hits += count;
         for (int j = 0; j < count; j++)
         {
@@ -439,7 +536,9 @@ struct Solid
                     a.z = sat(a.z, .18f, 12.5f);
                     vel.z *= -.6f;
                 }
-                q[i] = q[i].advance(omega);
+                const zenith::physics::Vector rate{omega.x, omega.y, omega.z};
+                orientation[i] = zenith::physics::advanceIsotropic(orientation[i], rate, dt);
+                q[i] = Q::render(orientation[i]);
                 p.set(i, a);
                 v.set(i, vel);
                 w.set(i, omega);

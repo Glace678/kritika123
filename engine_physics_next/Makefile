@@ -1,21 +1,34 @@
+# 【模块职责】构建原生物理动态库和配套回归入口。
+# 【上游入口与下游输出】make all ultra OUT=/独立目录，产物只落 OUT。
+# 【线程模型与不变量】回滚相关单元均禁止收缩、快速数学与浮点重排。
+# 【安全修改指南（供人类与轻量 AI 阅读）】变更编译选项后复跑 check、ultra 和三进程复核。
 CXX ?= g++
-CXXFLAGS := -O3 -std=c++20 -Wall -Wextra -Werror -ffp-contract=off -fPIC
+OUT ?= .
+CXXFLAGS ?= -O3 -std=c++20 -Wall -Wextra -Werror -fPIC
+STRICT = -ffp-contract=off -fno-fast-math -fno-associative-math
 SRC = world.cpp convex.cpp
-HDR = kritika_phys_next.h kritika_phys_next_declarations.h math3.hpp rigid.hpp
-all: libkritika_phys_next.so check
-libkritika_phys_next.so: $(SRC) $(HDR)
-	$(CXX) $(CXXFLAGS) -shared $(SRC) -o $@
-check: check.cpp $(HDR) libkritika_phys_next.so
-	$(CXX) $(CXXFLAGS) check.cpp -L. -lkritika_phys_next -Wl,-rpath,'$$ORIGIN' -o $@
-	./check
-.PHONY: all check benchmark
+CORE = ../zenith/physics/contact.hpp contact_frame.hpp
+CORE += ../zenith/physics/rotation.hpp ../zenith/physics/vectors.hpp
+CORE += ../zenith/physics/water_wide.hpp
+CORE += ../zenith/physics/shallow_water.hpp ../zenith/physics/water_flux.hpp zenith_bridge.h
+HDR = kritika_phys_next.h kritika_phys_next_declarations.h math3.hpp rigid.hpp $(CORE)
+ULTRA = ultra.cpp convex.cpp zenith_bridge.cpp
+BASIC_LIB = $(OUT)/libkritika_phys_next.so
+ULTRA_LIB = $(OUT)/libkritika_physics_next.so
+all: $(BASIC_LIB) check
+$(BASIC_LIB): $(SRC) $(HDR)
+	mkdir -p "$(OUT)"
+	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(SRC) -o $@
+check: check.cpp $(HDR) $(BASIC_LIB)
+	$(CXX) $(CXXFLAGS) $(STRICT) check.cpp -L$(OUT) -lkritika_phys_next -Wl,-rpath,'$$ORIGIN' -o $(OUT)/check
+	$(OUT)/check
+.PHONY: all check benchmark ultra ultra_check
 benchmark: all
 	python3 kp.py --output run
-
-.PHONY: ultra
-ultra: libkritika_physics_next.so ultra_check
-libkritika_physics_next.so: ultra.cpp ultra.h ultra_declarations.h ultra_common.hpp solid.hpp fracture.hpp textile.hpp $(HDR) convex.cpp
-	$(CXX) $(CXXFLAGS) -shared ultra.cpp convex.cpp -o $@
-ultra_check: ultra_check.cpp libkritika_physics_next.so
-	$(CXX) $(CXXFLAGS) ultra_check.cpp -L. -lkritika_physics_next -Wl,-rpath,'$$ORIGIN' -o $@
-	./ultra_check 1000
+ultra: $(ULTRA_LIB) ultra_check
+$(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp solid.hpp fracture.hpp textile.hpp $(HDR)
+	mkdir -p "$(OUT)"
+	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(ULTRA) -o $@
+ultra_check: ultra_check.cpp $(ULTRA_LIB)
+	$(CXX) $(CXXFLAGS) $(STRICT) ultra_check.cpp -L$(OUT) -lkritika_physics_next -Wl,-rpath,'$$ORIGIN' -o $(OUT)/ultra_check
+	$(OUT)/ultra_check 1000

@@ -1,0 +1,222 @@
+# 【模块职责】从统一客户端工具或独立命令行驱动接触、转动、浅水和只读 FE126 地形水面。
+# 【上游入口与下游输出】register(subparsers) 接入命令树；读取 JSON 和显式指定的自建 C 桥，输出计算后状态。
+# 【线程模型与不变量】每次调用独占输入数组，不执行输入中的命令；不改动原图和已有输出。
+# 【安全修改指南（供人类与轻量 AI 阅读）】新增桥字段时先变更 ABI 版本，再运行 zenith_physics_tests/verify.py。
+import argparse
+import ctypes as ct
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+
+
+class WaterCell(ct.Structure):
+    _fields_ = [(name, ct.c_double) for name in ("h", "hu", "hv", "bed")]
+
+    def values(self):
+        return [self.h, self.hu, self.hv, self.bed]
+
+
+Vector = ct.POINTER(ct.c_double)
+WaterPointer = ct.POINTER(WaterCell)
+Contact = ct.CFUNCTYPE(ct.c_int, Vector, ct.c_double, ct.c_double, Vector)
+Rotate = ct.CFUNCTYPE(ct.c_int, Vector, Vector, ct.c_double)
+Water = ct.CFUNCTYPE(
+    ct.c_int, WaterPointer, ct.c_uint32, ct.c_uint32, ct.c_double, ct.c_double, WaterPointer, ct.c_uint32
+)
+
+
+class PhysicsTable(ct.Structure):
+    _fields_ = [
+        ("abi", ct.c_uint32), ("bytes", ct.c_uint32),
+        ("contact", Contact), ("rotate", Rotate), ("water", Water),
+    ]
+
+
+def bind(library):
+    native = ct.CDLL(str(library.resolve(strict=True)))
+    get_table = native.kpu_register_v1
+    get_table.argtypes = (ct.c_uint32, ct.c_uint32)
+    get_table.restype = ct.POINTER(PhysicsTable)
+    address = get_table(1, ct.sizeof(PhysicsTable))
+    if not address:
+        raise RuntimeError("physics ABI version or layout rejected")
+    table = address.contents
+    if table.abi != 1 or table.bytes != ct.sizeof(PhysicsTable):
+        raise RuntimeError("incompatible physics table")
+    if not table.contact or not table.rotate or not table.water:
+        raise RuntimeError("incomplete physics table")
+    table.library = native
+    return table
+
+
+def number(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("a finite number is required")
+    return float(value)
+
+
+def vector(values, count):
+    if not isinstance(values, list) or len(values) != count:
+        raise ValueError(f"expected an array of {count} numbers")
+    return (ct.c_double * count)(*(number(v) for v in values))
+
+
+def integer(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"expected integer in [{low}, {high}]")
+    return value
+
+
+def contact(api, data):
+    velocity = vector(data["velocity"], 3)
+    impulse = vector(data["impulse"], 3)
+    if not api.contact(velocity, number(data["step_mass"]), number(data["friction"]), impulse):
+        raise ValueError("contact step rejected")
+    return {"impulse": impulse[:], "delta": [v - old for v, old in zip(impulse, data["impulse"])]}
+
+
+def rotate(api, data):
+    state = vector(data["state"], 7)
+    principal = vector(data["principal"], 3)
+    steps = integer(data.get("steps", 1), 1, 1000000)
+    seconds = number(data["seconds"])
+    for index in range(steps):
+        if not api.rotate(state, principal, seconds):
+            raise ValueError(f"rotation rejected at step {index + 1}")
+    return {"steps": steps, "state": state[:]}
+
+
+def water(api, data):
+    width = integer(data["width"], 2, 256)
+    height = integer(data["height"], 2, 256)
+    count = width * height
+    steps = integer(data.get("steps", 1), 1, min(10000, 81920000 // count))
+    if not isinstance(data["cells"], list) or len(data["cells"]) != count:
+        raise ValueError("water cell count mismatch")
+    spacing = number(data["spacing"])
+    seconds = number(data["seconds"])
+    cells = (WaterCell * count)(*(WaterCell(*vector(cell, 4)) for cell in data["cells"]))
+    scratch = (WaterCell * count)()
+    before = math.fsum(cell.h for cell in cells)
+    for index in range(steps):
+        if not api.water(cells, width, height, spacing, seconds, scratch, count):
+            raise ValueError(f"water step rejected at step {index + 1}")
+    drift = math.fsum(cell.h for cell in cells) - before
+    return {
+        "width": width, "height": height, "spacing": spacing, "steps": steps,
+        "volume_drift_m3": drift * spacing * spacing,
+        "cells": [cell.values() for cell in cells],
+    }
+
+
+def read_tile(source, config):
+    # 只使用原有 Map 的只读结构化解码和双线性地形查询；不调用任何地图编辑器。
+    from p9_map_water_unlocker import Map
+
+    model = Map(source.read_bytes())
+    width, height, dx, dz, _ = model.terrain()
+    if dx != dz or not math.isfinite(dx):
+        raise ValueError("water bridge requires square native cells")
+    selected = integer(config["pool"], 0, 65535)
+    start_x = integer(config["x"], 0, width - 2)
+    start_z = integer(config["z"], 0, height - 2)
+    size = integer(config["size"], 2, min(256, width - 1 - start_x, height - 1 - start_z))
+    surfaces = {}
+    for patch in model.pools():
+        if patch.get("pool") != selected:
+            continue
+        x, z = patch["polygon"][0]
+        key = round(x / dx), round(z / dz)
+        if key in surfaces and surfaces[key] != patch["y"]:
+            raise ValueError("inconsistent native water levels")
+        surfaces[key] = patch["y"]
+    cells = []
+    for z in range(start_z, start_z + size):
+        for x in range(start_x, start_x + size):
+            if (x, z) not in surfaces:
+                raise ValueError(f"no verified horizontal pool tile at ({x}, {z})")
+            surface = surfaces[x, z]
+            depth = model.depth((x + .5) * dx, (z + .5) * dz, surface)
+            cells.append([max(0., number(depth)), 0., 0., surface - depth])
+    return dict(width=size, height=size, spacing=dx, cells=cells, sha256=model.sha)
+
+
+def map_water(api, data, source):
+    if source is None:
+        raise ValueError("supply a local exportedmap via --map")
+    tile = read_tile(source, data)
+    tile["steps"] = data.get("steps", 1)
+    tile["seconds"] = data["seconds"]
+    size = tile["width"]
+    for impulse in data.get("sources", []):
+        x = integer(impulse["x"], 0, size - 1)
+        z = integer(impulse["z"], 0, size - 1)
+        cell = tile["cells"][z * size + x]
+        if cell[0] <= 0:
+            raise ValueError("cannot apply wet source to dry terrain")
+        cell[1] += number(impulse["hu"])
+        cell[2] += number(impulse["hv"])
+    return {**water(api, tile), "source_sha256": tile["sha256"], "boundary": "closed_local_tile"}
+
+
+def run(args):
+    try:
+        api = bind(args.library)
+        payload = args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read()
+        data = json.loads(payload)
+        if not isinstance(data, dict):
+            raise ValueError("JSON root must be an object")
+        if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
+            raise ValueError("catalog options require water-zones")
+        if args.operator == "water-zones":
+            from zenith_physics_catalog import run_catalog
+
+            if args.map:
+                raise ValueError("water-zones uses JSON geometry, not --map")
+            result = run_catalog(api, data, args)
+        elif args.operator == "map-water":
+            result = map_water(api, data, args.map)
+        else:
+            if args.map:
+                raise ValueError("--map only applies to map-water")
+            handlers = {"contact": contact, "rotate": rotate, "water": water}
+            result = handlers[args.operator](api, data)
+        result["input_sha256"] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        result["operator"] = args.operator
+        result["abi"] = api.abi
+        text = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if args.output:
+            with args.output.open("x", encoding="utf-8", newline="\n") as target:
+                target.write(text + "\n")
+        else:
+            print(text)
+        return 0
+    except (ArithmeticError, AttributeError, OSError, TypeError, ValueError, KeyError, RuntimeError) as error:
+        print(f"physics: {error}", file=sys.stderr)
+        return 2
+
+
+def options(parser):
+    parser.add_argument("operator", choices=("contact", "rotate", "water", "map-water", "water-zones"))
+    parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
+    parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
+    parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")
+    parser.add_argument("--map", type=Path, help="read-only original FE126 exportedmap")
+    parser.add_argument("--inventory", type=Path, help="require exact map hashes and successful roundtrip")
+    parser.add_argument("--sources", type=Path, help="optional water-zones momentum events in JSON")
+    parser.add_argument("--steps", type=int, default=1, help="water-zones steps")
+    parser.add_argument("--seconds", type=float, default=1 / 120, help="water-zones step in seconds")
+    parser.add_argument("--emit-cells", action="store_true", help="include each active water-zones state")
+    parser.set_defaults(handler=run)
+
+
+def register(subparsers):
+    options(subparsers.add_parser("physics", help="advance native contacts, rotations and shallow water"))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    options(cli)
+    raise SystemExit(run(cli.parse_args()))

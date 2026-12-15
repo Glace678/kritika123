@@ -1,3 +1,7 @@
+// 【模块职责】管理旧版刚体、浅水和布料耦合房间的生命周期及连续快照。
+// 【上游入口与下游输出】由 kp_create 建房，kp_step 推进状态，kp_snapshot 交付调用者缓冲区。
+// 【线程模型与不变量】每间房仅一个写线程；快照只读取物理状态，不记录墙钟。
+// 【安全修改指南（供人类与轻量 AI 阅读）】更改 ABI 前核对 C 头和旧版 Python 读者，运行 make check。
 #include "rigid.hpp"
 #include <cstring>
 #include <algorithm>
@@ -250,6 +254,10 @@ struct kp_world
     Cloth cloth;
     kp_world(uint32_t seed, bool scalar) : rng{seed}, rigid(scalar), water(rng)
     {
+        if (rigid.tree.nodes.empty() || (scalar && rigid.lane != 1))
+        {
+            throw "invalid rigid body backend";
+        }
     }
 };
 extern "C" kp_world *kp_create(uint32_t seed, int scalar)

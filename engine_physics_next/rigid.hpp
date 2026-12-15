@@ -1,5 +1,10 @@
+// 【模块职责】在旧版房间中对定向轴盒执行连续扫掠与热启动二阶锥摩擦求解。
+// 【上游入口与下游输出】kp_step 逐帧调用 tick，kp_snapshot 导出位置、速度及冲量缓存。
+// 【线程模型与不变量】单房间线程，位置修正不能进入真实动量，标量与向量分支一致。
+// 【安全修改指南（供人类与轻量 AI 阅读）】改碰撞或缓存后运行 make check 及 tools/zenith_physics_tests/verify.py。
 #pragma once
 #include "math3.hpp"
+#include "contact_frame.hpp"
 #include "kritika_phys_next.h"
 #include <array>
 #include <vector>
@@ -213,6 +218,7 @@ struct Contact
     float depth;
     float impulse = 0;
     V friction{};
+    ContactFrame frame{};
 };
 // Slab TOI for the whole relative sweep, not just the end positions.
 inline bool sweep(V delta, V travel, V half, float &enter, V &normal)
@@ -294,6 +300,7 @@ struct Rigid
     void add(int a, int b, V n, float depth)
     {
         Contact c{a, b, n, depth};
+        c.frame = ContactFrame::from(n);
         auto cached = cache[slot(a, b)];
         if (cached.a == a && cached.b == b && dot(cached.n, n) > .99f)
         {
@@ -339,44 +346,67 @@ struct Rigid
             v.set(c.b, v.get(c.b) - impulse);
         }
     }
+    // 所有平移刚体质量均为 1 kg，动能 kinetic energy [J] 只取真实速度。
+    double energy() const
+    {
+        double total = 0;
+        for (int i = 0; i < B; ++i)
+        {
+            const V speed = v.get(i);
+            total += double(speed.x) * speed.x + double(speed.y) * speed.y + double(speed.z) * speed.z;
+        }
+        return .5 * total;
+    }
+    void relax()
+    {
+        for (int pass = 0; pass < 6; ++pass)
+        {
+            for (auto &c : contacts)
+            {
+                // 只有平动时局部 W 恰是对角阵；静止地面不提供额外逆质量。
+                const double stepMass = c.b < 0 ? 1.0 : .5;
+                const V relative = v.get(c.a) - (c.b < 0 ? V{} : v.get(c.b));
+                apply(c, c.frame.update(c.n, relative, stepMass, c.impulse, c.friction));
+            }
+        }
+    }
+    void resetImpulses(const XYZ &start)
+    {
+        v = start;
+        for (auto &c : contacts)
+        {
+            c.impulse = 0;
+            c.friction = {};
+        }
+    }
     void solve()
     {
+        const auto start = v;
+        const double before = energy();
         for (auto &c : contacts)
         {
             apply(c, c.n * c.impulse + c.friction);
-            // Split position correction does not inject energy into stored velocities.
-            V shift = c.n * (.78f * std::max(0.f, c.depth - .0002f) * (c.b < 0 ? 1.f : .5f));
+            const V shift = c.n * (.78f * std::max(0.f, c.depth - .0002f) * (c.b < 0 ? 1.f : .5f));
             p.set(c.a, p.get(c.a) + shift);
             if (c.b >= 0)
             {
                 p.set(c.b, p.get(c.b) - shift);
             }
         }
-        for (int pass = 0; pass < 5; ++pass)
+        relax();
+        if (energy() > before)
         {
-            for (auto &c : contacts)
+            resetImpulses(start);
+            relax();
+            if (energy() > before)
             {
-                float inv = c.b < 0 ? 1.f : .5f;
-                V dv = v.get(c.a) - (c.b < 0 ? V{} : v.get(c.b));
-                float vn = dot(dv, c.n), prev = c.impulse;
-                c.impulse = std::max(0.f, prev - inv * vn);
-                V f = c.friction - (dv - c.n * vn) * inv;
-                float limit = .55f * c.impulse;
-                if (mag2(f) > limit * limit)
-                {
-                    f = unit(f) * limit;
-                }
-
-                apply(c, c.n * (c.impulse - prev) + (f - c.friction));
-                c.friction = f;
+                resetImpulses(start);
             }
         }
-
         for (auto &c : contacts)
         {
             cache[slot(c.a, c.b)] = c;
         }
-
         collisions += contacts.size();
     }
     void tick(uint32_t frame)

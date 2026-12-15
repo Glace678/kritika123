@@ -1,0 +1,11 @@
+; 【模块职责】仅公开稳定的 cdecl 物理桥接口，不暴露编译器私有 C++ 符号。
+; 【上游入口与下游输出】MinGW 链接器读入本表，供本地客户端按名称加载。
+; 【线程模型与不变量】通过带版本和大小的只读函数表显式注册。
+; 【安全修改指南（供人类与轻量 AI 阅读）】改导出时同时更新头文件和 PE32 审计。
+EXPORTS
+    kpu_register_v1
+    kpu_contact_step
+    kpu_rotation_step
+    kpu_water_step
+    kpu_water_region
+    kpu_water_lanes

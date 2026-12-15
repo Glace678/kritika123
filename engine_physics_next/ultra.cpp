@@ -1,3 +1,7 @@
+// 【模块职责】驱动原生耦合物理房间并通过 C ABI 读取计数器及无墙钟快照。
+// 【上游入口与下游输出】kpu_step 推进 Room::advance，kpu_snapshot 输出旧布局前缀和双精度状态尾部。
+// 【线程模型与不变量】同房间外部串行调用，失败冻结该房间；生命周期计数跨房间原子更新。
+// 【安全修改指南（供人类与轻量 AI 阅读）】新增持久物理量须同时更新有效性检查、快照与双运行复核。
 #include "solid.hpp"
 #include "textile.hpp"
 #include "ultra.h"
@@ -48,6 +52,11 @@ struct Room
     {
         for (int i = 0; i < S; i++)
         {
+            const auto &cell = lake.conserved[i];
+            if (!(cell.h >= 0) || !std::isfinite(cell.h + cell.hu + cell.hv + cell.bed))
+            {
+                return false;
+            }
             if (!std::isfinite(lake.h[i] + lake.u[i] + lake.v[i] + lake.foam[i]))
             {
                 return false;
@@ -80,6 +89,10 @@ struct Room
 
         for (int i = 0; i < blocks.active; i++)
         {
+            if (!(std::abs(blocks.orientation[i].norm2() - 1) < 1.e-13))
+            {
+                return false;
+            }
             auto q = blocks.q[i];
             float length = q.s * q.s + mag2(q.a);
             if (!finite(blocks.p[i] + blocks.v[i] + blocks.w[i]) || !(std::abs(length - 1) < .0001f))
@@ -146,6 +159,28 @@ struct Room
             return 0;
         }
     }
+    template <class Copy> void copyContactsAndShapes(Copy &copy) const
+    {
+        for (auto &c : blocks.cache)
+        {
+            copy(c.a);
+            copy(c.b);
+            copy(c.key);
+            copy(c.jn);
+            copy(c.jt);
+            copy(c.n);
+        }
+        for (auto &e : blocks.block.pieces)
+        {
+            copy(e.verts);
+            copy(e.triangles);
+            copy(e.n);
+            copy(e.t);
+            copy(e.volume);
+            copy(e.rest);
+            copy(e.bound);
+        }
+    }
     size_t dump(void *dest, size_t n) const
     {
         static_assert(sizeof(V) == 12 && sizeof(Q) == 16 && sizeof(Mannequin::Joint) == 52);
@@ -182,25 +217,7 @@ struct Room
         copy(dolls);
         copy(blocks.sleep);
         copy(blocks.quiet);
-        for (auto &c : blocks.cache)
-        {
-            copy(c.a);
-            copy(c.b);
-            copy(c.key);
-            copy(c.jn);
-            copy(c.jt);
-            copy(c.n);
-        }
-        for (auto &e : blocks.block.pieces)
-        {
-            copy(e.verts);
-            copy(e.triangles);
-            copy(e.n);
-            copy(e.t);
-            copy(e.volume);
-            copy(e.rest);
-            copy(e.bound);
-        }
+        copyContactsAndShapes(copy);
         copy(lake.next);
         copy(blocks.rho);
         copy(blocks.inertia);
@@ -218,6 +235,12 @@ struct Room
             copy(value(i));
         }
 
+        constexpr uint32_t stateVersion = 2;
+        static_assert(sizeof(zenith::physics::Rotation) == 4 * sizeof(double));
+        copy(stateVersion);
+        copy(blocks.orientation);
+        static_assert(sizeof(KpuWaterCell) == 4 * sizeof(double));
+        copy(lake.conserved);
         return end;
     }
 };
