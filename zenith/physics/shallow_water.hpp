@@ -12,15 +12,20 @@ namespace zenith::water
 {
 constexpr unsigned maxSize = 256;
 
+constexpr unsigned lanesFor(bool avx, bool avx2, bool foundation, bool doubleQuad)
+{
+    return avx && avx2 && foundation && doubleQuad ? 8 : 1;
+}
+
 inline unsigned denseLanes()
 {
 #ifdef ZENITH_WATER_X86
-    if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq"))
-    {
-        return 8;
-    }
-#endif
+    // 目标函数内部还会使用 VEX 指令；入口本身不带 AVX 编译选项。
+    return lanesFor(__builtin_cpu_supports("avx"), __builtin_cpu_supports("avx2"),
+                    __builtin_cpu_supports("avx512f"), __builtin_cpu_supports("avx512dq"));
+#else
     return 1;
+#endif
 }
 
 struct Row
@@ -125,13 +130,20 @@ struct Row
 // CFL 限速由当地重力波速和水流速度 [m/s] 决定，禁止跳过过快流场直接使用显示帧间隔。
 inline double maxWave(const KpuWaterCell *grid, int count)
 {
+    double peak = 0;
 #ifdef ZENITH_WATER_X86
-    if (count % 8 == 0 && denseLanes() == 8)
+    if (count >= 8 && denseLanes() == 8)
     {
-        return wide::maxWave(grid, count);
+        const int full = count - count % 8;
+        peak = wide::maxWave(grid, full);
+        if (!(peak >= 0.))
+        {
+            return -1;
+        }
+        grid += full;
+        count -= full;
     }
 #endif
-    double peak = 0;
     for (int index = 0; index < count; ++index)
     {
         const auto &cell = grid[index];
@@ -151,7 +163,8 @@ inline double maxWave(const KpuWaterCell *grid, int count)
 }
 
 // 掩码缺口代表没有用户地形证据的边界。将有效区段分开镜像，禁止跨空洞产生水流。
-inline bool maskedRow(Row &row, KpuWaterCell *data, const uint8_t *mask, int count, int stride, double lambda)
+template<class Visitor>
+inline bool maskedRow(KpuWaterCell *data, const uint8_t *mask, int count, int stride, const Visitor &submit)
 {
     int cursor = 0;
     while (cursor < count)
@@ -165,7 +178,7 @@ inline bool maskedRow(Row &row, KpuWaterCell *data, const uint8_t *mask, int cou
         {
             ++cursor;
         }
-        if (cursor > start && !row.advance(data + start * stride, cursor - start, stride, lambda))
+        if (cursor > start && !submit(data + start * stride, cursor - start))
         {
             return false;
         }
@@ -173,24 +186,84 @@ inline bool maskedRow(Row &row, KpuWaterCell *data, const uint8_t *mask, int cou
     return true;
 }
 
+#ifdef ZENITH_WATER_X86
+struct Queues
+{
+    KpuWaterCell *lines[maxSize + 1][8];
+    unsigned occupancy[maxSize + 1]{};
+
+    bool submit(KpuWaterCell *start, int length, int stride, double lambda)
+    {
+        auto &n = occupancy[length];
+        lines[length][n++] = start;
+        if (n != 8)
+        {
+            return true;
+        }
+        n = 0;
+        return wide::grouped(lines[length], stride, length, lambda);
+    }
+
+    bool finish(Row &row, int count, int stride, double lambda)
+    {
+        for (int length = 1; length <= count; ++length)
+        {
+            for (unsigned i = 0; i < occupancy[length]; ++i)
+            {
+                if (!row.advance(lines[length][i], length, stride, lambda))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+};
+
+inline bool groupedRows(Row &row, KpuWaterCell *grid, const uint8_t *mask, int lines, int count,
+                        int stride, int step, double lambda)
+{
+    Queues queues;
+    const auto submit = [&](KpuWaterCell *start, int length) {
+        return queues.submit(start, length, stride, lambda);
+    };
+    for (int line = 0; line < lines; ++line)
+    {
+        const int offset = line * step;
+        if (!maskedRow(grid + offset, mask + offset, count, stride, submit))
+        {
+            return false;
+        }
+    }
+    return queues.finish(row, count, stride, lambda);
+}
+#endif
+
 inline bool sweep(Row &row, KpuWaterCell *grid, int width, int height, double lambda, bool horizontal,
                   const uint8_t *mask)
 {
     const int lines = horizontal ? height : width;
+    const int count = horizontal ? width : height;
+    const int stride = horizontal ? 1 : width;
 #ifdef ZENITH_WATER_X86
+    if (mask && denseLanes() == 8)
+    {
+        return groupedRows(row, grid, mask, lines, count, stride, horizontal ? width : 1, lambda);
+    }
     if (!mask && lines % 8 == 0 && denseLanes() == 8)
     {
         return wide::sweep(grid, width, height, lambda, horizontal);
     }
 #endif
-    const int count = horizontal ? width : height;
-    const int stride = horizontal ? 1 : width;
+    const auto submit = [&](KpuWaterCell *start, int length) {
+        return row.advance(start, length, stride, lambda);
+    };
     for (int line = 0; line < lines; ++line)
     {
         const int offset = horizontal ? line * width : line;
         if (mask)
         {
-            if (!maskedRow(row, grid + offset, mask + offset, count, stride, lambda))
+            if (!maskedRow(grid + offset, mask + offset, count, stride, submit))
             {
                 return false;
             }
@@ -204,8 +277,9 @@ inline bool sweep(Row &row, KpuWaterCell *grid, int width, int height, double la
 }
 
 // Strang 对称分裂：x 半步、z 全步、x 半步。spacing 为正方形网格边长 [m]。
-inline bool advance(KpuWaterCell *grid, int width, int height, double spacing, double seconds,
-                    const uint8_t *mask = nullptr)
+template<class Source>
+inline bool evolve(KpuWaterCell *grid, int width, int height, double spacing, double seconds,
+                   const uint8_t *mask, const Source &source)
 {
     if (!grid || width < 2 || height < 2 || width > int(maxSize) || height > int(maxSize))
     {
@@ -219,7 +293,8 @@ inline bool advance(KpuWaterCell *grid, int width, int height, double spacing, d
     double remaining = seconds;
     for (int iteration = 0; iteration < 256 && remaining > 0; ++iteration)
     {
-        const double wave = maxWave(grid, width * height);
+        const double peak = maxWave(grid, width * height);
+        const double wave = iteration == 0 ? source(peak) : peak;
         if (!(wave >= 0 && wave <= 1.e5))
         {
             return false;
@@ -241,5 +316,15 @@ inline bool advance(KpuWaterCell *grid, int width, int height, double spacing, d
         remaining -= step;
     }
     return remaining == 0;
+}
+
+// 没有足迹时每个 CFL 子步保留一次全域波速校验。
+inline bool advance(KpuWaterCell *grid, int width, int height, double spacing, double seconds,
+                    const uint8_t *mask = nullptr)
+{
+    const auto same = [](double wave) {
+        return wave;
+    };
+    return evolve(grid, width, height, spacing, seconds, mask, same);
 }
 } // namespace zenith::water

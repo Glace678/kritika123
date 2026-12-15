@@ -12,7 +12,7 @@ const KpuPhysicsV1 *kpu_register_v1(uint32_t abi, uint32_t bytes);
 // 独立可选导出：不改变 v1 表尺寸。present 为 width * height 字节，各项只接受 0 或 1。
 int kpu_water_region(KpuWaterCell *grid, uint32_t width, uint32_t height, double spacing, double seconds,
                      KpuWaterCell *scratch, uint32_t capacity, const uint8_t *present);
-// 查询八行整倍数、稠密区域的分派能力；其余区域逐行标量推进。
+// 查询稠密八行和掩码内八个等长独立区段的分派能力；不足一组仍走标量。
 uint32_t kpu_water_lanes(void);
 
 // 脚部耦合：显式掩码，1..8 条路径，输出容量以字节计。0 失败不提交 grid 与结果，scratch 未定义。

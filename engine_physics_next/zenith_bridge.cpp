@@ -102,16 +102,13 @@ static bool waterInputs(KpuWaterCell *grid, uint32_t width, uint32_t height, Kpu
                 return false;
             }
         }
-        uint32_t used = 0;
+        // 字节或为 1 当且仅当所有项都是 0/1 且至少有一个 1；保留对非法高位的拒绝。
+        uint8_t used = 0;
         for (uint32_t i = 0; i < width * height; ++i)
         {
-            if (present[i] > 1)
-            {
-                return false;
-            }
-            used += present[i];
+            used |= present[i];
         }
-        if (!used)
+        if (used != 1)
         {
             return false;
         }

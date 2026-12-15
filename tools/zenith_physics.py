@@ -164,6 +164,18 @@ def map_water(api, data, source):
 def camera_source(args):
     folder = getattr(args, "ground_cache", None)
     identity = getattr(args, "ground_key", None)
+    index = getattr(args, "stage_index", None)
+    digest = getattr(args, "stage_index_sha256", None)
+    name = getattr(args, "stage", None)
+    sector = getattr(args, "sector", None)
+    if any(value is not None for value in (index, digest, name, sector)):
+        if identity is not None or not all((index, digest, name, folder)) or args.map:
+            raise ValueError("stage requires only a ground cache, stage index and pinned digest")
+        if args.operator not in ("camera", "shot", "duel"):
+            raise ValueError("stage camera does not apply to this operator")
+        from zenith_stage_ground import stage_key
+
+        identity = stage_key(index, digest, name, sector)
     if folder is None and identity is None:
         return args.map
     if args.operator not in ("camera", "shot", "duel") or args.map:
@@ -268,6 +280,10 @@ def options(parser):
     parser.add_argument("--map", type=Path, help="read-only original FE126 exportedmap")
     parser.add_argument("--ground-cache", type=Path, help="private camera height cache")
     parser.add_argument("--ground-key", help="map SHA-256:packet SHA-256 from your trusted local compile")
+    parser.add_argument("--stage-index", type=Path, help="index compiled by zenith_stage_ground.py")
+    parser.add_argument("--stage-index-sha256", help="pin from the trusted local build")
+    parser.add_argument("--stage", help="exact StageList name")
+    parser.add_argument("--sector", help="exact sector; omit to use the authoritative start")
     parser.add_argument("--maps", type=Path, help="directory with original, flat FE126 map files")
     parser.add_argument("--inventory", type=Path, help="require exact map hashes and successful roundtrip")
     parser.add_argument("--sources", type=Path, help="initial water momentum or timed sole paths in JSON")

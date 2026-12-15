@@ -1,5 +1,5 @@
 // 【模块职责】将八条互不依赖的浅水行或列并行推进；与标量版复用相同的压力、限流和岸线公式。
-// 【上游入口与下游输出】无掩码、边长可整分且处理器支持时由浅水步进器调度，其余走标量路径。
+// 【上游入口与下游输出】仅在处理器支持时由浅水步进器调度完整八路或八个等长区段，其余走标量。
 // 【线程模型与不变量】原地单线程，先读取前后邻点，再提交已离开重构窗口的旧单元；禁止收缩乘加。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改计算次序后运行 water_check 的全湿、半干随机逐位对账。
 #pragma once
@@ -227,6 +227,51 @@ struct Strip
     }
 };
 
+// 只接收八条等长、无交错的有效区段。每条各自镜像两端，不把同一掩码行的空洞连起来。
+struct Segments
+{
+    KpuWaterCell *const *starts;
+    int stride;
+
+    Lane pair(int k, int offset) const
+    {
+        const __m256d low = _mm256_loadu_pd(&starts[k][offset].h);
+        const __m256d high = _mm256_loadu_pd(&starts[k + 4][offset].h);
+        return _mm512_maskz_insertf64x4(255, _mm512_castpd256_pd512(low), high, 1);
+    }
+
+    Pack load(int index) const
+    {
+        const int off = stride * index;
+        Pack result = transpose({pair(0, off), pair(1, off), pair(2, off), pair(3, off)});
+        if (stride != 1)
+        {
+            std::swap(result.normal, result.lateral);
+        }
+        return result;
+    }
+
+    void scatter(int k, int offset, Lane value) const
+    {
+        _mm256_storeu_pd(&starts[k][offset].h, _mm512_maskz_extractf64x4_pd(15, value, 0));
+        _mm256_storeu_pd(&starts[k + 4][offset].h, _mm512_maskz_extractf64x4_pd(15, value, 1));
+    }
+
+    void store(int index, Pack updated) const
+    {
+        const int off = index * stride;
+        if (stride != 1)
+        {
+            std::swap(updated.normal, updated.lateral);
+        }
+        const Pack result = transpose(updated);
+        scatter(0, off, result.height);
+        scatter(1, off, result.normal);
+        scatter(2, off, result.lateral);
+        scatter(3, off, result.bed);
+    }
+};
+
 inline Lane loadPair(const KpuWaterCell *source)
 {
     const auto first = _mm256_loadu_pd(&source->h);
@@ -252,6 +297,10 @@ inline double maxWave(const KpuWaterCell *grid, int count)
         if (valid != 255 || less(cells.height, Lane{}) || (equal(cells.height, Lane{}) & ~equal(flux, Lane{})))
         {
             return -1;
+        }
+        if (!less(Lane{}, cells.height))
+        {
+            continue;
         }
         const Mask wet = less(fill(dryDepth), cells.height);
         const Lane speed = _mm512_maskz_div_pd(wet, flux, cells.height);
@@ -283,7 +332,8 @@ inline Flow limit(Flow flux, Lane left, Lane right)
     return flux;
 }
 
-inline bool commit(Strip strip, int index, Pack state, Flow low, Flow high, Lane pressure, double lambda)
+template<class Bundle>
+inline bool commit(const Bundle &strip, int index, Pack state, Flow low, Flow high, Lane pressure, double lambda)
 {
     state.height += lambda * (low.mass - high.mass);
     const Lane left = low.normal - low.rightPressure;
@@ -304,10 +354,11 @@ inline bool commit(Strip strip, int index, Pack state, Flow low, Flow high, Lane
 }
 
 // 流水线延后一格提交，直到相邻供水单元的限流系数已知。每个面两侧共用完全一致的通量。
-inline bool march(Strip strip, int count, double lambda)
+template<class Bundle>
+inline bool march(const Bundle &strip, int count, double lambda)
 {
     Pack active = strip.load(0);
-    Pack following = strip.load(1);
+    Pack following = count == 1 ? active : strip.load(1);
     Pack previous = active;
     Pair pair = predictor(previous, active, following, lambda);
     Flow left = interfaceFlux(mirror(pair.low), pair.low);
@@ -326,7 +377,7 @@ inline bool march(Strip strip, int count, double lambda)
             right.mass = Lane{};
         }
         const Lane currentLimit = fraction(active, left, right, lambda);
-        const Flow shared = limit(left, previousLimit, currentLimit);
+        const Flow shared = index == 0 ? left : limit(left, previousLimit, currentLimit);
         if (index > 0 && !commit(strip, index - 1, previous, previousLeft, shared, previousPressure, lambda))
         {
             return false;
@@ -343,6 +394,11 @@ inline bool march(Strip strip, int count, double lambda)
     return commit(strip, count - 1, previous, previousLeft, left, previousPressure, lambda);
 }
 
+inline bool grouped(KpuWaterCell *const *starts, int stride, int count, double lambda)
+{
+    return march(Segments{starts, stride}, count, lambda);
+}
+
 inline bool sweep(KpuWaterCell *grid, int width, int height, double lambda, bool horizontal)
 {
     const int lines = horizontal ? height : width;
@@ -352,7 +408,7 @@ inline bool sweep(KpuWaterCell *grid, int width, int height, double lambda, bool
     static_assert(sizeof(KpuWaterCell) == 4 * sizeof(double));
     for (int line = 0; line < lines; line += 8)
     {
-        if (!march({grid + step * line, stride, step}, count, lambda))
+        if (!march(Strip{grid + step * line, stride, step}, count, lambda))
         {
             return false;
         }

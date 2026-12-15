@@ -3,6 +3,7 @@
 // 【线程模型与不变量】单线程；禁止将低于零的结果截断后再统计，非法输入不改变持有者状态。
 // 【安全修改指南（供人类与轻量 AI 阅读）】更改网格或步长后复核简单波的无交叉时间和墙面反射范围。
 #include "zenith_bridge.h"
+#include "../zenith/physics/shallow_water.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -224,6 +225,23 @@ void randomFloods(const KpuPhysicsV1 &api)
     require(peakDrift < 1.e-13 && peakFlow > .1, "flood failure");
 }
 
+void manualStrips(Grid &cells)
+{
+    // 不经运行时分派。此组深度不超过 1，两个方向初速绝对值不超过 1，
+    // 故 .01*(1+sqrt(9.81)) < .65*.08，一个 CFL 步足够。
+    zenith::water::Row row;
+    for (int stage = 0; stage < 3; ++stage)
+    {
+        const int stride = stage == 1 ? 8 : 1;
+        const double lambda = stage == 1 ? .125 : .0625;
+        for (int i = 0; i < 8; ++i)
+        {
+            KpuWaterCell *first = cells.data() + (stage == 1 ? i : i * 8);
+            require(row.advance(first, 8, stride, lambda), "explicit reference failed");
+        }
+    }
+}
+
 void checkStrips(const KpuPhysicsV1 &api)
 {
     std::array<uint8_t, 64> mask{};
@@ -241,10 +259,14 @@ void checkStrips(const KpuPhysicsV1 &api)
             cell = {depth, depth * draw(random), depth * draw(random), bottom};
         }
         auto scalar = dense;
+        auto segmented = dense;
         move(api, dense, scratch, 8, .08, .01);
-        const int ok = kpu_water_region(scalar.data(), 8, 8, .08, .01, scratch.data(), 64, mask.data());
-        require(ok, "masked scalar failed");
-        if (std::memcmp(dense.data(), scalar.data(), 64 * sizeof(KpuWaterCell)))
+        manualStrips(scalar);
+        const int ok = kpu_water_region(segmented.data(), 8, 8, .08, .01, scratch.data(), 64, mask.data());
+        require(ok, "masked split failed");
+        const auto bytes = 64 * sizeof(KpuWaterCell);
+        if (std::memcmp(dense.data(), scalar.data(), bytes)
+            || std::memcmp(segmented.data(), scalar.data(), bytes))
         {
             std::cerr << "dense/segmented mismatch: " << seed << "\n";
             throw std::runtime_error("water strip mismatch");
@@ -282,6 +304,11 @@ int main()
     require(!kpu_register_v1(2, sizeof(KpuPhysicsV1)), "wrong version accepted");
     require(!kpu_register_v1(1, sizeof(KpuPhysicsV1) - 1), "wrong table length accepted");
     std::cout << std::setprecision(17) << "{";
+    for (unsigned mask = 0; mask < 16; ++mask)
+    {
+        const unsigned width = zenith::water::lanesFor(mask & 1, mask & 2, mask & 4, mask & 8);
+        require(width == (mask == 15 ? 8 : 1), "incomplete CPU feature set selected wide kernel");
+    }
     invalid(*api);
     checkStrips(*api);
     randomFloods(*api);

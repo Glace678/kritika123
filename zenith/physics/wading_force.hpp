@@ -8,11 +8,34 @@
 
 namespace zenith::water::wading
 {
+// 首次扫掠已验证原网格。足迹只写阻力中心和挤水邻格，逐个记录它们写回后的最大波速。
+// 只有上界仍满足本次完整步长才可复用；可能分步或出现非法值时必须复算最终网格。
+struct WaveBound
+{
+    double upper;
+
+    void changed(const KpuWaterCell &cell)
+    {
+        const double value = maxWave(&cell, 1);
+        upper = value >= 0. ? std::max(upper, value) : std::numeric_limits<double>::infinity();
+    }
+
+    double pick(const Layer &lake) const
+    {
+        if (upper == 0. || (upper <= 1.e5 && .65 * lake.spacing / upper >= lake.dt))
+        {
+            return upper;
+        }
+        return maxWave(lake.data, lake.width * lake.height);
+    }
+};
+
 struct Contact
 {
     Layer lake;
     Foot foot;
     KpuFootExchange &receipt;
+    WaveBound &bound;
     int selected = -1;
     int priority = -1;
 
@@ -28,6 +51,7 @@ struct Contact
         const double beforeZ = cell.hv;
         cell.hu += x / scale;
         cell.hv += z / scale;
+        bound.changed(cell);
         foot.velocity.x -= x / foot.mass;
         foot.velocity.z -= z / foot.mass;
         receipt.water_impulse[0] += scale * (cell.hu - beforeX);
@@ -54,6 +78,8 @@ struct Contact
         const double force = std::min(desired, cap);
         low -= force / scale;
         high += force / scale;
+        bound.changed(left);
+        bound.changed(right);
         receipt.radial_work += relative * force + .5 * inverse * force * force;
     }
 
@@ -137,22 +163,25 @@ inline bool drive(Layer lake, const KpuFootPath *paths, unsigned count, KpuFootE
     {
         return false;
     }
-    const double wave = maxWave(lake.data, lake.width * lake.height);
-    if (!(wave >= 0. && wave <= 1000.))
-    {
-        return false;
-    }
     int probes[limit]{};
-    for (unsigned i = 0; i < count; ++i)
-    {
-        Contact transaction{lake, {}, out[i]};
-        if (!transaction.apply(paths[i]))
+    const auto couple = [&](double wave) {
+        if (!(wave >= 0. && wave <= 1000.))
         {
-            return false;
+            return -1.;
         }
-        probes[i] = transaction.selected;
-    }
-    if (!advance(lake.data, lake.width, lake.height, lake.spacing, lake.dt, lake.mask))
+        WaveBound bound{wave};
+        for (unsigned i = 0; i < count; ++i)
+        {
+            Contact transaction{lake, {}, out[i], bound};
+            if (!transaction.apply(paths[i]))
+            {
+                return -1.;
+            }
+            probes[i] = transaction.selected;
+        }
+        return bound.pick(lake);
+    };
+    if (!evolve(lake.data, lake.width, lake.height, lake.spacing, lake.dt, lake.mask, couple))
     {
         return false;
     }
