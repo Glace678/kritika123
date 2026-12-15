@@ -182,6 +182,10 @@ def dispatch(api, data, args):
         return camera(api, data, args.map)
     if args.map and args.operator not in ("map-water", "duel"):
         raise ValueError("--map requires shot, camera, duel or map-water")
+    if args.operator == "replay":
+        from zenith_physics_replay import replay
+
+        return replay(api, data)
     if args.operator == "cloth":
         from zenith_physics_cloth import cloth
 
@@ -242,7 +246,7 @@ def run(args):
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
     additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera", "shot", "labels", "cloth")
-    parser.add_argument("operator", choices=modes + additional)
+    parser.add_argument("operator", choices=modes + additional + ("replay",))
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")

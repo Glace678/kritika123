@@ -20,6 +20,7 @@ constexpr double dt = 1.0 / 60.0;
 constexpr int maxHp = 10000;
 constexpr int maxLoss = maxHp * 35 / 100;
 constexpr unsigned maxRewind = 9;
+constexpr int comboLifetime = 45;
 constexpr unsigned window = 32;
 constexpr unsigned frameBytes = 304;
 enum Counter

@@ -46,6 +46,14 @@
 <label>带 2<input id="dye2" type="color" value="#ba8bec"></label>
 <label>带 3<input id="dye3" type="color" value="#f2b969"></label></div>
 <p>染色依据几何的 UV 预览带，并非原角色材质。景深使用预览镜头与物距。</p></details>
+<details><summary>实际渲染链 · 实验</summary>
+<label>预览效果 <select id="optic-profile" disabled><option value="legacy">原预览</option>
+<option value="spatial">结构张量空间重建</option><option value="cel">赛璐璐与深度边缘光</option>
+<option value="combined">赛璐璐与空间重建</option></select></label>
+<label>3D 内部分辨率 <select id="optic-scale"><option value="0.50">50%</option>
+<option value="0.67">67%</option><option value="0.77">77%</option><option value="1.00">100%</option></select></label>
+<output id="optic-report">关闭</output>
+<p>2D 控件独立于低分辨率 3D；尚无训练残差、原版材质或游戏时域标签。</p></details>
 </div>
 <div id="face-tools" hidden>
 <label>光源方位 <input id="azimuth" type="range" min="-180" max="180" value="0"></label>

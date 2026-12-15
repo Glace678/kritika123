@@ -108,6 +108,7 @@ def duel(api, data, path=None):
     frames = data["frames"]
     if not isinstance(frames, list) or not 1 <= len(frames) <= 108000:
         raise ValueError("provide 1..108000 frames")
+    record = integer(data.get("record", 0), 0, min(600, len(frames)))
     seats = owners(data)
     revisions = commands(data, len(frames), seats)
     mode = BACKENDS.index(data.get("backend", "scalar"))
@@ -120,6 +121,10 @@ def duel(api, data, path=None):
         raise RuntimeError("cannot allocate duel room")
     camera = None
     try:
+        if record:
+            from zenith_physics_replay import arm, collect
+
+            arm(native, room)
         if "camera" in data:
             from zenith_physics_camera import DuelCamera
 
@@ -127,6 +132,8 @@ def duel(api, data, path=None):
         elif path:
             raise ValueError("--map in duel requires camera settings")
         result = replay(native, room, frames, revisions, camera)
+        if record:
+            result["archive"] = collect(native, room, record)
         if camera:
             result["camera"] = camera.result()
         result.update(backend=BACKENDS[mode], bytes_per_tick=SIZE, tick_hz=60)

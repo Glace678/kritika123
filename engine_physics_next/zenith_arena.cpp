@@ -13,10 +13,13 @@
 #pragma GCC optimize("no-tree-vectorize")
 #endif
 #include "../zenith/physics/arena.hpp"
+#include "../zenith/physics/duel_recorder.hpp"
+#include "../zenith/physics/duel_playback.hpp"
 
 struct KpuDuel
 {
     zenith::duel::Arena room;
+    std::unique_ptr<zenith::duel::FlightRecorder> recorder{};
 };
 
 namespace
@@ -85,13 +88,29 @@ extern "C" KpuDuel *kpu_duel_create(uint64_t first, uint64_t second, uint32_t mo
 extern "C" int kpu_duel_step(KpuDuel *duel, uint32_t first, uint32_t second)
 {
     const ControlWord ieee;
-    return duel && duel->room.advance(first, second);
+    if (!duel || !duel->room.advance(first, second))
+    {
+        return 0;
+    }
+    if (duel->recorder)
+    {
+        duel->recorder->publish(duel->room, 0);
+    }
+    return 1;
 }
 
 extern "C" int kpu_duel_correct(KpuDuel *duel, uint64_t tick, uint64_t uid, uint32_t input)
 {
     const ControlWord ieee;
-    return duel && duel->room.correct(tick, uid, input);
+    if (!duel || !duel->room.correct(tick, uid, input))
+    {
+        return 0;
+    }
+    if (duel->recorder)
+    {
+        duel->recorder->publish(duel->room, unsigned(tick));
+    }
+    return 1;
 }
 
 extern "C" uint32_t kpu_duel_history(KpuDuel *duel, uint64_t tick, uint8_t *dst, uint32_t bytes)
@@ -110,4 +129,45 @@ extern "C" void kpu_duel_release(KpuDuel *duel)
         duel->~KpuDuel();
         std::free(duel);
     }
+}
+
+extern "C" uint32_t kpu_duel_record_bytes(void)
+{
+    return sizeof(zenith::duel::FlightRecorder);
+}
+
+extern "C" int kpu_duel_record(KpuDuel *duel)
+{
+    if (!duel || duel->recorder)
+    {
+        return 0;
+    }
+    using zenith::duel::FlightRecorder;
+    auto next = std::unique_ptr<FlightRecorder>(new (std::nothrow) FlightRecorder{});
+    if (!next || !next->bind(duel->room))
+    {
+        return 0;
+    }
+    duel->recorder = std::move(next);
+    return 1;
+}
+
+extern "C" uint32_t kpu_duel_clip(const KpuDuel *duel, uint32_t count, uint8_t *dst, uint32_t bytes)
+{
+    if (!duel || !duel->recorder)
+    {
+        return 0;
+    }
+    return duel->recorder->copy(count, dst, bytes);
+}
+
+extern "C" uint32_t kpu_duel_play(const uint8_t *src, uint32_t bytes, uint32_t mode,
+                                   uint8_t *dst, uint32_t capacity)
+{
+    if (!zenith::duel::supported(mode))
+    {
+        return 0;
+    }
+    const ControlWord ieee;
+    return zenith::duel::ReplayReader(mode, src, bytes).playback(dst, capacity);
 }

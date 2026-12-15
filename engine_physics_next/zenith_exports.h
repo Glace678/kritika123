@@ -25,6 +25,13 @@ int kpu_duel_correct(KpuDuel *duel, uint64_t tick, uint64_t uid, uint32_t input)
 uint32_t kpu_duel_history(KpuDuel *duel, uint64_t tick, uint8_t *dst, uint32_t bytes);
 void kpu_duel_release(KpuDuel *duel);
 
+// 可选记录：仅开局前安装；并发读者必须在释放前退出。1..600 取末尾，0 取自动捕获的首个终局片段。
+// 片段缓冲上限 15652 字节；播放只输出逐帧 DUL1（每帧 304 字节），不能恢复线上房间。失败不写输出。
+uint32_t kpu_duel_record_bytes(void);
+int kpu_duel_record(KpuDuel *duel);
+uint32_t kpu_duel_clip(const KpuDuel *duel, uint32_t count, uint8_t *dst, uint32_t bytes);
+uint32_t kpu_duel_play(const uint8_t *src, uint32_t bytes, uint32_t mode, uint8_t *dst, uint32_t capacity);
+
 // 任意局部场景剖平面：点法线/切线允许全零，UV 线性插值，盖面有单独法向和切向。
 typedef struct KpuSurfaceVertex
 {

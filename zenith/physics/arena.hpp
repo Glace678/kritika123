@@ -113,7 +113,7 @@ inline void score(Actor &source, Actor &target, Counts &counts)
     defender[Hp] -= lost;
     defender[Loss] += lost;
     defender[Combo]++;
-    defender[Life] = 45;
+    defender[Life] = comboLifetime;
     const int credit = (lost * 100) / maxHp + (target.y > 0 ? 1 : 0);
     defender[Gauge] = std::min(28, defender[Gauge] + credit);
     if (defender[Armor] == 0 && !target.held())
@@ -130,6 +130,8 @@ inline bool valid(unsigned word)
 
 class Arena
 {
+    friend class FlightRecorder;
+    friend class ReplayReader;
     std::array<Frame, window> ring{};
     std::uint64_t current = 0;
     const unsigned mode;

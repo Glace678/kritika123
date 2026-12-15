@@ -39,3 +39,7 @@ EXPORTS
     kpu_fabric_advance
     kpu_fabric_read
     kpu_fabric_release
+    kpu_duel_record_bytes
+    kpu_duel_record
+    kpu_duel_clip
+    kpu_duel_play

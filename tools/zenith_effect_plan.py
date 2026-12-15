@@ -13,6 +13,7 @@ from struct import unpack_from
 
 from zenith_effect_map import emitters, resource_name, sunlight
 from zenith_effect_sampler import SampleCloud, Support
+from zenith_effect_overlay import audit, clear_environment
 
 HEAT = re.compile(r"(?:torch|brazier|fire|lamp|furnace|lava)(?=\d|_|\.)")
 LIGHT = re.compile(r"(?:fire|flame|torch|lamp|glow)(?=\d|_|\.|red|blue|white)")
@@ -154,4 +155,10 @@ def scene_plan(digest, objects, rows, water, sun):
 
 def inspected_plan(view):
     objects = [(i, name, unpack_from("<16f", view.body, at - 52)) for i, name, xyz, at in view.objects()]
-    return scene_plan(view.sha, objects, list(emitters(view)), view.pools(), sunlight(view))
+    report = scene_plan(view.sha, objects, list(emitters(view)), view.pools(), sunlight(view))
+    if not clear_environment(view):
+        report["unverified"].append("environment_layer")
+        report["deferred"] = len(report["additions"])
+        report["additions"] = []
+    report["binaryAudit"] = audit(view, report["additions"])
+    return report

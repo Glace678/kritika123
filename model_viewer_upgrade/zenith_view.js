@@ -6,6 +6,7 @@
 'use strict';
 
 import {compileProgram, linearColor, OKLAB_SHADER, ThinLens} from '/zenith-optics.js';
+import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
 
 const byId = id => document.getElementById(id);
 const status = byId('status');
@@ -117,6 +118,14 @@ class GeometryViewport {
   }
 
   draw() {
+    const profile = byId('optic-profile').value;
+    if (profile !== 'legacy' && this.opticSources) {
+      this.drawOptics(profile);
+      return;
+    }
+    byId('optic-report').value = '关闭';
+    byId('dof').disabled = false;
+    this.canvas.dataset.opticsMode = 'legacy';
     const gl = this.gl;
     const width = this.canvas.width;
     const height = this.canvas.height;
@@ -144,12 +153,72 @@ class GeometryViewport {
     }
   }
 
-  applyDye() {
+  drawOptics(profile) {
+    try {
+      this.renderOptics(profile);
+    } catch (error) {
+      byId('optic-profile').value = 'legacy';
+      this.draw();
+      byId('optic-report').value = error.message;
+    }
+  }
+
+  configureOptics() {
+    if (this.optics) {
+      return;
+    }
+    const gl = this.gl;
+    this.optics = new OpticsLayer(gl, this.opticSources);
+    this.lightProgram = compileProgram(gl, GLSL_VERTEX, geometryLighting(this.opticSources));
+    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]'];
+    this.lightUniform = Object.fromEntries(names.map(name =>
+      [name, gl.getUniformLocation(this.lightProgram, name)]));
+  }
+
+  renderOptics(profile) {
+    this.configureOptics();
+    const gl = this.gl;
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    const lighting = profile === 'cel' || profile === 'combined';
+    const spatial = profile === 'spatial' || profile === 'combined';
+    const scale = spatial ? Number(byId('optic-scale').value) : 1;
+    const dimensions = this.optics.begin(width, height, scale);
+    this.drawToBuffer(lighting, width / height);
+    this.optics.display(width, height, spatial, lighting);
+    byId('dof').disabled = true;
+    const text = dimensions.join('×') + ' → ' + width + '×' + height + ' · ' + this.optics.sceneFormat;
+    byId('optic-report').value = text;
+    this.canvas.dataset.opticsMode = profile;
+  }
+
+  drawToBuffer(lighting, aspect) {
+    const gl = this.gl;
+    const radians = Math.PI / 180;
+    const uniform = lighting ? this.lightUniform : this.uniform;
+    gl.useProgram(lighting ? this.lightProgram : this.program);
+    this.applyDye(uniform);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniform1f(uniform.aspect, aspect);
+    gl.uniform2f(uniform.rotation, Number(byId('rotation').value) * radians,
+      Number(byId('tilt').value) * radians);
+    if (byId('outline').checked) {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      gl.uniform1f(uniform.shell, .0055);
+      gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+      gl.disable(gl.CULL_FACE);
+    }
+    gl.uniform1f(uniform.shell, 0);
+    gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+  }
+
+  applyDye(uniform = this.uniform) {
     const active = byId('dye').checked;
-    this.gl.uniform1i(this.uniform.applyDye, active ? 1 : 0);
+    this.gl.uniform1i(uniform.applyDye, active ? 1 : 0);
     if (active) {
       const colors = ['dye1', 'dye2', 'dye3'].flatMap(id => linearColor(byId(id).value));
-      this.gl.uniform3fv(this.uniform['dyes[0]'], colors);
+      this.gl.uniform3fv(uniform['dyes[0]'], colors);
     }
   }
 }
@@ -431,6 +500,9 @@ function controls() {
   for (const key of ['outline', 'rotation', 'tilt', 'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
+  for (const key of ['optic-profile', 'optic-scale']) {
+    byId(key).addEventListener('change', () => painter?.draw());
+  }
   for (const key of ['azimuth', 'softness', 'field']) {
     byId(key).addEventListener('input', drawFace);
   }
@@ -451,6 +523,12 @@ async function start() {
   controls();
   try {
     painter = new GeometryViewport(byId('mesh-canvas'));
+    readOpticsSources().then(sources => {
+      painter.opticSources = sources;
+      byId('optic-profile').disabled = false;
+    }).catch(error => {
+      byId('optic-report').value = error.message;
+    });
   } catch (error) {
     status.textContent = error.message;
   }

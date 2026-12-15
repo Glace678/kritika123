@@ -25,6 +25,8 @@ CORE += ../zenith/physics/sweep.hpp ../zenith/physics/convex_distance.hpp
 CORE += ../zenith/physics/mesh_slice.hpp ../zenith/physics/cap_loops.hpp
 CORE += ../zenith/physics/motion_math.hpp ../zenith/physics/ribbon.hpp
 CORE += ../zenith/physics/arena.hpp ../zenith/physics/arena_motion.hpp ../zenith/physics/arena_frame.hpp
+CORE += ../zenith/physics/duel_packet.hpp ../zenith/physics/duel_recorder.hpp
+CORE += ../zenith/physics/duel_playback.hpp
 BASIC_LIB = $(OUT)/libkritika_phys_next.so
 ULTRA_LIB = $(OUT)/libkritika_physics_next.so
 all: $(BASIC_LIB) check
