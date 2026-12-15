@@ -14,6 +14,7 @@ from pathlib import Path
 
 from p9_turbo_v5_mapload_compiler import PRIVATE_TYPES, asset_index
 from zenith_preload_actors import ActorGraph
+from zenith_actor_tables import actor_table
 from zenith_preload_class import avatar, merge_profile
 from zenith_preload_schedule import build_schedules, quantity, require
 from zenith_preload_store import sha
@@ -56,10 +57,13 @@ def prepare(args):
 
 
 def cached_files(cache_root, resource):
-    index, _, _ = asset_index(resource, PRIVATE_TYPES)
+    index, _, _ = asset_index(resource, PRIVATE_TYPES | {".xml"})
     keys = (cache_root / "keys.txt").read_text(encoding="utf-8").splitlines()
     require(0 < len(set(keys)) == len(keys) <= 20000, "ambiguous cache keys")
     require(set(keys) <= index.keys(), "cache contains unknown files")
+    for key in keys:
+        if key.endswith(".xml"):
+            require(actor_table(key), "unknown actor XML in verified pack")
     return {key: index[key] for key in keys}
 
 
@@ -122,8 +126,7 @@ def report(args):
     return result
 
 
-def cli():
-    parser = argparse.ArgumentParser()
+def options(parser):
     parser.add_argument("--sdb", type=Path, required=True)
     parser.add_argument("--handoff", type=Path, required=True)
     parser.add_argument("--preview-out", type=Path, required=True)
@@ -135,20 +138,38 @@ def cli():
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--resource", type=Path)
     parser.add_argument("--report", type=Path, required=True)
-    args = parser.parse_args()
+    parser.set_defaults(handler=run, parser=parser)
+
+
+def validate(args):
+    parser = args.parser
     if (args.avatar is None) != (args.class_xml is None):
         parser.error("provide --avatar and --class-xml together")
     if args.exercise and (args.resource is None or args.cache is None):
         parser.error("--exercise requires --resource and --cache")
-    return args
 
 
-def main():
-    args = cli()
+def run(args):
+    validate(args)
     result = report(args)
     with args.report.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, sort_keys=True, indent=2)
     print(json.dumps(result["totals"]))
+    return 0
+
+
+def register(subparsers):
+    options(subparsers.add_parser("preload", help="check local stage and actor cache inputs"))
+
+
+def cli():
+    parser = argparse.ArgumentParser()
+    options(parser)
+    return parser.parse_args()
+
+
+def main():
+    return run(cli())
 
 
 if __name__ == "__main__":

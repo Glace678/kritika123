@@ -137,13 +137,25 @@ def stage_key(path, expected, name, sector):
     return identity
 
 
-def main():
-    cli = argparse.ArgumentParser(description="Compile a camera index from local, pinned inputs")
+def options(cli):
     for name in ("sdb", "handoff", "inventory", "ground-cache", "output"):
         cli.add_argument("--" + name, required=True, type=Path)
     for key in ("handoff", "catalog", "inventory"):
         cli.add_argument("--" + key + "-sha256", required=True)
-    args = cli.parse_args()
+    cli.set_defaults(handler=run)
+
+
+def register(subparsers):
+    options(subparsers.add_parser("stage-ground", help="index verified camera terrain by stage and sector"))
+
+
+def main():
+    cli = argparse.ArgumentParser(description="Compile a camera index from local, pinned inputs")
+    options(cli)
+    return run(cli.parse_args())
+
+
+def run(args):
     try:
         data = compile_index(args)
         encoded = json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8")

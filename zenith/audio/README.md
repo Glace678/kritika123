@@ -1,0 +1,78 @@
+# 自有混音器：离线验证与可选的宿主注册
+
+这里没有任何原版声库、预编译二进制或向游戏进程写入的操作。默认不加载、不注册。
+从客户端仓库根目录执行。先使用自己信任的编译器构建，不要把未知动态库传给 `--library`。
+
+## 用本机运行一组真实的回调测试
+
+```sh
+mkdir -p scratch-zenith
+g++ -std=c++20 -O3 -ffp-contract=off -fno-rtti -fno-exceptions -fPIC -shared \
+  -fvisibility=hidden zenith/audio/callback.cpp -o scratch-zenith/libp14mix.so
+g++ -std=c++20 -O3 -ffp-contract=off -fno-builtin zenith/audio/callback.cpp \
+  tools/zenith_audio_host.cpp -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=_Znwm,--wrap=_Znam \
+  -o scratch-zenith/host
+scratch-zenith/host
+```
+
+最后一步是 Linux x86-64 GNU 链接器下的测试程序。CSV 每行依次为模式编号、并发打击音数、
+已链接目标的五种分配入口调用次数、累计输出能量、100 个独立 1024 帧块的墙钟纳秒数。
+每次执行覆盖单声源、单撞击以及八个并行撞击。它不统计其他共享库或操作系统内部的分配。
+程序先以真正的分配确认计数生效，再验证注册、旁通、格式错误静音、停流和事件队列容量。
+Windows 交叉构建仅供有合法宿主的开发人员做静态 ABI 核查：
+
+```sh
+i686-w64-mingw32-g++ -std=c++20 -O3 -fno-exceptions -fno-rtti -ffp-contract=off -static -shared \
+  -Wl,--major-os-version,4,--minor-os-version,0,--major-subsystem-version,4,--minor-subsystem-version,0 \
+  zenith/audio/callback.cpp zenith/audio/mixer.def -o scratch-zenith/zenith_mix.dll
+```
+
+## 生成可以试听的文件
+
+输入为 48 kHz、16 位、小端 PCM WAV。输出总是相同帧数的立体声新文件。在输入末尾预留静音，
+否则传播延迟及两秒衰减会在输入结束时截断。失效输入、非法事件和超过八个声部均拒绝发布。
+
+```sh
+python3 -m kritika_client_toolkit audio source --library scratch-zenith/libp14mix.so \
+  --events scene.json --input mono.wav --output headphones.wav
+```
+
+`scene.json` 示例：左侧 45°、距离 2 m、径向速度为零。方向向量顺序固定为前、左、上。
+
+```json
+[{"frame":0,"op":"scene","direction":[1,1,0],"meters":2,"speed":0}]
+```
+
+- `pass`：立体声旁通。有限输入保持原值。禁止使用事件。
+- `source`：一条独立的单声道流。速度 m/s，负值接近。距离 0.25–90 m，速度 ±90 m/s。
+- `music`：立体声输入，只支持 `{"frame":0,"op":"accent"}` 一类指令，用来试听节拍恢复。
+- `impact`：立体声背景，加上通过上述场景传播的独立撞击声。支持 `scene`、`strike`、`route` 和 `accent`。
+
+```json
+[
+  {"frame":0,"op":"strike","surface":"glass","combo":4,"breaking":true,"impulse":2},
+  {"frame":4800,"op":"route","slot":"walk:water","length_ms":350,"combo":0,"breaking":false,"impulse":1}
+]
+```
+
+`surface` 可为 body、armor、glass、ice、stone、water、wood、snow、grate、sand。
+`impulse` 是混音器的正输入强度，不能超过 10000；预设是设计参数，并非实测游戏物体。
+`route` 另需 `--sound` 指定自己本地的 SoundInfo.xml，通过已有 P9 Mixer 的最小间隔、
+声部预算和增益路由。它触发这里的合成器，不读取声音资源，也不把风格预设当原游戏事件 ID。
+事件以零起点样本帧递增，允许同一帧多条指令，控制队列最多 64 条。
+
+## 对接边界与测量解释
+
+由宿主独占启停，先停流，再调用 `kz_start(mode,48000)`（编号顺序 0 pass、1 source、2 impact、
+3 music）。宿主主动传入自己已经提供的双声道注册函数 `kz_attach(registrar)`，不能用于单声源模式。
+Win32 注册方与回调均为 stdcall，自有 kz_* 导出为 cdecl。注销前必须等待所有音频线程结束当前读取，
+再调用 `kz_stop()`，确认注销后才可释放代码。准实时控制是单生产者和单消费者，不能有第二个写者。
+状态统计只在停流或显式串行调用间读取。独立 `kz_pcm` 与注册回调互斥。此路径不扫描或装载游戏模块。
+
+方向使用三阶实球谐 16 项和球形头近似。三节方向 FIR 是设计曲线，不是个体耳廓脉冲响应。
+声头旋转和动作事件需宿主提供；整段混合完成的声音不能还原为单个脚步声。
+低通器为因果 SVF，不是离线前后向零相位处理。停止或开始声源没有自动填入的历史样本。
+非旁通输出用平滑限幅保护。按
+[ITU-R BS.1770-4 附件二](https://www.itu.int/dms_pubrec/itu-r/rec/bs/R-REC-BS.1770-4-201510-S!!PDF-E.pdf)
+四相滤波器选取保守余量，本模块不代替全库响度审计。
+没有实际 FMOD、源游戏音频、Windows 真机或听者定位实测时，不能据此宣称 GV-68、113、114 通过。

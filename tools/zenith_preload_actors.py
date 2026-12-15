@@ -13,12 +13,13 @@ from xml.etree import ElementTree
 from p6_assets import key
 from p9_turbo_v5_mapload_compiler import asset_index
 from zenith_preload_sdb import require
+from zenith_actor_tables import actor_table, table_links
 from zenith_preload_store import sha
 
 MODEL = ".modelinfo"
 MESH = ".meshinfo"
 DOCUMENTS = {MODEL: "ModelInfo", MESH: "MeshInfo"}
-CORE = {MODEL, MESH, ".mesh", ".bone", ".anim"}
+CORE = {MODEL, MESH, ".mesh", ".meshcluster", ".bone", ".anim"}
 IMAGES = {".tga", ".dds"}
 
 
@@ -84,6 +85,7 @@ def parse_document(name, raw):
 class Expansion:
     core: set = field(default_factory=set)
     images: set = field(default_factory=set)
+    optional: set = field(default_factory=set)
     unknown: set = field(default_factory=set)
     missing: set = field(default_factory=set)
     external: set = field(default_factory=set)
@@ -95,7 +97,8 @@ class ActorGraph:
         anchor = Path(root)
         require(anchor.is_dir() and not anchor.is_symlink(), "expected asset root")
         self.root = anchor.resolve()
-        self.files, _, _ = asset_index(self.root, set(DOCUMENTS))
+        self.files, _, _ = asset_index(self.root, set(DOCUMENTS) | {".xml"})
+        self.options = {}
         self.links = {}
         self.digests = {}
         self.missing = set()
@@ -115,7 +118,12 @@ class ActorGraph:
         require(0 < pathname.stat().st_size == sizes[name] <= 4 << 20, "actor length drift")
         raw = pathname.read_bytes()
         require(len(raw) == sizes[name], "actor length changed")
-        value = parse_document(name, raw)
+        kind = actor_table(name)
+        if kind:
+            value, choices = table_links(decode(raw, kind), name, virtual)
+            self.options[name] = choices
+        else:
+            value = parse_document(name, raw)
         self.digests[name] = sha256(raw).hexdigest()
         self.links[name] = value
         if name.endswith(MODEL) and not any(k.endswith(MESH) for k in value):
@@ -132,12 +140,13 @@ class ActorGraph:
         found.core.add(name)
         if sizes.get(name) is None:
             found.external.add(name)
-        if PurePosixPath(name).suffix not in DOCUMENTS:
+        if PurePosixPath(name).suffix not in DOCUMENTS and not actor_table(name):
             return
         children = self.links_for(name, sizes)
         if children is None:
             found.missing.add(name)
             return
+        found.optional.update(self.options.get(name, ()))
         found.active.add(name)
         for child in sorted(children):
             self.expand(child, sizes, found)
@@ -145,7 +154,7 @@ class ActorGraph:
 
     def expand(self, name, sizes, found):
         suffix = PurePosixPath(name).suffix
-        if suffix in CORE:
+        if suffix in CORE or actor_table(name):
             self.visit(name, sizes, found)
         elif suffix in IMAGES:
             found.images.add(name)
@@ -160,10 +169,22 @@ class ActorGraph:
                 self.visit(name, sizes, found)
         return found
 
+    def replacements(self, names, sizes):
+        found = Expansion()
+        for name in sorted(names):
+            self.visit(name, sizes, found)
+        require(not found.optional, "nested gear replacement requires review")
+        return found
+
     def apply(self, plan, sizes):
         immediate = plan.entry | plan.start_waves
         first = self.expand_group(immediate, sizes)
         rest = self.expand_group(plan.later - immediate, sizes)
+        alternatives = self.replacements(first.optional | rest.optional, sizes)
+        plan.counts["replacement_candidates"] += len(first.optional | rest.optional)
+        plan.counts["replacement_missing"] += len(alternatives.missing)
+        plan.counts["replacement_unknown"] += len(alternatives.external | alternatives.unknown)
+        plan.later.update(alternatives.core | alternatives.images)
         plan.entry.update(first.core)
         plan.later.update(first.images | rest.core | rest.images)
         plan.later.difference_update(plan.entry)
@@ -181,7 +202,8 @@ class ActorGraph:
         for name, digest in self.digests.items():
             require(sha(self.files[name]) == digest, "actor changed during scheduling")
         serial = json.dumps(self.digests, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-        return dict(documents=len(self.links), missing=len(self.missing), unsupported=len(self.opaque),
+        return dict(documents=len(self.links), configuration_tables=len(self.options),
+                    missing=len(self.missing), unsupported=len(self.opaque),
                     models_without_static_mesh=len(self.unbound),
                     counts=dict(self.edges), sha256=sha256(serial.encode()).hexdigest(),
                     entry_waves="all spawn candidates in the entry sector, not actual appearance time")
