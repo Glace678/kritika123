@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】发束不是角色原网；接触只对给定胶囊和共旋轨迹成立，不外推真实皮肤净空。
 #pragma once
 #include "material_rods.hpp"
+#include <bit>
 #include <cstdint>
 
 namespace zenith::fabric
@@ -69,7 +70,7 @@ struct State
             }
             else
             {
-                const Vector delta = logTurn(previous[i].inverse() * old);
+                const Vector delta = materialTurn(previous[i].inverse() * old);
                 frame[i] = update(old, clampLength(delta * .93, .3));
             }
             previous[i] = old;
@@ -77,9 +78,71 @@ struct State
     }
 };
 
+// 低 16 位为起点已到的盒，高 16 位为终点未过的盒。端桶饱和，只能多留候选。
+// 轨迹两端桶做或，再逐轴合取；真正判定仍调用原坐标上的窄相投影。
+struct AxisBins
+{
+    static constexpr int buckets = 64;
+    unsigned spans[buckets]{};
+
+    static int bin(double x)
+    {
+        return int(std::min(63., std::max(0., x * 32. + 32.)));
+    }
+
+    void insert(double low, double high, unsigned bit)
+    {
+        spans[bin(low)] |= bit;
+        spans[bin(high)] |= bit << 16;
+    }
+
+    void close()
+    {
+        for (int i = 1; i < buckets; ++i)
+        {
+            spans[i] |= spans[i - 1] & 0xffffU;
+            spans[buckets - i - 1] |= spans[buckets - i] & 0xffff0000U;
+        }
+    }
+
+    unsigned possible(double first, double last) const
+    {
+        return spans[bin(first)] | spans[bin(last)];
+    }
+};
+
+struct Envelope
+{
+    AxisBins x;
+    AxisBins y;
+    AxisBins z;
+
+    void build(const Sweep (&sweeps)[tubes])
+    {
+        static_assert(tubes <= 16 && sizeof(unsigned) == 4);
+        for (int i = 0; i < tubes; ++i)
+        {
+            const auto &box = sweeps[i];
+            x.insert(box.low.x, box.high.x, 1U << i);
+            y.insert(box.low.y, box.high.y, 1U << i);
+            z.insert(box.low.z, box.high.z, 1U << i);
+        }
+        x.close();
+        y.close();
+        z.close();
+    }
+
+    unsigned candidates(Vector a, Vector b) const
+    {
+        const auto hits = x.possible(a.x, b.x) & y.possible(a.y, b.y) & z.possible(a.z, b.z);
+        return hits & (hits >> 16);
+    }
+};
+
 struct CagePass
 {
     Sweep sweeps[tubes];
+    Envelope broad;
 
     CagePass(const Pattern &material, const Body &from, const Body &to)
     {
@@ -87,6 +150,7 @@ struct CagePass
         {
             sweeps[j].build(from, to, material.cage[j], j);
         }
+        broad.build(sweeps);
     }
 
     bool bind(Vector &x) const
@@ -150,9 +214,17 @@ struct CagePass
         for (int pass = 0; pass < 24; ++pass)
         {
             bool adjusted = false;
-            for (const auto &sweep : sweeps)
+            unsigned candidates = broad.candidates(from[i], state.x[i]);
+            while (candidates)
             {
-                adjusted |= sweep.project(from[i], state.x[i], state.shift[i]);
+                const auto j = std::countr_zero(candidates);
+                candidates &= candidates - 1;
+                if (sweeps[j].project(from[i], state.x[i], state.shift[i]))
+                {
+                    // 接触可将点推入尚未访问的另一包围盒；立即重算并保留原始遍历顺序。
+                    adjusted = true;
+                    candidates = broad.candidates(from[i], state.x[i]) & (~0U << (j + 1));
+                }
             }
             if (!adjusted)
             {
@@ -204,6 +276,25 @@ struct Garment
     Pattern material{};
     State now{};
 
+    // 仅绑定时松弛径向初始投影造成的接缝应力；不增加时间、不切换休止度量。
+    bool settle(const CagePass &cage)
+    {
+        for (int i = 0; i < 24; ++i)
+        {
+            ConstraintPass relax{now.x, now.frame};
+            relax.solve(material);
+            for (auto &p : now.x)
+            {
+                if (!cage.bind(p))
+                {
+                    return false;
+                }
+            }
+        }
+        now.previous = now.frame;
+        return true;
+    }
+
     bool bind(const KpuFabricPose &initial)
     {
         if (!now.body.fit(initial) || !material.measure(now.body, now.x))
@@ -221,7 +312,7 @@ struct Garment
         const auto root = physics::exponential({0, now.body.roll, 0});
         now.frame.fill(root);
         now.previous.fill(root);
-        return now.valid();
+        return settle(cage) && now.valid();
     }
 
     int micro(State &state, const KpuFabricPose &pose) const

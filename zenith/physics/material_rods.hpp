@@ -121,24 +121,62 @@ struct Pattern
         return count <= links;
     }
 
+    void strips(const Nodes &rest, int start, int first, int last, double compliance)
+    {
+        for (int group = 0; group < 2; ++group)
+        {
+            for (int y = 1 + group; y < rows; y += 2)
+            {
+                for (int i = y * columns + start; i < (y + 1) * columns; ++i)
+                {
+                    add(rest, i - first, i - last, compliance);
+                }
+            }
+        }
+    }
+
+    void sideways(const Nodes &rest, int span, int firstColor, double compliance)
+    {
+        for (int group = 0; group < 2; ++group)
+        {
+            for (int x = span; x < columns; ++x)
+            {
+                if ((x / span) % 2 != (firstColor + group) % 2)
+                {
+                    continue;
+                }
+                for (int i = columns + x; i < panel; i += columns)
+                {
+                    add(rest, i - span, i, compliance);
+                }
+            }
+        }
+    }
+
     void connect(const Nodes &rest)
     {
-        for (int i = columns; i < panel; ++i)
+        // 每族按相隔一条带的方式二着色；同色内端点互异，避免逐点递推等待。
+        constexpr int structural = (2 * columns - 1) * (rows - 1);
+        constexpr int diagonals = 2 * (columns - 1) * (rows - 1);
+        constexpr int bending = (columns - 2) * (rows - 1) + (rows - 2) * columns;
+        static_assert(structural + diagonals + bending <= links);
+        strips(rest, 0, columns, 0, 1.5e-7);
+        sideways(rest, 1, 1, 2.7e-7);
+        strips(rest, 1, columns + 1, 0, 3.e-6);
+        strips(rest, 1, columns, 1, 3.e-6);
+        sideways(rest, 2, 0, 8.e-6);
+        for (int group = 0; group < 2; ++group)
         {
-            add(rest, i - columns, i, 1.5e-7);
-            if (i % columns)
+            for (int y = 2; y < rows; ++y)
             {
-                add(rest, i - 1, i, 2.7e-7);
-                add(rest, i - 1 - columns, i, 3.e-6);
-                add(rest, i - columns, i - 1, 3.e-6);
-            }
-            if (i % columns > 1)
-            {
-                add(rest, i - 2, i, 8.e-6);
-            }
-            if (i >= 2 * columns)
-            {
-                add(rest, i - 2 * columns, i, 8.e-6);
+                if ((y / 2) % 2 != group)
+                {
+                    continue;
+                }
+                for (int i = y * columns; i < (y + 1) * columns; ++i)
+                {
+                    add(rest, i - 2 * columns, i, 8.e-6);
+                }
             }
         }
     }
@@ -148,6 +186,23 @@ inline Rotation update(Rotation q, Vector local)
 {
     // 二阶 Cayley 回缩，保持单位范数且无需每个约束反复计算三角函数。
     return (q * Rotation{1., local * .5}).normalized();
+}
+
+inline Vector materialTurn(Rotation relative)
+{
+    const auto v = relative.axis * (relative.scalar < 0. ? -1. : 1.);
+    const double x = v.dot(v);
+    if (x < .0025)
+    {
+        // 对单位四元数，2 asin(s) / s 到 s¹⁰。s² < 1/400 时尾项小于 9e−18。
+        double k = 63. / 2816.;
+        k = 35. / 1152. + x * k;
+        k = 5. / 112. + x * k;
+        k = 3. / 40. + x * k;
+        k = 1. / 6. + x * k;
+        return v * (2. + x * (2. * k));
+    }
+    return logTurn(relative);
 }
 
 struct ConstraintPass
@@ -166,7 +221,8 @@ struct ConstraintPass
         const Vector rhs = error + transverse[rod] * alpha;
         const Vector along = direction * rhs.dot(direction);
         const double linear = first ? 1. : 2.;
-        const double angular = first ? 0. : 2.;
+        // 非根段使用归一化转动逆质量；弯扭柔度在下列 Darboux 约束中给出。
+        const double angular = first ? 0. : .7;
         const Vector delta = along * (-1. / (linear + alpha))
             + (rhs - along) * (-1. / (linear + angular + alpha));
         transverse[rod] = transverse[rod] + delta;
@@ -183,10 +239,10 @@ struct ConstraintPass
     {
         const auto previous = rot[id - 1];
         const auto current = rot[id];
-        const Vector error = logTurn(previous.inverse() * current);
+        const Vector error = materialTurn(previous.inverse() * current);
         // 休止 Darboux 向量为零，局部 Y 轴为扭转分量，X/Z 为两个弯曲分量。
-        constexpr double flex = 6.e-5 / (tick * tick);
-        constexpr double spin = 3.e-5 / (tick * tick);
+        constexpr double flex = 1.7e-5 / (tick * tick);
+        constexpr double spin = 7.e-6 / (tick * tick);
         const double w = fixed ? 1. : 2.;
         const auto residual = error + darboux[id].scaled({flex, spin, flex});
         const auto correction = residual.scaled({-1. / (w + flex), -1. / (w + spin), -1. / (w + flex)});

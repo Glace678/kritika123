@@ -152,6 +152,18 @@ int inspect(const Segment &start, const Segment &end, Report &result, int depth)
     {
         return 0;
     }
+    if (depth >= 20)
+    {
+        // 胶囊轴在区间内缩为一点时，四次式两项可能同时消失。对每个固定轴参数，
+        // 相对轨迹离中点的距离不超过两个端点轨迹弦长较大者的一半。使用独立下界。
+        const double moveA = square(start.first - end.first);
+        const double moveB = square(start.second - end.second);
+        const double radius = .5 * std::sqrt(std::max(moveA, moveB));
+        if (std::sqrt(middle.closest()) > 1. + radius + 1.e-10)
+        {
+            return 1;
+        }
+    }
     if (depth == 28)
     {
         return -1;
@@ -304,4 +316,16 @@ extern "C" int fabric_control(std::uint32_t seed)
     const Segment clearStart{rotate(first.first), rotate(first.second)};
     const Segment clearEnd{rotate(last.first), rotate(last.second)};
     return verify(clearStart, clearEnd, report);
+}
+
+extern "C" int fabric_relative_check(const double *values)
+{
+    if (!values)
+    {
+        return -2;
+    }
+    const Segment before{point(values), point(values + 3)};
+    const Segment after{point(values + 6), point(values + 9)};
+    Report report{};
+    return verify(before, after, report);
 }

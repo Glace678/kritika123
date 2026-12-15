@@ -10,7 +10,7 @@ import unittest
 from p9_map_water_unlocker import Map
 from p9_sb4 import Entry, Node, chunk_name_hash as key
 from zenith_effect_map import emitters, one
-from zenith_effect_overlay import Insert, audit, build, restore
+from zenith_effect_overlay import Insert, audit, build, check_record_header, restore, text_end
 
 
 def field(name, pos, child=0):
@@ -130,6 +130,18 @@ class OverlayCase(unittest.TestCase):
             build(damaged, digest(damaged), self.plan)
         with self.assertRaises(ValueError):
             build(self.src, digest(damaged), self.plan)
+
+    def test_record_header_and_string_bounds(self):
+        raw = header("pair")
+        check_record_header(raw, 0, key("pair"))
+        for source, start in ((raw, -12), (raw, 1), (raw[:-1], 0), (header("pair", 3), 0)):
+            with self.assertRaises(ValueError):
+                check_record_header(source, start, key("pair"))
+        data = text("flame")
+        self.assertEqual(text_end(data, 0, len(data)), ("flame", len(data)))
+        for at, until in ((-1, 12), (0, 3), (0, len(data) + 1), (len(data), len(data))):
+            with self.assertRaises(ValueError):
+                text_end(data, at, until)
 
     def test_rollback_refuses_other_version_or_truncation(self):
         data = build(self.src, digest(self.src), self.plan)

@@ -117,8 +117,10 @@ def replay(api, output, path, helper):
     return proof
 
 
-def measure_episode(native, poses, rate, timings, batches):
+def measure_episode(native, poses, rate, timings, batches, bindings):
+    stamp = time.perf_counter_ns()
     handle = native.kpu_fabric_create(poses[0])
+    bindings.append(time.perf_counter_ns() - stamp)
     require(handle, "timed actor missing")
     previous = 0
     try:
@@ -145,19 +147,32 @@ def measure(library, path, rate):
     native = bind(library).library
     cloth.configure(native)
     bones, clips, _ = audit.load(path)
-    durations, batches, sizes = [], [], []
+    durations, batches, sizes, bindings = [], [], [], []
     digest = hashlib.sha256()
     for owner, row in clips:
         poses, _ = cloth.original(path, owner, row, bones[owner])
         start = len(durations)
-        digest.update(measure_episode(native, poses, rate, durations, batches))
+        digest.update(measure_episode(native, poses, rate, durations, batches, bindings))
         sizes.append(len(durations) - start)
     data = timing(durations)
     data.update(
         rate=rate, sha256=digest.hexdigest(), batches=batches, episodes=sizes,
-        over_budget=sum(value >= 120000 for value in durations),
+        over_budget=sum(value >= 120000 for value in durations), binding=timing(bindings),
     )
     return data
+
+
+def binding_cost(runs):
+    tables = []
+    for row in runs:
+        data = row["binding"]
+        samples = data["samples_ns"]
+        require(len(samples) == 179 and min(samples) > 0, "missing binding samples")
+        require(data["pid"] == row["pid"], "different binding process")
+        calculated = timing(samples)["percentiles_ns"]
+        require(data["percentiles_ns"] == calculated, "wrong binding percentile")
+        tables.append(calculated)
+    return {key: sorted(r[key] for r in tables) for key in tables[0]}
 
 
 def quantiles(runs, metrics, rate):
@@ -179,6 +194,7 @@ def quantiles(runs, metrics, rate):
     for key in tables[0]:
         values = [r[key] for r in tables]
         result[key] = [min(values), statistics.median(values), max(values)]
+    result["binding_ns"] = binding_cost(runs)
     return result
 
 
@@ -199,6 +215,22 @@ def timed(output, library, path, metrics):
     return dict(samples_sha256=hashes, wall_ns=records)
 
 
+def contact_controls(output):
+    binary = output / "fabric_support"
+    command = [
+        "g++", *FLAGS, *STRICT, "-I", ENGINE, "-I", ROOT / "zenith" / "physics",
+        TESTS / "fabric_oracle.cpp", TESTS / "fabric_support_check.cpp", "-o", binary,
+    ]
+    invoke(output, command, "build-support")
+    report = json.loads(invoke(output, [binary], "run-support"))
+    require(report["seeds"] == report["negative"] == 10000, "negative controls missing")
+    require(report["boxes"] == 140000 and report["links"] == 595, "incomplete topology")
+    require(report["collapses"] == 20000 and report["feasible"] > 0, "insufficient witness coverage")
+    require(report["sample_surplus"] <= 1.e-9 and report["angle_error"] <= 2.e-15, "numeric drift")
+    report["binary_sha256"] = sha(binary)
+    return report
+
+
 def gates(result):
     real = result["replay"]["real_motion"]
     recovery = result["replay"]["integer_rates"]
@@ -206,6 +238,7 @@ def gates(result):
     validation = recovery["validation"]
     return dict(
         sources=result["unchanged"],
+        support=result["contact"]["negative"] == 10000,
         complete=real["clips"] == 179 and real["keys"] == 7512 and real["microsteps"] == 58664,
         cadence=real["hanging_relative"] < .015 and recovery["cadence"]["hanging_relative"] < .015,
         original_keys=real["max_key_error"] < 1.e-12,
@@ -228,6 +261,7 @@ def run(cold, path, output):
         oracle=sha(helper), sources=source, selection=sha(path), native_game=False,
         original_garment=False, stock_skins=False, mixed_material_mesh=False,
     )
+    data["contact"] = contact_controls(output)
     data["replay"] = replay(bind(library), output, path, helper)
     write(output / "correctness.json", data["replay"])
     data["cold"] = timed(output, library, path, data["replay"]["real_motion"])

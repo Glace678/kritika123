@@ -13,7 +13,8 @@ using physics::Vector;
 constexpr int bones = KPU_FABRIC_MARKERS;
 constexpr int tubes = KPU_FABRIC_CAGES;
 constexpr double tick = 1. / double(KPU_FABRIC_HZ);
-constexpr double clearance = 1.00002;
+// 仅发生接触时向外留 3.5% 椭球半径缓冲，不改绑定半轴和报告的判定边界。
+constexpr double clearance = 1.035;
 
 inline Vector read(const double *a)
 {
@@ -187,6 +188,88 @@ struct Relative
     }
 };
 
+struct Support
+{
+    Relative before;
+    Relative after;
+    Vector normal;
+    double margin;
+
+    static constexpr double safe = 1.0000005;
+
+    void candidate(Vector trial)
+    {
+        const double quality = after.minimum(trial);
+        if (quality > margin && before.minimum(trial) >= 1.0000001
+            && std::abs(trial.dot(trial) - 1.) < 1.e-11)
+        {
+            margin = quality;
+            normal = trial;
+        }
+    }
+
+    void circle(Vector a, Vector target)
+    {
+        const double square = a.dot(a);
+        const auto center = a * (safe / square);
+        const auto axis = target - a * (a.dot(target) / square);
+        const double length = axis.dot(axis);
+        const double radial = 1. - center.dot(center);
+        if (radial <= 0)
+        {
+            return;
+        }
+        if (length > 1.e-20)
+        {
+            candidate(center + axis * std::sqrt(radial / length));
+            return;
+        }
+        // 目标与旧端共线时，整条圆周等价；还须给出一条实际可验的单位方向。
+        const auto basis = a.x * a.x < .5 * square ? Vector{1., 0., 0.} : Vector{0., 1., 0.};
+        const auto perpendicular = a.cross(basis);
+        const auto offset = perpendicular * std::sqrt(radial / perpendicular.dot(perpendicular));
+        candidate(center + offset);
+        candidate(center - offset);
+    }
+
+    void crossing(Vector a, Vector base)
+    {
+        const double ds = base.dot(base);
+        if (ds < 1.e-20)
+        {
+            return;
+        }
+        const auto point = a - base * (a.dot(base) / ds);
+        const double square = point.dot(point);
+        if (!(square > safe * safe))
+        {
+            return;
+        }
+        const auto center = point * (safe / square);
+        const double scale = std::sqrt(square - safe * safe) / (square * std::sqrt(ds));
+        const auto tangent = point.cross(base) * scale;
+        candidate(center + tangent);
+        candidate(center - tangent);
+    }
+
+    // 在此前两端均有净空的单位法向中，改善较小的末端投影。单约束活跃时在
+    // 小圆上求极值；两端等投影或两个旧端同时贴合时计算平面与球面的交点。
+    void improve()
+    {
+        const auto line = after.a - after.b;
+        circle(before.a, after.a);
+        circle(before.a, after.b);
+        crossing(before.a, line);
+        if ((before.a - before.b).dot(before.a - before.b) > 1.e-20)
+        {
+            circle(before.b, after.a);
+            circle(before.b, after.b);
+            crossing(before.b, line);
+            crossing(before.a, before.a - before.b);
+        }
+    }
+};
+
 struct Sweep
 {
     Line start;
@@ -224,6 +307,10 @@ struct Sweep
 
     bool seed(Vector &x) const
     {
+        if (outside(x, x))
+        {
+            return false;
+        }
         const auto relative = Relative::stretch(start, x, inverse);
         const auto delta = relative.centerDelta();
         const double length = delta.norm();
@@ -299,8 +386,8 @@ struct Sweep
         const auto before = Relative::stretch(start, from, inverse);
         const auto after = Relative::stretch(finish, to, inverse);
         const auto delta = before.centerDelta();
-        const auto n = delta * (1. / delta.norm());
-        const double end = after.minimum(n);
+        auto n = delta * (1. / delta.norm());
+        double end = after.minimum(n);
         if (end >= 1.000001)
         {
             return false;
@@ -308,9 +395,25 @@ struct Sweep
         // 对于共旋系线性运动，归一化相对向量是四个端点差的凸组合，公共支撑半空间即为全程证书。
         const auto final = after.centerDelta();
         const double size = final.norm();
-        if (size >= 1.000001 && before.minimum(final) >= size)
+        if (size > 1.e-10 && before.minimum(final) >= size * 1.0000001)
         {
-            return false;
+            if (size >= 1.000001)
+            {
+                return false;
+            }
+            n = final * (1. / size);
+            end = after.minimum(n);
+        }
+        else
+        {
+            Support support{before, after, n, end};
+            support.improve();
+            n = support.normal;
+            end = support.margin;
+            if (end >= 1.000001)
+            {
+                return false;
+            }
         }
         const auto gradient = n.scaled(inverse);
         const double square = gradient.dot(gradient);

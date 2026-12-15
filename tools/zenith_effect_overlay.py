@@ -55,11 +55,13 @@ def relocate(node, boundary, delta, limit):
         field.vec_a = tuple(map(moved, field.vec_a))
 
 
-def stub(body, at, expected, version=0):
+def check_record_header(body, at, expected, version=0):
+    check(0 <= at <= len(body) - 12, "truncated record header")
     check(unpack_from("<III", body, at) == (expected, version, 0), "unsupported type or version")
 
 
 def text_end(body, cursor, limit):
+    check(0 <= cursor <= limit - 4 and limit <= len(body), "truncated text length")
     size = unpack_from("<I", body, cursor)[0]
     end = cursor + 4 + size
     check(2 <= size <= 4096 and not size % 2 and end <= limit, "property bounds")
@@ -69,7 +71,7 @@ def text_end(body, cursor, limit):
 
 
 def properties(body, node, start, end):
-    stub(body, start, FLAGS)
+    check_record_header(body, start, FLAGS)
     entry = node.field("item")
     check(len(node.entries) == 1 and entry is not None, "property sequence missing")
     count = len(node.children)
@@ -79,7 +81,7 @@ def properties(body, node, start, end):
     keys = set()
     for at, child in zip(entry.vec_a, node.children):
         check(at == cursor and len(child.entries) == 2 and not child.children, "property extent")
-        stub(body, cursor, tag("pair"))
+        check_record_header(body, cursor, tag("pair"))
         check(one(child, "key") == cursor + 12, "property key")
         key, cursor = text_end(body, cursor + 12, end)
         check(key in {"Performance", "VisibilityRange"} and key not in keys, "unexpected key")
@@ -90,7 +92,7 @@ def properties(body, node, start, end):
 
 
 def field_layout(body, item, start, end):
-    stub(body, start, tag("Effect"), 1)
+    check_record_header(body, start, tag("Effect"), 1)
     check(tuple(f.name_hash for f in item.entries) == SHAPE and len(item.children) == 2, "layout")
     check(all(f.field4 == len(f.vec_a) == 1 for f in item.entries), "variable emitter layout")
     check(all(start <= p < end for f in visit(item) for p in f.vec_a), "cross-emitter offset")
@@ -99,7 +101,7 @@ def field_layout(body, item, start, end):
     check(not name, "named emitter cannot be duplicated")
     fixed = (start + 12, after_file, pose, pose + 76, pose + 80, pose + 96, pose + 100, pose + 104)
     check(tuple(f.vec_a[0] for f in item.entries) == fixed, "non-contiguous emitter")
-    stub(body, pose, tag("float4x4"))
+    check_record_header(body, pose, tag("float4x4"))
     matrix = item.children[0]
     check(len(matrix.entries) == 4 and not matrix.children, "matrix layout")
     for i in range(4):
@@ -112,10 +114,10 @@ def area(view):
     check(clear_environment(view), "extra environment layer")
     group = view.root.child("ExportedEffect")
     begin = one(view.root, "ExportedEffect")
-    stub(view.body, begin, tag("ExportedEffect"), 1)
+    check_record_header(view.body, begin, tag("ExportedEffect"), 1)
     check(len(group.entries) == len(group.children) == 1, "ambiguous effect group")
     check(one(group, "Effects") == begin + 12, "group layout")
-    stub(view.body, begin + 12, tag("array"))
+    check_record_header(view.body, begin + 12, tag("array"))
     data, starts = emitter_array(view)
     check(starts and starts[0] == begin + 24, "no effect block")
     offsets = chain.from_iterable(f.vec_a for f in view.root.entries)

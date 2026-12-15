@@ -1,0 +1,144 @@
+# 【模块职责】从关卡与预加载双层记录生成只读请求；按出生优先、后台延后顺序从本地 CHD 包解压并验真。
+# 【上游入口与下游输出】上游是原版双库、独立扇区图、双层预览与本地素材目录。输出每关计数、散列、缺失项和实际读取序列。
+# 【线程模型与不变量】同一阶段两条有界队列，出生请求完成后才派发延后任务。目录不全必须注明；不进入 D3D9，不安装。
+# 【安全修改指南（供人类与轻量 AI 阅读）】运行 test_zenith_preload_schedule.py。补充 HUD、角色与子资源前不得把任何直连比例写作首帧减载。
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+
+from p9_turbo_v5_mapload_compiler import PRIVATE_TYPES, asset_index
+from zenith_preload_class import avatar, merge_profile
+from zenith_preload_schedule import build_schedules, quantity, require
+from zenith_preload_store import sha
+
+
+def entry_stats(plan, sizes):
+    return dict(entry=quantity(plan.entry, sizes), later=quantity(plan.later, sizes),
+                maps=len(plan.maps), counts=dict(plan.counts))
+
+
+def prepare(args):
+    totals = Counter()
+    requested = {}
+    stats = {}
+    distinct = set()
+    chosen = None
+    details = {"selected": None}
+    if args.avatar is not None:
+        pair = json.loads((args.preview_out / "preload-check.json").read_bytes())
+        chosen, details = avatar(args.class_xml, args.sdb, args.preview_out, args.avatar, pair)
+    for stage, plan, sizes in build_schedules(args):
+        if chosen is not None:
+            merge_profile(plan, chosen)
+        totals.update(plan.counts)
+        distinct.update(plan.maps)
+        stats[stage] = entry_stats(plan, sizes)
+        if stage in args.exercise:
+            requested[stage] = plan
+    require(requested.keys() == set(args.exercise), "unknown stage to exercise")
+    result = dict(stages=stats, totals=dict(totals), referenced_maps=len(distinct))
+    result["class_profile"] = details
+    return result, requested
+
+
+def cached_files(cache_root, resource):
+    index, _, _ = asset_index(resource, PRIVATE_TYPES)
+    keys = (cache_root / "keys.txt").read_text(encoding="utf-8").splitlines()
+    require(0 < len(set(keys)) == len(keys) <= 20000, "ambiguous cache keys")
+    require(set(keys) <= index.keys(), "cache contains unknown files")
+    return {key: index[key] for key in keys}
+
+
+def verified_request(cache, key, sources):
+    data = cache.read(key)
+    digest = sha256(data).hexdigest()
+    require(sha(sources[key]) == digest, "cache source changed")
+    return [key, len(data), digest]
+
+
+def read_group(pool, cache, keys, sources):
+    entries = []
+    available = sorted(keys & sources.keys())
+    start = time.perf_counter_ns()
+    for n in range(0, len(available), 2):
+        batch = available[n:n + 2]
+        jobs = [pool.submit(verified_request, cache, key, sources) for key in batch]
+        entries.extend(job.result() for job in jobs)
+    elapsed = time.perf_counter_ns() - start
+    evidence = json.dumps(entries, ensure_ascii=True, separators=(",", ":")).encode()
+    return dict(wall_with_source_check_ns=elapsed, read=len(entries), bytes=sum(v[1] for v in entries),
+                unresolved_in_cache=len(keys) - len(entries), ordered_sha256=sha256(evidence).hexdigest())
+
+
+def run_order(cache, sources, requested):
+    results = {}
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="warmup") as pool:
+        for name, plan in requested.items():
+            missing = plan.entry.difference(sources)
+            require(not (missing & plan.maps), "entry map not in verified pack")
+            head = read_group(pool, cache, plan.entry, sources)
+            tail = read_group(pool, cache, plan.later, sources)
+            results[name] = dict(entry=head, later=tail, scope="verified, directly available requests")
+    return results
+
+
+def exercise(args, requested):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
+    finally:
+        sys.path.pop(0)
+    sources = cached_files(args.cache, args.resource)
+    with ResourceCache(args.cache) as cache:
+        return run_order(cache, sources, requested)
+
+
+def report(args):
+    result, chosen = prepare(args)
+    result["handoff_sha256"] = sha(args.handoff)
+    result["scope"] = "offline map and direct actor references, not a complete visibility graph"
+    result["not_measured"] = [
+        "equipped avatar and current pose", "HUD", "all descendants", "GPU uploads", "first rendered frame"
+    ]
+    if chosen:
+        result["exercise"] = exercise(args, chosen)
+    result["stage_count"] = len(result["stages"])
+    return result
+
+
+def cli():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sdb", type=Path, required=True)
+    parser.add_argument("--handoff", type=Path, required=True)
+    parser.add_argument("--preview-out", type=Path, required=True)
+    parser.add_argument("--inventory", type=Path, required=True)
+    parser.add_argument("--exercise", action="append", default=[])
+    parser.add_argument("--avatar", type=int)
+    parser.add_argument("--class-xml", type=Path)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--resource", type=Path)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    if (args.avatar is None) != (args.class_xml is None):
+        parser.error("provide --avatar and --class-xml together")
+    if args.exercise and (args.resource is None or args.cache is None):
+        parser.error("--exercise requires --resource and --cache")
+    return args
+
+
+def main():
+    args = cli()
+    result = report(args)
+    with args.report.open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, sort_keys=True, indent=2)
+    print(json.dumps(result["totals"]))
+
+
+if __name__ == "__main__":
+    main()

@@ -14,8 +14,9 @@ STAGES = "StagePreloadingList"
 CLASSES = "ClassPreloadingList"
 IDLE = "IdlePreloadingList"
 INDEX = "StageList"
+AVATARS = "ClassList"
 PRELOAD = (CLASSES, STAGES, IDLE)
-TABLES = set(PRELOAD) | {INDEX}
+TABLES = set(PRELOAD) | {INDEX, AVATARS}
 COLUMNS = "(Hash INTEGER PRIMARY KEY, SerializedBinary BLOB)"
 
 

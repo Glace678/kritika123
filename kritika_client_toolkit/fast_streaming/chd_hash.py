@@ -84,8 +84,24 @@ def crc_remainder(value):
 REMAINDERS = tuple(crc_remainder(byte) for byte in range(256))
 
 
-def crc32c(data):
+def crc32c_python(data):
     value = 0xffffffff
     for byte in data:
         value = (value >> 8) ^ REMAINDERS[(value ^ byte) & 255]
     return value ^ 0xffffffff
+
+
+# 只有通过独立包内构建的扩展才可用。没有扩展的机器仍逐字节校验。
+try:
+    from ._zenith_crc import backend, crc32c as native_crc
+except ModuleNotFoundError as error:
+    if error.name != __package__ + "._zenith_crc":
+        raise
+    backend = "python"
+    native_crc = None
+
+
+def crc32c(data):
+    if native_crc is not None and type(data) is bytes:
+        return native_crc(data)
+    return crc32c_python(data)
