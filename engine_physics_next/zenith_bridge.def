@@ -43,3 +43,6 @@ EXPORTS
     kpu_duel_record
     kpu_duel_clip
     kpu_duel_play
+    kpu_rig_create
+    kpu_rig_step
+    kpu_rig_release

@@ -160,7 +160,7 @@ def windows(output):
         "-Wl,--major-subsystem-version,5,--minor-subsystem-version,1",
         ENGINE / "zenith_bridge.cpp", ENGINE / "zenith_arena.cpp", ENGINE / "zenith_slice.cpp",
         ENGINE / "zenith_motion.cpp", ENGINE / "zenith_sweep.cpp", ENGINE / "zenith_camera.cpp",
-        ENGINE / "zenith_fabric.cpp", ENGINE / "zenith_bridge.def", "-o", dll,
+        ENGINE / "zenith_fabric.cpp", ENGINE / "zenith_pose.cpp", ENGINE / "zenith_bridge.def", "-o", dll,
     ]
     invoke(output, command, "bridge-build")
     raw = invoke(output, ["i686-w64-mingw32-objdump", "-p", dll], "bridge-inspection")

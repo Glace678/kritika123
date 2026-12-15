@@ -274,3 +274,10 @@ int kpu_fabric_due(const KpuFabric *model, uint64_t frame, uint32_t fps);
 int kpu_fabric_advance(KpuFabric *model, const KpuFabricPose *poses, uint32_t count);
 int kpu_fabric_read(const KpuFabric *model, KpuFabricFrame *out, uint32_t bytes);
 void kpu_fabric_release(KpuFabric *model);
+
+#include "zenith_pose_types.h"
+typedef struct KpuRig KpuRig;
+// 首帧无扰动。后续逐微步返回 1 成功，-1 输入非法，-2 速度或旋转分支越界，-3 身体测量无效。
+KpuRig *kpu_rig_create(const KpuRigConfig *config, const KpuRigPose *initial);
+int kpu_rig_step(KpuRig *rig, const KpuRigPose *pose, KpuRigFrame *out, uint32_t bytes);
+void kpu_rig_release(KpuRig *rig);

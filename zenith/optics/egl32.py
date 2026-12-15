@@ -134,14 +134,16 @@ class Context:
         self.method("glGenFramebuffers", None, INT, POINTER)(1, ct.byref(fbo))
         self.method("glBindFramebuffer", None, UINT, UINT)(GL_FBO, fbo)
         attach = self.method("glFramebufferTexture2D", None, UINT, UINT, UINT, UINT, INT)
+        textures = []
         for index in range(count):
             texture = self.texture(None, width, height, first_unit + index)
+            textures.append(texture)
             attach(GL_FBO, GL_COLOR0 + index, GL_TEX, texture, 0)
         points = (UINT * count)(*[GL_COLOR0 + index for index in range(count)])
         self.method("glDrawBuffers", None, INT, POINTER)(count, points)
         status = self.method("glCheckFramebufferStatus", UINT, UINT)(GL_FBO)
         require(status == 0x8CD5, "Unusable full float framebuffer " + hex(status))
-        return fbo
+        return fbo, textures
 
     def read_color(self, attachment, width, height):
         result = np.zeros((height, width, 4), dtype="<f4")
@@ -153,13 +155,15 @@ class Context:
 
     def draw(self, vertex, fragment, textures, width, height, outputs, runs):
         program = self.program(vertex, fragment)
+        uploads = []
         for unit, (name, data) in enumerate(textures.items()):
             source = np.ascontiguousarray(data, dtype="<f4")
-            self.texture(source, source.shape[1], source.shape[0], unit)
+            texture_id = self.texture(source, source.shape[1], source.shape[0], unit)
+            uploads.append(texture_id)
             location = self.method("glGetUniformLocation", INT, UINT, ct.c_char_p)(program, name.encode())
             require(location >= 0, "Shader sampler not active: " + name)
             self.method("glUniform1i", None, INT, INT)(location, unit)
-        self.targets(outputs, width, height, len(textures))
+        fbo, targets = self.targets(outputs, width, height, len(textures))
         self.method("glViewport", None, INT, INT, INT, INT)(0, 0, width, height)
         triangles = self.method("glDrawArrays", None, UINT, INT, INT)
         finish = self.method("glFinish")
@@ -170,4 +174,13 @@ class Context:
             finish()
             timings.append(time.perf_counter_ns() - begin)
         layers = [self.read_color(index, width, height) for index in range(outputs)]
+        self.retire(program, fbo, uploads + targets)
         return np.stack(layers, axis=2), timings
+
+    def retire(self, program, fbo, textures):
+        self.method("glUseProgram", None, UINT)(0)
+        self.method("glBindFramebuffer", None, UINT, UINT)(GL_FBO, 0)
+        self.method("glDeleteFramebuffers", None, INT, POINTER)(1, ct.byref(fbo))
+        values = (UINT * len(textures))(*textures)
+        self.method("glDeleteTextures", None, INT, POINTER)(len(textures), values)
+        self.method("glDeleteProgram", None, UINT)(program)

@@ -113,6 +113,11 @@ def cloth(api, data):
     native = api.library
     configure(native)
     poses = read_stream(data)
+    response = None
+    if "response" in data:
+        from zenith_physics_pose import drive
+
+        poses, response = drive(native, poses, data)
     rate = integer(data.get("fps", 60), 30, 240)
     handle = native.kpu_fabric_create(poses[0])
     if not handle:
@@ -120,7 +125,7 @@ def cloth(api, data):
     try:
         schedule, digest = render(native, handle, poses, rate)
         final = read(native, handle)
-        return dict(
+        result = dict(
             fps=rate, steps=schedule, hz=FPS, ticks=final.tick,
             state_sha256=hashlib.sha256(bytes(final)).hexdigest(),
             recoveries=final.recoveries,
@@ -128,5 +133,8 @@ def cloth(api, data):
             stretch=final.stretch, shear=final.shear, twist=final.twist, bend=final.bend,
             xyz=[list(point) for point in final.xyz], geometry="custom panel and decorative rods",
         )
+        if response is not None:
+            result["response"] = response
+        return result
     finally:
         native.kpu_fabric_release(handle)
