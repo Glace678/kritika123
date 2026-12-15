@@ -107,3 +107,83 @@ typedef struct KpuSweepResult
 // 返回 1=发生接触，0=确认分离，-1=数值未裁决，-2=输入不合法；负值不得当作无接触。
 int kpu_hull_sweep(const KpuMovingHull *a, const KpuMovingHull *b, double seconds, double skin,
                    KpuSweepResult *result);
+
+// 场景只读几何。显式三角与地形均可选；地形行主序，沿局部 (1,0) 到 (0,1) 的对角线剖分。
+typedef struct KpuCameraScene KpuCameraScene;
+typedef struct KpuCameraGeometry
+{
+    const double *xyz;
+    const uint32_t *triangles;
+    uint32_t vertex_count;
+    uint32_t face_count;
+    const float *heights;
+    uint32_t width;
+    uint32_t height;
+    double dx;
+    double dz;
+} KpuCameraGeometry;
+
+typedef struct KpuCameraProbe
+{
+    double fraction;
+    double normal[3];
+    uint32_t face;
+    uint32_t tests;
+} KpuCameraProbe;
+
+typedef struct KpuCameraControl
+{
+    double first[3];
+    double second[3];
+    double yaw;
+    double pitch;
+    double length;
+    double minimum;
+    double maximum;
+    double fov_x;
+    double aspect;
+    double focus;
+    double seconds;
+    double air_height;
+} KpuCameraControl;
+
+// 每个本地视口独立保存；第一次调用须整体清零。弧度制，臂长和距离以米计。
+typedef struct KpuCameraPose
+{
+    double eye[3];
+    double length;
+    double velocity;
+    double yaw;
+    double pitch;
+    double slide;
+    uint32_t live;
+} KpuCameraPose;
+
+typedef struct KpuCameraFrame
+{
+    double pivot[3];
+    double forward[3];
+    double primary[2];
+    double secondary[2];
+    double fov_x;
+    double desired;
+    double limit;
+    double opacity;
+    double avoidance;
+    double whiskers[16];
+    uint64_t fade_mask;
+    uint32_t flags;
+    uint32_t casts;
+    uint32_t tests;
+} KpuCameraFrame;
+
+// create 复制输入；并发读场景时仍须每视口单写。cast: 1 碰撞 / 0 无碰撞 / -1 参数异常。
+KpuCameraScene *kpu_camera_create(const KpuCameraGeometry *geometry);
+int kpu_camera_cast(const KpuCameraScene *scene, const double *start, const double *end,
+                    double radius, KpuCameraProbe *result);
+// step: 1 成功；-1 非法输入，-2 锚点被包围，-3 连续区间无安全过渡。失败不提交姿态。
+int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraControl *control,
+                    KpuCameraPose *pose, KpuCameraFrame *frame);
+void kpu_camera_release(KpuCameraScene *scene);
+// 返回 64 个 8×8 像素测试阈值，以行优先存放 0..63 秩。
+int kpu_camera_noise(uint8_t *ranks, uint32_t bytes);

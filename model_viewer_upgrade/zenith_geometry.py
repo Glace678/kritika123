@@ -7,6 +7,7 @@
 import base64
 from functools import lru_cache
 import json
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -17,11 +18,13 @@ from zenith.mesh.face import bake
 from zenith.mesh.native import Surface, read_surface
 from zenith.mesh.oct import outline
 from zenith.mesh.refine import refine
+import zenith_motion_view as motion_view
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {"/zenith": ("zenith.html", "text/html; charset=utf-8"),
           "/zenith.js": ("zenith_view.js", "application/javascript"),
-          "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8")}
+          "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8"),
+          "/zenith-optics.js": ("zenith_optics.js", "application/javascript")}
 BODY_LIMIT = 4_194_304
 VERTEX_LIMIT = 12_000
 FACE_LIMIT = 20_000
@@ -32,10 +35,16 @@ def reply(handler, payload, status=200):
     handler.reply(body, "application/json", status)
 
 
-def packed(model):
-    vertices = model.positions
-    positions = vertices - (vertices.min(axis=0) + vertices.max(axis=0)) * .5
+def reference_frame(vertices):
+    center = (vertices.min(axis=0) + vertices.max(axis=0)) * .5
     size = float(np.linalg.norm(np.ptp(vertices, axis=0)))
+    return center, size
+
+
+def packed(model, frame=None):
+    vertices = model.positions
+    center, size = reference_frame(vertices) if frame is None else frame
+    positions = vertices - center
     if not np.isfinite(size) or size <= 0:
         raise ValueError("Invalid preview bounds")
     codes, diagnostic = outline(vertices, model.faces, model.normals)
@@ -75,26 +84,65 @@ def get(handler):
         reply(handler, sample())
     elif path == "/zenith/face":
         reply(handler, face_preview())
+    elif path.startswith("/zenith/pose/"):
+        fetch_pose(handler, path)
     else:
         return False
     return True
+
+
+def fetch_pose(handler, path):
+    match = motion_view.ID.fullmatch(path)
+    if match is None:
+        reply(handler, {"error": "无效帧请求"}, 404)
+        return
+    try:
+        token, index = match.groups()
+        data = motion_view.preview(token, int(index), packed, reference_frame)
+        reply(handler, data)
+    except (ValueError, ArithmeticError):
+        reply(handler, {"error": "动作未加载、过期或帧超界"}, 422)
 
 
 def inspect(blob, refine_geometry):
     source = read_surface(blob)
     if len(source.positions) > VERTEX_LIMIT or len(source.faces) > FACE_LIMIT:
         raise ValueError("Viewer is limited to 12,000 vertices or 20,000 triangles")
+    frame = reference_frame(source.positions)
     info = {"scope": "local source geometry preview only; no bind matrices or engine resource overwrite",
-            "source": packed(source), "refined": None}
+            "source": packed(source, frame), "refined": None}
     if refine_geometry:
         output, audit = refine(source)
-        info["refined"] = packed(output)
+        info["refined"] = packed(output, frame)
         info["audit"] = audit
     return info
 
 
+def load_motion(handler):
+    route = handler.path
+    if handler.headers.get_content_type() != "application/octet-stream":
+        reply(handler, {"error": "请选择同代网格、骨骼和机主动作描述 ZIP"}, 415)
+        return True
+    try:
+        size = int(handler.headers.get("Content-Length", "-1"))
+        if not 256 <= size <= motion_view.MAX_ZIP:
+            reply(handler, {"error": "动作 ZIP 大小须为 256 字节至 8 MiB"}, 413)
+            return True
+        data = handler.rfile.read(size)
+        if len(data) != size:
+            raise ValueError("Incomplete local ZIP")
+        index = motion_view.ATTACHMENTS.index(route)
+        token = motion_view.model(data, index)
+        reply(handler, motion_view.preview(token, 0, packed, reference_frame))
+    except (ValueError, KeyError, TypeError, ArithmeticError, zipfile.BadZipFile, NativeLayoutError):
+        reply(handler, {"error": "动作描述、网格或骨骼校验不通过"}, 422)
+    return True
+
+
 def post(handler):
     route = handler.path
+    if route in motion_view.ATTACHMENTS:
+        return load_motion(handler)
     if route not in ("/zenith/inspect", "/zenith/refine"):
         return False
     if handler.headers.get_content_type() != "application/octet-stream":

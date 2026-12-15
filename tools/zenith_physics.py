@@ -172,8 +172,12 @@ def dispatch(api, data, args):
         raise ValueError("--maps only applies to water-refresh")
     if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
         raise ValueError("catalog options require water-zones")
+    if args.operator == "camera":
+        from zenith_physics_camera import camera
+
+        return camera(api, data, args.map)
     if args.map and args.operator != "map-water":
-        raise ValueError("--map only applies to map-water")
+        raise ValueError("--map requires camera or map-water")
     if args.operator == "water-zones":
         from zenith_physics_catalog import run_catalog
 
@@ -225,7 +229,8 @@ def run(args):
 
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
-    parser.add_argument("operator", choices=modes + ("blend", "spring", "trail", "sweep", "water-refresh"))
+    additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera")
+    parser.add_argument("operator", choices=modes + additional)
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")

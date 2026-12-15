@@ -26,3 +26,4 @@ canvas{width:100%;height:auto;display:block;background:#0a1520;touch-action:none
 #scope,p{color:var(--muted)}
 #metrics{font:13px/1.6 ui-monospace,monospace;color:var(--mint)}
 @media(max-width:700px){.workspace{grid-template-columns:1fr}nav{grid-template-columns:1fr 1fr}aside p{margin:6px 0}}
+.palette{display:flex;gap:7px}.palette input{width:100%;min-width:32px}

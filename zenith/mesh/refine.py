@@ -10,7 +10,7 @@ from dataclasses import replace
 import numpy as np
 from p10_assets_topology import HalfEdgeMesh, edge_key, geometric_groups, split_bowties, triangle_normals
 
-from .cotangent import biharmonic, cotangent, smooth
+from .cotangent import biharmonic, cotangent, smooth, top_four
 from .oct import unit
 from .qem8 import crease_edges
 
@@ -196,6 +196,28 @@ def constrain_motion(base, proposal, faces, reference):
     raise ValueError("Refined mesh reverses a source triangle")
 
 
+def sync_seam_weights(model, groups, ends, weights, count):
+    # 只对有共边证明、源权重完全一致的一组细分点共享权重；不推断不同蒙皮层的边界语义。
+    candidates = defaultdict(list)
+    for index, edge in enumerate(ends):
+        sorted_vertices = sorted(edge, key=lambda vertex: groups[vertex])
+        key = tuple(int(groups[vertex]) for vertex in sorted_vertices)
+        signature = tuple(model.weights[sorted_vertices].ravel())
+        candidates[key, signature].append(count + index)
+    pairs = 0
+    discrepancy = 0.0
+    for members in candidates.values():
+        if len(members) < 2:
+            continue
+        average = weights[members].mean(axis=0, keepdims=True)
+        weaker = float(np.max(np.abs(weights[members] - average)))
+        discrepancy = max(discrepancy, weaker)
+        common, _ = top_four(average)
+        weights[members] = common
+        pairs += len(members) - 1
+    return pairs, discrepancy
+
+
 def refine(source, fraction=.35, rounds=20):
     model, chart, geometry, groups, fan_count, paired = chart_data(source)
     creases, restricted = restricted_faces(model, geometry)
@@ -222,6 +244,8 @@ def refine(source, fraction=.35, rounds=20):
     if model.has_skin:
         previous = np.arange(len(positions)) < count
         weights, weight_metrics = biharmonic(adjacency, degree, mass, weights, previous)
+        seam_pairs, unsynced = sync_seam_weights(model, groups, ends, weights, count)
+        weight_metrics.update(verifiedEqualSkinSeamPairs=seam_pairs, maxPreSyncSeamWeightDelta=unsynced)
     refined = replace(model, positions=positions, faces=faces, uv=tex,
                       normals=normal, weights=weights, materials=model.materials[origins])
     angles = hard_angles(model, refined, creases, geometry, mapped, origins, groups)

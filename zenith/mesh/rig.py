@@ -1,0 +1,102 @@
+"""【模块职责】复用已存在的 FE126 动画解析器，逐字验证机主骨骼、动画与网格来源并计算本地姿势。
+【上游入口与下游输出】只接受明确的同代机主描述及同一 ZIP 内精确成员；返回已测骨骼矩阵和预览姿势。
+【线程模型与不变量】无临时资源解包、无游戏写回；不从未知原始 .anim 猜矩阵约定或表情。
+【安全修改指南（供人类与轻量 AI 阅读）】动画未知版保持拒绝，正常与错散列对照同时复跑。
+"""
+
+from dataclasses import dataclass, replace
+import hashlib
+import json
+from pathlib import PurePosixPath
+import zipfile
+
+import numpy as np
+from p9_native_clip import animation, pose, skeleton
+
+from .native import MAX_FILE_BYTES, read_surface
+from .oct import unit
+
+
+@dataclass(frozen=True, slots=True)
+class Motion:
+    source: object
+    skin: np.ndarray
+    bone_names: tuple
+    fps: float
+    report: dict
+
+
+def require(valid, detail):
+    if not valid:
+        raise ValueError(detail)
+
+
+def checked_member(bundle, directory, info):
+    basename = info["filename"]
+    file = PurePosixPath(basename)
+    valid_file = file.name == basename and len(file.parts) == 1 and basename not in (".", "..")
+    require(valid_file, "Unexpected member path")
+    member = bundle.getinfo(str(directory / file))
+    require(not member.is_dir() and member.file_size == info["size"] <= MAX_FILE_BYTES, "Unexpected member size")
+    data = bundle.read(member)
+    found = hashlib.sha256(data).hexdigest()
+    require(found == info["sha256"], "Native asset does not match its descriptor")
+    return data
+
+
+def descriptor(bundle, name):
+    path = PurePosixPath(name)
+    require(not path.is_absolute() and ".." not in path.parts, "Use explicit in-archive safe member")
+    require(name.endswith("_owner_rig_descriptor.json"), "Provide the owner descriptor")
+    entry = bundle.getinfo(name)
+    require(128 <= entry.file_size <= 8 * 1024 * 1024, "Unexpected descriptor size")
+    data = bundle.read(entry)
+    record = json.loads(data.decode("utf-8"))
+    require(path.parent.name == record["character"], "Wrong directory for descriptor")
+    return path.parent, record, hashlib.sha256(data).hexdigest()
+
+
+def load(path, entry):
+    with zipfile.ZipFile(path, "r") as bundle:
+        directory, record, checksum = descriptor(bundle, entry)
+        files = record["source_files"]
+        for name in ("bone", "mesh", "anim"):
+            require(name in files, "Absent sibling asset")
+        bone = checked_member(bundle, directory, files["bone"])
+        mesh = checked_member(bundle, directory, files["mesh"])
+        clip = checked_member(bundle, directory, files["anim"])
+    model = read_surface(mesh)
+    bones, parents, inverse, inspection = skeleton(bone, record["skeleton"], clip)
+    header = record["animation"]["parsed_anim"]
+    arrays, masks, tracks = animation(clip, header, bones)
+    require(model.has_skin and 0 <= int(model.bones.min()) <= int(model.bones.max()) < len(bones), "Unbound mesh")
+    fps = float(header["fps"])
+    require(np.isfinite(fps) and 0 < fps <= 144.0, "Unsourced clip frame rate")
+    skin = pose(parents, *arrays) @ inverse
+    require(skin.shape[0] == header["counts"]["frame"] and np.isfinite(skin).all(), "Invalid animation frames")
+    inspection.update(descriptorSha256=checksum, sourceSha256={name: info["sha256"] for name, info in files.items()},
+                      fps=fps, frames=len(skin), boundBones=len(model.bones), animatedVectors=len(tracks),
+                      dynamicTrackKeys=[int(np.count_nonzero(mask)) for mask in masks])
+    return Motion(model, skin, tuple(bone["name"] for bone in bones), fps, inspection)
+
+
+def posed(surface, transforms):
+    if not surface.has_skin or transforms.ndim != 3 or transforms.shape[1:] != (4, 4):
+        raise ValueError("Expected a verified skinned source and transform per bone")
+    if surface.bones.max() >= len(transforms) or surface.bones.min() < 0:
+        raise ValueError("Unresolved palette")
+    current = surface.weights @ transforms[surface.bones].reshape(len(surface.bones), 16)
+    matrices = current.reshape(len(surface.positions), 4, 4)
+    if not np.allclose(matrices[:, 3], [0, 0, 0, 1], rtol=0, atol=1e-6):
+        raise ValueError("Nonaffine skin pose")
+    linear = matrices[:, :3, :3]
+    points = np.einsum("nji,ni->nj", linear, surface.positions) + matrices[:, :3, 3]
+    rotate = np.swapaxes(np.linalg.inv(linear), 1, 2)
+    normals = unit(np.einsum("nji,ni->nj", rotate, surface.normals))
+    return replace(surface, positions=points, normals=normals)
+
+
+def mesh_at(motion, frame, surface=None):
+    if type(frame) is not int or not 0 <= frame < len(motion.skin):
+        raise ValueError("Frame outside verified clip")
+    return posed(motion.source if surface is None else surface, motion.skin[frame])

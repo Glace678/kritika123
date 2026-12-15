@@ -5,7 +5,6 @@
 """
 
 import argparse
-from collections import Counter
 import hashlib
 import json
 import os
@@ -27,6 +26,7 @@ from zenith.mesh.native import MAX_FILE_BYTES, read_surface
 from zenith.mesh.oct import decode, outline
 from zenith.mesh.qem8 import QEM8
 from zenith.mesh.refine import refine
+from zenith.mesh.tangent import bake as bake_tangent
 
 RATIOS = (1.0, .55, .28, .12)
 BONE_LIMIT = 58
@@ -92,10 +92,11 @@ def outline_audit(surface):
     return code, info
 
 
-def mesh_save(path, surface, oct_code):
+def mesh_save(path, surface, oct_code, tbn, tangent):
     data = {"positions": surface.positions, "indices": surface.faces, "normals": surface.normals,
             "uv": surface.uv, "skinWeights": surface.weights, "boneIds": surface.bones, "oct16": oct_code,
-            "materialIds": surface.materials}
+            "materialIds": surface.materials, "oct16Tangent": tbn,
+            "tangentSign": tangent}
     with path.open("xb") as output:
         np.savez_compressed(output, **data)
 
@@ -106,21 +107,23 @@ def metrics(source, lod, info, normals, duration, ratio):
     require(np.array_equal(np.sort(permutation), np.arange(len(faces))), "Triangle permutation is not bijective")
     palette = bone_clusters(faces[permutation], weights)
     require(np.isfinite(normals).all() and np.allclose(np.linalg.norm(normals, axis=1), 1.0), "Bad LOD normals")
-    base = source.positions[source.faces]
-    finished = world[faces]
+    base = (source.positions, source.faces)
+    finished = (world, faces)
     span = np.linalg.norm(np.ptp(source.positions, axis=0))
-    offset = directed(base, finished)
+    offset = directed(base, finished), directed(finished, base)
     return trip_report(info, ratio, duration, cache, palette, offset, span, len(source.faces))
 
 
 def trip_report(info, ratio, duration, cache, palette, offset, span, initial_triangles):
     keys = ("targetReached", "targetTriangles", "triangles", "lockedVertices", "lockedEdges",
             "hardCreases", "exactPinnedPositions", "sampledShapeBudgetNormalized", "minAcceptedNormalCosine",
-            "minAcceptedFloat32NormalCosine", "quadricDimensions", "rejectionBreakdown")
+            "minAcceptedFloat32NormalCosine", "quadricDimensions", "rejectionBreakdown",
+            "fixedTopologyFaceLowerBound")
     subset = {key: info[key] for key in keys}
     subset.update({"targetRatio": ratio, "actualRatio": info["triangles"] / initial_triangles,
                    "elapsedNs": duration, "cache": cache, "boneClusters": palette,
-                   "oneWaySurfaceSampleCount": offset[1], "oneWaySampleErrorNormalized": offset[0] / span,
+                   "surfaceSampleCount": [sample[1] for sample in offset],
+                   "sampledSurfaceErrorNormalized": [sample[0] / span for sample in offset],
                    "indexedTopology": {key: info[key] for key in ("euler", "boundaryLoops", "components")}})
     return subset
 
@@ -151,15 +154,18 @@ def build(options):
     elapsed = time.perf_counter_ns()
     source_oct, source_outline = outline_audit(original)
     refined_oct, refined_outline = outline_audit(refined)
+    source_tbn, source_tangent, source_frame = bake_tangent(original, source_oct)
+    refined_tbn, refined_tangent, refined_frame = bake_tangent(refined, refined_oct)
     result = {"pid": os.getpid(), "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
               "decodeNs": middle - before, "refineNs": elapsed - middle, "refinement": info,
               "sourceOutline": source_outline, "refinedOutline": refined_outline,
+              "sourceTangentOct16": source_frame, "refinedTangentOct16": refined_frame,
               "sourceBones": bone_clusters(original.faces, original.weights),
               "refinedBones": bone_clusters(refined.faces, refined.weights),
               "scope": "Authorized private geometry only; not native game asset encoding"}
     if options.intermediate:
-        mesh_save(target / "source-private.npz", original, source_oct)
-        mesh_save(target / "refined-private.npz", refined, refined_oct)
+        mesh_save(target / "source-private.npz", original, source_oct, source_tbn, source_tangent)
+        mesh_save(target / "refined-private.npz", refined, refined_oct, refined_tbn, refined_tangent)
     if not options.no_lod:
         result["lod"] = levels(refined)
     with (target / "geometry-report.json").open("x", encoding="utf-8") as stream:

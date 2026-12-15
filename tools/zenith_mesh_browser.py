@@ -16,7 +16,7 @@ import threading
 import time
 import zipfile
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "model_viewer_upgrade"))
@@ -120,21 +120,42 @@ def animation_frames(page):
     }""")
 
 
+def camera_controls(page, canvas, baseline):
+    page.locator("details summary").click()
+    page.locator("#dye").check()
+    dyes = image_digest(canvas)
+    require(dyes != baseline, "Oklab zones failed to change pixels")
+    page.locator("#dye2").fill("#37f38a")
+    tinted = image_digest(canvas)
+    require(tinted != dyes, "Individual preview dye did not affect pixels")
+    page.locator("#dye").uncheck()
+    require(image_digest(canvas) == baseline, "Disabling dye did not restore original shading")
+    page.locator("#dof").check()
+    blurred = image_digest(canvas)
+    require(blurred != baseline, "Thin lens did not affect pixels")
+    page.locator("#focus").evaluate("input => { input.value='1532'; input.dispatchEvent(new Event('input')); }")
+    focused = image_digest(canvas)
+    require(focused != blurred, "Thin lens focus slider did not affect pixels")
+    page.locator("#dof").uncheck()
+    require(image_digest(canvas) == baseline, "Disabling thin lens did not restore exact source")
+    return {"dyeEnabled": dyes, "individualDye": tinted, "dofEnabled": blurred, "newFocus": focused}
+
+
 def mesh_test(page, file, output):
-    page.wait_for_function("document.querySelector('#metrics').value.includes('原创几何样例')")
+    expect(page.locator("#metrics")).to_contain_text("原创几何样例")
     canvas = page.locator("#mesh-canvas")
     baseline = image_digest(canvas)
     page.locator("#mesh-file").set_input_files(file)
-    page.wait_for_function("!document.querySelector('#subdivide').disabled")
+    expect(page.locator("#subdivide")).to_be_enabled()
     native = attributes(page)
     source = image_digest(canvas)
     require(native["pixels"] > 1000 and native["error"] == 0, "Source mesh did not render")
     require(native["octType"] == 5122 and native["octSize"] == 2 and native["octNormalized"], "No SNORM16")
     require(baseline != source, "User file not rendered")
     page.locator("#subdivide").click()
-    page.wait_for_function("document.querySelector('#mesh-version').value === 'refined'")
+    expect(page.locator("#mesh-version")).to_have_value("refined", timeout=30_000)
     refined = image_digest(canvas)
-    mesh_text = page.locator("#metrics").input_value()
+    mesh_text = page.locator("#metrics").inner_text()
     require(refined != source, "Refined raster did not change")
     page.locator("#mesh-version").select_option("source")
     require(image_digest(canvas) == source, "A/B did not restore identical source pixels")
@@ -144,15 +165,16 @@ def mesh_test(page, file, output):
     page.locator("#outline").check()
     if output is not None:
         canvas.screenshot(path=output / "native-private.png")
+    optics = camera_controls(page, canvas, source)
     frames = animation_frames(page)
     require(len(frames) == 60 and min(frames) > 0, "Missing software frames")
     return {"source": source, "croppedRefined": refined, "outlineOff": no_outline, "gpu": native,
-            "samplesNs": frames, "refinedLabel": mesh_text}
+            "samplesNs": frames, "refinedLabel": mesh_text, "optics": optics}
 
 
 def face_test(page, output):
     page.locator("#face-tab").click()
-    page.wait_for_function("document.querySelector('#metrics').value.includes('24 方向')")
+    expect(page.locator("#metrics")).to_contain_text("24 方向")
     canvas = page.locator("#sdf-canvas")
     regular = image_digest(canvas)
     pairs = {}
@@ -175,7 +197,29 @@ def face_test(page, output):
     return {"default": regular, "angles": pairs}
 
 
-def run_browser(browser, base, file, output):
+def freeze_frame(page, number):
+    js = "input => { input.value='" + str(number) + "'; input.dispatchEvent(new Event('change')); }"
+    page.locator("#motion-frame").evaluate(js)
+    expect(page.locator("#motion-clock")).to_contain_text(str(number + 1) + " / ", timeout=20_000)
+    return image_digest(page.locator("#mesh-canvas"))
+
+
+def pose_test(page, package):
+    page.locator("summary").filter(has_text="原件动作定格").click()
+    path = {"name": package.name, "mimeType": "application/octet-stream", "buffer": package.read_bytes()}
+    page.locator("#motion-file").set_input_files(path)
+    expect(page.locator("#motion-frame")).to_be_enabled(timeout=30_000)
+    first = freeze_frame(page, 0)
+    middle = freeze_frame(page, 14)
+    require(middle != first, "Verified native clip did not affect the actual raster")
+    require(freeze_frame(page, 0) == first, "Frozen frame could not be restored exactly")
+    page.locator("#mesh-version").select_option("refined")
+    alternate = image_digest(page.locator("#mesh-canvas"))
+    require(first != alternate, "Refined frame didn't arrive at the viewport")
+    return {"first": first, "frame14": middle, "refinedFirst": alternate}
+
+
+def run_browser(browser, base, file, output, package):
     context = browser.new_context(viewport={"width": 1260, "height": 830})
     failures = []
     try:
@@ -189,8 +233,9 @@ def run_browser(browser, base, file, output):
         require(not failures, "Unexpected page bootstrap error")
         mesh = mesh_test(page, file, output)
         face = face_test(page, output)
+        pose = pose_test(page, package) if package is not None else None
         require(not failures, "Unexpected page error: " + repr(failures)[:200])
-        return {"browser": browser.version, "mesh": mesh, "face": face}
+        return {"browser": browser.version, "mesh": mesh, "face": face, "pose": pose}
     finally:
         context.close()
 
@@ -207,7 +252,8 @@ def run(options):
         browser = api.chromium.launch(executable_path=options.chromium, headless=True,
                                       chromium_sandbox=True, args=arguments)
         try:
-            data = run_browser(browser, base, select_asset(options.archive, options.mesh), options.images)
+            data = run_browser(browser, base, select_asset(options.archive, options.mesh),
+                               options.images, options.pose_package)
         finally:
             browser.close()
     data.update({"pid": os.getpid(), "httpChecks": num_controls, "elapsedNs": time.perf_counter_ns() - begin,
@@ -225,6 +271,7 @@ def main():
     parser.add_argument("--chromium", default="/usr/bin/chromium")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--images", type=Path)
+    parser.add_argument("--pose-package", type=Path)
     run(parser.parse_args())
 
 

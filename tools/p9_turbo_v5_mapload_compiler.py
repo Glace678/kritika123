@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】按原 SB4 文件构造只读地图依赖图，可选构建按图排序且逐字节核验的本地流式热包。
+# 【上游入口与下游输出】输入未改动的 Resource 树与独立输出目录；既有调用不创建缓存。
+# 【线程模型与不变量】离线单进程，不跟随符号链接；重复规范名、未知图和错误块不能进入缓存。
+# 【安全修改指南（供人类与轻量 AI 阅读）】修改依赖范围后核对未解析项、键域双射、块校验及原有 P9 调用的兼容性。
 """Read-only SB4 map dependency pre-index. Only verified, local loose assets enter the warmup list."""
 
 import argparse, collections, json, os, re, time, struct
@@ -9,6 +13,10 @@ from p9_sb4 import parse_structured, parse_sb4_node
 from p6_assets import digest, js, key
 
 TYPES = {".exportedmap", ".modelinfo", ".mesh", ".dds", ".materialinfo", ".material"}
+
+
+PRIVATE_TYPES = TYPES | {".meshinfo", ".meshcluster", ".bone", ".anim", ".particleinfo2", ".effectinfo"}
+DESCRIPTORS = {".modelinfo", ".meshinfo", ".materialinfo", ".material", ".particleinfo2", ".effectinfo"}
 
 
 def normalized(name):
@@ -32,11 +40,31 @@ def append_sb4_string(raw, pos, end, fields):
         pass
 
 
-def dependencies(raw):
+def resource_links(source, fields):
+    """The resource root is explicit; unqualified resource references are descriptor-relative."""
+    directory = PurePosixPath(normalized(source)).parent
+    links = set()
+    for field in fields:
+        name = field.replace("\\", "/")
+        if not name or PurePosixPath(name).suffix.lower() not in PRIVATE_TYPES:
+            continue
+        if len(name) > 512 or any(ord(c) < 32 for c in name):
+            raise ValueError("invalid resource reference")
+        if name.startswith("/") or name.casefold().startswith("resource/"):
+            links.add(normalized(name))
+        else:
+            links.add(normalized((directory / key(name)).as_posix()))
+    return links
+
+
+def dependencies(raw, source=None):
     """Follow text properties and length-prefixed strings only; never infer suffixes or filenames."""
     fields = []
     if raw.lstrip().startswith(b"<") or raw.startswith((b"\xff\xfe", b"\xef\xbb\xbf")):
         root = ET.fromstring(raw)
+        if source and any(n.get("type") == "resource" for n in root.iter()):
+            values = [n.get("value", "") for n in root.iter() if n.get("type") == "resource"]
+            return resource_links(source, values)
         for node in root.iter():
             fields.extend(node.attrib.values())
             if node.text:
@@ -65,13 +93,13 @@ def dependencies(raw):
     return links
 
 
-def files(root):
+def files(root, suffixes=TYPES):
     if root.is_symlink():
         raise ValueError("indirect root")
     for folder, _, names in os.walk(root, followlinks=False):
         for name in names:
             f = Path(folder) / name
-            if f.suffix.casefold() in TYPES and not f.is_symlink() and f.is_file():
+            if f.suffix.casefold() in suffixes and not f.is_symlink() and f.is_file():
                 yield f
 
 
@@ -99,10 +127,10 @@ def native(raw, tool):
     return count, micros
 
 
-def build_dependency_graph(index, scanner, maps, graph, errors, weights):
+def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=None):
     for k, f in sorted(index.items()):
         suffix = f.suffix.casefold()
-        if suffix not in {".exportedmap", ".modelinfo", ".materialinfo", ".material"}:
+        if suffix != ".exportedmap" and suffix not in DESCRIPTORS:
             continue
         t = time.perf_counter_ns()
         try:
@@ -129,7 +157,7 @@ def build_dependency_graph(index, scanner, maps, graph, errors, weights):
                 )
                 weights.update(count)
             else:
-                graph[k] = dependencies(raw)
+                graph[k] = dependencies(raw, k if stream else None)
         except (ValueError, AttributeError, IndexError, struct.error, ET.ParseError, UnicodeError) as e:
             errors[k] = str(e)[:180]
 
@@ -150,13 +178,25 @@ def resolve_transitive_assets(maps, graph, index, seen):
         seen.update(all_deps)
 
 
-def build(root, out, scanner=None):
-    if out.resolve().is_relative_to(root.resolve()) or out.is_symlink():
-        raise ValueError("separate output required")
+def cache_maps(out, index, paths, graph, mode):
+    import sys
+
+    if not mode:
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from kritika_client_toolkit.fast_streaming.chd_pack import stage_pack
+    finally:
+        sys.path.pop(0)
+    subset = {normalized(p): index[normalized(p)] for p in paths}
+    return stage_pack(subset, graph, out / "fast_streaming", mode)
+
+
+def asset_index(root, suffixes=TYPES):
     index = {}
     names = {}
     by_suffix = collections.Counter()
-    for p in files(root):
+    for p in files(root, suffixes):
         label = p.relative_to(root).as_posix()
         k = normalized(label)
         if k in index:
@@ -164,13 +204,11 @@ def build(root, out, scanner=None):
         index[k] = p
         names[k] = label
         by_suffix[p.suffix.lower()] += 1
-    maps = {}
-    graph = {}
-    errors = {}
-    weights = collections.Counter()
-    seen = collections.Counter()
-    build_dependency_graph(index, scanner, maps, graph, errors, weights)
-    resolve_transitive_assets(maps, graph, index, seen)
+    return index, names, by_suffix
+
+
+def select_hot(index, names, maps, seen, weights, stream=None):
+    eligible = PRIVATE_TYPES if stream else {".dds", ".mesh", ".exportedmap", ".modelinfo"}
     ranked = sorted(seen, key=lambda a: (-seen[a], -weights[a], a))
     hot = [
         dict(asset=k, maps=seen[k], occurrences=weights[k], present=k in index)
@@ -181,11 +219,26 @@ def build(root, out, scanner=None):
         names[k]
         for k in list(maps) + ranked
         if k in index
-        and index[k].suffix.lower() in {".dds", ".mesh", ".exportedmap", ".modelinfo"}
+        and index[k].suffix.lower() in eligible
         and len(names[k]) <= 224
         and re.fullmatch(r"[\w /.-]+", names[k])
     ]
     paths = list(dict.fromkeys(paths))[:20000]
+    return hot, paths
+
+
+def build(root, out, scanner=None, stream=None):
+    if out.resolve().is_relative_to(root.resolve()) or out.is_symlink():
+        raise ValueError("separate output required")
+    index, names, by_suffix = asset_index(root, PRIVATE_TYPES if stream else TYPES)
+    maps = {}
+    graph = {}
+    errors = {}
+    weights = collections.Counter()
+    seen = collections.Counter()
+    build_dependency_graph(index, scanner, maps, graph, errors, weights, stream)
+    resolve_transitive_assets(maps, graph, index, seen)
+    hot, paths = select_hot(index, names, maps, seen, weights, stream)
     report = dict(
         version=5,
         format="FE126/SB4",
@@ -200,6 +253,10 @@ def build(root, out, scanner=None):
         warmupFiles=len(paths),
     )
     out.mkdir(exist_ok=True, parents=True)
+    if stream:
+        if errors:
+            raise ValueError("refusing to cache invalid map dependencies")
+        report["stream"] = cache_maps(out, index, paths, graph, stream)
     for name, data in [
         ("p9_map_load_index.json", js(report)),
         ("p9_shared_assets.json", js(hot)),
@@ -217,8 +274,9 @@ if __name__ == "__main__":
     ap.add_argument("resource", type=Path)
     ap.add_argument("output", type=Path)
     ap.add_argument("--scanner", type=Path, help="explicit path to locally built p9_sb4_hotindex")
+    ap.add_argument("--zenith-stream", choices=("stored", "lz4"), help="create verified local warmup cache")
     args = ap.parse_args()
-    r = build(args.resource, args.output, args.scanner)
+    r = build(args.resource, args.output, args.scanner, args.zenith_stream)
     print(json.dumps({k: v for k, v in r.items() if k not in ("hot", "maps")}))
     if not r["mapCount"] or any(k.endswith(".exportedmap") for k in r["unknown"]):
         raise SystemExit(2)

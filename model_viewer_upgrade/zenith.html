@@ -23,12 +23,26 @@
 <div id="mesh-tools">
 <label class="file">打开本机 FE126 网格 <input id="mesh-file" type="file" accept=".Mesh,.mesh" hidden></label>
 <button type="button" id="subdivide" disabled>执行曲率细分</button>
+<details><summary>原件动作定格</summary>
+<label>描述槽 <select id="motion-slot"><option>1</option><option>2</option></select></label>
+<label class="file">打开机主描述 ZIP <input id="motion-file" type="file" accept=".zip" hidden></label>
+<label>已验证帧 <input id="motion-frame" type="range" min="0" max="0" value="0" disabled></label>
+<output id="motion-clock">尚未加载动作</output>
+<p>只对已核验同代骨骼、动画和模型提供定格，仅在本机进程内存暂存。</p></details>
 <label>几何 <select id="mesh-version"><option value="source">原始</option>
 <option value="refined" disabled>细分</option></select></label>
 <label>轮廓 <input id="outline" type="checkbox" checked></label>
 <label>水平转角 <input id="rotation" type="range" min="-180" max="180" value="0"></label>
 <label>俯仰 <input id="tilt" type="range" min="-80" max="80" value="9"></label>
 <p>使用鼠标拖动改变视角。仅展示几何，不改写原始文件。</p>
+<details><summary>离线镜头与染色</summary>
+<label>薄透镜景深 <input id="dof" type="checkbox"></label>
+<label>预览焦距点（毫米） <input id="focus" type="range" min="900" max="1550" value="1125"></label>
+<label>开启三带 Oklab 预览 <input id="dye" type="checkbox"></label>
+<div class="palette"><label>带 1<input id="dye1" type="color" value="#56afbe"></label>
+<label>带 2<input id="dye2" type="color" value="#ba8bec"></label>
+<label>带 3<input id="dye3" type="color" value="#f2b969"></label></div>
+<p>染色依据几何的 UV 预览带，并非原角色材质。景深使用预览镜头与物距。</p></details>
 </div>
 <div id="face-tools" hidden>
 <label>光源方位 <input id="azimuth" type="range" min="-180" max="180" value="0"></label>

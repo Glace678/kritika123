@@ -23,3 +23,8 @@ EXPORTS
     kpu_camera_spring
     kpu_ribbon_keys
     kpu_hull_sweep
+    kpu_camera_create
+    kpu_camera_cast
+    kpu_camera_step
+    kpu_camera_release
+    kpu_camera_noise

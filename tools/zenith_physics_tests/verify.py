@@ -35,6 +35,7 @@ def sha(path):
 def provenance():
     sources = [*ENGINE.iterdir(), *(ROOT / "zenith" / "physics").rglob("*"), *TESTS.iterdir()]
     sources += list((ROOT / "tools").glob("zenith_physics*.py"))
+    sources += list((ROOT / "native_runtime_bridge/camera_director").rglob("*"))
     sources += [ROOT / "tools" / name for name in ("p9_map_water_unlocker.py", "p9_sb4.py", "p9_bundle.py")]
     sources.append(ROOT / "vfx_engine_next/curl_trails.py")
     for name in ("p9_native_clip.py", "p9_skeleton_anim_studio.py", "p6_skeleton_anim_engine.py"):
@@ -127,7 +128,8 @@ def windows(output):
         "-Wl,--major-os-version,5,--minor-os-version,1,--no-insert-timestamp",
         "-Wl,--major-subsystem-version,5,--minor-subsystem-version,1",
         ENGINE / "zenith_bridge.cpp", ENGINE / "zenith_arena.cpp", ENGINE / "zenith_slice.cpp",
-        ENGINE / "zenith_motion.cpp", ENGINE / "zenith_sweep.cpp", ENGINE / "zenith_bridge.def", "-o", dll,
+        ENGINE / "zenith_motion.cpp", ENGINE / "zenith_sweep.cpp", ENGINE / "zenith_camera.cpp",
+        ENGINE / "zenith_bridge.def", "-o", dll,
     ]
     invoke(output, command, "bridge-build")
     raw = invoke(output, ["i686-w64-mingw32-objdump", "-p", dll], "bridge-inspection")

@@ -1,0 +1,60 @@
+"""【模块职责】把有机主描述的真实动画帧以短期内存会话提供给本机查看器的定格面板。
+【上游入口与下游输出】p9_workshop 从显式选择的本地 ZIP 接收两种预览槽；不得访问文件路径或导出私有数据。
+【线程模型与不变量】工坊串行调度；只缓存两个刚验证会话，证书失效会明确拒绝。
+【安全修改指南（供人类与轻量 AI 阅读）】保持只读、短期缓存和同代描述验算；普通动作不称为表情。
+"""
+
+from collections import OrderedDict
+from io import BytesIO
+import re
+import secrets
+import time
+import zipfile
+
+from zenith.mesh.refine import refine
+from zenith.mesh.rig import load, mesh_at, require
+
+SESSIONS = OrderedDict()
+MAX_ZIP = 8 * 1024 * 1024
+ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})$")
+LIFETIME = 1200
+ATTACHMENTS = ("/zenith/motion/0", "/zenith/motion/1")
+
+
+def clear_old():
+    now = time.monotonic()
+    for key, value in list(SESSIONS.items()):
+        if now >= value[0]:
+            del SESSIONS[key]
+
+
+def model(blob, choice):
+    require(0 < len(blob) <= MAX_ZIP, "Choose a bounded local ZIP")
+    with zipfile.ZipFile(BytesIO(blob)) as archive:
+        entries = archive.namelist()
+        require(len(entries) <= 512 and len(entries) == len(set(entries)), "Ambiguous ZIP")
+        choices = sorted(name for name in entries if name.endswith("_owner_rig_descriptor.json"))
+        require(0 <= choice < len(choices) <= 2, "No such verified descriptor")
+    motion = load(BytesIO(blob), choices[choice])
+    require(len(motion.source.positions) <= 12000 and len(motion.source.faces) <= 20000, "Preview shape bound")
+    refined, audit = refine(motion.source)
+    token = secrets.token_hex(16)
+    clear_old()
+    while len(SESSIONS) >= 2:
+        SESSIONS.popitem(last=False)
+    SESSIONS[token] = (time.monotonic() + LIFETIME, motion, refined, audit)
+    return token
+
+
+def preview(token, frame, geometry, reference_frame):
+    clear_old()
+    if token not in SESSIONS:
+        raise ValueError("Verified motion session expired")
+    _, motion, refined, audit = SESSIONS[token]
+    reference = reference_frame(motion.source.positions)
+    body = mesh_at(motion, frame)
+    transformed = mesh_at(motion, frame, refined)
+    report = {"source": geometry(body, reference), "refined": geometry(transformed, reference),
+              "scope": "verified offline LBS over an owner-described native clip", "audit": audit,
+              "motion": {"token": token, "fps": motion.fps, "frame": frame, "frames": motion.report["frames"]}}
+    return report

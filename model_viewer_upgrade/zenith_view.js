@@ -5,11 +5,13 @@
  */
 'use strict';
 
+import {compileProgram, linearColor, OKLAB_SHADER, ThinLens} from '/zenith-optics.js';
+
 const byId = id => document.getElementById(id);
 const status = byId('status');
 const metrics = byId('metrics');
 const scope = byId('scope');
-const state = {file: null, view: null, atlas: null, generation: 0, scene: 'mesh'};
+const state = {file: null, view: null, atlas: null, motion: null, generation: 0, scene: 'mesh'};
 let painter;
 
 const GLSL_VERTEX = `#version 300 es
@@ -49,6 +51,7 @@ in vec3 normalView;
 in vec2 uvPreview;
 uniform float shell;
 out vec4 color;
+${OKLAB_SHADER}
 void main() {
   if (shell > 0.0) {
     color = vec4(0.029, 0.058, 0.078, 1.0);
@@ -62,30 +65,13 @@ void main() {
   float stepped = 0.20 + 0.37 * smoothstep(0.23, 0.27, diffuse);
   stepped += 0.33 * smoothstep(0.71, 0.75, diffuse);
   float rim = pow(1.0 - abs(normal.z), 4.0) * 0.12;
-  color = vec4(vec3(0.37, 0.76, 0.82) * (stepped + rim), 1.0);
+  vec3 neutral = vec3(0.37, 0.76, 0.82) * (stepped + rim);
+  if (applyDye) {
+    neutral = dyed(uvPreview.x, .53 + .47 * stepped + rim);
+  }
+  color = vec4(neutral, 1.0);
 }
 `;
-
-function shader(gl, type, source) {
-  const result = gl.createShader(type);
-  gl.shaderSource(result, source);
-  gl.compileShader(result);
-  if (!gl.getShaderParameter(result, gl.COMPILE_STATUS)) {
-    throw Error(gl.getShaderInfoLog(result));
-  }
-  return result;
-}
-
-function program(gl) {
-  const value = gl.createProgram();
-  gl.attachShader(value, shader(gl, gl.VERTEX_SHADER, GLSL_VERTEX));
-  gl.attachShader(value, shader(gl, gl.FRAGMENT_SHADER, GLSL_FRAGMENT));
-  gl.linkProgram(value);
-  if (!gl.getProgramParameter(value, gl.LINK_STATUS)) {
-    throw Error(gl.getProgramInfoLog(value));
-  }
-  return value;
-}
 
 class GeometryViewport {
   constructor(canvas) {
@@ -95,10 +81,11 @@ class GeometryViewport {
       throw Error('此电脑的本机浏览器没有 WebGL2。距离场视图仍可用。');
     }
     const gl = this.gl;
-    this.program = program(gl);
+    this.program = compileProgram(gl, GLSL_VERTEX, GLSL_FRAGMENT);
+    this.lens = new ThinLens(gl, canvas.width, canvas.height);
     gl.useProgram(this.program);
     this.uniform = {};
-    for (const name of ['rotation', 'aspect', 'shell']) {
+    for (const name of ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]']) {
       this.uniform[name] = gl.getUniformLocation(this.program, name);
     }
     this.vao = gl.createVertexArray();
@@ -134,6 +121,10 @@ class GeometryViewport {
     const width = this.canvas.width;
     const height = this.canvas.height;
     const radians = Math.PI / 180;
+    const depthOn = byId('dof').checked;
+    this.lens.use(depthOn);
+    gl.useProgram(this.program);
+    this.applyDye();
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(this.uniform.aspect, width / height);
@@ -148,6 +139,18 @@ class GeometryViewport {
     }
     gl.uniform1f(this.uniform.shell, 0);
     gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+    if (depthOn) {
+      this.lens.render(Number(byId('focus').value));
+    }
+  }
+
+  applyDye() {
+    const active = byId('dye').checked;
+    this.gl.uniform1i(this.uniform.applyDye, active ? 1 : 0);
+    if (active) {
+      const colors = ['dye1', 'dye2', 'dye3'].flatMap(id => linearColor(byId(id).value));
+      this.gl.uniform3fv(this.uniform['dyes[0]'], colors);
+    }
   }
 }
 
@@ -194,6 +197,9 @@ async function selectFile(event) {
   }
   const generation = ++state.generation;
   state.file = null;
+  state.motion = null;
+  byId('motion-frame').disabled = true;
+  byId('motion-clock').value = '尚未加载动作';
   byId('subdivide').disabled = true;
   status.textContent = '正在核验本机网格…';
   try {
@@ -207,6 +213,64 @@ async function selectFile(event) {
   } catch (error) {
     if (generation === state.generation) {
       status.textContent = error.message + ' 上次预览未被覆盖。';
+    }
+  }
+}
+
+function motionAccepted(data) {
+  const current = data.motion;
+  state.motion = current;
+  const frame = byId('motion-frame');
+  frame.max = String(current.frames - 1);
+  frame.value = String(current.frame);
+  frame.disabled = false;
+  byId('motion-clock').value = (current.frame + 1) + ' / ' + current.frames + ' 帧 · ' +
+    (current.frame / current.fps).toFixed(3) + ' 秒';
+  const previous = byId('mesh-version').value;
+  accepted(data);
+  byId('mesh-version').value = previous;
+  renderMesh();
+}
+
+async function selectMotion(event) {
+  const file = event.target.files[0];
+  if (!file) {
+    return;
+  }
+  const generation = ++state.generation;
+  state.motion = null;
+  state.file = null;
+  byId('subdivide').disabled = true;
+  byId('motion-frame').disabled = true;
+  status.textContent = '正在核对同代模型、骨骼、动画和机主来源描述…';
+  try {
+    const slot = byId('motion-slot').selectedIndex;
+    const data = await fetchData('/zenith/motion/' + slot, file);
+    if (generation === state.generation) {
+      motionAccepted(data);
+      status.textContent = '原件动作可定格。这里的动作不代表原版面部表情。';
+    }
+  } catch (error) {
+    if (generation === state.generation) {
+      status.textContent = error.message + ' 上次预览未被覆盖。';
+    }
+  }
+}
+
+async function chooseFrame() {
+  if (!state.motion) {
+    return;
+  }
+  const generation = ++state.generation;
+  const frame = byId('motion-frame').value;
+  try {
+    const data = await fetchData('/zenith/pose/' + state.motion.token + '/' + frame);
+    if (generation === state.generation) {
+      motionAccepted(data);
+    }
+  } catch (error) {
+    if (generation === state.generation) {
+      status.textContent = error.message;
     }
   }
 }
@@ -329,10 +393,12 @@ function drawFace() {
 function controls() {
   byId('mesh-file').addEventListener('change', selectFile);
   byId('subdivide').addEventListener('click', refineFile);
+  byId('motion-file').addEventListener('change', selectMotion);
+  byId('motion-frame').addEventListener('change', chooseFrame);
   byId('mesh-version').addEventListener('change', renderMesh);
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
-  for (const key of ['outline', 'rotation', 'tilt']) {
+  for (const key of ['outline', 'rotation', 'tilt', 'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
   for (const key of ['azimuth', 'softness', 'field']) {

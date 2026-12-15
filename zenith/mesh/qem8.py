@@ -173,6 +173,9 @@ class QEM8(QEM):
         unchanged = np.array_equal(self.original_feature_points, self.world[sorted(self.locked)])
         if not unchanged or not self.lock_edges.issubset(self.geometry.edges):
             raise ValueError("Locked feature drifted")
+        topology = self.geometry.summary()
+        bound = max(1, 2 * len(self.locked) - 2 * topology["euler"] - topology["boundaryEdges"])
+        info["fixedTopologyFaceLowerBound"] = bound
         info.update(quadricDimensions=9, normalScale=ATTRIBUTE_NORMAL, uvScale=ATTRIBUTE_UV,
                     featurePenalty=LOCK_WEIGHT, lockedVertices=len(self.locked), lockedEdges=len(self.lock_edges),
                     hardCreases=len(self.crease), exactPinnedPositions=True)

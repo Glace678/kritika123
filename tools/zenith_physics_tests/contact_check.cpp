@@ -194,17 +194,21 @@ void cornerTick(ultra::Solid &world)
 {
     world.count = 0;
     const auto prior = world.p;
+    ultra::Solid::Rotations previous;
+    std::copy_n(world.orientation, world.active, previous.begin());
     for (int i = 0; i < world.active; ++i)
     {
         world.quiet[i] = 0;
         world.sleep[i] = false;
         world.leader[i] = i;
         world.p.set(i, world.p[i] + world.v[i] * ultra::dt);
-        world.q[i] = world.q[i].advance(world.w[i]);
+        const auto rate = ultra::Solid::precise(world.w[i]);
+        world.orientation[i] = zenith::physics::advanceIsotropic(previous[i], rate, ultra::dt);
+        world.q[i] = ultra::Q::render(world.orientation[i]);
         addWalls(world, i);
         for (int j = 0; j < i; ++j)
         {
-            world.collide(i, j, prior);
+            world.collide(i, j, prior, previous);
         }
     }
     world.solve();
