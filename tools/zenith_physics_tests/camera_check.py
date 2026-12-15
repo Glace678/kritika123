@@ -15,6 +15,7 @@ from verify import ENGINE, ROOT, TESTS, distribution, invoke, provenance, sha, w
 
 sys.path.insert(0, str(ROOT / "tools"))
 import camera_curves
+import camera_time
 import camera_fade
 import camera_ground
 import camera_hud
@@ -36,7 +37,8 @@ def measure(library):
     motion = dict(**timing(samples), sha256=trace.hexdigest(), counts=total)
     hud = camera_hud.cold(native)
     curves = camera_curves.cold_curve(native)
-    return dict(motion=motion, labels=hud, curve=curves)
+    schedule = camera_curves.cold_schedule(native)
+    return dict(motion=motion, labels=hud, curve=curves, create=schedule)
 
 
 def timed(output, library):
@@ -46,7 +48,8 @@ def timed(output, library):
         row = json.loads(invoke(output, command, f"cold-{number}"))
         runs.append(row)
     write(output / "timings.json", runs)
-    stats = {key: distribution([record[key] for record in runs]) for key in ("motion", "labels", "curve")}
+    groups = ("motion", "labels", "curve", "create")
+    stats = {key: distribution([record[key] for record in runs]) for key in groups}
     stats["labels_thread_cpu"] = distribution([record["labels"]["cpu"] for record in runs])
     stats["labels_over_budget"] = [sum(n >= 25000 for n in record["labels"]["samples_ns"]) for record in runs]
     return stats
@@ -69,6 +72,7 @@ def evidence(output, args):
     result["text"] = camera_hud.shader(native, output)
     result["labels"] = camera_hud.series(native, output)
     result["curves"] = camera_curves.series(native, output)
+    result["retiming"] = camera_time.run(output)
     result["practice"] = camera_ground.practice(library, selection, args.touch.resolve(), output)
     result["meshes"] = camera_ground.scenery(native, selection, args.parser.resolve(), output)
     result["markers"] = camera_ground.motion(native, selection, output)
@@ -98,6 +102,7 @@ def gates(data):
         hard_clip=counts["clip"] == 0, fade=fade["mismatches"] == 0 and max(fade["low_band"]) < .03,
         focus=all(row["worst_group"] >= .96 and row["clipped"] == 0 for row in framing.values()),
         props=props["max_ray_error"] < 1.e-7 and props["max_lens_error"] < 1.e-7,
+        shortest_duration=data["retiming"]["stats"]["disagreement"] == 0,
         curve=curves["above_bound"] == 0 and curves["max_certificate"] <= 180 and curves["max_error"] < 1.e-10,
         labels=data["labels"]["failures"] == 0 and data["labels"]["worst_second"] < .03,
         label_budget=not any(data["timings_ns"]["labels_over_budget"]), glyphs=data["text"]["above_two"] == 0,

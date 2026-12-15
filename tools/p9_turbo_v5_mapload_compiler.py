@@ -161,15 +161,18 @@ def native(raw, tool):
     return count, micros
 
 
-def append_emitters(view, metadata, direct, weights):
+def append_emitters(view, metadata, direct, weights, plan):
     # 对象数仍按模型实例统计；已存在的环境特效另列，避免一个资源多次出现时丢失密度。
     report = effect_coverage(view)
     metadata["effects"] = report
     direct.update(report["paths"])
     weights.update(report["paths"])
+    if plan:
+        from zenith_effect_plan import inspected_plan
+        metadata["environmentPlan"] = inspected_plan(view)
 
 
-def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=None):
+def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=None, plan=False):
     for k, f in sorted(index.items()):
         suffix = f.suffix.casefold()
         if suffix != ".exportedmap" and suffix not in DESCRIPTORS:
@@ -199,7 +202,7 @@ def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=
                 )
                 weights.update(count)
                 if stream:
-                    append_emitters(Map(raw) if scanner else view, maps[k], graph[k], weights)
+                    append_emitters(Map(raw) if scanner else view, maps[k], graph[k], weights, plan)
             else:
                 graph[k] = dependencies(raw, k if stream else None)
         except (ValueError, AttributeError, IndexError, struct.error, ET.ParseError, UnicodeError) as e:
@@ -271,7 +274,9 @@ def select_hot(index, names, maps, seen, weights, stream=None):
     return hot, paths
 
 
-def build(root, out, scanner=None, stream=None):
+def build(root, out, scanner=None, stream=None, plan=False):
+    if plan and not stream:
+        raise ValueError("environment planning requires a verified source index")
     if out.resolve().is_relative_to(root.resolve()) or out.is_symlink():
         raise ValueError("separate output required")
     index, names, by_suffix = asset_index(root, PRIVATE_TYPES if stream else TYPES)
@@ -280,7 +285,7 @@ def build(root, out, scanner=None, stream=None):
     errors = {}
     weights = collections.Counter()
     seen = collections.Counter()
-    build_dependency_graph(index, scanner, maps, graph, errors, weights, stream)
+    build_dependency_graph(index, scanner, maps, graph, errors, weights, stream, plan)
     resolve_transitive_assets(maps, graph, index, seen)
     hot, paths = select_hot(index, names, maps, seen, weights, stream)
     report = dict(
@@ -319,8 +324,11 @@ if __name__ == "__main__":
     ap.add_argument("output", type=Path)
     ap.add_argument("--scanner", type=Path, help="explicit path to locally built p9_sb4_hotindex")
     ap.add_argument("--zenith-stream", choices=("stored", "lz4"), help="create verified local warmup cache")
+    ap.add_argument(
+        "--zenith-effects-plan", action="store_true", help="audit local effect placement; no installation"
+    )
     args = ap.parse_args()
-    r = build(args.resource, args.output, args.scanner, args.zenith_stream)
+    r = build(args.resource, args.output, args.scanner, args.zenith_stream, args.zenith_effects_plan)
     print(json.dumps({k: v for k, v in r.items() if k not in ("hot", "maps")}))
     if not r["mapCount"] or any(k.endswith(".exportedmap") for k in r["unknown"]):
         raise SystemExit(2)

@@ -7,11 +7,15 @@ from pathlib import Path
 from struct import pack, pack_into
 from tempfile import TemporaryDirectory
 import unittest
+import itertools
 
 from p9_map_water_unlocker import Map
 from p9_sb4 import Entry, Node, chunk_name_hash
 from p9_turbo_v5_mapload_compiler import build, dependencies
 import zenith_effect_map as fx
+from zenith_effect_plan import heat_sites, waterfall_edges
+from zenith_effect_sampler import SampleCloud, Support, eco_subset
+import math
 
 
 def field(name, offset, child=0):
@@ -117,6 +121,62 @@ class EnvironmentCase(unittest.TestCase):
             self.assertEqual(row["missing"], ["absent.dds"])
             self.assertEqual(row["resolved"], ["a.particleinfo2", "fire.effectinfo"])
             self.assertEqual(result["stream"]["verified"], 3)
+
+
+def supports(points, size=0.1):
+    return [Support(i, point, size, "heat", 0) for i, point in enumerate(points)]
+
+
+class PlacementCase(unittest.TestCase):
+    def test_pairwise_and_original(self):
+        lattice = itertools.product(range(0, 45, 8), (0, 9), range(0, 35, 8))
+        sites = supports(lattice, 4)
+        start = [(0, 0, 0), (20, 13, 7)]
+        cloud = SampleCloud(sites, start, 449)
+        selected = cloud.sample()
+        self.assertGreater(cloud.from_shell, 0)
+        self.assertEqual(selected, SampleCloud(sites[::-1], start, 449).sample())
+        seen = start.copy()
+        for item in selected:
+            self.assertLessEqual(math.dist(item.xyz, item.support.center), 4.0)
+            self.assertGreaterEqual(min(math.dist(x, item.xyz) for x in seen), 6.0)
+            self.assertNotIn(fx.cell(item.xyz), {fx.cell(x) for x in seen})
+            seen.append(item.xyz)
+
+    def test_spacing_guards(self):
+        with self.assertRaises(ValueError):
+            SampleCloud([], [], 1, minimum=5.999)
+        with self.assertRaises(ValueError):
+            SampleCloud(supports([(0, 1, 2)], 6.1), [], 1)
+        self.assertEqual(SampleCloud(supports([(7.5, 0, 0)]), [(0, 0, 0)], 1).sample(), [])
+        with self.assertRaises(ValueError):
+            SampleCloud([], [], 1).sample(129)
+
+    def test_per_view_overdraw(self):
+        items = SampleCloud(supports([(9 * i, 0, 0) for i in range(8)]), [], 5).sample()
+        counts = {row.support.slot: [120, 400] for row in items}
+        self.assertEqual(eco_subset(items, [10000, 10000], counts)[0], [])
+        counts = {row.support.slot: [40, 100] for row in items}
+        out, cost = eco_subset(items, [10000, 10000], counts)
+        self.assertEqual((len(out), cost), (2, [80, 200]))
+        with self.assertRaises(ValueError):
+            eco_subset(items, [10000], counts)
+
+    def test_heat_requires_separate_training_anchors(self):
+        identity = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+        objects = [(i, "/lamp01.modelinfo", identity + (10 * i, 0, 1, 1)) for i in range(3)]
+        effects = [dict(index=i, xyz=(10 * i, 3, 1), path="fx/fire_red.effectinfo") for i in range(2)]
+        self.assertEqual(heat_sites(objects, effects[:1])[0], [])
+        self.assertEqual(heat_sites(objects, effects)[0][0].center, (20, 3, 1))
+        effects[1]["path"] = "fx/a.effectinfo"
+        self.assertEqual(heat_sites(objects, effects)[0], [])
+
+    def test_waterfall_needs_two_adjacent_surfaces(self):
+        def patch(x, y):
+            return dict(pool=0, y=y, polygon=[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]])
+        self.assertEqual(list(waterfall_edges([patch(1, 0), patch(2, 0.35)])), [])
+        self.assertEqual(list(waterfall_edges([patch(1, 0), patch(3, 2)])), [])
+        self.assertEqual(list(waterfall_edges([patch(1, 0), patch(2, 2)])), [(2, 0, 0.5)])
 
 
 if __name__ == "__main__":

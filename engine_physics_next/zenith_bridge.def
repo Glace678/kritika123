@@ -34,3 +34,8 @@ EXPORTS
     kpu_hud_relax
     kpu_hud_atlas
     kpu_hud_batch
+    kpu_fabric_create
+    kpu_fabric_due
+    kpu_fabric_advance
+    kpu_fabric_read
+    kpu_fabric_release

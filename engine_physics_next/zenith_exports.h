@@ -258,3 +258,12 @@ typedef struct KpuHudSprite
 // 按输入顺序生成图元。返回正数为实际图元数，-1 输入非法，-2 容量不足（每标签最多 21 个图元）。
 int kpu_hud_batch(const KpuHudLabel *labels, const uint64_t *values, uint32_t count,
                   KpuHudSprite *sprites, uint32_t capacity);
+
+#include "zenith_fabric_types.h"
+typedef struct KpuFabric KpuFabric;
+// 单角色模型。全程保留原始 240Hz 时序；due 返回绝对呈现帧所需步数，非法时返回 -1。
+KpuFabric *kpu_fabric_create(const KpuFabricPose *initial);
+int kpu_fabric_due(const KpuFabric *model, uint64_t frame, uint32_t fps);
+int kpu_fabric_advance(KpuFabric *model, const KpuFabricPose *poses, uint32_t count);
+int kpu_fabric_read(const KpuFabric *model, KpuFabricFrame *out, uint32_t bytes);
+void kpu_fabric_release(KpuFabric *model);

@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】人体感受未由数学上界证明；分支不唯一和遮挡都必须显式拒绝。
 #pragma once
 #include "dual_focus_framing.hpp"
+#include "shot_duration.hpp"
 #include "../../zenith/physics/sweep.hpp"
 
 namespace zenith::cinema
@@ -191,7 +192,11 @@ struct Squad
                 return false;
             }
         }
-        const double seconds = std::max(duration, std::cbrt(jerk / 179.9));
+        const double seconds = zenith::cinema::duration::minimum(duration, jerk);
+        if (!(seconds > 0.))
+        {
+            return false;
+        }
         duration = seconds;
         jerk /= seconds * seconds * seconds;
         speed /= seconds;

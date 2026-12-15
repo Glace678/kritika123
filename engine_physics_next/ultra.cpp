@@ -4,6 +4,8 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】新增持久物理量须同时更新有效性检查、快照与双运行复核。
 #include "solid.hpp"
 #include "textile.hpp"
+#include "../zenith/physics/fabric_solver.hpp"
+#include <memory>
 #include "ultra.h"
 #include <atomic>
 #include <chrono>
@@ -20,6 +22,9 @@ struct Room
     Water lake;
     Solid blocks;
     Cloth fabric;
+    std::unique_ptr<zenith::fabric::Garment> wearable;
+    KpuFabricPose samples[2]{};
+    bool queued = false;
     Mannequin dolls[R];
     uint32_t tick = 0;
     uint64_t nanos = 0;
@@ -31,8 +36,17 @@ struct Room
             dolls[i].seed(i);
         }
     }
-    void advance()
+    bool advance()
     {
+        if (wearable)
+        {
+            const bool available = queued;
+            queued = false;
+            if (!available || wearable->advance(samples, 2) != 1)
+            {
+                return false;
+            }
+        }
         if (tick % 97 == 0)
         {
             lake.displace(128 * N + 128, .19f);
@@ -47,9 +61,14 @@ struct Room
         fabric.step(tick, lake);
         lake.step(tick, random);
         ++tick;
+        return true;
     }
     bool valid() const
     {
+        if (wearable && (!wearable->now.valid() || wearable->now.steps != uint64_t(tick) * 2))
+        {
+            return false;
+        }
         for (int i = 0; i < S; i++)
         {
             const auto &cell = lake.conserved[i];
@@ -181,6 +200,47 @@ struct Room
             copy(e.bound);
         }
     }
+    template <class Copy> void saveGarment(Copy &copy) const
+    {
+        if (!wearable)
+        {
+            return;
+        }
+        const auto &model = *wearable;
+        const auto &state = model.now;
+        constexpr uint32_t tailVersion = 3;
+        copy(tailVersion);
+        copy(model.material.width);
+        copy(model.material.height);
+        copy(model.material.length);
+        copy(model.material.segment);
+        for (auto &shape : model.material.cage)
+        {
+            copy(shape.radius);
+        }
+        for (int i = 0; i < model.material.count; ++i)
+        {
+            copy(model.material.edges[i].rest);
+        }
+        copy(state.body.origin);
+        copy(state.body.right);
+        copy(state.body.up);
+        copy(state.body.front);
+        copy(state.body.marker);
+        copy(state.body.wind);
+        copy(state.body.roll);
+        copy(state.x);
+        copy(state.shift);
+        copy(state.frame);
+        copy(state.previous);
+        copy(state.velocity);
+        copy(state.steps);
+        copy(state.corrections);
+        copy(state.pins);
+        copy(state.rescues);
+        copy(queued);
+        copy(samples);
+    }
     size_t dump(void *dest, size_t n) const
     {
         static_assert(sizeof(V) == 12 && sizeof(Q) == 16 && sizeof(Mannequin::Joint) == 52);
@@ -241,6 +301,7 @@ struct Room
         copy(blocks.orientation);
         static_assert(sizeof(KpuWaterCell) == 4 * sizeof(double));
         copy(lake.conserved);
+        saveGarment(copy);
         return end;
     }
 };
@@ -281,7 +342,10 @@ extern "C" int kpu_step(void *obj)
     auto start = Clock::now();
     try
     {
-        p->advance();
+        if (!p->advance())
+        {
+            return 0;
+        }
         p->nanos += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
         return 1;
     }
@@ -405,5 +469,51 @@ extern "C" int kpu_shard(void *obj, uint32_t index, KpuShardView *out, uint32_t 
     }
     std::copy_n(scene.residual, 4, view.residual);
     *out = view;
+    return 1;
+}
+
+extern "C" int kpu_room_bind_fabric(void *world, const KpuFabricPose *initial)
+{
+    auto *room = static_cast<Room *>(world);
+    if (!room || room->bad || room->wearable || room->tick || !initial)
+    {
+        return 0;
+    }
+    using zenith::fabric::Garment;
+    auto next = std::unique_ptr<Garment>(new (std::nothrow) Garment{});
+    if (!next || !next->bind(*initial))
+    {
+        return 0;
+    }
+    room->wearable = std::move(next);
+    return 1;
+}
+
+extern "C" int kpu_room_drive_fabric(void *world, const KpuFabricPose *pair, uint32_t count)
+{
+    auto *room = static_cast<Room *>(world);
+    if (!room || room->bad || !room->wearable || !pair || count != 2 || room->queued)
+    {
+        return 0;
+    }
+    zenith::fabric::Body review;
+    if (!review.fit(pair[0]) || !review.fit(pair[1]))
+    {
+        return 0;
+    }
+    room->samples[0] = pair[0];
+    room->samples[1] = pair[1];
+    room->queued = true;
+    return 1;
+}
+
+extern "C" int kpu_room_read_fabric(void *world, KpuFabricFrame *out, uint32_t bytes)
+{
+    auto *room = static_cast<Room *>(world);
+    if (!room || room->bad || !room->wearable || !out || bytes != sizeof(*out))
+    {
+        return 0;
+    }
+    room->wearable->snapshot(*out);
     return 1;
 }

@@ -13,6 +13,7 @@ from p10_assets_topology import HalfEdgeMesh, edge_key, geometric_groups, split_
 from .cotangent import biharmonic, cotangent, smooth, top_four
 from .oct import unit
 from .qem8 import crease_edges
+from .volume import fair
 
 
 def chart_data(model):
@@ -218,8 +219,22 @@ def sync_seam_weights(model, groups, ends, weights, count):
     return pairs, discrepancy
 
 
-def refine(source, fraction=.35, rounds=20):
+def filter_positions(base, pn, adjacency, degree, pins, faces, reference, rounds, conserve_volume):
+    if not conserve_volume:
+        smoothed = smooth(pn, adjacency, degree, pins, rounds=rounds)
+        positions, smoothing_factor, cosine = constrain_motion(pn, smoothed, faces, reference)
+        return positions, smoothing_factor, cosine, None
+    positions, report = fair(base, pn, faces, adjacency, degree, pins, rounds)
+    cosine = cosine_floor(positions, faces, reference)
+    if cosine <= .07:
+        raise ValueError("Projected shell lost a source face orientation")
+    return positions, 1.0, cosine, report
+
+
+def refine(source, fraction=.35, rounds=20, *, conserve_volume=False):
     model, chart, geometry, groups, fan_count, paired = chart_data(source)
+    if conserve_volume and chart.boundary:
+        raise ValueError("Signed volume requires a closed indexed shell; refuses to bridge chart boundaries")
     creases, restricted = restricted_faces(model, geometry)
     selected, frozen = split_edges(model, chart, geometry, groups, restricted, fraction)
     count = len(model.positions)
@@ -234,8 +249,8 @@ def refine(source, fraction=.35, rounds=20):
     pn, pn_factor, _ = constrain_motion(base, proposed, faces, reference)
     pins = np.concatenate((np.isin(np.arange(count), sorted(frozen)), fixed))
     adjacency, degree, mass = cotangent(pn, faces)
-    smoothed = smooth(pn, adjacency, degree, pins, rounds=rounds)
-    positions, smoothing_factor, cosine = constrain_motion(pn, smoothed, faces, reference)
+    positions, smoothing_factor, cosine, volume_report = filter_positions(
+        base, pn, adjacency, degree, pins, faces, reference, rounds, conserve_volume)
     tex = np.concatenate((model.uv, model.uv[ends].mean(axis=1)))
     normal = unit(np.concatenate((model.normals, model.normals[ends].mean(axis=1))))
     normal = normal_field(positions, faces, pins, normal)
@@ -257,4 +272,6 @@ def refine(source, fraction=.35, rounds=20):
               "hardCreases": len(creases), "measuredCreaseSegments": len(angles),
               "minimumCreaseRetention": min(angles) if angles else None,
               "weightDiagnostics": weight_metrics}
+    if volume_report is not None:
+        report["closedShellVolume"] = volume_report
     return refined, report

@@ -215,3 +215,29 @@ def cold_curve(native):
     finally:
         native.kpu_camera_release(room)
     return dict(**timing(samples), sha256=trace.hexdigest())
+
+
+def cold_schedule(native):
+    shot_api(native)
+    room = native.kpu_camera_create(geometry({}))
+    require(room, "missing schedule scene")
+    samples = []
+    trace = hashlib.sha256()
+    try:
+        for seed in range(1, 1001):
+            keys, requested = keys_for(seed)
+            plan = build(keys, requested)
+            schedule = Schedule()
+            handle = ct.c_void_p()
+            begin = time.perf_counter_ns()
+            status = native.kpu_camera_shot(room, plan, ct.byref(handle), schedule)
+            samples.append(time.perf_counter_ns() - begin)
+            try:
+                require(status == 1 and handle.value and schedule.probes == 128, "schedule construction failed")
+                require(requested <= schedule.seconds <= 120. and schedule.jerk_bound <= 180., "unsafe timing")
+                trace.update(bytes(schedule))
+            finally:
+                native.kpu_camera_cut(handle)
+    finally:
+        native.kpu_camera_release(room)
+    return dict(**timing(samples), sha256=trace.hexdigest())

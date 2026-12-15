@@ -120,15 +120,17 @@ def levels(refined):
 
 
 def build(options):
+    conserve_volume = getattr(options, "conserve_volume", False)
     target = options.output.resolve()
     require(not target.exists() and not target.is_relative_to(ROOT), "Use a fresh private output outside Git")
     require(shutil.disk_usage(target.parent).free >= 512 * 1024 * 1024, "Low disk space")
-    target.mkdir()
+    if not conserve_volume:
+        target.mkdir()
     data = source_bytes(options.mesh, options.member)
     before = time.perf_counter_ns()
     original = read_surface(data)
     middle = time.perf_counter_ns()
-    refined, info = refine(original)
+    refined, info = refine(original, conserve_volume=conserve_volume)
     elapsed = time.perf_counter_ns()
     source_oct, source_outline = outline_audit(original)
     refined_oct, refined_outline = outline_audit(refined)
@@ -141,6 +143,8 @@ def build(options):
               "sourceBones": bone_clusters(original.faces, original.weights, original.bones),
               "refinedBones": bone_clusters(refined.faces, refined.weights, refined.bones),
               "scope": "Authorized private geometry only; not native game asset encoding"}
+    if conserve_volume:
+        target.mkdir()
     if options.intermediate:
         mesh_save(target / "source-private.npz", original, source_oct, source_tbn, source_tangent)
         mesh_save(target / "refined-private.npz", refined, refined_oct, refined_tbn, refined_tangent)
@@ -159,6 +163,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--intermediate", action="store_true")
     parser.add_argument("--no-lod", action="store_true")
+    parser.add_argument("--conserve-volume", action="store_true",
+                        help="Opt in to signed volume projection on one closed indexed shell; otherwise reject")
     build(parser.parse_args())
 
 

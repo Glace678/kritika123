@@ -126,7 +126,31 @@ def decode(data, fields, remap, frames, ordered, tags):
     return result, outside_nonfinite
 
 
-def capture(data, skeleton):
+def refine(parents, q, t, s, stride):
+    from scipy.spatial.transform import Rotation
+
+    if stride == 1 or len(q) == 1:
+        return pose(parents, q, t, s)
+    frames, count, _ = q.shape
+    before = Rotation.from_quat(q[:-1].reshape((-1, 4)))
+    after = Rotation.from_quat(q[1:].reshape((-1, 4)))
+    differences = (before.inv() * after).as_rotvec()
+    steps = np.arange((frames - 1) * stride + 1)
+    index = np.minimum(steps // stride, frames - 2)
+    weight = (steps / stride - index)[:, None, None]
+    samples = Rotation.from_quat(q[index].reshape((-1, 4)))
+    offsets = differences.reshape((-1, count, 3))[index] * weight
+    rotations = samples * Rotation.from_rotvec(offsets.reshape((-1, 3)))
+    keys = rotations.as_quat().reshape((-1, count, 4))
+    keys[::stride] = q
+    translation = t[index] + weight * (t[index + 1] - t[index])
+    scaling = s[index] + weight * (s[index + 1] - s[index])
+    translation[::stride] = t
+    scaling[::stride] = s
+    return pose(parents, keys, translation, scaling)
+
+
+def capture(data, skeleton, sample_hz=None):
     all_names, keep, parents = skeleton
     node = tree(data, 8246869)
     fields = {entry.name_hash: entry.vec_a[0] for entry in node.entries if len(entry.vec_a) == 1}
@@ -149,7 +173,10 @@ def capture(data, skeleton):
     q, t, s = (channel[0] for channel in channels)
     require(np.max(abs(np.linalg.norm(q, axis=2) - 1.)) < 1.e-4, "nonunit rotation")
     require(np.isfinite(t).all() and np.min(s) > 0, "invalid marker transform")
-    world = pose(parents, q, t, s)
+    stride = 1 if sample_hz is None else round(sample_hz / fps)
+    if sample_hz is not None:
+        require(1 <= stride <= 16 and stride * fps == sample_hz, "unsupported source rate")
+    world = refine(parents, q, t, s, stride)
     require(np.isfinite(world).all(), "invalid world pose")
     metrics = dict(
         frames=frames, fps=fps, selected=len(keep), skeleton_count=len(all_names), animation_count=count,

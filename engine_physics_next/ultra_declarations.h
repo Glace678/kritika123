@@ -26,3 +26,9 @@ typedef struct KpuShardView
     uint32_t tri[128][3];
 } KpuShardView;
 int kpu_shard(void *obj, uint32_t index, KpuShardView *out, uint32_t bytes);
+
+#include "zenith_fabric_types.h"
+// 房间每拍 120Hz。仅首拍前可绑定；此后每拍先送两份 240Hz 姿态，再调 kpu_step。
+int kpu_room_bind_fabric(void *world, const KpuFabricPose *initial);
+int kpu_room_drive_fabric(void *world, const KpuFabricPose *pair, uint32_t count);
+int kpu_room_read_fabric(void *world, KpuFabricFrame *out, uint32_t bytes);

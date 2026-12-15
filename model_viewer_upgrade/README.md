@@ -59,4 +59,22 @@ python model_viewer_upgrade/p9_workshop.py --selection <selection.jsonl> --rig-r
 ```
 
 启动入口校验全部来源并只选三条匹配素材。网页不会接受、遍历或输出本地绝对路径。
-不提供这些参数时，「打开已授权归档动作」保持隐藏，不访问归档。
+默认「打开已授权归档动作」保持隐藏，不访问归档。
+
+### 明示授权的原脸定格
+
+已有独立校验的面部捕获清单时，可用下列选项替代三项 `--motion-*`：
+
+```text
+python model_viewer_upgrade/p9_workshop.py --selection <骨骼选择清单> --rig-reference <机主描述ZIP> --face-capture <面部选择清单>
+```
+
+同一个按钮会打开原脸，并明确标为「仅原脸」。只处理真脸权重需要的骨骼和父路径，任何相关非法轨道都拒绝；
+不补造被排除的全身、武器或头发动画，也不开放无证的面部 DQS。
+使用 `tools/zenith_mesh_face_probe.py` 可核对两个真实主 UV 图和骨骼闭包；
+`tools/zenith_mesh_face_dds_proof.py` 只在内存用 Linux FFmpeg 解码实际主图的 L16 距离场。
+输出只是私有数值摘要，两个主图不可替代完整脸图，不代表原阴影风格或游戏 D3D9。
+
+`zenith_mesh_compile.py --conserve-volume` 是另选路径：只接受一个闭合、有向的索引网格。
+它逐轮对保持固定点的余切 Taubin 输出做体积约束，不给开口上衣或存在 UV 顶点分裂的脸擅自补洞；
+选项未启用时原光顺路径不变。这里的有向体积度量不能替代原路径 EO-05 半径漂移或游戏画质指标。
