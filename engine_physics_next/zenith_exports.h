@@ -14,3 +14,69 @@ int kpu_water_region(KpuWaterCell *grid, uint32_t width, uint32_t height, double
                      KpuWaterCell *scratch, uint32_t capacity, const uint8_t *present);
 // 查询八行整倍数、稠密区域的分派能力；其余区域逐行标量推进。
 uint32_t kpu_water_lanes(void);
+// 双人练习室：mode=0 标量、1 SSE2、2 AVX2；backends 的第 mode 位表示该路径实际可用。
+// 输入字：x、z 各两位 (0=静止,1=正向,2=负向)，按钮四位，RTT 毫秒十一位，插值毫秒七位。
+// 读取 [tick-31,tick] 内的指定 304 字节帧；只能修正最近 150ms 内本人已核准的动作。
+typedef struct KpuDuel KpuDuel;
+uint32_t kpu_duel_backends(void);
+KpuDuel *kpu_duel_create(uint64_t first, uint64_t second, uint32_t mode);
+int kpu_duel_step(KpuDuel *duel, uint32_t first, uint32_t second);
+int kpu_duel_correct(KpuDuel *duel, uint64_t tick, uint64_t uid, uint32_t input);
+uint32_t kpu_duel_history(KpuDuel *duel, uint64_t tick, uint8_t *dst, uint32_t bytes);
+void kpu_duel_release(KpuDuel *duel);
+
+// 任意局部场景剖平面：点法线/切线允许全零，UV 线性插值，盖面有单独法向和切向。
+typedef struct KpuSurfaceVertex
+{
+    double xyz[3];
+    double normal[3];
+    double tangent[3];
+    double uv[2];
+} KpuSurfaceVertex;
+typedef struct KpuSurfaceFace
+{
+    uint32_t v[3];
+} KpuSurfaceFace;
+typedef struct KpuSliceView
+{
+    const KpuSurfaceVertex *vertices;
+    const KpuSurfaceFace *triangles;
+    uint32_t vertex_count;
+    uint32_t triangle_count;
+    uint32_t cap_begin;
+    int32_t euler;
+    uint32_t loops;
+    uint32_t holes;
+    uint32_t perturbed;
+    uint32_t reserved;
+    double cap_normal[3];
+    double cap_tangent[3];
+    double volume;
+    double original_volume;
+    double relative_error;
+} KpuSliceView;
+typedef struct KpuSlice KpuSlice;
+// plane = nx,ny,nz,d，满足 n·x=d；成功为 1，其他值均不发布结果。
+int kpu_mesh_slice(const KpuSurfaceVertex *vertices, uint32_t count, const KpuSurfaceFace *faces,
+                   uint32_t triangles, const double *plane, KpuSlice **result);
+// side 0/1 分别为负侧与正侧。视图由 handle 持有，释放后不可再使用。
+int kpu_mesh_part(const KpuSlice *handle, uint32_t side, KpuSliceView *view, uint32_t bytes);
+void kpu_mesh_release(KpuSlice *handle);
+
+// 姿态五次惯性化状态为误差 [rad]、角速度 [rad/s]、角加速度 [rad/s²] 和实际过渡时间 [s]。
+int kpu_blend(double initial, double velocity, double window, double elapsed, double *out4);
+// state8 = (x,y,z,FOV,vx,vy,vz,vFOV)，kick4 是本帧起点速度增量，peak4 返回各分量有符号区间峰值。
+int kpu_camera_spring(double *state8, const double *kick4, double seconds, double *peak4);
+typedef struct KpuRibbonSample
+{
+    double center[3];
+    double tangent[3];
+    double normal[3];
+    double left[3];
+    double right[3];
+    double time;
+    double distance;
+} KpuRibbonSample;
+// xyz 有 count 组点，生成 intervals+1 个等弧长采样；仅接受 240 或 480 Hz。
+int kpu_ribbon(const double *xyz, uint32_t count, const double *up, uint32_t rate, uint32_t intervals,
+               double half_width, KpuRibbonSample *samples, uint32_t capacity);

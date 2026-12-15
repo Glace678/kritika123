@@ -36,6 +36,7 @@ def provenance():
     sources = [*ENGINE.iterdir(), *(ROOT / "zenith" / "physics").rglob("*"), *TESTS.iterdir()]
     sources += list((ROOT / "tools").glob("zenith_physics*.py"))
     sources += [ROOT / "tools" / name for name in ("p9_map_water_unlocker.py", "p9_sb4.py", "p9_bundle.py")]
+    sources.append(ROOT / "vfx_engine_next/curl_trails.py")
     return {str(path.relative_to(ROOT)): sha(path) for path in sorted(sources) if path.is_file()}
 
 
@@ -123,7 +124,8 @@ def windows(output):
         compiler, *FLAGS, *STRICT, "-mno-rtd", "-msse2", "-mfpmath=sse", "-static", "-shared",
         "-Wl,--major-os-version,5,--minor-os-version,1,--no-insert-timestamp",
         "-Wl,--major-subsystem-version,5,--minor-subsystem-version,1",
-        ENGINE / "zenith_bridge.cpp", ENGINE / "zenith_bridge.def", "-o", dll,
+        ENGINE / "zenith_bridge.cpp", ENGINE / "zenith_arena.cpp", ENGINE / "zenith_slice.cpp",
+        ENGINE / "zenith_motion.cpp", ENGINE / "zenith_bridge.def", "-o", dll,
     ]
     invoke(output, command, "bridge-build")
     raw = invoke(output, ["i686-w64-mingw32-objdump", "-p", dll], "bridge-inspection")

@@ -9,3 +9,15 @@ EXPORTS
     kpu_water_step
     kpu_water_region
     kpu_water_lanes
+    kpu_duel_backends
+    kpu_duel_create
+    kpu_duel_step
+    kpu_duel_correct
+    kpu_duel_history
+    kpu_duel_release
+    kpu_mesh_slice
+    kpu_mesh_part
+    kpu_mesh_release
+    kpu_blend
+    kpu_ribbon
+    kpu_camera_spring

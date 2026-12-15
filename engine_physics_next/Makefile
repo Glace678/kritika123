@@ -9,10 +9,13 @@ STRICT = -ffp-contract=off -fno-fast-math -fno-associative-math
 SRC = world.cpp convex.cpp
 CORE = ../zenith/physics/contact.hpp contact_frame.hpp
 CORE += ../zenith/physics/rotation.hpp ../zenith/physics/vectors.hpp
-CORE += ../zenith/physics/water_wide.hpp
+CORE += ../zenith/physics/water_wide.hpp ../zenith/physics/manifold.hpp
 CORE += ../zenith/physics/shallow_water.hpp ../zenith/physics/water_flux.hpp zenith_bridge.h
 HDR = kritika_phys_next.h kritika_phys_next_declarations.h math3.hpp rigid.hpp $(CORE)
-ULTRA = ultra.cpp convex.cpp zenith_bridge.cpp
+ULTRA = ultra.cpp convex.cpp zenith_bridge.cpp zenith_arena.cpp zenith_slice.cpp zenith_motion.cpp
+CORE += ../zenith/physics/mesh_slice.hpp ../zenith/physics/cap_loops.hpp
+CORE += ../zenith/physics/motion_math.hpp ../zenith/physics/ribbon.hpp
+CORE += ../zenith/physics/arena.hpp ../zenith/physics/arena_motion.hpp ../zenith/physics/arena_frame.hpp
 BASIC_LIB = $(OUT)/libkritika_phys_next.so
 ULTRA_LIB = $(OUT)/libkritika_physics_next.so
 all: $(BASIC_LIB) check

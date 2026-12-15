@@ -1,5 +1,7 @@
-// Included by its public ABI header; keep these declarations valid in C and C++.
-// Single-owner world; one thread at a time. No callbacks, no retained Java pointers.
+// 【模块职责】公开单房间原生物理查询及调用方自有的只读几何副本。
+// 【上游入口与下游输出】由 ultra.h 在 C 链接域中包含；由 C、C++、Java 及本地命令工具调用。
+// 【线程模型与不变量】同一房间只允许单线程访问；不保留跨语言的外部指针。
+// 【安全修改指南（供人类与轻量 AI 阅读）】变更布局后核对 ctypes 长度与历史快照兼容性。
 void *kpu_create(uint32_t seed);
 void kpu_release(void *);
 int kpu_live(void);
@@ -9,3 +11,18 @@ uint64_t kpu_metric(void *, int);
 size_t kpu_snapshot(void *, void *, size_t);
 int kpu_cage(void *, const float *xyzxyzr, int count);
 int kpu_wall(float start, float speed, float radius, float *pos);
+
+// 局部顶点坐标和世界位姿分开。四元数顺序为 w,x,y,z；neighbors 第 i 位代表相邻碎片 i。
+typedef struct KpuShardView
+{
+    uint32_t vertices;
+    uint32_t faces;
+    uint32_t neighbors;
+    float volume;
+    double position[3];
+    double quaternion[4];
+    double residual[4];
+    double xyz[64][3];
+    uint32_t tri[128][3];
+} KpuShardView;
+int kpu_shard(void *obj, uint32_t index, KpuShardView *out, uint32_t bytes);

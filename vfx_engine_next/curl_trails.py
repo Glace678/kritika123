@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】离线特效粒子推进、显示轨迹与可选原生等弧长标架。
+# 【上游入口与下游输出】离线命令生成显示数组；明确提供自有物理库时切到 240/480 Hz 丝带。
+# 【线程模型与不变量】单进程粒子状态按种子复算；未选原生后端时保留原始步频和显示格式。
+# 【安全修改指南（供人类与轻量 AI 阅读）】调整轨迹后同时检验原版默认输出，以及显式原生模式的双边顶点。
 """Offline CPU simulation, Y-depth / Z-up. NumPy only. Not a DLL or client hook."""
 
 from pathlib import Path
@@ -66,7 +70,26 @@ def spline(control, t):
     return b + 0.5 * f * ((c - a) + f * ((2 * a - 5 * b + 4 * c - d) + f * (3 * b - 3 * c + d - a)))
 
 
-def ribbon(seconds=1.0):
+def native_ribbon(control, seconds, library, rate):
+    import sys
+
+    tools = str(Path(__file__).resolve().parents[1] / "tools")
+    sys.path.insert(0, tools)
+    try:
+        from zenith_physics import bind
+        from zenith_physics_motion import trajectory
+    finally:
+        sys.path.pop(0)
+    frames = round(seconds * rate)
+    native = bind(Path(library)).library
+    samples = trajectory(native, control.tolist(), [0.3, 0., 1.], rate, frames, .096)
+    left = np.asarray([s.left[:] for s in samples])
+    right = np.asarray([s.right[:] for s in samples])
+    faces = 2 * np.arange(frames)[:, None] + np.array([0, 1, 3, 2])
+    return np.stack([left, right], axis=1), faces
+
+
+def ribbon(seconds=1.0, physics_library=None, trail_hz=240):
     frames = round(seconds * HZ)
     t = np.arange(frames + 1) / frames
     k = np.linspace(0, 1, 14)
@@ -74,6 +97,8 @@ def ribbon(seconds=1.0):
     control = np.column_stack(
         [0.88 * np.cos(angle), 0.46 * np.sin(angle), 1.4 * k - 0.70 + 0.18 * np.cos(angle)]
     )
+    if physics_library is not None:
+        return native_ribbon(control, seconds, physics_library, trail_hz)
     center = spline(control, t)
     tangent = np.gradient(center, axis=0)
     tangent /= np.linalg.norm(tangent, axis=1)[:, None]
@@ -134,14 +159,14 @@ class Particles:
         self.spawn(expired)
 
 
-def run(out, seconds, seed, motion, raster=False):
+def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz=240):
     out.mkdir(exist_ok=True, parents=True)
     sim = Particles(seed)
     pts = np.random.default_rng(seed).uniform(-2, 2, size=(1024, 3))
     div = float(abs(sim.field.divergence(pts, 0.8)).max())
     if div >= 1e-6:
         raise ArithmeticError("flow divergence")
-    vertices, faces = ribbon()
+    vertices, faces = ribbon(physics_library=physics_library, trail_hz=trail_hz)
     w = np.linalg.norm(np.diff(vertices, axis=1), axis=-1)
     if w.min() <= 0 or not np.isfinite(vertices).all():
         raise ArithmeticError("singular ribbon")
@@ -193,7 +218,9 @@ def run(out, seconds, seed, motion, raster=False):
         samples60Hz=len(clouds),
         snapshots=checkpoints,
     )
-    (out / "vfx.json").write_text(json.dumps(result, indent=2) + "\n")
+    if physics_library is not None:
+        result.update(trailHz=trail_hz, trailBackend="native_centripetal_bishop")
+    (out / "vfx.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 
 
@@ -206,5 +233,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--raster", action="store_true", help="write full positions at 60 Hz for the offline fill meter"
     )
+    parser.add_argument("--physics-library", type=Path, help="optional local C++20 physics library")
+    parser.add_argument("--trail-hz", type=int, choices=(240, 480), default=240)
     args = parser.parse_args()
-    print(json.dumps(run(args.out, args.seconds, args.seed, args.motion, args.raster)))
+    config = (args.out, args.seconds, args.seed, args.motion, args.raster, args.physics_library, args.trail_hz)
+    print(json.dumps(run(*config)))

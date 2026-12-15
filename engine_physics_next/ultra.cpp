@@ -350,3 +350,45 @@ extern "C" int kpu_wall(float start, float speed, float radius, float *pos)
     *pos = hit ? start + distance * toi + side.x * .000001f : start + distance;
     return hit ? 1 : 0;
 }
+
+// 只读输出该房间的局部碎块几何。渲染位置与旋转单独给出，不将浮点变换误差烘入原拓扑。
+extern "C" int kpu_shard(void *obj, uint32_t index, KpuShardView *out, uint32_t bytes)
+{
+    const auto *room = static_cast<const Room *>(obj);
+    if (!room || room->bad || !room->blocks.block.broken || index >= F || !out || bytes != sizeof(*out))
+    {
+        return 0;
+    }
+    const auto &scene = room->blocks.block;
+    const auto &item = scene.pieces[index];
+    KpuShardView view{};
+    view.vertices = item.n;
+    view.faces = item.t;
+    view.neighbors = item.neighbors;
+    view.volume = item.volume;
+    const auto pos = room->blocks.p[index + B];
+    const auto attitude = room->blocks.orientation[index + B];
+    view.position[0] = pos.x;
+    view.position[1] = pos.y;
+    view.position[2] = pos.z;
+    view.quaternion[0] = attitude.scalar;
+    view.quaternion[1] = attitude.axis.x;
+    view.quaternion[2] = attitude.axis.y;
+    view.quaternion[3] = attitude.axis.z;
+    for (int i = 0; i < item.n; ++i)
+    {
+        view.xyz[i][0] = item.verts[i].x;
+        view.xyz[i][1] = item.verts[i].y;
+        view.xyz[i][2] = item.verts[i].z;
+    }
+    for (int i = 0; i < item.t; ++i)
+    {
+        for (int j = 0; j < 3; ++j)
+        {
+            view.tri[i][j] = item.triangles[i][j];
+        }
+    }
+    std::copy_n(scene.residual, 4, view.residual);
+    *out = view;
+    return 1;
+}

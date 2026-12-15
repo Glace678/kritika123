@@ -161,6 +161,33 @@ def map_water(api, data, source):
     return {**water(api, tile), "source_sha256": tile["sha256"], "boundary": "closed_local_tile"}
 
 
+def dispatch(api, data, args):
+    if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
+        raise ValueError("catalog options require water-zones")
+    if args.map and args.operator != "map-water":
+        raise ValueError("--map only applies to map-water")
+    if args.operator == "water-zones":
+        from zenith_physics_catalog import run_catalog
+
+        return run_catalog(api, data, args)
+    if args.operator in ("blend", "spring", "trail"):
+        from zenith_physics_motion import motion
+
+        return motion(api, args.operator, data)
+    if args.operator in ("slice", "slice-room"):
+        from zenith_physics_slice import slice_mesh
+
+        return slice_mesh(api, data, args.operator == "slice-room")
+    if args.operator == "duel":
+        from zenith_physics_duel import duel
+
+        return duel(api, data)
+    if args.operator == "map-water":
+        return map_water(api, data, args.map)
+    handlers = {"contact": contact, "rotate": rotate, "water": water}
+    return handlers[args.operator](api, data)
+
+
 def run(args):
     try:
         api = bind(args.library)
@@ -168,21 +195,7 @@ def run(args):
         data = json.loads(payload)
         if not isinstance(data, dict):
             raise ValueError("JSON root must be an object")
-        if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
-            raise ValueError("catalog options require water-zones")
-        if args.operator == "water-zones":
-            from zenith_physics_catalog import run_catalog
-
-            if args.map:
-                raise ValueError("water-zones uses JSON geometry, not --map")
-            result = run_catalog(api, data, args)
-        elif args.operator == "map-water":
-            result = map_water(api, data, args.map)
-        else:
-            if args.map:
-                raise ValueError("--map only applies to map-water")
-            handlers = {"contact": contact, "rotate": rotate, "water": water}
-            result = handlers[args.operator](api, data)
+        result = dispatch(api, data, args)
         result["input_sha256"] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         result["operator"] = args.operator
         result["abi"] = api.abi
@@ -199,7 +212,8 @@ def run(args):
 
 
 def options(parser):
-    parser.add_argument("operator", choices=("contact", "rotate", "water", "map-water", "water-zones"))
+    modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
+    parser.add_argument("operator", choices=modes + ("blend", "spring", "trail"))
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")
