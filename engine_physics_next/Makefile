@@ -16,6 +16,7 @@ ULTRA = ultra.cpp convex.cpp zenith_bridge.cpp zenith_arena.cpp zenith_slice.cpp
 ULTRA += zenith_sweep.cpp zenith_camera.cpp
 CAMERA = ../native_runtime_bridge/camera_director
 CORE += $(CAMERA)/lens_query.hpp $(CAMERA)/geometry_tree.hpp
+CORE += $(CAMERA)/motion_squad.hpp
 CORE += $(CAMERA)/dual_focus_framing.hpp $(CAMERA)/whisker_spring_arm.hpp
 CORE += ../zenith/physics/sweep.hpp ../zenith/physics/convex_distance.hpp
 CORE += ../zenith/physics/mesh_slice.hpp ../zenith/physics/cap_loops.hpp

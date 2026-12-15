@@ -6,6 +6,7 @@
 
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+import argparse
 import json
 import sys
 import tempfile
@@ -15,6 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+from zenith_motion_view import authority
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -91,11 +93,31 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(b'{"error":"unsupported or invalid rig"}', "application/json", 422)
 
 
-def server(port=0):
-    return HTTPServer(("127.0.0.1", port), Handler)
+def server(port=0, recovery=None):
+    app = HTTPServer(("127.0.0.1", port), Handler)
+    app.zenith_recovery = recovery
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--selection", type=Path)
+    parser.add_argument("--rig-reference", type=Path)
+    parser.add_argument("--motion-mesh")
+    parser.add_argument("--motion-bone")
+    parser.add_argument("--motion-clip")
+    args = parser.parse_args()
+    scope = (args.selection, args.rig_reference, args.motion_mesh, args.motion_bone, args.motion_clip)
+    recovery = None
+    if any(scope):
+        if not all(scope):
+            parser.error("Provide a verified selection, rig reference and all three explicit raw source names")
+        recovery = authority(*scope)
+    with server(args.port, recovery) as app:
+        print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
+        app.serve_forever()
 
 
 if __name__ == "__main__":
-    with server() as app:
-        print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
-        app.serve_forever()
+    main()

@@ -80,7 +80,7 @@ def commands(data, count, uids):
     return result
 
 
-def replay(native, room, frames, revisions):
+def replay(native, room, frames, revisions, camera=None):
     buffer = (ct.c_uint8 * SIZE)()
     hashes = [None] * len(frames)
     for tick, pair in enumerate(frames, 1):
@@ -97,11 +97,14 @@ def replay(native, room, frames, revisions):
         for at in range(start, tick + 1):
             if native.kpu_duel_history(room, at, buffer, SIZE) != SIZE:
                 raise ValueError("snapshot unavailable")
-            hashes[at - 1] = hashlib.sha256(bytes(buffer)).hexdigest()
+            raw = bytes(buffer)
+            hashes[at - 1] = hashlib.sha256(raw).hexdigest()
+            if camera:
+                camera.submit(at, decode(raw))
     return dict(sha256_by_tick=hashes, last=decode(bytes(buffer)))
 
 
-def duel(api, data):
+def duel(api, data, path=None):
     frames = data["frames"]
     if not isinstance(frames, list) or not 1 <= len(frames) <= 108000:
         raise ValueError("provide 1..108000 frames")
@@ -115,9 +118,20 @@ def duel(api, data):
     room = native.kpu_duel_create(*seats, mode)
     if not room:
         raise RuntimeError("cannot allocate duel room")
+    camera = None
     try:
-        result = replay(native, room, frames, revisions)
+        if "camera" in data:
+            from zenith_physics_camera import DuelCamera
+
+            camera = DuelCamera(native, data["camera"], path, len(frames))
+        elif path:
+            raise ValueError("--map in duel requires camera settings")
+        result = replay(native, room, frames, revisions, camera)
+        if camera:
+            result["camera"] = camera.result()
         result.update(backend=BACKENDS[mode], bytes_per_tick=SIZE, tick_hz=60)
         return result
     finally:
+        if camera:
+            camera.close()
         native.kpu_duel_release(room)

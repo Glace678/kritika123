@@ -101,6 +101,30 @@ struct Ground
     {
         return {double(x) * dx, height[x + z * width], double(z) * dz};
     }
+    bool above(Vector origin) const
+    {
+        if (height.empty() || origin.x < 0 || origin.z < 0)
+        {
+            return true;
+        }
+        const double u = origin.x / dx;
+        const double v = origin.z / dz;
+        if (u > width - 1 || v > rows - 1)
+        {
+            return true;
+        }
+        const auto x = std::min(Index(u), width - 2);
+        const auto z = std::min(Index(v), rows - 2);
+        const double s = u - x;
+        const double t = v - z;
+        const double b = point(x + 1, z).y;
+        const double c = point(x, z + 1).y;
+        // 这里的高度网格明确定义为实心下界；洞穴或双面薄片必须提供独立三角形。
+        const double floor = s + t <= 1. ? (1 - s - t) * point(x, z).y + s * b + t * c
+            : (s + t - 1) * point(x + 1, z + 1).y + (1 - t) * b + (1 - s) * c;
+        return origin.y >= floor;
+    }
+
     bool copy(const KpuCameraGeometry &input, std::vector<Item> &items)
     {
         width = input.width;
@@ -308,6 +332,11 @@ class Tree
             build(0, static_cast<Index>(items.size()), 0);
         }
         return true;
+    }
+
+    bool aboveGround(Vector origin) const
+    {
+        return ground.above(origin);
     }
 
     Hit cast(const Lens &lens) const

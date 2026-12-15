@@ -199,6 +199,7 @@ async function selectFile(event) {
   state.file = null;
   state.motion = null;
   byId('motion-frame').disabled = true;
+  byId('motion-method').disabled = true;
   byId('motion-clock').value = '尚未加载动作';
   byId('subdivide').disabled = true;
   status.textContent = '正在核验本机网格…';
@@ -224,8 +225,11 @@ function motionAccepted(data) {
   frame.max = String(current.frames - 1);
   frame.value = String(current.frame);
   frame.disabled = false;
+  const mode = byId('motion-method');
+  mode.value = current.method;
+  mode.disabled = false;
   byId('motion-clock').value = (current.frame + 1) + ' / ' + current.frames + ' 帧 · ' +
-    (current.frame / current.fps).toFixed(3) + ' 秒';
+    (current.frame / current.fps).toFixed(3) + ' 秒 · ' + current.method.toUpperCase();
   const previous = byId('mesh-version').value;
   accepted(data);
   byId('mesh-version').value = previous;
@@ -242,6 +246,7 @@ async function selectMotion(event) {
   state.file = null;
   byId('subdivide').disabled = true;
   byId('motion-frame').disabled = true;
+  byId('motion-method').disabled = true;
   status.textContent = '正在核对同代模型、骨骼、动画和机主来源描述…';
   try {
     const slot = byId('motion-slot').selectedIndex;
@@ -257,6 +262,27 @@ async function selectMotion(event) {
   }
 }
 
+async function chooseRecovered() {
+  const generation = ++state.generation;
+  state.motion = null;
+  state.file = null;
+  byId('subdivide').disabled = true;
+  byId('motion-frame').disabled = true;
+  byId('motion-method').disabled = true;
+  status.textContent = '正在计算已授权的归档原始动作…';
+  try {
+    const data = await fetchData('/zenith/recovered');
+    if (generation === state.generation) {
+      motionAccepted(data);
+      status.textContent = '已取授权归档的同代原网格与动作。没有复制原件。';
+    }
+  } catch (error) {
+    if (generation === state.generation) {
+      status.textContent = error.message;
+    }
+  }
+}
+
 async function chooseFrame() {
   if (!state.motion) {
     return;
@@ -264,7 +290,8 @@ async function chooseFrame() {
   const generation = ++state.generation;
   const frame = byId('motion-frame').value;
   try {
-    const data = await fetchData('/zenith/pose/' + state.motion.token + '/' + frame);
+    const mode = byId('motion-method').value;
+    const data = await fetchData('/zenith/pose/' + state.motion.token + '/' + frame + '/' + mode);
     if (generation === state.generation) {
       motionAccepted(data);
     }
@@ -395,6 +422,8 @@ function controls() {
   byId('subdivide').addEventListener('click', refineFile);
   byId('motion-file').addEventListener('change', selectMotion);
   byId('motion-frame').addEventListener('change', chooseFrame);
+  byId('motion-method').addEventListener('change', chooseFrame);
+  byId('recover-motion').addEventListener('click', chooseRecovered);
   byId('mesh-version').addEventListener('change', renderMesh);
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
@@ -426,6 +455,8 @@ async function start() {
   }
   try {
     const data = await fetchData('/zenith/sample');
+    const access = await fetchData('/zenith/recovery-status');
+    byId('recover-motion').hidden = !access.enabled;
     if (state.generation === 0 && state.scene === 'mesh') {
       accepted(data);
       if (painter) {

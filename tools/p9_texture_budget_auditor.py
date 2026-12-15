@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Reversible mip prefix stripping for loose 2D DDS. Copies only; native sources stay untouched."""
+# 【模块职责】检查 DDS 贴图预算，按完整原始层切除前缀或为给定散列的颜色图预烘缺失层。
+# 【上游入口与下游输出】命令行 compile、restore、audit-mips 或 fill-mips 写入新目录；只读首层，永不原位写回。
+# 【线程模型与不变量】单进程离线；新旧两条路径均须校验头部、尺寸、哈希及输出边界，未经确认不得自动替换颜色。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改格式时运行本脚本 test 和 test_zenith_mips.py，核对 CPU 编码与独立解码。
+
 
 import argparse, hashlib, json, struct, os
 from pathlib import Path
@@ -258,17 +262,24 @@ def test():
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["compile", "restore", "test"])
+    p.add_argument("mode", choices=["compile", "restore", "test", "audit-mips", "fill-mips"])
     p.add_argument("input", type=Path, nargs="?")
     p.add_argument("output", type=Path, nargs="?")
     p.add_argument("--top", type=int, default=569)
     p.add_argument("--levels", type=int, choices=[1, 2], default=1)
     p.add_argument("--min-bytes", type=int, default=1 << 20)
+    p.add_argument("--textures", type=Path, help="explicit RGB usage and SHA-256 manifest")
     a = p.parse_args()
     if a.mode == "test":
         out = test()
     elif not a.input or not a.output:
         p.error("supply input and output paths")
+    elif a.mode in ("audit-mips", "fill-mips"):
+        from zenith_mips import compile_mips
+
+        if not a.textures:
+            p.error("supply --textures with [{path,sha256,usage}] in textures")
+        out = compile_mips(a.input, a.output, a.textures, (safe, put, inspect), a.mode == "audit-mips")
     elif a.mode == "restore":
         out = restore(a.input, a.output)
     else:

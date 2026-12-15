@@ -30,3 +30,33 @@ Standard: [Khronos glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.
 骨骼可读取已知 name/parent/matrix，未知尾不解释。若提供 .bone，可以把已知名称和父子关系挂入 GLB；原始矩阵坐标顺序与骨骼绑定块涵义仍未完全认证，默认文件明确标注为 identity bind 预览。仅当调用者能提供独立认证的两组列主序矩阵才写入实绑定，插件不伪造真实动画轨迹。每个图元分批不超70关节，保留 glTF 的全skin索引；可选嵌入 PNG 和原 UV1。README 原有中间表示动画工具继续工作。
 
 在独立插件目录运行 python test_kritika_skin_addon.py；在完整仓库运行 python tools/test_p6_native_mesh.py。后者含381顶点布局精确夹具、全偏移、非法输入、复验字节、两次修复和真实 PNG GLB 内容。复审仍需用用户本地松散样本与现有查看器界面验证。
+
+## Phase 14 本机网格观察室
+
+运行 `python model_viewer_upgrade/p9_workshop.py`，在现有首页点「穹极网格观察室」。
+Python 需要 NumPy、SciPy。查看器只绑定 127.0.0.1，不要求登录或上传网站。
+
+- 打开本机已有的 FE126 网格，看原始与曲率细分的 A/B 及 Oct16 描边。使用同一坐标框，不改源文件。
+- 「离线镜头与染色」提供薄透镜和 UV 三带 Oklab。预览带不是原作材质分区，镜头不是游戏原生镜头。
+- 「原件动作定格」读取含合格机主描述、同代骨骼和动画的本地 ZIP，按帧号定格。只在进程内存短期暂存。
+- 「方向距离场」演示 24 帧原创程序脸部；精确 EDT 与周期插值不代表原游戏角色贴图。
+
+```text
+python tools/zenith_mesh_compile.py --mesh <fe126.mesh> --output <新私有目录>
+python tools/zenith_mesh_oracle.py --seed 140057 --output <新收据.json>
+python tools/zenith_mesh_contract.py
+```
+
+ZIP 输入可加 `--member <归档内已明确的 .mesh 成员名>`。仅私用时加 `--intermediate`
+生成供 Blender 读取的私有 NPZ；不要提交含用户原资源的网格、中间件或图像。
+LOD 若低于 UV 接缝、材质及硬棱全部保留时的拓扑面数下界，收据报告未达标。
+尚未验证原生 D3D9、游戏格式再编码或原脸部材质；普通动作定格也不是表情认证。
+
+用已授权归档直接定格动作时，在启动工坊时显式提供五项：
+
+```text
+python model_viewer_upgrade/p9_workshop.py --selection <selection.jsonl> --rig-reference <机主描述ZIP> --motion-mesh <网格名> --motion-bone <骨骼名> --motion-clip <动作名>
+```
+
+启动入口校验全部来源并只选三条匹配素材。网页不会接受、遍历或输出本地绝对路径。
+不提供这些参数时，「打开已授权归档动作」保持隐藏，不访问归档。

@@ -172,12 +172,16 @@ def dispatch(api, data, args):
         raise ValueError("--maps only applies to water-refresh")
     if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
         raise ValueError("catalog options require water-zones")
+    if args.operator == "shot":
+        from zenith_physics_camera import camera_take
+
+        return camera_take(api, data, args.map)
     if args.operator == "camera":
         from zenith_physics_camera import camera
 
         return camera(api, data, args.map)
-    if args.map and args.operator != "map-water":
-        raise ValueError("--map requires camera or map-water")
+    if args.map and args.operator not in ("map-water", "duel"):
+        raise ValueError("--map requires shot, camera, duel or map-water")
     if args.operator == "water-zones":
         from zenith_physics_catalog import run_catalog
 
@@ -197,7 +201,7 @@ def dispatch(api, data, args):
     if args.operator == "duel":
         from zenith_physics_duel import duel
 
-        return duel(api, data)
+        return duel(api, data, args.map)
     if args.operator == "map-water":
         return map_water(api, data, args.map)
     handlers = {"contact": contact, "rotate": rotate, "water": water}
@@ -229,7 +233,7 @@ def run(args):
 
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
-    additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera")
+    additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera", "shot")
     parser.add_argument("operator", choices=modes + additional)
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")

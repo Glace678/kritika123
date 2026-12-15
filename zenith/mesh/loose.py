@@ -127,8 +127,10 @@ def selected_assets(selection):
             entry = json.loads(row)
             if entry["kind"] == "motion":
                 key = PurePosixPath(entry["source"]).name
-                require(key not in result, "Ambiguous selected motion basename")
-                result[key] = entry
+                if key not in result:
+                    result[key] = entry
+                else:
+                    result[key] = None
     return folder, result
 
 
@@ -143,6 +145,8 @@ def read_selected(folder, entry, suffix):
 
 
 def loose_motion(folder, entries, mesh_name, bone_name, clip_name):
+    for key in (mesh_name, bone_name, clip_name):
+        require(entries.get(key) is not None, "Missing or ambiguous selected original")
     mesh_blob = read_selected(folder, entries[mesh_name], ".mesh")
     skeleton_blob = read_selected(folder, entries[bone_name], ".bone")
     clip_blob = read_selected(folder, entries[clip_name], ".anim")

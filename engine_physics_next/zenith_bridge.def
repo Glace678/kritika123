@@ -28,3 +28,6 @@ EXPORTS
     kpu_camera_step
     kpu_camera_release
     kpu_camera_noise
+    kpu_camera_shot
+    kpu_camera_sample
+    kpu_camera_cut

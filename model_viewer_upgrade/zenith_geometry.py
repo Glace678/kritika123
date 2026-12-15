@@ -80,15 +80,39 @@ def get(handler):
     if path in ASSETS:
         filename, kind = ASSETS[path]
         handler.reply((ROOT / filename).read_bytes(), kind)
-    elif path == "/zenith/sample":
+        return True
+    if path == "/zenith/sample":
         reply(handler, sample())
-    elif path == "/zenith/face":
+        return True
+    if path == "/zenith/face":
         reply(handler, face_preview())
-    elif path.startswith("/zenith/pose/"):
+        return True
+    if path.startswith("/zenith/pose/"):
         fetch_pose(handler, path)
-    else:
-        return False
-    return True
+        return True
+    if path == "/zenith/recovery-status":
+        reply(handler, {"enabled": getattr(handler.server, "zenith_recovery", None) is not None})
+        return True
+    if path == "/zenith/recovered":
+        recovered(handler)
+        return True
+    return False
+
+
+def recovered(handler):
+    proof = getattr(handler.server, "zenith_recovery", None)
+    if proof is None:
+        reply(handler, {"error": "未授权归档动作；使用启动时的只读选择配置"}, 404)
+        return
+    original, calibration = proof
+    try:
+        token = motion_view.open_session(original)
+        data = motion_view.preview(token, 0, packed, reference_frame)
+        data["calibration"] = calibration
+        data["sourceSha256"] = original.report["sourceSha256"]
+        reply(handler, data)
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        reply(handler, {"error": "已授权的归档动作未通过本机几何约束"}, 422)
 
 
 def fetch_pose(handler, path):
@@ -97,8 +121,8 @@ def fetch_pose(handler, path):
         reply(handler, {"error": "无效帧请求"}, 404)
         return
     try:
-        token, index = match.groups()
-        data = motion_view.preview(token, int(index), packed, reference_frame)
+        token, index, mode = match.groups()
+        data = motion_view.preview(token, int(index), packed, reference_frame, mode or "lbs")
         reply(handler, data)
     except (ValueError, ArithmeticError):
         reply(handler, {"error": "动作未加载、过期或帧超界"}, 422)

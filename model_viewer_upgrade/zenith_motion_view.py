@@ -11,12 +11,14 @@ import secrets
 import time
 import zipfile
 
+from zenith.mesh.dqs import deform
+from zenith.mesh.loose import calibrate, loose_motion, selected_assets
 from zenith.mesh.refine import refine
 from zenith.mesh.rig import load, mesh_at, require
 
 SESSIONS = OrderedDict()
 MAX_ZIP = 8 * 1024 * 1024
-ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})$")
+ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})(?:/(lbs|dqs))?$")
 LIFETIME = 1200
 ATTACHMENTS = ("/zenith/motion/0", "/zenith/motion/1")
 
@@ -35,7 +37,17 @@ def model(blob, choice):
         require(len(entries) <= 512 and len(entries) == len(set(entries)), "Ambiguous ZIP")
         choices = sorted(name for name in entries if name.endswith("_owner_rig_descriptor.json"))
         require(0 <= choice < len(choices) <= 2, "No such verified descriptor")
-    motion = load(BytesIO(blob), choices[choice])
+    return open_session(load(BytesIO(blob), choices[choice]))
+
+
+def authority(selection, reference, mesh, bone, clip):
+    calibration = calibrate(reference)
+    directory, entries = selected_assets(selection)
+    motion = loose_motion(directory, entries, mesh, bone, clip)
+    return motion, calibration
+
+
+def open_session(motion):
     require(len(motion.source.positions) <= 12000 and len(motion.source.faces) <= 20000, "Preview shape bound")
     refined, audit = refine(motion.source)
     token = secrets.token_hex(16)
@@ -46,15 +58,21 @@ def model(blob, choice):
     return token
 
 
-def preview(token, frame, geometry, reference_frame):
+def preview(token, frame, geometry, reference_frame, mode="lbs"):
     clear_old()
     if token not in SESSIONS:
         raise ValueError("Verified motion session expired")
     _, motion, refined, audit = SESSIONS[token]
     reference = reference_frame(motion.source.positions)
-    body = mesh_at(motion, frame)
-    transformed = mesh_at(motion, frame, refined)
-    report = {"source": geometry(body, reference), "refined": geometry(transformed, reference),
-              "scope": "verified offline LBS over an owner-described native clip", "audit": audit,
-              "motion": {"token": token, "fps": motion.fps, "frame": frame, "frames": motion.report["frames"]}}
-    return report
+    if mode == "lbs":
+        body = mesh_at(motion, frame)
+        transformed = mesh_at(motion, frame, refined)
+    elif mode == "dqs" and 0 <= frame < len(motion.skin):
+        body, _ = deform(motion.source, motion.skin[frame])
+        transformed, _ = deform(refined, motion.skin[frame])
+    else:
+        raise ValueError("Motion mode or frame unsupported")
+    return {"source": geometry(body, reference), "refined": geometry(transformed, reference),
+            "scope": "verified offline skinning preview, not a change to the game", "audit": audit,
+            "motion": {"token": token, "fps": motion.fps, "frame": frame,
+                       "frames": motion.report["frames"], "method": mode}}

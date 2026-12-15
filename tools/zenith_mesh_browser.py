@@ -121,7 +121,7 @@ def animation_frames(page):
 
 
 def camera_controls(page, canvas, baseline):
-    page.locator("details summary").click()
+    page.locator("summary").filter(has_text="离线镜头与染色").click()
     page.locator("#dye").check()
     dyes = image_digest(canvas)
     require(dyes != baseline, "Oklab zones failed to change pixels")

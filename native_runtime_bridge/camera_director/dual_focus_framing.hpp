@@ -90,7 +90,16 @@ struct Framing
         return std::max(x, y) - local.dot(view.forward);
     }
 
-    double length(const KpuCameraControl &input, const View &view) const
+    double fit(const KpuCameraControl &input, const View &view) const
+    {
+        if (!dual)
+        {
+            return 0;
+        }
+        return std::clamp(std::max(needed(first, view), needed(second, view)), 0., input.maximum);
+    }
+
+    double length(const KpuCameraControl &input, const View &view, const KpuCameraPose &prior) const
     {
         if (!dual)
         {
@@ -99,8 +108,13 @@ struct Framing
         const Vector sep = first - second;
         const double perpendicular = std::hypot(sep.dot(view.right), sep.dot(view.up));
         const double preferred = input.length + perpendicular * .5 / tanX;
-        const double fit = std::max(needed(first, view), needed(second, view));
-        return std::clamp(std::max(preferred, fit + .1), input.minimum, input.maximum);
+        const double required = fit(input, view);
+        // 临界阻尼伸展的低频群时延为 2/ω。留 20% 斜率余量和四分之一基础臂长的构图余量，
+        // 只预测正在增大的画幅，不把下一帧的真实对象位置泄漏给控制器。
+        const double rate = prior.live && prior.fit > 0. ? (required - prior.fit) / input.seconds : 0.;
+        const double lead = std::max(0., rate) * (2.4 / 5.5);
+        const double forecast = required + .25 * input.length + lead;
+        return std::clamp(std::max(preferred, forecast), input.minimum, input.maximum);
     }
 
     bool project(Vector point, Vector eye, const View &view, double *xy) const

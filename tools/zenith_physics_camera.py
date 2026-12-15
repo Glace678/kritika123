@@ -39,7 +39,7 @@ class Control(ct.Structure):
 class Pose(ct.Structure):
     _fields_ = [
         ("eye", Triplet), ("length", Real), ("velocity", Real), ("yaw", Real), ("pitch", Real),
-        ("slide", Real), ("live", Word),
+        ("slide", Real), ("live", Word), ("fit", Real),
     ]
 
 
@@ -109,7 +109,7 @@ def fields(state):
     return output
 
 
-def camera(api, data, path):
+def surface(path):
     ground = None
     digest = None
     if path:
@@ -118,6 +118,11 @@ def camera(api, data, path):
         model = Map(path.read_bytes())
         ground = height_data(model)
         digest = model.sha
+    return ground, digest
+
+
+def camera(api, data, path):
+    ground, digest = surface(path)
     native = api.library
     configure(native)
     world = geometry(data, ground)
@@ -141,3 +146,120 @@ def camera(api, data, path):
         frames=output, terrain_sha256=digest, explicit_triangles=world.face_count,
         terrain_only=bool(path and not world.face_count), complete_game_scene=False,
     )
+
+
+class DuelCamera:
+    """将练习房间状态投给相机；最大回滚 10 帧，额外留两个槽保存起点和前态。"""
+
+    def __init__(self, native, view, path, count):
+        if not isinstance(view, dict):
+            raise ValueError("camera requires an object")
+        self.native = native
+        configure(native)
+        self.origin = vector(view["origin"], 3)
+        self.options = dict(view)
+        self.history = [None] * 12
+        self.history[0] = (0, Pose())
+        self.frames = [None] * count
+        self.steps = 0
+        ground, self.digest = surface(path)
+        self.scene = native.kpu_camera_create(geometry(view, ground))
+        if not self.scene:
+            raise ValueError("duel camera geometry rejected")
+
+    def locate(self, actor):
+        return [v + offset for offset, v in zip(self.origin, actor["position"])]
+
+    def submit(self, tick, snapshot):
+        prior = self.history[(tick - 1) % len(self.history)]
+        if not prior or prior[0] != tick - 1 or snapshot["tick"] != tick:
+            raise RuntimeError("camera correction outside saved timeline")
+        pose = Pose.from_buffer_copy(prior[1])
+        image = Frame()
+        a, b = snapshot["actors"]
+        first = self.locate(a)
+        second = self.locate(b)
+        height = max(a["position"][1], b["position"][1])
+        control = dict(self.options, first=first, second=second, seconds=1. / 60., air_height=height)
+        status = self.native.kpu_camera_step(self.scene, parameters(control), pose, image)
+        if status == -1:
+            raise ValueError("invalid duel camera input")
+        frame = dict(tick=tick, status=status)
+        if status == 1:
+            frame.update(
+                eye=pose.eye[:], yaw=pose.yaw, pitch=pose.pitch, arm=pose.length, opacity=image.opacity,
+                fov_x=image.fov_x, flags=image.flags, primary=image.primary[:], secondary=image.secondary[:],
+            )
+        self.frames[tick - 1] = frame
+        self.history[tick % len(self.history)] = (tick, pose)
+        self.steps += 1
+
+    def result(self):
+        return dict(
+            terrain_sha256=self.digest, frames=self.frames, corrected_steps=self.steps - len(self.frames),
+            rejected=sum(row["status"] != 1 for row in self.frames), original_world=False,
+        )
+
+    def close(self):
+        self.native.kpu_camera_release(self.scene)
+        self.scene = None
+
+
+class Plan(ct.Structure):
+    _fields_ = [("wxyz", Real * 16), ("pivot", Triplet), ("arm", Real), ("requested", Real)]
+
+
+class Schedule(ct.Structure):
+    _fields_ = [("seconds", Real), ("jerk_bound", Real), ("speed_bound", Real), ("probes", Word)]
+
+
+class Image(ct.Structure):
+    _fields_ = [("wxyz", Real * 4), ("eye", Triplet), ("forward", Triplet), ("up", Triplet)]
+
+
+def shot_api(native):
+    handle = ct.c_void_p
+    native.kpu_camera_shot.restype = ct.c_int
+    native.kpu_camera_shot.argtypes = [handle, ct.POINTER(Plan), ct.POINTER(handle), ct.POINTER(Schedule)]
+    native.kpu_camera_sample.restype = ct.c_int
+    native.kpu_camera_sample.argtypes = [handle, Real, ct.POINTER(Image)]
+    native.kpu_camera_cut.restype = None
+    native.kpu_camera_cut.argtypes = [handle]
+
+
+def camera_take(api, data, path):
+    import math
+
+    native = api.library
+    configure(native)
+    shot_api(native)
+    ground, digest = surface(path)
+    keys = data["knots"]
+    if not isinstance(keys, list) or len(keys) != 4:
+        raise ValueError("expected four unit quaternions")
+    rotation = (Real * 16)(*chain.from_iterable(vector(q, 4) for q in keys))
+    plan = Plan(rotation, vector(data["pivot"], 3), number(data["arm"]), number(data["seconds"]))
+    rate = integer(data.get("fps", 60), 15, 480)
+    room = native.kpu_camera_create(geometry(data, ground))
+    if not room:
+        raise ValueError("scene rejected")
+    handle = ct.c_void_p()
+    schedule = Schedule()
+    try:
+        status = native.kpu_camera_shot(room, plan, ct.byref(handle), schedule)
+        if status != 1:
+            raise ValueError(f"shot rejected with status {status}")
+        count = math.ceil(schedule.seconds * rate)
+        frames = []
+        image = Image()
+        for i in range(count + 1):
+            t = min(i / rate, schedule.seconds)
+            if not native.kpu_camera_sample(handle, t, image):
+                raise ValueError("time outside planned duration")
+            frames.append(dict(seconds=t, **fields(image)))
+        return dict(
+            schedule=fields(schedule), frames=frames, fps=rate, terrain_sha256=digest, original_world=False,
+        )
+    finally:
+        native.kpu_camera_cut(handle)
+        native.kpu_camera_release(room)

@@ -23,8 +23,19 @@ def run(options):
     calibration = calibrate(options.reference)
     folder, assets = selected_assets(options.selection)
     actual = loose_motion(folder, assets, options.mesh, options.bone, options.clip)
+    negative = False
+    if options.mismatched_clip:
+        try:
+            loose_motion(folder, assets, options.mesh, options.bone, options.mismatched_clip)
+        except ValueError as rejected:
+            if "does not match the selected bone table" not in str(rejected):
+                raise
+            negative = True
+        if not negative:
+            raise ValueError("Mismatched skeleton control was unexpectedly accepted")
     refined, metrics = refine(actual.source)
-    report = {"pid": os.getpid(), "calibration": calibration, "motion": actual.report, "refinement": metrics,
+    report = {"pid": os.getpid(), "calibration": calibration, "motion": actual.report,
+              "refinement": metrics, "mismatchedSkeletonRejected": negative,
               "source": motion_arrays(actual, actual.source), "refined": motion_arrays(actual, refined)}
     with options.output.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
@@ -39,6 +50,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("mesh", "bone", "clip"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--mismatched-clip")
     run(parser.parse_args())
 
 

@@ -61,7 +61,8 @@ inline bool admissible(const KpuCameraControl &input, const KpuCameraPose &state
         return true;
     }
     const bool arm = state.length > .001 && state.length <= 1.e4 && std::abs(state.velocity) <= 1.e6;
-    return arm && valid(read(state.eye)) && std::abs(state.yaw) <= 1.e6
+    return arm && valid(read(state.eye)) && state.fit >= 0 && state.fit <= 1000
+        && std::abs(state.yaw) <= 1.e6
         && std::abs(state.pitch) <= 1.5 && std::abs(state.slide) <= 50;
 }
 
@@ -122,7 +123,7 @@ struct Navigator
         const Vector delta = direction * -arm.length;
         const Vector eye = layout.pivot + delta;
         const auto radial = probe(layout.pivot, delta, lensRadius);
-        if (radial.face != none || !valid(eye))
+        if (radial.face != none || !valid(eye) || !tree.aboveGround(eye))
         {
             return false;
         }
@@ -174,14 +175,57 @@ struct Navigator
         return true;
     }
 
+    double transition(const KpuCameraPose &from, double yaw, double pitch) const
+    {
+        // 细柱两侧可能都很开阔，但中间弧线先变窄再变宽。视角调整不能只看终点臂长。
+        double target = out.limit;
+        for (int i = 0; i < 8; ++i)
+        {
+            const double s = i / 8.;
+            const double a = from.yaw + s * (yaw - from.yaw);
+            const double b = from.pitch + s * (pitch - from.pitch);
+            const auto radial = limit(View::from(a, b), out.desired);
+            target = std::min(target, radial);
+        }
+        const double coast = std::max(0., from.velocity) / 42.;
+        return std::max(.002, target - coast - .003);
+    }
+
+    bool position(const KpuCameraPose &from, double yaw, double pitch, double dt, KpuCameraPose &next) const
+    {
+        if (!from.live)
+        {
+            return feasible(from, yaw, pitch, {out.limit, 0.}, next);
+        }
+        const Arm before{from.length, from.velocity};
+        Arm arm = before.integrate(out.limit, dt);
+        if (feasible(from, yaw, pitch, arm, next))
+        {
+            return true;
+        }
+        out.limit = transition(from, yaw, pitch);
+        arm = before.integrate(out.limit, dt);
+        if (turn(from, yaw, pitch, arm, next))
+        {
+            return true;
+        }
+        // 发生突然传送或环境突变时，优先守住两个连续区间；明确标记硬保护，不计入平滑通过。
+        out.flags |= 4;
+        return turn(from, yaw, pitch, {std::min(from.length, out.limit), 0.}, next);
+    }
+
     int step(const KpuCameraControl &input, const KpuCameraPose &from, KpuCameraPose &next) const
     {
+        if (!tree.aboveGround(layout.pivot) || (from.live && !tree.aboveGround(read(from.eye))))
+        {
+            return -4;
+        }
         constexpr double tau = 2 * std::numbers::pi;
         const double dt = input.seconds;
         const double baseYaw = from.live ? from.yaw : input.yaw;
         const double basePitch = from.live ? from.pitch : layout.pitch;
         const View initial = View::from(baseYaw, basePitch);
-        const double goal = layout.length(input, initial);
+        const double goal = layout.length(input, initial, from);
         out.avoidance = steer(initial, goal);
         const double oldSlide = from.live ? from.slide : 0.;
         next.slide = out.avoidance + (oldSlide - out.avoidance) * std::exp(-20 * dt);
@@ -193,25 +237,16 @@ struct Navigator
         const double yaw = baseYaw + std::clamp(delta, -7. * dt, 7. * dt);
         const double pitch = basePitch + std::clamp(layout.pitch - basePitch, -3. * dt, 3. * dt);
         const auto planned = View::from(yaw, pitch);
-        out.desired = layout.length(input, planned);
+        next.fit = layout.fit(input, planned);
+        out.desired = layout.length(input, planned, from);
         out.limit = limit(planned, out.desired);
         if (out.limit < .002)
         {
             return -2;
         }
-        Arm arm{out.limit, 0};
-        if (from.live)
+        if (!position(from, yaw, pitch, dt, next))
         {
-            const Arm before{from.length, from.velocity};
-            arm = before.integrate(out.limit, dt);
-        }
-        if (!turn(from, yaw, pitch, arm, next))
-        {
-            out.flags |= 4;
-            if (!feasible(from, yaw, pitch, {out.limit, 0}, next))
-            {
-                return -3;
-            }
+            return -3;
         }
         next.yaw = std::remainder(next.yaw, tau);
         layout.publish(next, out);

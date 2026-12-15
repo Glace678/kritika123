@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】新增视口字段要核对 C 成员布局及脚本侧偏移，不能复用旧尺寸。
 #include "zenith_bridge.h"
 #include "../native_runtime_bridge/camera_director/whisker_spring_arm.hpp"
+#include "../native_runtime_bridge/camera_director/motion_squad.hpp"
 #include <memory>
 
 struct KpuCameraScene
@@ -88,4 +89,55 @@ extern "C" int kpu_camera_noise(uint8_t *output, uint32_t bytes)
     }
     std::copy(ranks.begin(), ranks.end(), output);
     return 1;
+}
+
+
+struct KpuCameraShot
+{
+    zenith::cinema::Squad curve;
+};
+
+extern "C" int kpu_camera_shot(const KpuCameraScene *scene, const KpuCameraPlan *plan,
+                               KpuCameraShot **shot, KpuCameraSchedule *schedule)
+{
+    if (!scene || !plan || !shot || !schedule || *shot)
+    {
+        return -1;
+    }
+    auto result = std::unique_ptr<KpuCameraShot>(new (std::nothrow) KpuCameraShot{});
+    if (!result)
+    {
+        return -4;
+    }
+    auto &curve = result->curve;
+    if (!curve.start(*plan))
+    {
+        return -1;
+    }
+    if (!curve.schedule())
+    {
+        return -2;
+    }
+    if (!curve.clear(scene->tree))
+    {
+        return -3;
+    }
+    *schedule = {curve.duration, curve.jerk, curve.speed, curve.probes};
+    *shot = result.release();
+    return 1;
+}
+
+extern "C" int kpu_camera_sample(const KpuCameraShot *shot, double seconds, KpuCameraImage *image)
+{
+    if (!shot || !image || !(seconds >= 0 && seconds <= shot->curve.duration))
+    {
+        return 0;
+    }
+    shot->curve.image(seconds, *image);
+    return 1;
+}
+
+extern "C" void kpu_camera_cut(KpuCameraShot *shot)
+{
+    delete shot;
 }

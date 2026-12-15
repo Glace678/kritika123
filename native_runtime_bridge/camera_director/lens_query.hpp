@@ -175,6 +175,35 @@ struct Lens
         }
     }
 
+    void coplanar(Vector a, Vector b, Vector c, Vector normal, Index id, Hit &hit) const
+    {
+        double enter = 0;
+        double leave = hit.t;
+        const Vector points[]{a, b, c, a};
+        for (int i = 0; i < 3; ++i)
+        {
+            const Vector side = points[i + 1] - points[i];
+            const double gap = side.cross(start - points[i]).dot(normal);
+            const double rate = side.cross(delta).dot(normal);
+            if (rate == 0 && gap < 0)
+            {
+                return;
+            }
+            if (rate > 0)
+            {
+                enter = std::max(enter, -gap / rate);
+            }
+            if (rate < 0)
+            {
+                leave = std::min(leave, -gap / rate);
+            }
+        }
+        if (enter <= leave)
+        {
+            hit.accept(enter, normal, id);
+        }
+    }
+
     void plane(Vector a, Vector b, Vector c, Index id, Hit &hit) const
     {
         const Vector cross = (b - a).cross(c - a);
@@ -186,6 +215,11 @@ struct Lens
         const Vector n = cross * (1. / length);
         const double initial = (start - a).dot(n);
         const double closing = -delta.dot(n);
+        if (radius == 0 && std::abs(initial) <= 1.e-14 && std::abs(closing) <= 1.e-14)
+        {
+            coplanar(a, b, c, n, id, hit);
+            return;
+        }
         const double sign = initial < 0 ? -1. : 1.;
         const double gap = std::abs(initial) - radius;
         if (gap > 0 && sign * closing <= 0)

@@ -1,4 +1,9 @@
-<!DOCTYPE html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!DOCTYPE html>
+<!-- 【模块职责】让本机玩家预览骨骼与动效，并进入穹极几何观察室。
+【上游入口与下游输出】p9_workshop.py 提供首页、骨骼示例与几何链接；交互由 view.js 执行。
+【线程模型与不变量】全程使用本机回环；不上传模型到外网，不修改客户端资产。
+【安全修改指南（供人类与轻量 AI 阅读）】修改菜单或脚本入口后须重跑旧工坊与新几何实浏览器回归。 -->
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>涟光｜Kritika 3D 工坊</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,sans-serif;background:#0e1624;color:#eff4f7}

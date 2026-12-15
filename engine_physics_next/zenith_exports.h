@@ -157,6 +157,8 @@ typedef struct KpuCameraPose
     double pitch;
     double slide;
     uint32_t live;
+    // 预测器只保存上一帧所需臂长，不接收未来场景。
+    double fit;
 } KpuCameraPose;
 
 typedef struct KpuCameraFrame
@@ -181,9 +183,41 @@ typedef struct KpuCameraFrame
 KpuCameraScene *kpu_camera_create(const KpuCameraGeometry *geometry);
 int kpu_camera_cast(const KpuCameraScene *scene, const double *start, const double *end,
                     double radius, KpuCameraProbe *result);
-// step: 1 成功；-1 非法输入，-2 锚点被包围，-3 连续区间无安全过渡。失败不提交姿态。
+// step: 1 成功；-1 非法输入，-2 锚点被包围，-3 连续区间无安全过渡，-4 锚点或旧镜位在地表下。失败不提交姿态。
 int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraControl *control,
                     KpuCameraPose *pose, KpuCameraFrame *frame);
 void kpu_camera_release(KpuCameraScene *scene);
 // 返回 64 个 8×8 像素测试阈值，以行优先存放 0..63 秩。
 int kpu_camera_noise(uint8_t *ranks, uint32_t bytes);
+
+// SQUAD 片段四个关键姿态按 w,x,y,z 连排。中间两帧为片段端点；轴向约定 +Z 朝前，+Y 朝上。
+typedef struct KpuCameraShot KpuCameraShot;
+typedef struct KpuCameraPlan
+{
+    double wxyz[16];
+    double pivot[3];
+    double arm;
+    double requested;
+} KpuCameraPlan;
+
+typedef struct KpuCameraSchedule
+{
+    double seconds;
+    double jerk_bound;
+    double speed_bound;
+    uint32_t probes;
+} KpuCameraSchedule;
+
+typedef struct KpuCameraImage
+{
+    double wxyz[4];
+    double eye[3];
+    double forward[3];
+    double up[3];
+} KpuCameraImage;
+
+// 1 成功，-1 输入或分支歧义，-2 不能保证加加速度，-3 不能保证路径无阻挡，-4 分配失败。
+int kpu_camera_shot(const KpuCameraScene *scene, const KpuCameraPlan *plan,
+                    KpuCameraShot **shot, KpuCameraSchedule *schedule);
+int kpu_camera_sample(const KpuCameraShot *shot, double seconds, KpuCameraImage *image);
+void kpu_camera_cut(KpuCameraShot *shot);
