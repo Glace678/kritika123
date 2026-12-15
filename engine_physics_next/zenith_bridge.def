@@ -31,3 +31,6 @@ EXPORTS
     kpu_camera_shot
     kpu_camera_sample
     kpu_camera_cut
+    kpu_hud_relax
+    kpu_hud_atlas
+    kpu_hud_batch

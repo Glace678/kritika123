@@ -12,7 +12,9 @@ import time
 import zipfile
 
 from zenith.mesh.dqs import deform
-from zenith.mesh.loose import calibrate, loose_motion, selected_assets
+from zenith.mesh.face_capture import FACE_BONE, FACE_CLIP, FACE_MESH, HEAD, capture_list
+from zenith.mesh.face_rig import reconstruct
+from zenith.mesh.loose import calibrate, loose_motion, read_selected, selected_assets
 from zenith.mesh.refine import refine
 from zenith.mesh.rig import load, mesh_at, require
 
@@ -47,6 +49,17 @@ def authority(selection, reference, mesh, bone, clip):
     return motion, calibration
 
 
+def face_authority(selection, reference, capture):
+    calibration = calibrate(reference)
+    directory, entries = selected_assets(selection)
+    bone = read_selected(directory, entries[FACE_BONE], ".bone")
+    assets, checks = capture_list(capture, (FACE_MESH, FACE_CLIP))
+    motion = reconstruct(assets[FACE_MESH], bone, assets[FACE_CLIP], HEAD)
+    motion.report["sourceSha256"] = {"mesh": checks[FACE_MESH], "clip": checks[FACE_CLIP],
+                                     "bone": entries[FACE_BONE]["sha256"]}
+    return motion, calibration
+
+
 def open_session(motion):
     require(len(motion.source.positions) <= 12000 and len(motion.source.faces) <= 20000, "Preview shape bound")
     refined, audit = refine(motion.source)
@@ -64,15 +77,20 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
         raise ValueError("Verified motion session expired")
     _, motion, refined, audit = SESSIONS[token]
     reference = reference_frame(motion.source.positions)
+    face_only = "faceDependencyBones" in motion.report
     if mode == "lbs":
         body = mesh_at(motion, frame)
         transformed = mesh_at(motion, frame, refined)
-    elif mode == "dqs" and 0 <= frame < len(motion.skin):
+    elif mode == "dqs" and not face_only and 0 <= frame < len(motion.skin):
         body, _ = deform(motion.source, motion.skin[frame])
         transformed, _ = deform(refined, motion.skin[frame])
     else:
         raise ValueError("Motion mode or frame unsupported")
+    if face_only:
+        scope = "verified dependencies for original face only; no full-body, game engine or authored lighting"
+    else:
+        scope = "verified offline skinning preview, not a change to the game"
     return {"source": geometry(body, reference), "refined": geometry(transformed, reference),
-            "scope": "verified offline skinning preview, not a change to the game", "audit": audit,
+            "scope": scope, "audit": audit,
             "motion": {"token": token, "fps": motion.fps, "frame": frame,
-                       "frames": motion.report["frames"], "method": mode}}
+                       "frames": motion.report["frames"], "method": mode, "faceOnly": face_only}}

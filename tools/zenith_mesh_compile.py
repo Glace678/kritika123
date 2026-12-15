@@ -24,12 +24,12 @@ from p10_assets_surface import directed
 from zenith.mesh.cache import optimize
 from zenith.mesh.native import MAX_FILE_BYTES, read_surface
 from zenith.mesh.oct import decode, outline
+from zenith.mesh.partition import audit, batches
 from zenith.mesh.qem8 import QEM8
 from zenith.mesh.refine import refine
 from zenith.mesh.tangent import bake as bake_tangent
 
 RATIOS = (1.0, .55, .28, .12)
-BONE_LIMIT = 58
 
 
 def require(value, message):
@@ -49,30 +49,8 @@ def source_bytes(path, member):
         return bundle.read(entry)
 
 
-def bone_clusters(faces, weights, slot_limit=BONE_LIMIT):
-    active = [set(row) for row in map(np.flatnonzero, weights)]
-    palettes = []
-    pending = set()
-    face_counts = []
-    count = 0
-    for face in faces:
-        joints = active[face[0]] | active[face[1]] | active[face[2]]
-        require(len(joints) <= slot_limit, "Single triangle exceeds bone limit")
-        if count and len(joints | pending) > slot_limit:
-            palettes.append(len(pending))
-            face_counts.append(count)
-            pending = set()
-            count = 0
-        pending.update(joints)
-        count += 1
-    if count:
-        palettes.append(len(pending))
-        face_counts.append(count)
-    require(sum(face_counts) == len(faces), "Lost bone-cluster face")
-    require(np.max(np.count_nonzero(weights, axis=1)) <= 4, "Too many vertex weights")
-    require(np.allclose(weights.sum(axis=1), 1.0, rtol=0, atol=1e-12), "Weights are not normalized")
-    return {"count": len(palettes), "paletteSizes": palettes, "faceCounts": face_counts,
-            "maxBones": max(palettes), "maxVertices": len(weights)}
+def bone_clusters(faces, weights, source_bones):
+    return audit(batches(faces, weights, source_bones), faces, weights, source_bones)
 
 
 def outline_audit(surface):
@@ -105,7 +83,7 @@ def metrics(source, lod, info, normals, duration, ratio):
     world, faces, _, weights = lod
     permutation, cache = optimize(faces)
     require(np.array_equal(np.sort(permutation), np.arange(len(faces))), "Triangle permutation is not bijective")
-    palette = bone_clusters(faces[permutation], weights)
+    palette = bone_clusters(faces[permutation], weights, source.bones)
     require(np.isfinite(normals).all() and np.allclose(np.linalg.norm(normals, axis=1), 1.0), "Bad LOD normals")
     base = (source.positions, source.faces)
     finished = (world, faces)
@@ -160,8 +138,8 @@ def build(options):
               "decodeNs": middle - before, "refineNs": elapsed - middle, "refinement": info,
               "sourceOutline": source_outline, "refinedOutline": refined_outline,
               "sourceTangentOct16": source_frame, "refinedTangentOct16": refined_frame,
-              "sourceBones": bone_clusters(original.faces, original.weights),
-              "refinedBones": bone_clusters(refined.faces, refined.weights),
+              "sourceBones": bone_clusters(original.faces, original.weights, original.bones),
+              "refinedBones": bone_clusters(refined.faces, refined.weights, refined.bones),
               "scope": "Authorized private geometry only; not native game asset encoding"}
     if options.intermediate:
         mesh_save(target / "source-private.npz", original, source_oct, source_tbn, source_tangent)

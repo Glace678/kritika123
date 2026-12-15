@@ -41,6 +41,10 @@ def attrs(*args):
 
 
 class Surface:
+    def __init__(self, width=8, height=8):
+        self.width = width
+        self.height = height
+
     def __enter__(self):
         os.environ.update(LIBGL_ALWAYS_SOFTWARE="1", EGL_PLATFORM="surfaceless", MESA_SHADER_CACHE_DISABLE="true")
         egl = ct.CDLL("libEGL.so.1")
@@ -56,7 +60,7 @@ class Surface:
         ok = choose(display, options, ct.byref(config), 1, ct.byref(count))
         require(ok and count.value == 1, "RGBA8 not found")
         create = declare(egl, "eglCreatePbufferSurface", P, P, P, P)
-        self.surface = create(display, config, attrs(0x3057, 8, 0x3056, 8))
+        self.surface = create(display, config, attrs(0x3057, self.width, 0x3056, self.height))
         context = declare(egl, "eglCreateContext", P, P, P, P, P)
         self.context = context(display, config, None, attrs(0x3098, 3))
         require(self.surface and self.context, "EGL construction failed")
@@ -103,9 +107,9 @@ def bindings():
     return gl
 
 
-def pipeline(gl, fragment, ranks):
+def program_link(gl, fragment, vertex):
     program = gl.glCreateProgram()
-    for kind, source in ((0x8B31, VERTEX), (0x8B30, fragment)):
+    for kind, source in ((0x8B31, vertex), (0x8B30, fragment)):
         shader = gl.glCreateShader(kind)
         code = S(source.encode("utf-8"))
         gl.glShaderSource(shader, 1, ct.byref(code), None)
@@ -124,18 +128,27 @@ def pipeline(gl, fragment, ranks):
         gl.glGetProgramInfoLog(program, len(log), None, log)
         raise ValueError(log.value)
     gl.glUseProgram(program)
+
+
+def pipeline(gl, fragment, ranks, vertex=VERTEX, dimensions=(8, 8), caption=False):
+    program_link(gl, fragment, vertex)
+    width, height = dimensions
     texture = U()
     gl.glGenTextures(1, ct.byref(texture))
     gl.glBindTexture(0x0DE1, texture)
-    gl.glTexImage2D(0x0DE1, 0, 0x8229, 8, 8, 0, 0x1903, 0x1401, ranks)
+    layout = 0x8051 if caption else 0x8229
+    channels = 0x1907 if caption else 0x1903
+    gl.glTexImage2D(0x0DE1, 0, layout, width, height, 0, channels, 0x1401, ranks)
+    for wrap in (0x2802, 0x2803):
+        gl.glTexParameteri(0x0DE1, wrap, 0x812F)
     for option in (0x2800, 0x2801):
-        gl.glTexParameteri(0x0DE1, option, 0x2600)
+        gl.glTexParameteri(0x0DE1, option, 0x2601 if caption else 0x2600)
     buffer = U()
     gl.glGenBuffers(1, ct.byref(buffer))
     gl.glBindBuffer(0x8A11, buffer)
-    gl.glBufferData(0x8A11, 16, None, 0x88E8)
+    gl.glBufferData(0x8A11, 48 if caption else 16, None, 0x88E8)
     gl.glBindBufferBase(0x8A11, 0, buffer)
-    gl.glViewport(0, 0, 8, 8)
+    gl.glViewport(0, 0, width, height)
     gl.glClearColor(0, 0, 0, 0)
     require(gl.glGetError() == 0, "GLES invalid setup")
 

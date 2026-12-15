@@ -5,6 +5,8 @@
 #include "zenith_bridge.h"
 #include "../native_runtime_bridge/camera_director/whisker_spring_arm.hpp"
 #include "../native_runtime_bridge/camera_director/motion_squad.hpp"
+#include "../native_runtime_bridge/camera_director/coulomb_damage_hud.hpp"
+#include "../native_runtime_bridge/camera_director/caption_atlas.hpp"
 #include <memory>
 
 struct KpuCameraScene
@@ -140,4 +142,70 @@ extern "C" int kpu_camera_sample(const KpuCameraShot *shot, double seconds, KpuC
 extern "C" void kpu_camera_cut(KpuCameraShot *shot)
 {
     delete shot;
+}
+
+extern "C" int kpu_hud_relax(KpuHudLabel *labels, uint32_t count, double width, double height)
+{
+    using namespace zenith::overlay;
+    if (!labels || !count || count > limit || !(width >= 1 && width <= 32768 && height >= 1 && height <= 32768))
+    {
+        return -1;
+    }
+    Layout layout;
+    layout.count = static_cast<int>(count);
+    layout.viewport = {width, height};
+    if (!layout.prepare(labels) || !layout.forces())
+    {
+        return -1;
+    }
+    if (!layout.adjust())
+    {
+        return -2;
+    }
+    layout.commit(labels);
+    return 1;
+}
+
+extern "C" int kpu_hud_atlas(uint8_t *rgb, uint32_t bytes)
+{
+    using namespace zenith::overlay;
+    if (!rgb || bytes != textureBytes)
+    {
+        return 0;
+    }
+    bake(rgb);
+    return 1;
+}
+
+extern "C" int kpu_hud_batch(const KpuHudLabel *labels, const uint64_t *values, uint32_t count,
+                             KpuHudSprite *sprites, uint32_t capacity)
+{
+    using namespace zenith::overlay;
+    if (!labels || !values || !sprites || !count || count > limit)
+    {
+        return -1;
+    }
+    Text text[limit];
+    unsigned total = 0;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        KpuHudLabel label = labels[i];
+        Glyph validation;
+        if (label.placed != 1 || !validation.prepare(label) || label.scale != labels[i].scale)
+        {
+            return -1;
+        }
+        text[i].format(values[i], (label.style & 8) != 0);
+        total += text[i].length;
+    }
+    if (capacity < total)
+    {
+        return -2;
+    }
+    for (unsigned i = 0; i < count; ++i)
+    {
+        text[i].quads(labels[i], sprites);
+        sprites += text[i].length;
+    }
+    return int(total);
 }

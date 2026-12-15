@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "model_viewer_upgrade"))
 
 from zenith.mesh.loose import calibrate, loose_motion, selected_assets
 from zenith.mesh.rig import mesh_at, require
-from zenith.mesh.uv_atlas import bake_directional, directional_shadows, scene_atlas
+from zenith.mesh.uv_atlas import AmbiguousAtlas, bake_directional, directional_shadows, scene_atlas
 from zenith_mesh_oracle import brute_squared
 
 
@@ -68,7 +68,11 @@ def compare_pixels(masks, atlas, valid):
 
 
 def lights(surface, size):
-    normals, valid, notes = scene_atlas(surface.uv, surface.faces, surface.normals, size)
+    try:
+        normals, valid, notes = scene_atlas(surface.uv, surface.faces, surface.normals, size)
+    except AmbiguousAtlas as failure:
+        return dict(failure.metrics, status="NO_UNAMBIGUOUS_TEXELS", pixelsCompared=0)
+    notes["status"] = "IDENTIFIED_TEXELS_ONLY"
     masks = directional_shadows(normals, valid)
     fields, unsupported = bake_directional(masks)
     require(bool(fields), "No selected direction contains a visible light boundary")

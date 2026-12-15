@@ -221,3 +221,40 @@ int kpu_camera_shot(const KpuCameraScene *scene, const KpuCameraPlan *plan,
                     KpuCameraShot **shot, KpuCameraSchedule *schedule);
 int kpu_camera_sample(const KpuCameraShot *shot, double seconds, KpuCameraImage *image);
 void kpu_camera_cut(KpuCameraShot *shot);
+
+// 活跃标签：以像素为单位。age 为宿主提供的非负秒数，保持 serial 唯一；首帧 placed=0。
+// style bits 0..2：普通、火、冰、雷、暗；另加 8 提示角标，16 弹性金边。颜色为 0xRRGGBBAA。
+typedef struct KpuHudLabel
+{
+    double anchor[2];
+    double center[2];
+    double size[2];
+    double age;
+    double lifetime;
+    double scale;
+    uint32_t serial;
+    uint32_t style;
+    uint32_t placed;
+    uint32_t top;
+    uint32_t bottom;
+    uint32_t outline;
+} KpuHudLabel;
+
+// 固定一步松弛，1 成功，-1 无效输入，-2 当前屏幕容不下保守布局；失败时保留全部标签原状。
+int kpu_hud_relax(KpuHudLabel *labels, uint32_t count, double width, double height);
+
+// 自有七段字形 0..9 和一个角标，11 个 32×48 单元排成单行，RGB8 距离场，中心值 0.5，跨度 8 像素。
+int kpu_hud_atlas(uint8_t *rgb, uint32_t bytes);
+typedef struct KpuHudSprite
+{
+    double rect[4];
+    double uv[4];
+    uint32_t top;
+    uint32_t bottom;
+    uint32_t outline;
+    uint32_t glyph;
+    uint32_t serial;
+} KpuHudSprite;
+// 按输入顺序生成图元。返回正数为实际图元数，-1 输入非法，-2 容量不足（每标签最多 21 个图元）。
+int kpu_hud_batch(const KpuHudLabel *labels, const uint64_t *values, uint32_t count,
+                  KpuHudSprite *sprites, uint32_t capacity);

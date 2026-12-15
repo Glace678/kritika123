@@ -162,6 +162,11 @@ class DuelCamera:
         self.history[0] = (0, Pose())
         self.frames = [None] * count
         self.steps = 0
+        self.hud = None
+        if "viewport" in view:
+            from zenith_physics_hud import DuelHud
+
+            self.hud = DuelHud(native, view["viewport"])
         ground, self.digest = surface(path)
         self.scene = native.kpu_camera_create(geometry(view, ground))
         if not self.scene:
@@ -190,6 +195,8 @@ class DuelCamera:
                 eye=pose.eye[:], yaw=pose.yaw, pitch=pose.pitch, arm=pose.length, opacity=image.opacity,
                 fov_x=image.fov_x, flags=image.flags, primary=image.primary[:], secondary=image.secondary[:],
             )
+        if self.hud:
+            self.hud.submit(tick, snapshot, frame)
         self.frames[tick - 1] = frame
         self.history[tick % len(self.history)] = (tick, pose)
         self.steps += 1

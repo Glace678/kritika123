@@ -227,9 +227,10 @@ function motionAccepted(data) {
   frame.disabled = false;
   const mode = byId('motion-method');
   mode.value = current.method;
-  mode.disabled = false;
+  mode.disabled = current.faceOnly;
   byId('motion-clock').value = (current.frame + 1) + ' / ' + current.frames + ' 帧 · ' +
-    (current.frame / current.fps).toFixed(3) + ' 秒 · ' + current.method.toUpperCase();
+    (current.frame / current.fps).toFixed(3) + ' 秒 · ' + current.method.toUpperCase() +
+    (current.faceOnly ? ' · 仅原脸，不代表全身' : '');
   const previous = byId('mesh-version').value;
   accepted(data);
   byId('mesh-version').value = previous;

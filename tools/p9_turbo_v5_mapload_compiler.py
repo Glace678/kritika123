@@ -9,14 +9,19 @@ import argparse, collections, json, os, re, time, struct
 from pathlib import Path, PurePosixPath
 import xml.etree.ElementTree as ET
 from p9_map_water_unlocker import Map
-from p9_sb4 import parse_structured, parse_sb4_node
+from p9_sb4 import chunk_name_hash, parse_structured, parse_sb4_node
 from p6_assets import digest, js, key
+from zenith_effect_map import effect_coverage
 
 TYPES = {".exportedmap", ".modelinfo", ".mesh", ".dds", ".materialinfo", ".material"}
 
 
-PRIVATE_TYPES = TYPES | {".meshinfo", ".meshcluster", ".bone", ".anim", ".particleinfo2", ".effectinfo"}
-DESCRIPTORS = {".modelinfo", ".meshinfo", ".materialinfo", ".material", ".particleinfo2", ".effectinfo"}
+EFFECT_TYPES = {
+    ".effectinfo", ".particleinfo", ".particleinfo2", ".trailinfo", ".decalinfo",
+    ".dynamiclightinfo", ".screeninfo", ".lightinfo", ".camerashakeinfo", ".zoomblurinfo", ".patternblurinfo",
+}
+PRIVATE_TYPES = TYPES | EFFECT_TYPES | {".meshinfo", ".meshcluster", ".bone", ".anim", ".poly", ".skybox"}
+DESCRIPTORS = EFFECT_TYPES | {".modelinfo", ".meshinfo", ".materialinfo", ".material", ".poly"}
 
 
 def normalized(name):
@@ -44,9 +49,13 @@ def resource_links(source, fields):
     """The resource root is explicit; unqualified resource references are descriptor-relative."""
     directory = PurePosixPath(normalized(source)).parent
     links = set()
+    suffix = PurePosixPath(source).suffix.casefold()
+    effect_resource = suffix in EFFECT_TYPES or suffix == ".poly"
     for field in fields:
         name = field.replace("\\", "/")
-        if not name or PurePosixPath(name).suffix.lower() not in PRIVATE_TYPES:
+        if not name:
+            continue
+        if not effect_resource and PurePosixPath(name).suffix.lower() not in PRIVATE_TYPES:
             continue
         if len(name) > 512 or any(ord(c) < 32 for c in name):
             raise ValueError("invalid resource reference")
@@ -57,12 +66,35 @@ def resource_links(source, fields):
     return links
 
 
+def is_resource_document(root, source):
+    if PurePosixPath(source).suffix.casefold() in EFFECT_TYPES:
+        if root.tag != "allm":
+            raise ValueError("unknown environment descriptor")
+        return True
+    return any(node.get("type") == "resource" for node in root.iter())
+
+
+def polygon_dependencies(root, raw, end, source):
+    fields = []
+    pending = [root]
+    known = {chunk_name_hash("TextureFilename"), chunk_name_hash("Material")}
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        for entry in node.entries:
+            if entry.name_hash not in known:
+                continue
+            for pos in entry.vec_a:
+                append_sb4_string(raw, pos, end, fields)
+    return resource_links(source, fields)
+
+
 def dependencies(raw, source=None):
     """Follow text properties and length-prefixed strings only; never infer suffixes or filenames."""
     fields = []
     if raw.lstrip().startswith(b"<") or raw.startswith((b"\xff\xfe", b"\xef\xbb\xbf")):
         root = ET.fromstring(raw)
-        if source and any(n.get("type") == "resource" for n in root.iter()):
+        if source and is_resource_document(root, source):
             values = [n.get("value", "") for n in root.iter() if n.get("type") == "resource"]
             return resource_links(source, values)
         for node in root.iter():
@@ -74,10 +106,12 @@ def dependencies(raw, source=None):
         root, last = parse_sb4_node(raw, end)
         if last != len(raw) or raw[:end] + root.dump() != raw:
             raise ValueError("noncanonical SB4")
-        todo = [root]
-        while todo:
-            current = todo.pop()
-            todo.extend(current.children)
+        if source and PurePosixPath(source).suffix.lower() == ".poly":
+            return polygon_dependencies(root, raw, end, source)
+        fields_to_scan = [root]
+        while fields_to_scan:
+            current = fields_to_scan.pop()
+            fields_to_scan.extend(current.children)
             for field in current.entries:
                 for pos in field.vec_a:
                     append_sb4_string(raw, pos, end, fields)
@@ -127,6 +161,14 @@ def native(raw, tool):
     return count, micros
 
 
+def append_emitters(view, metadata, direct, weights):
+    # 对象数仍按模型实例统计；已存在的环境特效另列，避免一个资源多次出现时丢失密度。
+    report = effect_coverage(view)
+    metadata["effects"] = report
+    direct.update(report["paths"])
+    weights.update(report["paths"])
+
+
 def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=None):
     for k, f in sorted(index.items()):
         suffix = f.suffix.casefold()
@@ -156,6 +198,8 @@ def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=
                     processAndReadMs=round(elapsed, 3),
                 )
                 weights.update(count)
+                if stream:
+                    append_emitters(Map(raw) if scanner else view, maps[k], graph[k], weights)
             else:
                 graph[k] = dependencies(raw, k if stream else None)
         except (ValueError, AttributeError, IndexError, struct.error, ET.ParseError, UnicodeError) as e:
@@ -165,14 +209,14 @@ def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=
 def resolve_transitive_assets(maps, graph, index, seen):
     for k, item in maps.items():
         all_deps = set()
-        todo = [k]
-        while todo:
-            current = todo.pop()
+        pending_assets = [k]
+        while pending_assets:
+            current = pending_assets.pop()
             for link in graph.get(current, ()):
                 if link in all_deps or link == k:
                     continue
                 all_deps.add(link)
-                todo.append(link)
+                pending_assets.append(link)
         item["resolved"] = sorted(x for x in all_deps if x in index)
         item["missing"] = sorted(all_deps - index.keys())
         seen.update(all_deps)

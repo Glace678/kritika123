@@ -61,6 +61,7 @@ def sources(options):
     room = [server / name for name in ("DuelFrame.java", "DuelTimeline.java", "DuelMotion.java")]
     tools = ("p9_map_water_unlocker.py", "zenith_physics_duel.py", "zenith_physics.py")
     repo = [ROOT / "tools" / n for n in tools]
+    repo.append(ROOT / "tools/zenith_physics_camera.py")
     owned = [*CODE.rglob("*.java"), *repo, Path(__file__), Path(__file__).with_name("verify.py")]
     provenance = {str(p.relative_to(ROOT)): sha(p) for p in owned}
     provenance.update({p.name: sha(p) for p in room})
@@ -154,6 +155,50 @@ def replay_room(options, terrain):
     return result
 
 
+def mesh_samples(options, terrain):
+    import ctypes as ct
+
+    from zenith_physics_camera import Geometry, Probe, Triplet, configure as camera_api
+
+    source, width, height, spacing = terrain
+    output = options.output
+    path = output / "surface.le64"
+    command = ["java", "-Xmx512m", "-cp", output / "classes", CLASS + "TouchMesh", *terrain, path]
+    invoke(output, command, "mesh-grid")
+    values = [item for item, in struct.iter_unpack("<d", path.read_bytes())]
+    require(len(values) == (width - 1) * (height - 1) * 2, "partial height field")
+    samples = (ct.c_float * (width * height)).from_buffer_copy(source.read_bytes())
+    field = Geometry(None, None, 0, 0, samples, width, height, spacing, spacing)
+    native = bind(options.library).library
+    camera_api(native)
+    room = native.kpu_camera_create(field)
+    require(room, "terrain unavailable")
+    probe = Probe()
+    peak = 0.
+    differences = 0
+    low = min(samples) - 2.
+    high = max(samples) + 2.
+    try:
+        for index, expected in enumerate(values):
+            z, x = divmod(index // 2, width - 1)
+            dx, dz = (.75, .875) if index % 2 else (.25, .125)
+            u = (x + dx) * spacing
+            v = (z + dz) * spacing
+            start, end = Triplet(u, high, v), Triplet(u, low, v)
+            require(native.kpu_camera_cast(room, start, end, 0., probe) == 1, "camera ray missing")
+            peak = max(peak, abs(expected - high - (low - high) * probe.fraction))
+            a = z * width + x
+            first = samples[a] * (1 - dx) + samples[a + 1] * dx
+            second = samples[a + width] * (1 - dx) + samples[a + width + 1] * dx
+            differences += abs(expected - (first * (1 - dz) + second * dz)) > 1.e-10
+    finally:
+        native.kpu_camera_release(room)
+    require(peak < 1.e-10 and differences > 0, "wrong height profile")
+    return dict(
+        triangles=len(values), max_error=peak, different_from_bilinear=differences, samples_sha256=sha(path),
+    )
+
+
 def verify(options):
     output = options.output
     output.mkdir(parents=True, mode=0o700)
@@ -163,6 +208,7 @@ def verify(options):
     terrain, identity = read_grid(options.selection)
     platform = build(options, room)
     result = reproduce(output, terrain)
+    result["camera_mesh"] = mesh_samples(options, terrain)
     duel_result = replay_room(options, terrain)
     require(fingerprints == sources(options)[1], "sources changed during test")
     errors = dict(nonfinite=0, uid_drift=0, positive_cycles=0, rollback_divergence=0, assertions_failed=0)

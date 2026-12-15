@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
-from zenith_motion_view import authority
+from zenith_motion_view import authority, face_authority
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -107,10 +107,15 @@ def main():
     parser.add_argument("--motion-mesh")
     parser.add_argument("--motion-bone")
     parser.add_argument("--motion-clip")
+    parser.add_argument("--face-capture", type=Path)
     args = parser.parse_args()
     scope = (args.selection, args.rig_reference, args.motion_mesh, args.motion_bone, args.motion_clip)
     recovery = None
-    if any(scope):
+    if args.face_capture is not None:
+        if not args.selection or not args.rig_reference or any(scope[2:]):
+            parser.error("Use --face-capture with --selection and --rig-reference, without --motion-*")
+        recovery = face_authority(args.selection, args.rig_reference, args.face_capture)
+    elif any(scope):
         if not all(scope):
             parser.error("Provide a verified selection, rig reference and all three explicit raw source names")
         recovery = authority(*scope)

@@ -106,16 +106,47 @@ def scalar_comparison(output):
     return library
 
 
+def ffi_evidence(output, failure=None):
+    # Java 在阈值检查之前已经打印 valid:true；它只说明步数与数值合法，绝不能替代进程退出码。
+    files = {}
+    for stage in ("ffi-compile", "ffi-run"):
+        for suffix in ("command.json", "stdout", "stderr"):
+            path = output / f"{stage}.{suffix}"
+            if path.is_file():
+                files[path.name] = sha(path)
+    command = output / "ffi-run.command.json"
+    compiler = output / "ffi-compile.command.json"
+    result = dict(ran=command.is_file(), valid=False, exit=None, artifacts=files)
+    if failure:
+        result["reason"] = str(failure)
+    try:
+        if compiler.is_file():
+            result["compile_exit"] = json.loads(compiler.read_bytes())["exit"]
+        if result["ran"]:
+            result["exit"] = json.loads(command.read_bytes())["exit"]
+            data = json.loads((output / "ffi-run.stdout").read_bytes())
+            result.update(metrics=data, ticks=data["steps"], fragments=data["fragments"])
+            result["valid"] = (
+                not failure and result.get("compile_exit") == 0 and result["exit"] == 0
+                and data["valid"] is True and data["steps"] == 1000
+            )
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        result["reason"] = f"invalid FFM receipt: {error}"
+    return result
+
+
 def check_ffi(output, library):
     source = ENGINE / "NativePhysicsBridge.java"
     if not shutil.which("javac") or not shutil.which("java"):
-        return {"ran": False, "reason": "JDK 21 not available"}
+        return {"ran": False, "valid": False, "exit": None, "reason": "JDK 21 not available"}
     compiler = ["javac", "-J-Xmx512m", "--enable-preview", "--release", "21", "-encoding", "UTF-8"]
-    invoke(output, [*compiler, "-d", output, source], "ffi-compile")
     java = ["java", "-Xmx512m", "--enable-preview", "--enable-native-access=ALL-UNNAMED"]
-    raw = invoke(output, [*java, "-cp", output, "NativePhysicsBridge", library], "ffi-run")
-    data = json.loads(raw)
-    return {"ran": True, "valid": data["valid"], "ticks": data["steps"], "fragments": data["fragments"]}
+    try:
+        invoke(output, [*compiler, "-d", output, source], "ffi-compile")
+        invoke(output, [*java, "-cp", output, "NativePhysicsBridge", library], "ffi-run")
+    except (OSError, RuntimeError, UnicodeError) as error:
+        return ffi_evidence(output, error)
+    return ffi_evidence(output)
 
 
 def windows(output):
@@ -232,7 +263,8 @@ def main():
     result = readiness(destination, sources)
     measured = result["measurements"]
     ok = measured["all_water_samples_under_160us"] and measured["legacy_room_budget"]
-    ok = ok and result["sources_unchanged"] and result["ffi"]["ran"] and result["bridge"]["ran"]
+    ok = ok and result["sources_unchanged"] and result["bridge"]["ran"]
+    ok = ok and result["ffi"]["ran"] and result["ffi"]["valid"] and result["ffi"]["exit"] == 0
     result["exit"] = int(not ok)
     write(destination / "receipt.json", result)
     print(json.dumps(result, indent=2))

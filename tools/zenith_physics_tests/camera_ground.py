@@ -308,7 +308,8 @@ def touch_duel_inputs(root, setup):
     require(receipt["frames"] == 1000 and len(data) == 1000 * SIZE and len(words) == 8000, "touch sizes")
     pairs = [list(values) for values in iter_unpack("<II", words)]
     native = [hashlib.sha256(data[i:i + SIZE]).hexdigest() for i in range(0, len(data), SIZE)]
-    return dict(uids=[311, 721], frames=pairs, camera=dict(origin=setup, pitch=-.18, yaw=.35)), native
+    view = dict(origin=setup, pitch=-.18, yaw=.35, viewport=[1280, 720])
+    return dict(uids=[311, 721], frames=pairs, camera=view), native
 
 
 def duel_cli(output, library, path, data):
@@ -355,7 +356,18 @@ def practice(library, selection, touch, output):
     fixed = duel(api, data, path)
     require(fixed["sha256_by_tick"] == expected, "replayed states differ")
     require(fixed["camera"]["frames"] == published, "camera timeline not restored")
+    labels = {}
+    for frame in published:
+        for quad in frame["sprites"]:
+            serial = quad["serial"]
+            if serial // 2 == frame["tick"]:
+                labels[serial] = labels.get(serial, 0) * 10 + quad["glyph"]
+    totals = [sum(loss for serial, loss in labels.items() if serial % 2 == seat) for seat in (0, 1)]
+    expected_loss = [10000 - actor["fields"]["hp"] for actor in direct["last"]["actors"]]
+    require(totals == expected_loss and len(labels) == direct["last"]["counts"]["scores"], "display value drift")
     return dict(
+        label_events=len(labels), displayed_by_seat=totals,
+        glyphs=sum(len(frame["sprites"]) for frame in published),
         java_match=len(expected), corrections=len(revisions), resimulated=fixed["camera"]["corrected_steps"],
         changed_without_correction=drift, divergence_after_correction=0,
         safe=sum(bool(row["flags"] & 8) for row in published), android_hardware=False,

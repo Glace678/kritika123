@@ -11,17 +11,28 @@ public final class TouchProjection {
     double at(double x, double z);
   }
 
-  public static Height grid(final int width, final int height, final double spacing, final float[] values) {
+  public static Height grid(int width, int height, double spacing, float[] values) {
+    return field(width, height, spacing, spacing, values, false);
+  }
+
+  // 与 C++ 相机地形相同的 (1,0) 至 (0,1) 对角线。保留旧的双线性 grid 接口，绝不静默改变高度。
+  public static Height triangularGrid(int width, int height, double dx, double dz, float[] values) {
+    return field(width, height, dx, dz, values, true);
+  }
+
+  private static Height field(
+      final int width, final int height, final double stepX, final double stepZ,
+      float[] values, final boolean triangular) {
     boolean valid = width >= 2 && height >= 2 && values != null && (long) width * height == values.length;
-    if (!valid || !(spacing > 0 && spacing <= 10000)) {
+    if (!valid || !(stepX > 0 && stepX <= 10000 && stepZ > 0 && stepZ <= 10000)) {
       throw new IllegalArgumentException("invalid height field");
     }
     final float[] samples = values.clone();
     return new Height() {
       @Override
       public double at(double x, double z) {
-        double u = x / spacing;
-        double v = z / spacing;
+        double u = x / stepX;
+        double v = z / stepZ;
         if (!(u >= 0 && u <= width - 1 && v >= 0 && v <= height - 1)) {
           return Double.NaN;
         }
@@ -30,6 +41,14 @@ public final class TouchProjection {
         int index = column + row * width;
         double dx = u - column;
         double dz = v - row;
+        if (triangular) {
+          double b = samples[index + 1];
+          double c = samples[index + width];
+          if (dx + dz <= 1) {
+            return (1 - dx - dz) * samples[index] + dx * b + dz * c;
+          }
+          return (dx + dz - 1) * samples[index + width + 1] + (1 - dz) * b + (1 - dx) * c;
+        }
         double first = (1 - dx) * samples[index] + dx * samples[index + 1];
         double second = (1 - dx) * samples[index + width] + dx * samples[index + width + 1];
         return (1 - dz) * first + dz * second;

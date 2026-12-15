@@ -14,8 +14,10 @@ import sys
 from verify import ENGINE, ROOT, TESTS, distribution, invoke, provenance, sha, windows, write
 
 sys.path.insert(0, str(ROOT / "tools"))
+import camera_curves
 import camera_fade
 import camera_ground
+import camera_hud
 from camera_oracle import controls, corners, dynamics, require, spin
 from measure import timing
 from zenith_physics_camera import configure
@@ -31,7 +33,10 @@ def measure(library):
         row, _ = spin(native, seed, 10, trace, samples)
         total.update(row)
     require(total["accepted"] == 1000, "camera measurement missing frames")
-    return dict(**timing(samples), sha256=trace.hexdigest(), counts=total)
+    motion = dict(**timing(samples), sha256=trace.hexdigest(), counts=total)
+    hud = camera_hud.cold(native)
+    curves = camera_curves.cold_curve(native)
+    return dict(motion=motion, labels=hud, curve=curves)
 
 
 def timed(output, library):
@@ -41,7 +46,10 @@ def timed(output, library):
         row = json.loads(invoke(output, command, f"cold-{number}"))
         runs.append(row)
     write(output / "timings.json", runs)
-    return distribution(runs)
+    stats = {key: distribution([record[key] for record in runs]) for key in ("motion", "labels", "curve")}
+    stats["labels_thread_cpu"] = distribution([record["labels"]["cpu"] for record in runs])
+    stats["labels_over_budget"] = [sum(n >= 25000 for n in record["labels"]["samples_ns"]) for record in runs]
+    return stats
 
 
 def evidence(output, args):
@@ -58,6 +66,9 @@ def evidence(output, args):
     result["controls"] = controls(native)
     result["kinematics"] = dynamics(native, output)
     result["fade"] = camera_fade.run(native, output)
+    result["text"] = camera_hud.shader(native, output)
+    result["labels"] = camera_hud.series(native, output)
+    result["curves"] = camera_curves.series(native, output)
     result["practice"] = camera_ground.practice(library, selection, args.touch.resolve(), output)
     result["meshes"] = camera_ground.scenery(native, selection, args.parser.resolve(), output)
     result["markers"] = camera_ground.motion(native, selection, output)
@@ -80,12 +91,16 @@ def gates(data):
     markers = frames["observations"]
     required = frames["selected_frames"] - markers["anchor_below"]
     practice = data["practice"]
+    curves = data["curves"]
     return dict(
         source=data["sources_unchanged"] and data["selection_unchanged"], win32=data["bridge"]["ran"],
         collision=counts["breach"] == 0 and counts["accepted"] == data["corners"]["expected"],
         hard_clip=counts["clip"] == 0, fade=fade["mismatches"] == 0 and max(fade["low_band"]) < .03,
         focus=all(row["worst_group"] >= .96 and row["clipped"] == 0 for row in framing.values()),
         props=props["max_ray_error"] < 1.e-7 and props["max_lens_error"] < 1.e-7,
+        curve=curves["above_bound"] == 0 and curves["max_certificate"] <= 180 and curves["max_error"] < 1.e-10,
+        labels=data["labels"]["failures"] == 0 and data["labels"]["worst_second"] < .03,
+        label_budget=not any(data["timings_ns"]["labels_over_budget"]), glyphs=data["text"]["above_two"] == 0,
         markers_above_ground=markers["accepted"] == required and markers["safe_frame"] == required,
         all_markers_valid=markers["accepted"] == frames["selected_frames"],
         practice=practice["safe"] == practice["java_match"] and not practice["divergence_after_correction"],
@@ -112,6 +127,7 @@ def main():
     data = evidence(output, args)
     data["gates"] = gates(data)
     data["exit"] = int(not all(data["gates"].values()))
+    json.dumps(data, allow_nan=False)
     write(output / "receipt.json", data)
     print(json.dumps(dict(gates=data["gates"], sha256=sha(output / "receipt.json")), indent=2))
     return data["exit"]

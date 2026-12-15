@@ -177,6 +177,26 @@ def motion_results(paths):
     return {"perColdProcess": runs, "timing": timing}
 
 
+def dual_quaternion_results(directory, browser):
+    runs = run_group(sorted(directory.glob("*.json")))
+    for row in runs:
+        pairs = row["control"]
+        require(pairs["nonrigidRejected"] and pairs["signError"] < 1e-12, "DQS negative control was lost")
+        require(pairs["dqsMaxRadiusDrift"] < 1e-12 and pairs["lbsRadius"] < .2, "Twist reference changed")
+        for name in ("original", "refined"):
+            steps = row[name]["originalSourceUnitsDifferences"]
+            require(all(item["exactSeamGap"] <= 1e-12 for item in steps), "DQS seam separated")
+    if browser:
+        for row in browser["perColdProcess"]:
+            optical = row["rigidComparison"]
+            require(optical["lbs"] != optical["dqs"], "Real DQS pixels did not change")
+    timings = {}
+    for label in ("original", "refined"):
+        for mode in ("dqsSamplesNs", "lbsSamplesNs"):
+            timings[label + ":" + mode] = distribution([row[label][mode] for row in runs])
+    return {"perColdProcess": runs, "timing": timings}
+
+
 def contour_results(folder, tag):
     runs = run_group(sorted(folder.glob(tag + "-*.json")))
     reference = runs[0]["samples"]
@@ -227,6 +247,10 @@ def build(options):
     data["recoveredMotion"] = motion_results(sorted(options.loose.glob("*.json")))
     if options.recovered_browser:
         data["recoveredBrowser"] = recovered_browser(options.recovered_browser, data["recoveredMotion"])
+    if options.dqs:
+        data["dualQuaternion"] = dual_quaternion_results(options.dqs, data.get("recoveredBrowser"))
+    if options.uv_negative:
+        data["overlappingUvNegative"] = read(options.uv_negative)
     require(all(row["mismatchedSkeletonRejected"] for row in data["recoveredMotion"]["perColdProcess"]),
             "Missing wrong-skeleton controls")
     with options.output.open("x", encoding="utf-8") as stream:
@@ -243,6 +267,8 @@ def main():
     parser.add_argument("--contours", type=Path)
     parser.add_argument("--lock-control", type=Path)
     parser.add_argument("--recovered-browser", type=Path)
+    parser.add_argument("--dqs", type=Path)
+    parser.add_argument("--uv-negative", type=Path)
     build(parser.parse_args())
 
 

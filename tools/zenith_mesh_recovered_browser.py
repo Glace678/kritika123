@@ -25,8 +25,11 @@ STARTUP = re.compile(r"Open (http://127\.0\.0\.1:[1-9][0-9]{0,4}/)$")
 def authorized_workshop(options):
     entry = ROOT / "model_viewer_upgrade/p9_workshop.py"
     args = [sys.executable, "-B", str(entry), "--selection", str(options.selection),
-            "--rig-reference", str(options.reference), "--motion-mesh", options.mesh,
-            "--motion-bone", options.bone, "--motion-clip", options.clip]
+            "--rig-reference", str(options.reference)]
+    if options.face_capture is not None:
+        args += ["--face-capture", str(options.face_capture)]
+    else:
+        args += ["--motion-mesh", options.mesh, "--motion-bone", options.bone, "--motion-clip", options.clip]
     server = subprocess.Popen(args, text=True, encoding="utf-8", stdout=subprocess.PIPE)
     try:
         line = server.stdout.readline().strip()
@@ -53,6 +56,11 @@ def verified_frame(page, archive):
     response = observed.value
     require(response.status == 200, "Authorized original missing")
     source = response.json()
+    if source["motion"]["faceOnly"]:
+        expect(page.locator("#motion-clock")).to_contain_text("仅原脸")
+        expect(page.locator("#motion-method")).to_be_disabled()
+        bad_method = archive + "zenith/pose/" + source["motion"]["token"] + "/0/dqs"
+        require(page.request.get(bad_method).status == 422, "Unverified face skinner was enabled")
     require(source["motion"]["frames"] >= 8, "Real clip too short")
     frame = source["motion"]["frames"] - 5
     expect(page.locator("#motion-clock")).to_contain_text("1 / ")
@@ -64,7 +72,8 @@ def verified_frame(page, archive):
     data = {"original": first, "differentFrame": alternate, "frame": frame, "fps": source["motion"]["fps"],
             "sourceSha256": source["sourceSha256"], "triangles": source["source"]["triangles"],
             "posedTriangles": source["refined"]["triangles"], "vertices": source["source"]["vertices"],
-            "sourceMotionFrames": source["motion"]["frames"], "calibrations": source["calibration"]}
+            "sourceMotionFrames": source["motion"]["frames"], "calibrations": source["calibration"],
+            "faceOnly": source["motion"]["faceOnly"]}
     return data
 
 
@@ -95,7 +104,8 @@ def view(browser, base):
         page.locator("summary").filter(has_text="原件动作定格").click()
         expect(page.locator("#recover-motion")).to_be_visible(timeout=20_000)
         outcome = verified_frame(page, base)
-        outcome["rigidComparison"] = rigid_comparison(page)
+        if not outcome["faceOnly"]:
+            outcome["rigidComparison"] = rigid_comparison(page)
         page.locator("#mesh-version").select_option("refined")
         canvas = page.locator("#mesh-canvas")
         outcome["refined"] = image_digest(canvas)
@@ -131,9 +141,15 @@ def main():
     parse = argparse.ArgumentParser(description=__doc__)
     for key in ("reference", "selection", "output"):
         parse.add_argument("--" + key, type=Path, required=True)
-    for key in ("mesh", "bone", "clip", "chromium"):
-        parse.add_argument("--" + key, required=True)
-    run(parse.parse_args())
+    for key in ("mesh", "bone", "clip"):
+        parse.add_argument("--" + key)
+    parse.add_argument("--chromium", required=True)
+    parse.add_argument("--face-capture", type=Path)
+    options = parse.parse_args()
+    members = (options.mesh, options.bone, options.clip)
+    if options.face_capture is not None and any(members) or options.face_capture is None and not all(members):
+        parse.error("Choose either exact source archive names or an authorized face capture")
+    run(options)
 
 
 if __name__ == "__main__":
