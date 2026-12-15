@@ -46,14 +46,18 @@ inline void style(KpuHudLabel &label)
     label.top = top[kind];
     label.bottom = bottom[kind];
     label.outline = special ? 0xFFC44FFFu : 0x25172AFFu;
-    label.scale = special ? 1. + .55 * std::exp(-14. * label.age) * std::cos(28. * label.age) : 1.;
+    label.scale = 1.;
+    if (special)
+    {
+        label.scale = label.age == 0 ? 1.55
+            : 1. + .55 * std::exp(-14. * label.age) * std::cos(28. * label.age);
+    }
 }
 
 struct Glyph
 {
     Point at;
     Point half;
-    Point target;
     Point force;
 
     bool prepare(KpuHudLabel &label)
@@ -75,23 +79,10 @@ struct Glyph
         const double angle = double(label.serial) * 2.39996322972865332;
         const double radius = 2.4 * half.y * std::sqrt(double(label.serial % 12));
         const Point origin{label.anchor[0], label.anchor[1]};
-        target = origin + Point{std::cos(angle), std::sin(angle)} * radius;
+        const Point target = origin + Point{std::cos(angle), std::sin(angle)} * radius;
         at = label.placed ? Point{label.center[0], label.center[1]} : target;
         force = (target - at) * .18;
         return at.norm2() <= 1.e12 && target.norm2() <= 1.e12;
-    }
-
-    void repel(Glyph &other, double radius2, double strength, double softness)
-    {
-        const Point delta = at - other.at;
-        const double square = delta.norm2();
-        if (square >= radius2)
-        {
-            return;
-        }
-        const Point push = delta * (strength / (square + softness));
-        force = force + push;
-        other.force = other.force - push;
     }
 
     void confine(Point size, double maximum)
@@ -173,8 +164,22 @@ struct Slots
     {
         const int row = std::min(int(glyph.at.y / cell.y), rows - 1);
         const int col = std::min(int(glyph.at.x / cell.x), cols - 1);
+        const auto best = select(row, col, glyph.at);
+        const double left = cell.x * best.column;
+        const double top = cell.y * best.row;
+        open[best.row] &= ~(Bits{1} << best.column);
+        glyph.at.x = std::clamp(glyph.at.x, left + glyph.half.x, left + cell.x - glyph.half.x);
+        glyph.at.y = std::clamp(glyph.at.y, top + glyph.half.y, top + cell.y - glyph.half.y);
+    }
+
+    Nearest select(int row, int col, Point at) const
+    {
+        if (open[row] & (Bits{1} << col))
+        {
+            return {col, row, 0.};
+        }
         Nearest best;
-        find(row, col, glyph.at, best);
+        find(row, col, at, best);
         for (int distance = 1; distance < rows; ++distance)
         {
             const double gap = (distance - .5) * cell.y;
@@ -182,14 +187,10 @@ struct Slots
             {
                 break;
             }
-            find(row - distance, col, glyph.at, best);
-            find(row + distance, col, glyph.at, best);
+            find(row - distance, col, at, best);
+            find(row + distance, col, at, best);
         }
-        const double left = cell.x * best.column;
-        const double top = cell.y * best.row;
-        open[best.row] &= ~(Bits{1} << best.column);
-        glyph.at.x = std::clamp(glyph.at.x, left + glyph.half.x, left + cell.x - glyph.half.x);
-        glyph.at.y = std::clamp(glyph.at.y, top + glyph.half.y, top + cell.y - glyph.half.y);
+        return best;
     }
 };
 
@@ -216,22 +217,74 @@ struct Layout
         return true;
     }
 
+    bool repeated(int end) const
+    {
+        for (int i = 0; i < end; ++i)
+        {
+            if (local[end].serial == local[i].serial)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool forces()
     {
         const double radius = std::max(maximum.x, maximum.y) * 2.5;
         const double size = maximum.y * maximum.y;
+        // 标记低六位只作快筛；相同槽仍须逐字核查完整序号。
+        Bits seen = Bits{1} << (local[0].serial % 64);
         for (int i = 1; i < count; ++i)
         {
+            const Bits slot = Bits{1} << (local[i].serial % 64);
+            if ((seen & slot) && repeated(i))
+            {
+                return false;
+            }
+            seen |= slot;
+        }
+        compute(radius * radius, .36 * size, .04 * size);
+        return true;
+    }
+
+    // 位移与力分列，保留逐对冲量和原序累加，不近似倒数或忽略远端序号。
+    void compute(double radius2, double strength, double softness)
+    {
+        alignas(64) double x[limit];
+        alignas(64) double y[limit];
+        alignas(64) double fx[limit];
+        alignas(64) double fy[limit];
+        for (int i = 0; i < count; ++i)
+        {
+            x[i] = glyphs[i].at.x;
+            y[i] = glyphs[i].at.y;
+            fx[i] = glyphs[i].force.x;
+            fy[i] = glyphs[i].force.y;
+        }
+        for (int i = 1; i < count; ++i)
+        {
+            double tx = fx[i];
+            double ty = fy[i];
             for (int j = 0; j < i; ++j)
             {
-                if (local[i].serial == local[j].serial)
-                {
-                    return false;
-                }
-                glyphs[i].repel(glyphs[j], radius * radius, .36 * size, .04 * size);
+                const double dx = x[i] - x[j];
+                const double dy = y[i] - y[j];
+                const double square = dx * dx + dy * dy;
+                const double impact = square < radius2 ? strength : 0.;
+                const double coeff = impact / (square + softness);
+                tx += dx * coeff;
+                ty += dy * coeff;
+                fx[j] -= dx * coeff;
+                fy[j] -= dy * coeff;
             }
+            fx[i] = tx;
+            fy[i] = ty;
         }
-        return true;
+        for (int i = 0; i < count; ++i)
+        {
+            glyphs[i].force = {fx[i], fy[i]};
+        }
     }
 
     bool overlaps() const

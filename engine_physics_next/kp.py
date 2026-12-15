@@ -1,3 +1,7 @@
+# 【模块职责】封装旧代自有物理 C ABI 并生成确定性回放回执。
+# 【上游入口与下游输出】Python ctypes 调用本机库，记录状态与哈希，不生成PNG。
+# 【线程模型与不变量】World 由调用方顺序推进并释放，同一输入应保留可复验状态。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改缓冲布局需同步核对 C ABI 并运行相同种子的双次回放。
 """C99 binding and deterministic replay receipt. No PNGs are synthesized here."""
 
 from pathlib import Path

@@ -1,3 +1,7 @@
+// 【模块职责】在独立工坊绘制骨骼姿态、三角和程序化涟漪。
+// 【上游入口与下游输出】p9.html 通过 /view.js 加载，向现有工坊请求审查或导出；Node 导出供夹具测试。
+// 【线程模型与不变量】浏览器渲染循环只用模型坐标、秒和归一化蒙皮；涟漪不接实服状态。
+// 【安全修改指南（供人类与轻量 AI 阅读）】更改轨道插值或数值时运行 node --check 并重跑 p9_test_workshop.py。
 'use strict';
 
 // Local WebGL inspector. Vectors are in model coordinates, animation time is seconds.

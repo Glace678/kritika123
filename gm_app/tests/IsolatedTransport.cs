@@ -1,4 +1,8 @@
-﻿// Compile separately with /main:Kritika.IsolatedTransport and the same KritikaGM.cs.
+﻿// 【模块职责】提供 Java 回归调用的独立 C# 传输夹具。
+// 【上游入口与下游输出】从 stdin 取请求配置，以独立 /main 编译并与 KritikaGM.cs 复用传输代码。
+// 【线程模型与不变量】只用指明的隔离本机服务，不接远端、无需真凭据。
+// 【安全修改指南（供人类与轻量 AI 阅读）】修改传输输入后须重建隔离测试入口，保留 stdin 和回环约束。
+// Compile separately with /main:Kritika.IsolatedTransport and the same KritikaGM.cs.
 // Input is provided by the Java regression process on stdin. No remote host or real credentials.
 using System;
 using System.Collections;

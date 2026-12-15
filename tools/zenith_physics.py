@@ -161,7 +161,22 @@ def map_water(api, data, source):
     return {**water(api, tile), "source_sha256": tile["sha256"], "boundary": "closed_local_tile"}
 
 
+def camera_source(args):
+    folder = getattr(args, "ground_cache", None)
+    identity = getattr(args, "ground_key", None)
+    if folder is None and identity is None:
+        return args.map
+    if args.operator not in ("camera", "shot", "duel") or args.map:
+        raise ValueError("ground cache replaces --map only for camera, shot or duel")
+    if folder is None or not identity:
+        raise ValueError("provide --ground-cache and --ground-key together")
+    from zenith_preload_ground import GroundKey
+
+    return GroundKey(folder, identity)
+
+
 def dispatch(api, data, args):
+    source = camera_source(args)
     if args.operator == "water-refresh":
         from zenith_physics_rebuild import refresh
 
@@ -175,11 +190,11 @@ def dispatch(api, data, args):
     if args.operator == "shot":
         from zenith_physics_camera import camera_take
 
-        return camera_take(api, data, args.map)
+        return camera_take(api, data, source)
     if args.operator == "camera":
         from zenith_physics_camera import camera
 
-        return camera(api, data, args.map)
+        return camera(api, data, source)
     if args.map and args.operator not in ("map-water", "duel"):
         raise ValueError("--map requires shot, camera, duel or map-water")
     if args.operator == "replay":
@@ -213,7 +228,7 @@ def dispatch(api, data, args):
     if args.operator == "duel":
         from zenith_physics_duel import duel
 
-        return duel(api, data, args.map)
+        return duel(api, data, source)
     if args.operator == "map-water":
         return map_water(api, data, args.map)
     handlers = {"contact": contact, "rotate": rotate, "water": water}
@@ -251,6 +266,8 @@ def options(parser):
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")
     parser.add_argument("--map", type=Path, help="read-only original FE126 exportedmap")
+    parser.add_argument("--ground-cache", type=Path, help="private camera height cache")
+    parser.add_argument("--ground-key", help="map SHA-256:packet SHA-256 from your trusted local compile")
     parser.add_argument("--maps", type=Path, help="directory with original, flat FE126 map files")
     parser.add_argument("--inventory", type=Path, help="require exact map hashes and successful roundtrip")
     parser.add_argument("--sources", type=Path, help="initial water momentum or timed sole paths in JSON")

@@ -1,3 +1,7 @@
+# 【模块职责】用独立夹具验证 FE126 动态插件的修复和导出契约。
+# 【上游入口与下游输出】unittest 调用同目录 kritika_skin_addon，检查顶点流、蒙皮和 GLB。
+# 【线程模型与不变量】用合成字节同步运行；检查修复后无关字节不变，不作为商用格式认证。
+# 【安全修改指南（供人类与轻量 AI 阅读）】变更解析后直接运行 python3 model_viewer_upgrade/test_kritika_skin_addon.py。
 """Standalone compatibility smoke test: requires only this directory and Python."""
 
 import json

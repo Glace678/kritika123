@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】为 Eco 等档位生成跳过顶层 mip 的可逆 DDS 覆盖。
+# 【上游入口与下游输出】读取 AppleMain 候选 DDS，写到独立覆盖目录及摘要，供 Launcher 挂载。
+# 【线程模型与不变量】不重编码不改原件；UI、字体及伤害数字不应进入下采样候选。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改 DDS 布局或筛选规则先用合成 DDS 验证摘要与跳 mip 骨架。
 r"""Build a 100% reversible Eco VRAM DDS overlay (1-level zero-reencode mip drop).
 
 Reads ..\Resource\AppleMain strictly read-only and writes dropped-mip copies to

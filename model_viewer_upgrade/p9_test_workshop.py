@@ -1,3 +1,7 @@
+# 【模块职责】检验骨骼工坊的回环 HTTP 守卫、GLB 出口和 Node 姿态逻辑。
+# 【上游入口与下游输出】启动 p9_workshop.server，向 /sample、/audit、/export 等发送夹具，再调用 p9_view.js。
+# 【线程模型与不变量】HTTP 后台线程用临时回环端口，关闭后等待回收；不声称真实 GPU 光栅结果。
+# 【安全修改指南（供人类与轻量 AI 阅读）】修改路由或模型契约时运行 python3 model_viewer_upgrade/p9_test_workshop.py。
 import json
 import http.client
 import subprocess

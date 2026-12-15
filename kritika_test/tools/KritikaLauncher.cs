@@ -1,4 +1,8 @@
-﻿using System;
+﻿// 【模块职责】提供 Windows 本机启动、档位选择、启动追踪与缓存预热。
+// 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
+// 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
+// 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
+using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Globalization;

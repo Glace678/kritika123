@@ -1,3 +1,7 @@
+// 【模块职责】提供粒子填充的离线参考光栅与覆盖度测量。
+// 【上游入口与下游输出】由 curl_trails.py 的 --raster 路径传入粒子夹具并回报软件统计。
+// 【线程模型与不变量】不接图形驱动或游戏进程；保持边界裁剪与累计口径。
+// 【安全修改指南（供人类与轻量 AI 阅读）】改光栅规则须对照 curl_trails.py 的合成输入，不冒称 GPU 填充率。
 // Offline reference renderer for curl_trails.py --raster. Not a driver or game-process measurement.
 #include <algorithm>
 #include <array>

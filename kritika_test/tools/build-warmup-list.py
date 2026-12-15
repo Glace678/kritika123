@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】为 Launcher FileCacheWarmer 生成优先级预热文件清单。
+# 【上游入口与下游输出】只读扫描指定 Resource，按优先桶写 p9_warmup_paths.txt。
+# 【线程模型与不变量】不预读实际文件内容；条数和估计容量由显式上限控制。
+# 【安全修改指南（供人类与轻量 AI 阅读）】调整优先桶后使用合成目录核对排序、行数与容量上限。
 r"""Generate p9_warmup_paths.txt for KritikaLauncher FileCacheWarmer.
 
 Scans ..\Resource read-only and ranks hot runtime assets (.dds, .exportedmap,

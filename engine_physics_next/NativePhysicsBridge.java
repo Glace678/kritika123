@@ -1,3 +1,7 @@
+// 【模块职责】将 Java 21 预览 FFM 接到自有旧代物理库的 C ABI。
+// 【上游入口与下游输出】按调用方给定库路径绑定入口，向 Java 返回本机世界结果。
+// 【线程模型与不变量】本机世界与 Arena 限制在拥有线程；ABI、字宽和释放顺序须一致。
+// 【安全修改指南（供人类与轻量 AI 阅读）】改符号或布局要核对 C 声明与 FFM 描述符，使用 JDK21 预览编译验证。
 import static java.lang.foreign.ValueLayout.*;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;

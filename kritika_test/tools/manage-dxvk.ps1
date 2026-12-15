@@ -1,4 +1,8 @@
-﻿[CmdletBinding()]
+﻿# 【模块职责】提供本机 DXVK 状态、显式安装与回滚命令。
+# 【上游入口与下游输出】接收选定 DLL 与游戏目录，校验 PE32/x86 并记录实际文件散列及恢复元数据。
+# 【线程模型与不变量】顺序执行；回滚前检查摘要，不能覆盖用户另行改动的文件。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改安全守卫先测 PowerShell Parser；不得在实际游戏目录运行安装或回滚测试。
+[CmdletBinding()]
 param(
 [ValidateSet('Status', 'Install', 'Rollback')][string]$Action = 'Status',
 [string]$DllPath = '',

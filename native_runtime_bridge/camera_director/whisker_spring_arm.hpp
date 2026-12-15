@@ -191,6 +191,36 @@ struct Navigator
         return std::max(.002, target - coast - .003);
     }
 
+    // 对已逼近墙面的移动锚点，反求临界阻尼本帧能停在安全长度的目标。
+    // L(dt)=L0+v0*dt*exp(-x)+(1-(1+x)*exp(-x))*(target-L0)，x=42*dt。
+    // 反解只作提案。越过切换面仍由分段积分器给出实际末速，最终沿用两次球扫。
+    bool brake(const KpuCameraPose &from, double yaw, double pitch, double dt, KpuCameraPose &next) const
+    {
+        const double cap = std::min(from.length, out.limit);
+        const double x = 42. * dt;
+        const double decay = std::exp(-x);
+        double gain = 1. - (1. + x) * decay;
+        if (x < .001)
+        {
+            gain = x * x * (.5 - x * (1. / 3 - x * (1. / 8 - x * (1. / 30 - x / 144.))));
+        }
+        if (!(gain > 0.) || cap < .002)
+        {
+            return false;
+        }
+        const double gap = from.length - cap + from.velocity * dt * decay;
+        const double target = std::clamp(from.length - gap / gain, .002, cap);
+        const Arm before{from.length, from.velocity};
+        const Arm proposed = before.integrate(target, dt);
+        if (!turn(from, yaw, pitch, proposed, next))
+        {
+            return false;
+        }
+        out.flags |= 64;
+        out.limit = target;
+        return true;
+    }
+
     bool position(const KpuCameraPose &from, double yaw, double pitch, double dt, KpuCameraPose &next) const
     {
         if (!from.live)
@@ -206,6 +236,10 @@ struct Navigator
         out.limit = transition(from, yaw, pitch);
         arm = before.integrate(out.limit, dt);
         if (turn(from, yaw, pitch, arm, next))
+        {
+            return true;
+        }
+        if (brake(from, yaw, pitch, dt, next))
         {
             return true;
         }

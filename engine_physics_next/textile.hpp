@@ -1,3 +1,7 @@
+// 【模块职责】定义 Ultra 布料及人体夹具的本机计算。
+// 【上游入口与下游输出】Ultra 世界内部调用 Mannequin 等结构，依赖自有向量和 SIMD 算子。
+// 【线程模型与不变量】由所属世界顺序解算，接触与约束状态不在不同世界间借用。
+// 【安全修改指南（供人类与轻量 AI 阅读）】调整布料或胶囊笼须跑 ultra_check 与分帧布料复测。
 #pragma once
 #include <experimental/simd>
 #include "ultra_common.hpp"

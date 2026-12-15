@@ -1,4 +1,8 @@
-﻿[CmdletBinding()]param([string]$Output = (Join-Path $PSScriptRoot 'KritikaGM.exe'))
+﻿# 【模块职责】用 Windows Framework csc 构建本机 GM WinForms 程序。
+# 【上游入口与下游输出】从脚本目录读取 KritikaGM.cs 和清单，向 Output 指定位置写 WinExe。
+# 【线程模型与不变量】顺序构建，缺编译器即停止；Launcher 镜像中没有执行此 Windows 构建。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改入口或程序集后先过 PowerShell Parser，再在 Windows 私有目录试编。
+[CmdletBinding()]param([string]$Output = (Join-Path $PSScriptRoot 'KritikaGM.exe'))
 $ErrorActionPreference = 'Stop'
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'
 $compiler = Join-Path $fx 'csc.exe'

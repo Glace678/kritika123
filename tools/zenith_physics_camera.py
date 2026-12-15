@@ -110,6 +110,12 @@ def fields(state):
 
 
 def surface(path):
+    if path and not hasattr(path, "read_bytes"):
+        from zenith_preload_ground import GroundKey
+
+        if not isinstance(path, GroundKey):
+            raise ValueError("expected a map or ground identity")
+        return path.load()
     ground = None
     digest = None
     if path:
@@ -121,11 +127,31 @@ def surface(path):
     return ground, digest
 
 
+def fade_target(options):
+    if "self_fade" not in options:
+        return None
+    request = options["self_fade"]
+    if not isinstance(request, dict) or set(request) != {"height", "origin"}:
+        raise ValueError("self_fade requires height and origin")
+    origin = request["origin"]
+    if origin not in ("top-left", "bottom-left"):
+        raise ValueError("unexpected raster origin")
+    return integer(request["height"], 1, 32768), int(origin == "bottom-left")
+
+
+def fade_binding(mask, target):
+    # JSON 数值在一些视口逻辑中只保留 53 位有效数字；从 C 层完整字拆分，不往返浮点。
+    integer(mask, 0, (1 << 64) - 1)
+    height, flip = target
+    return dict(entry="SelfFadeMask", binding=1, words=[mask & 0xFFFFFFFF, mask >> 32, height, flip])
+
+
 def camera(api, data, path):
     ground, digest = surface(path)
     native = api.library
     configure(native)
     world = geometry(data, ground)
+    target = fade_target(data)
     commands = data["frames"]
     integer(len(commands), 1, 108000)
     room = native.kpu_camera_create(world)
@@ -139,7 +165,10 @@ def camera(api, data, path):
             status = native.kpu_camera_step(room, parameters(item), pose, result)
             if status != 1:
                 raise ValueError(f"camera step {tick} rejected with status {status}")
-            output.append(dict(tick=tick, pose=fields(pose), image=fields(result)))
+            image = fields(result)
+            if target:
+                image["self_fade"] = fade_binding(result.fade_mask, target)
+            output.append(dict(tick=tick, pose=fields(pose), image=image))
     finally:
         native.kpu_camera_release(room)
     return dict(
@@ -158,6 +187,7 @@ class DuelCamera:
         configure(native)
         self.origin = vector(view["origin"], 3)
         self.options = dict(view)
+        self.target = fade_target(view)
         self.history = [None] * 12
         self.history[0] = (0, Pose())
         self.frames = [None] * count
@@ -195,6 +225,8 @@ class DuelCamera:
                 eye=pose.eye[:], yaw=pose.yaw, pitch=pose.pitch, arm=pose.length, opacity=image.opacity,
                 fov_x=image.fov_x, flags=image.flags, primary=image.primary[:], secondary=image.secondary[:],
             )
+            if self.target:
+                frame["self_fade"] = fade_binding(image.fade_mask, self.target)
         if self.hud:
             self.hud.submit(tick, snapshot, frame)
         self.frames[tick - 1] = frame

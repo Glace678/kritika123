@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】构建独立 Turbo 覆盖目录，处理 XML、动作数据库及档位补充资产。
+# 【上游入口与下游输出】读取显式输入和已有覆盖规则，以暂存目录输出候选文件，不改 Resource 原件。
+# 【线程模型与不变量】工作阶段按既有调度分隔；XML去注释须保留引号、标签与签名校验。
+# 【安全修改指南（供人类与轻量 AI 阅读）】修改紧凑规则后用隔离夹具复核清单、签名与拒绝路径。
 """
 Build lossless UTF-8 minified turbo overlay (fast_overlay_turbo) for Kritika local client.
 

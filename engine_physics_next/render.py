@@ -1,3 +1,7 @@
+# 【模块职责】用 Blender 渲染自制布料及水面诊断场景。
+# 【上游入口与下游输出】读取离线帧快照，在指定目录渲染程序化模型和照明。
+# 【线程模型与不变量】Blender 主场景顺序配置，不加载商业游戏模型，不替代物理数值测量。
+# 【安全修改指南（供人类与轻量 AI 阅读）】更改场景后用现有离线快照另目录重渲染，对比帧号及边界。
 """blender -b --factory-startup -t 5 -P render.py -- snapshots renders
 Original procedural test diorama. No closed-game capture or model required.
 """

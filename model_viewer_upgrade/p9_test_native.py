@@ -1,3 +1,7 @@
+# 【模块职责】用自生成 FE126 网格、骨骼和动画核验本机骨骼工作流。
+# 【上游入口与下游输出】接受一个新 GLB 输出路径，调用 tools/p9_skeleton_anim_studio.py 并检查 GLB 内容与散列。
+# 【线程模型与不变量】子进程顺序运行；不同代动画须拒绝且不留下假产物，不代表商用样本通过。
+# 【安全修改指南（供人类与轻量 AI 阅读）】修改二进制夹具后以 python3 model_viewer_upgrade/p9_test_native.py <私有新GLB> 重跑。
 """Self-contained authorized-format fixture. Not certification of any unknown native asset generation."""
 
 import hashlib

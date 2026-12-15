@@ -41,7 +41,8 @@ def attrs(*args):
 
 
 class Surface:
-    def __init__(self, width=8, height=8):
+    def __init__(self, width=8, height=8, depth=0):
+        self.depth = depth
         self.width = width
         self.height = height
 
@@ -53,7 +54,8 @@ class Surface:
         self.display = display
         require(display and declare(egl, "eglInitialize", U, P, P, P)(display, None, None), "EGL unavailable")
         require(declare(egl, "eglBindAPI", U, U)(0x30A0), "GLES unavailable")
-        options = attrs(0x3040, 0x40, 0x3033, 1, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8)
+        channels = (0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3025, self.depth)
+        options = attrs(0x3040, 0x40, 0x3033, 1, *channels)
         choose = declare(egl, "eglChooseConfig", U, P, P, P, I, P)
         config = P()
         count = I()

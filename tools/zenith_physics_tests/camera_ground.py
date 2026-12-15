@@ -324,6 +324,23 @@ def duel_cli(output, library, path, data):
     return json.loads((output / "duel_camera.json").read_bytes())
 
 
+def material_replay(api, request, path, published):
+    from zenith_physics_duel import duel
+
+    view = dict(request["camera"], self_fade=dict(origin="bottom-left", height=720))
+    revised = duel(api, dict(request, camera=view), path)
+    ranks = (ct.c_uint8 * 64)()
+    require(api.library.kpu_camera_noise(ranks, 64) == 1, "missing camera ranks")
+    restored = revised["camera"]["frames"]
+    for flat, row in zip(published, restored, strict=True):
+        material = row.pop("self_fade")
+        require(row == flat, "opt-in changed corrected state")
+        lo, hi, height, flip = material["words"]
+        expected = sum(1 << i for i, rank in enumerate(ranks) if row["opacity"] * 64 >= rank + .5)
+        require(height == 720 and flip == 1 and (lo | hi << 32) == expected, "incorrect restored mask")
+    return len(restored)
+
+
 def practice(library, selection, touch, output):
     from zenith_physics import bind
     from zenith_physics_duel import duel
@@ -367,6 +384,7 @@ def practice(library, selection, touch, output):
     require(totals == expected_loss and len(labels) == direct["last"]["counts"]["scores"], "display value drift")
     return dict(
         label_events=len(labels), displayed_by_seat=totals,
+        restored_masks=material_replay(api, data, path, published),
         glyphs=sum(len(frame["sprites"]) for frame in published),
         java_match=len(expected), corrections=len(revisions), resimulated=fixed["camera"]["corrected_steps"],
         changed_without_correction=drift, divergence_after_correction=0,

@@ -1,4 +1,8 @@
-﻿[CmdletBinding()]
+﻿# 【模块职责】在 Windows 构建原生启动器，并按显式选择建立快捷方式。
+# 【上游入口与下游输出】从本仓启动目录读取 KritikaLauncher.cs 等配置并输出本机 WinExe。
+# 【线程模型与不变量】脚本设严格模式；非 Windows 主动拒绝，不能把解析成功当编译。
+# 【安全修改指南（供人类与轻量 AI 阅读）】确认 PowerShell Parser 无误；实际编译与快捷方式只能在 Windows私有目录试。
+[CmdletBinding()]
 param([switch]$CreateShortcut)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

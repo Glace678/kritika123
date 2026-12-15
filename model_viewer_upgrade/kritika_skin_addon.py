@@ -1,3 +1,7 @@
+# 【模块职责】适配已知松散 FE126 网格和骨骼的解析、零法线修整及 GLB 导出。
+# 【上游入口与下游输出】独立查看器通过 install 接入 parse_mesh_bytes 等；返回校验后的字节、索引、蒙皮或 GLB。
+# 【线程模型与不变量】调用线程同步；未知绑定段不推断，无认证逆绑定矩阵时只提供预览。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改流布局或分区先跑 python3 model_viewer_upgrade/test_kritika_skin_addon.py。
 """Standalone KritikaModelViewer adapter for the documented loose FE126 layout.
 
 No protected archive access. Unclassified bind blocks are retained as metadata;

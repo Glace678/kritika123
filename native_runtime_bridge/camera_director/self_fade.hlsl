@@ -16,3 +16,32 @@ float4 SelfFade(float4 pixel : SV_POSITION, float4 color : COLOR0) : SV_TARGET
     clip(64.0 * opacity - (rank + .5));
     return color;
 }
+
+// 精确入口由每帧实际的二进制遮罩驱动，保留旧入口的秩纹理与浮点参数布局。
+cbuffer CameraMask : register(b1)
+{
+    uint MaskLow;
+    uint MaskHigh;
+    uint RasterHeight;
+    uint BottomLeft;
+};
+
+float4 SelfFadeMask(float4 pixel : SV_POSITION, float4 color : COLOR0) : SV_TARGET
+{
+    uint2 address = uint2(pixel.xy);
+    if (address.y >= RasterHeight || BottomLeft > 1u)
+    {
+        return color;
+    }
+    if (BottomLeft == 1u)
+    {
+        address.y = RasterHeight - 1u - address.y;
+    }
+    uint bit = (address.x & 7u) + ((address.y & 7u) << 3u);
+    uint word = bit < 32u ? MaskLow : MaskHigh;
+    if ((word & (1u << (bit & 31u))) == 0u)
+    {
+        discard;
+    }
+    return color;
+}

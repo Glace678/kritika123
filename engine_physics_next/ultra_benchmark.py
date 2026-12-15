@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】冷启动执行 Ultra 多场耦合双轮回放，收集原始时延及确定性状态。
+# 【上游入口与下游输出】ctypes 启动已构建本地库，可安装胶囊笼并输出计时、度量和散列。
+# 【线程模型与不变量】各 world 分开初始化；区分墙钟和 CPU 样本，不把双轮哈希当游戏实况。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改采样保留原始样本和双轮对照，在隔离目录重新冷跑。
 """Run cold twin full-coupling trials, including checks of the actual native state."""
 
 import argparse
