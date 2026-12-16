@@ -1,0 +1,52 @@
+# 录下九十秒练习，复演后再计分
+
+这是本地双人训练功能。命令使用已由你核实来源的 Java 21 服务端 JAR 及本机编译的物理库。
+它不会连接账号或写入角色存档。线上观战和主城大屏不在这段回放工具的覆盖范围。
+
+## 从命令行开始
+
+在仓库根目录设置 `LIB`、`JAR` 为你自己构建的文件名。下列输出路径必须全新。
+
+```sh
+python3 tools/zenith_physics.py duel --library "$LIB" --judge-jar "$JAR" \
+  --input inputs.json --save-tape first.zdl --output first.json
+python3 tools/zenith_physics.py duel --library "$LIB" --judge-jar "$JAR" \
+  --watch-tape first.zdl --output repeat.json
+python3 tools/zenith_physics.py duel --library "$LIB" --judge-jar "$JAR" \
+  --prior-tape first.zdl --input next.json --save-tape second.zdl --output standings.json
+```
+
+- `inputs.json`：`uids` 为两个不同的正整数席位号（不超过有符号 64 位上限）；
+  `frames` 为 5400 对整数，按每秒 60 帧排列。每对包含左、右席动作字。
+- 用 `tools/zenith_physics_duel.py` 的 `controls(x, z, buttons, rtt_ms, interpolation_ms)`
+  构造动作字。两个方向各取 -1、0 或 1，按键位为技能 1、闪避 2、格挡 4、爆气 8；
+  往返时间在 0 至 2000 毫秒之间，插值延时在 0 至 100 毫秒之间。
+- `corrections` 可选。每个元素含生效帧 `after`、被改帧 `tick`、席位 `uid` 与新动作 `input`。
+  帧号从 1 开始，只可改当前帧及前九帧。录像保留修订后的逐帧输入，不是迟到事件的原始日志。
+- 用 `--prior-tape` 依顺序重复传入之前各场，最多 255 场。裁判每次从头复算；
+  在同一份历史中，帧摘要完全相同的场次不能重复记分。末帧生命较多方取胜，平局各记半分。
+  `practice.games` 为每期结果，`practice.standings` 按分数降序列出最后一次出场状态。
+  不传旧录像就是新的练习序列。两次回放要比较的字段是逐帧摘要、终态及 `practice`，不是请求文本摘要。
+
+## 文件格式与上限
+
+`ZDL1` 头部为大端序标识、两个 64 位席位号、32 位帧数与 32 字节校验摘要，共 56 字节。
+负载把每席的按键方向、往返时间低字节与高字节、插值延时分别拆成四列后以 zlib 无损压缩。
+摘要对应全部 5400 个最终帧，不是签名。若更换物理实现导致任意一帧改变，旧录像不能静默记分。
+
+在同一台机器上复跑合成练习、拒绝对照和高熵反例：
+
+```sh
+python3 tools/zenith_physics_tests/practice_check.py --library "$LIB" --jar "$JAR" --out exercise
+```
+
+三轮独立练习测试各有三局，录像分别为 897、13226、13280 字节。后两局各有 262 次九帧迟到修订。
+原生回放、Java 重算与原始终态一致；独立 70 位十进制 Glicko-2 对照的最大绝对误差约 2.28×10⁻¹³。
+另以两边静止验证平局、仅右席出招验证反向胜负。截断、重复、未完赛、重复写入和错摘要均被拒绝。
+高熵反例占 38199 字节，解包后原样逐字复原，尺寸判定明确为未达标。
+以上是 Linux 离线合成输入测试，延时也是模拟数据，不代表实机、人类输入分布或真网表现。
+
+不能对所有合法输入无条件承诺小于 18 KiB。每次双轴、按键和两个延时字段独立选择时，
+一席每帧有 9 × 16 × 2001 × 101 种可能。按 10800 个独立样本计，仅区分这些组合就需要
+至少约 33473 字节的定长码空间。工具如实输出 `practice.tape.under_18_kib`；
+超限时完整保留，不删帧、不截断、不改变输入精度。

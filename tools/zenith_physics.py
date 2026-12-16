@@ -189,6 +189,9 @@ def camera_source(args):
 
 def dispatch(api, data, args):
     source = camera_source(args)
+    season = any(getattr(args, name, None) for name in ("judge_jar", "prior_tape", "save_tape", "watch_tape"))
+    if season and args.operator != "duel":
+        raise ValueError("practice tapes require duel")
     if args.operator == "water-refresh":
         from zenith_physics_rebuild import refresh
 
@@ -238,6 +241,10 @@ def dispatch(api, data, args):
 
         return sweep(api, data)
     if args.operator == "duel":
+        if season:
+            from zenith_practice_ladder import ranked
+
+            return ranked(api, data, source, args)
         from zenith_physics_duel import duel
 
         return duel(api, data, source)
@@ -250,7 +257,10 @@ def dispatch(api, data, args):
 def run(args):
     try:
         api = bind(args.library)
-        payload = args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read()
+        if getattr(args, "watch_tape", None) and not args.input:
+            payload = "{}"
+        else:
+            payload = args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read()
         data = json.loads(payload)
         if not isinstance(data, dict):
             raise ValueError("JSON root must be an object")
@@ -290,6 +300,10 @@ def options(parser):
     parser.add_argument("--steps", type=int, default=1, help="water-zones steps")
     parser.add_argument("--seconds", type=float, default=1 / 120, help="water-zones step in seconds")
     parser.add_argument("--emit-cells", action="store_true", help="include each active water-zones state")
+    parser.add_argument("--judge-jar", type=Path, help="your trusted local Java 21 practice server JAR")
+    parser.add_argument("--prior-tape", type=Path, action="append", default=[], help="prior .zdl, in order")
+    parser.add_argument("--save-tape", type=Path, help="new .zdl for a complete 90-second practice match")
+    parser.add_argument("--watch-tape", type=Path, help="replay a .zdl; optional camera and backend in --input")
     parser.set_defaults(handler=run)
 
 
