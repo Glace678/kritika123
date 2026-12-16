@@ -123,6 +123,8 @@ struct Spatial {
     double radial{};
     double distance_gain{};
     double air{};
+    double air_keep{};
+    double air_step{};
 };
 
 struct Head {
@@ -143,10 +145,15 @@ struct Head {
         target.left = evaluate(left, encoded);
         target.right = evaluate(right, encoded);
         target.lead = radius * sample_rate / sonic * (std::asin(lateral) + lateral);
-        target.propagation = sample_rate * meters / sonic;
-        target.radial = speed / sonic;
-        target.distance_gain = 1.0 / std::max(1.0, meters);
-        target.air = 1.0 - std::exp(-0.004 * meters);
+        // 正速度是远离。meters 是控制事件时的发射位置，不是已经听见的旧位置。
+        const auto travel = sonic + speed;
+        target.propagation = sample_rate * meters / travel;
+        target.radial = speed / travel;
+        const auto heard_distance = sonic * meters / travel;
+        target.distance_gain = 1.0 / std::max(1.0, heard_distance);
+        target.air_keep = std::exp(-0.004 * heard_distance);
+        target.air_step = std::exp(-0.004 * sonic * target.radial / sample_rate);
+        target.air = 1.0 - target.air_keep;
         return true;
     }
 };
