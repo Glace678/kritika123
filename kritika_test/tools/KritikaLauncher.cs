@@ -186,6 +186,7 @@ internal static class NativeMethods
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Environment);
             }
             if (!osVersionCached)
             {
@@ -300,6 +301,7 @@ internal static class NativeMethods
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Display);
         }
         return new Font(SystemFonts.MessageBoxFont.FontFamily, size, style);
     }
@@ -334,12 +336,15 @@ internal static class NativeMethods
         }
         catch (IOException)
         {
+            FallbackJournal.Observe(FallbackKind.Replace);
         }
         catch (PlatformNotSupportedException)
         {
+            FallbackJournal.Observe(FallbackKind.Replace);
         }
         catch (UnauthorizedAccessException)
         {
+            FallbackJournal.Observe(FallbackKind.Replace);
         }
         // Windows XP / FAT32 fallback: atomic-like swap via temporary backup.
         string bak = targetPath + ".bak-" + Guid.NewGuid().ToString("N");
@@ -353,6 +358,7 @@ internal static class NativeMethods
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Recovery);
             }
         }
         catch
@@ -366,6 +372,7 @@ internal static class NativeMethods
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Recovery);
             }
             throw;
         }
@@ -602,6 +609,7 @@ internal sealed class SplashForm : Form
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Display);
             }
             return;
         }
@@ -650,6 +658,7 @@ internal static class P9Adapter
         }
         catch (EntryPointNotFoundException)
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
         try
         {
@@ -662,6 +671,7 @@ internal static class P9Adapter
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
         return 4096;
     }
@@ -745,6 +755,7 @@ internal static class P9Adapter
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
         return 0;
     }
@@ -835,6 +846,7 @@ internal static class P9Adapter
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
     }
     private static int ReadPhysicalProcessorCount()
@@ -1038,12 +1050,15 @@ internal static class P9Adapter
         }
         catch (System.Security.SecurityException)
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
         catch (UnauthorizedAccessException)
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
         catch (IOException)
         {
+            FallbackJournal.Observe(FallbackKind.Environment);
         }
         return raw >= 0xfff00000U ? 4096 : raw / 1048576L;
     }
@@ -1187,6 +1202,7 @@ internal sealed class FramePacingGovernor : IDisposable
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Scheduling);
             }
         }
         if (gameProc != null && gameMask != 0)
@@ -1204,6 +1220,7 @@ internal sealed class FramePacingGovernor : IDisposable
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Scheduling);
             }
         }
         ApplyState(true, 0);
@@ -1243,6 +1260,7 @@ internal sealed class FramePacingGovernor : IDisposable
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Scheduling);
         }
     }
 
@@ -1280,6 +1298,7 @@ internal sealed class FramePacingGovernor : IDisposable
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Scheduling);
         }
     }
 
@@ -1328,6 +1347,7 @@ internal sealed class FramePacingGovernor : IDisposable
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Clock);
             }
         }
         if (!ntTimerActive)
@@ -1348,6 +1368,7 @@ internal sealed class FramePacingGovernor : IDisposable
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Clock);
             }
         }
     }
@@ -1364,6 +1385,7 @@ internal sealed class FramePacingGovernor : IDisposable
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Clock);
             }
         }
         if (timer1msActive)
@@ -1375,6 +1397,7 @@ internal sealed class FramePacingGovernor : IDisposable
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Clock);
             }
         }
     }
@@ -2675,9 +2698,11 @@ internal sealed class FileCacheWarmer : IDisposable
         }
         catch (IOException)
         {
+            FallbackJournal.Observe(FallbackKind.Warmup);
         }
         catch (UnauthorizedAccessException)
         {
+            FallbackJournal.Observe(FallbackKind.Warmup);
         }
         HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string path in items)
@@ -2704,9 +2729,11 @@ internal sealed class FileCacheWarmer : IDisposable
             }
             catch (IOException)
             {
+                FallbackJournal.Observe(FallbackKind.Warmup);
             }
             catch (UnauthorizedAccessException)
             {
+                FallbackJournal.Observe(FallbackKind.Warmup);
             }
         }
         threads = new Thread[Math.Min(1, jobs.Count)];
@@ -2768,9 +2795,11 @@ internal sealed class FileCacheWarmer : IDisposable
             }
             catch (IOException)
             {
+                FallbackJournal.Observe(FallbackKind.FileRead);
             }
             catch (UnauthorizedAccessException)
             {
+                FallbackJournal.Observe(FallbackKind.FileRead);
             }
         }
     }
@@ -2819,6 +2848,69 @@ internal sealed class FileCacheWarmer : IDisposable
         {
             thread.Join(100);
         }
+    }
+}
+
+// 只在发生回退时计次。单独呈现配置恢复问题，不能把未恢复误报为已处理。
+// 线程与界面均只记录固定类别；不传递路径、异常正文、主机名或账号信息。
+internal enum FallbackKind
+{
+    Environment,
+    Display,
+    Replace,
+    Recovery,
+    Scheduling,
+    Clock,
+    Warmup,
+    FileRead,
+    Configuration,
+    Capability,
+    Output,
+    Closing,
+    ProcessView,
+    Count
+}
+
+internal static class FallbackJournal
+{
+    private static readonly long[] Counts = new long[(int)FallbackKind.Count];
+
+    internal static void Observe(FallbackKind kind)
+    {
+        int index = (int)kind;
+        if (index < 0 || index >= Counts.Length)
+        {
+            throw new ArgumentOutOfRangeException("kind");
+        }
+        Interlocked.Increment(ref Counts[index]);
+    }
+
+    private static void Append(StringBuilder target, FallbackKind kind, string label)
+    {
+        long count = Interlocked.Read(ref Counts[(int)kind]);
+        if (count > 0)
+        {
+            target.Append("\r\n").Append(label).Append("：").Append(count.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    internal static string ActiveRows()
+    {
+        var target = new StringBuilder();
+        Append(target, FallbackKind.Environment, "系统及硬件信息");
+        Append(target, FallbackKind.Display, "界面控制");
+        Append(target, FallbackKind.Replace, "配置写入回退");
+        Append(target, FallbackKind.Recovery, "备份保留或未能恢复");
+        Append(target, FallbackKind.Scheduling, "调度及前后台切换");
+        Append(target, FallbackKind.Clock, "定时器申请或释放");
+        Append(target, FallbackKind.Warmup, "预热目录或队列");
+        Append(target, FallbackKind.FileRead, "预热文件读取");
+        Append(target, FallbackKind.Configuration, "本地端口读取或主机选项保存");
+        Append(target, FallbackKind.Capability, "可选能力检测");
+        Append(target, FallbackKind.Output, "输出或内存监测");
+        Append(target, FallbackKind.Closing, "会话关闭与资源释放");
+        Append(target, FallbackKind.ProcessView, "活动窗口查询");
+        return target.ToString();
     }
 }
 
@@ -2897,7 +2989,7 @@ internal static class LocalFallbackDiagnostics
             "本地崩溃提示权限：" + Count(ref crashHintPermissionCount) + "\r\n" +
             "窗口 DPI 取值：" + Count(ref dpiReadCount) + "\r\n" +
             "显示模式枚举：" + Count(ref displayListCount) + "\r\n" +
-            "显示模式核对：" + Count(ref displayCheckCount);
+            "显示模式核对：" + Count(ref displayCheckCount) + FallbackJournal.ActiveRows();
     }
 }
 
@@ -2922,9 +3014,11 @@ internal static class Program
             }
             catch (IOException)
             {
+                FallbackJournal.Observe(FallbackKind.Configuration);
             }
             catch (UnauthorizedAccessException)
             {
+                FallbackJournal.Observe(FallbackKind.Configuration);
             }
         }
         return new int[] { game, gateway, ws };
@@ -3040,6 +3134,7 @@ internal static class Program
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Display);
             }
         }
         Application.EnableVisualStyles();
@@ -3580,6 +3675,7 @@ internal static class Program
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Capability);
         }
         try
         {
@@ -3592,6 +3688,7 @@ internal static class Program
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Capability);
         }
         try
         {
@@ -3604,6 +3701,7 @@ internal static class Program
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Capability);
         }
         return capabilities;
     }
@@ -3657,6 +3755,7 @@ internal static class Program
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Capability);
             }
         }
 
@@ -3845,6 +3944,7 @@ internal static class Program
                 }
                 catch
                 {
+                    FallbackJournal.Observe(FallbackKind.Configuration);
                 }
                 targetHost = entered;
                 isRemote = true;
@@ -4029,6 +4129,7 @@ internal static class Program
                 }
                 catch
                 {
+                    FallbackJournal.Observe(FallbackKind.Output);
                 }
             }
         }
@@ -4271,6 +4372,7 @@ internal static class Program
             }
             catch (System.ComponentModel.Win32Exception)
             { /* Monitoring is advisory. */
+                FallbackJournal.Observe(FallbackKind.Output);
             }
         }
 
@@ -4285,6 +4387,7 @@ internal static class Program
                 }
                 catch
                 {
+                    FallbackJournal.Observe(FallbackKind.Closing);
                 }
             }
             thermal.Stop();
@@ -4327,9 +4430,11 @@ internal static class Program
             }
             catch (IOException)
             {
+                FallbackJournal.Observe(FallbackKind.Closing);
             }
             catch (UnauthorizedAccessException)
             {
+                FallbackJournal.Observe(FallbackKind.Closing);
             }
         }
 
@@ -4345,6 +4450,7 @@ internal static class Program
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Closing);
             }
         }
 
@@ -4850,6 +4956,7 @@ internal static class Program
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Closing);
         }
     }
 
@@ -4972,6 +5079,7 @@ internal static class Program
         }
         catch (InvalidOperationException)
         {
+            FallbackJournal.Observe(FallbackKind.Closing);
         }
         // Never force-kill a database-owning server merely because it did not acknowledge STOP.
     }
@@ -4998,6 +5106,7 @@ internal static class Program
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.ProcessView);
             }
             if (!matched)
             {
@@ -5007,6 +5116,7 @@ internal static class Program
                 }
                 catch
                 {
+                    FallbackJournal.Observe(FallbackKind.Closing);
                 }
             }
         }
@@ -5031,6 +5141,7 @@ internal static class Program
         }
         catch
         {
+            FallbackJournal.Observe(FallbackKind.Display);
         }
     }
 
@@ -5045,6 +5156,7 @@ internal static class Program
             }
             catch
             {
+                FallbackJournal.Observe(FallbackKind.Display);
             }
         }
     }

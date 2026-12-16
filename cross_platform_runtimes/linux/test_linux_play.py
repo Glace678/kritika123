@@ -9,11 +9,28 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+import json
+import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import linux_host as host
 import linux_play as launch
+
+
+def probe(name, inputs):
+    run = subprocess.run([sys.executable, "-IB", str(Path(__file__).resolve()), name],
+                         env={**inputs, "PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
+                         text=True, capture_output=True, check=True, timeout=10)
+    return json.loads(run.stdout)
+
+
+def child_snapshot():
+    native = launch.environment("wine", options(), "dxvk", "local")
+    proton = launch.environment("proton", options(), "dxvk", "local")
+    gl = launch.environment("proton", options(), "wined3d", "local")
+    selected = {"WINEPREFIX", "WINEDLLOVERRIDES", "PROTON_USE_WINED3D", "PYTHONPATH"}
+    parts = [{k: v for k, v in values.items() if k in selected} for values in (native, proton, gl)]
+    return parts + [os.environ.get("WINEPREFIX") == "old"]
 
 
 def options(mode="auto", pin=None):
@@ -60,8 +77,7 @@ class LinuxRules(unittest.TestCase):
                  ({"WAYLAND_DISPLAY": "wayland-0"}, "Wayland"),
                  ({"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":1"}, "Wayland and X11")]
         for sample, kind in cases:
-            with patch.dict(os.environ, sample, clear=True):
-                self.assertEqual(host.display_kind(), kind)
+            self.assertEqual(probe("--child-display", sample), kind)
 
     def test_no_unrequested_fallback(self):
         with self.assertRaisesRegex(ValueError, "DXVK"):
@@ -80,17 +96,14 @@ class LinuxRules(unittest.TestCase):
 
     def test_command_environment_is_separate(self):
         elevated = {"WINEPREFIX": "old", "PROTON_USE_WINED3D": "yes", "PYTHONPATH": "unrelated"}
-        with patch.dict(os.environ, elevated):
-            native = launch.environment("wine", options(), "dxvk", "local")
-            proton = launch.environment("proton", options(), "dxvk", "local")
-            gl = launch.environment("proton", options(), "wined3d", "local")
-            self.assertEqual(native["WINEPREFIX"], "/example/fresh")
-            self.assertEqual(native["WINEDLLOVERRIDES"], "d3d9=n")
-            self.assertNotIn("WINEPREFIX", proton)
-            self.assertNotIn("PROTON_USE_WINED3D", proton)
-            self.assertEqual(gl["PROTON_USE_WINED3D"], "1")
-            self.assertNotIn("PYTHONPATH", gl)
-            self.assertEqual(os.environ["WINEPREFIX"], "old")
+        native, proton, gl, preserved = probe("--child-plan", elevated)
+        self.assertEqual(native["WINEPREFIX"], "/example/fresh")
+        self.assertEqual(native["WINEDLLOVERRIDES"], "d3d9=n")
+        self.assertNotIn("WINEPREFIX", proton)
+        self.assertNotIn("PROTON_USE_WINED3D", proton)
+        self.assertEqual(gl["PROTON_USE_WINED3D"], "1")
+        self.assertNotIn("PYTHONPATH", gl)
+        self.assertTrue(preserved)
 
     def test_fresh_workspace_only(self):
         with tempfile.TemporaryDirectory() as root:
@@ -122,4 +135,9 @@ class LinuxRules(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--child-display"]:
+        print(json.dumps(host.display_kind()))
+    elif sys.argv[1:] == ["--child-plan"] and os.environ.get("WINEPREFIX") == "old":
+        print(json.dumps(child_snapshot(), sort_keys=True))
+    else:
+        unittest.main()
