@@ -198,6 +198,11 @@ class DuelCamera:
 
             self.hud = DuelHud(native, view["viewport"])
         ground, self.digest = surface(path)
+        self.presenter = None
+        if "presentation" in view:
+            from zenith_position_timeline import RemotePresentation
+
+            self.presenter = RemotePresentation(view["presentation"], ground, count)
         self.scene = native.kpu_camera_create(geometry(view, ground))
         if not self.scene:
             raise ValueError("duel camera geometry rejected")
@@ -215,11 +220,19 @@ class DuelCamera:
         first = self.locate(a)
         second = self.locate(b)
         height = max(a["position"][1], b["position"][1])
+        delayed = None
+        if self.presenter:
+            points = [first, second]
+            delayed = self.presenter.project(tick, snapshot, points)
+            first, second = points
+            height = max(first[1], second[1]) - self.origin[1]
         control = dict(self.options, first=first, second=second, seconds=1. / 60., air_height=height)
         status = self.native.kpu_camera_step(self.scene, parameters(control), pose, image)
         if status == -1:
             raise ValueError("invalid duel camera input")
         frame = dict(tick=tick, status=status)
+        if delayed is not None:
+            frame["presentation"] = delayed
         if status == 1:
             frame.update(
                 eye=pose.eye[:], yaw=pose.yaw, pitch=pose.pitch, arm=pose.length, opacity=image.opacity,
