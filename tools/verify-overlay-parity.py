@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline, standard-library verifier for one pinned server / client asset pair.
 Pass the untouched Resource directory, not an installed overlay. No DLLs, network,
-JVM, writeable database, real accounts, or generated application code are used.
+JVM, writeable database, real accounts, or generated application code are used by the classic check.
+The separate --zenith-impact command runs Java and Lua 5.1 on offline combat vectors only.
 """
 
 import argparse
@@ -340,6 +341,11 @@ def selftest():
 
 
 def main():
+    if sys.argv[1:2] == ["--zenith-impact"]:
+        from zenith_impact_parity import command
+
+        command(sys.argv[2:])
+        return
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--self-test", action="store_true")
     p.add_argument("--resource-root", type=Path)
