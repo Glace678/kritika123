@@ -535,6 +535,7 @@ internal sealed class SplashForm : Form
             }
             catch
             {
+                LocalFallbackDiagnostics.iconLoad();
             }
         }
 
@@ -555,6 +556,7 @@ internal sealed class SplashForm : Form
             }
             catch
             {
+                LocalFallbackDiagnostics.imageLoad();
             }
         }
 
@@ -2820,6 +2822,85 @@ internal sealed class FileCacheWarmer : IDisposable
     }
 }
 
+// 【模块职责】统计可选本机界面与诊断回退，不收集路径、内容或异常。
+// 【上游入口与下游输出】固定异常分支累加；仅经用户主动打开的托盘诊断显示。
+// 【线程模型与不变量】原子长整型，正常路径无额外 I/O。
+// 【安全修改指南】禁止从此处调用日志、文件系统、网络或底层诊断。
+internal static class LocalFallbackDiagnostics
+{
+    private static long iconLoadCount;
+    internal static void iconLoad()
+    {
+        Interlocked.Increment(ref iconLoadCount);
+    }
+
+    private static long imageLoadCount;
+    internal static void imageLoad()
+    {
+        Interlocked.Increment(ref imageLoadCount);
+    }
+
+    private static long trayCreateCount;
+    internal static void trayCreate()
+    {
+        Interlocked.Increment(ref trayCreateCount);
+    }
+
+    private static long openLogFolderCount;
+    internal static void openLogFolder()
+    {
+        Interlocked.Increment(ref openLogFolderCount);
+    }
+
+    private static long crashHintIoCount;
+    internal static void crashHintIo()
+    {
+        Interlocked.Increment(ref crashHintIoCount);
+    }
+
+    private static long crashHintPermissionCount;
+    internal static void crashHintPermission()
+    {
+        Interlocked.Increment(ref crashHintPermissionCount);
+    }
+
+    private static long dpiReadCount;
+    internal static void dpiRead()
+    {
+        Interlocked.Increment(ref dpiReadCount);
+    }
+
+    private static long displayListCount;
+    internal static void displayList()
+    {
+        Interlocked.Increment(ref displayListCount);
+    }
+
+    private static long displayCheckCount;
+    internal static void displayCheck()
+    {
+        Interlocked.Increment(ref displayCheckCount);
+    }
+
+    private static string Count(ref long counter)
+    {
+        return Interlocked.Read(ref counter).ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static string Summary()
+    {
+        return "图标载入：" + Count(ref iconLoadCount) + "\r\n" +
+            "启动画片载入：" + Count(ref imageLoadCount) + "\r\n" +
+            "托盘创建：" + Count(ref trayCreateCount) + "\r\n" +
+            "诊断目录打开：" + Count(ref openLogFolderCount) + "\r\n" +
+            "本地崩溃提示写入：" + Count(ref crashHintIoCount) + "\r\n" +
+            "本地崩溃提示权限：" + Count(ref crashHintPermissionCount) + "\r\n" +
+            "窗口 DPI 取值：" + Count(ref dpiReadCount) + "\r\n" +
+            "显示模式枚举：" + Count(ref displayListCount) + "\r\n" +
+            "显示模式核对：" + Count(ref displayCheckCount);
+    }
+}
+
 internal static class Program
 {
     private static readonly int[] DefaultServerPorts = new int[] { 23331, 23332, 23333 };
@@ -4107,6 +4188,7 @@ internal static class Program
                 }
                 catch (InvalidOperationException)
                 {
+                    LocalFallbackDiagnostics.trayCreate();
                 }
             }
 
@@ -4351,6 +4433,10 @@ internal static class Program
                 tray.ShowBalloonTip(2500, "保存服务器地址失败", error.Message, ToolTipIcon.Warning);
             }
         });
+        tray.ContextMenuStrip.Items.Add("诊断：本机回退计数（不含路径）", null, delegate {
+            MessageBox.Show(LocalFallbackDiagnostics.Summary(), "本机回退计数",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        });
         tray.ContextMenuStrip.Items.Add("诊断：本机日志与转储位置", null, delegate {
             try
             {
@@ -4358,6 +4444,7 @@ internal static class Program
             }
             catch
             {
+                LocalFallbackDiagnostics.openLogFolder();
             }
         });
         tray.Visible = true;
@@ -4405,9 +4492,11 @@ internal static class Program
         }
         catch (IOException)
         {
+            LocalFallbackDiagnostics.crashHintIo();
         }
         catch (UnauthorizedAccessException)
         {
+            LocalFallbackDiagnostics.crashHintPermission();
         }
     }
 
@@ -4520,6 +4609,7 @@ internal static class Program
         }
         catch
         {
+            LocalFallbackDiagnostics.dpiRead();
         }
         // JFZR.exe is DPI-unaware, so its windowed Resolution must be expressed in 96-DPI logical pixels
         // to avoid overflowing the monitor when Windows desktop scaling (>100%) is active.
@@ -4558,6 +4648,7 @@ internal static class Program
         }
         catch
         {
+            LocalFallbackDiagnostics.displayList();
         }
 
         if (bestW >= 640 && bestH >= 480)
@@ -4586,6 +4677,7 @@ internal static class Program
         }
         catch
         {
+            LocalFallbackDiagnostics.displayCheck();
         }
         return false;
     }

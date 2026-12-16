@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# 【模块职责】离线特效粒子推进、显示轨迹与可选原生等弧长标架。
+# 【模块职责】离线特效粒子推进、显示轨迹、可选原生等弧长标架与地形碰撞。
 # 【上游入口与下游输出】离线命令生成显示数组；明确提供自有物理库时切到 240/480 Hz 丝带。
 # 【线程模型与不变量】单进程粒子状态按种子复算；未选原生后端时保留原始步频和显示格式。
 # 【安全修改指南（供人类与轻量 AI 阅读）】调整轨迹后同时检验原版默认输出，以及显式原生模式的双边顶点。
-"""Offline CPU simulation, Y-depth / Z-up. NumPy only. Not a DLL or client hook."""
+"""Offline CPU simulation, Y-depth / Z-up. Optional native CPU kernels; no client hook."""
 
 from pathlib import Path
 import argparse
@@ -115,9 +115,10 @@ def ribbon(seconds=1.0, physics_library=None, trail_hz=240):
 
 
 class Particles:
-    def __init__(self, seed=613, count=10666):
+    def __init__(self, seed=613, count=10666, ground=None):
         self.rng = np.random.default_rng(seed)
-        self.field = CurlField(seed + 1)
+        self.ground = ground
+        self.field = CurlField(seed + 1) if ground is None else ground
         self.n = count
         self.kind = np.arange(count) % 4
         self.pos = np.empty((count, 3))
@@ -138,6 +139,8 @@ class Particles:
         speed = self.rng.uniform(0.82, 1.20, size=n)
         v[:, 2] = speed * np.choose(kind, [5.36, 1.85, -2.35, 1.92])
         v[:, 0] += np.choose(kind, [0.48, -0.14, 0.0, 0.06])
+        if self.ground is not None:
+            self.ground.spawn(p, kind)
         self.pos[mask], self.vel[mask] = p, v
 
     def advance(self, frame):
@@ -152,16 +155,35 @@ class Particles:
         accel[:, :2] -= self.pos[:, :2] * tether[:, None]
         accel -= self.vel * np.choose(self.kind, [0.11, 0.41, 0.15, 0.64])[:, None]
         self.vel += dt * accel
-        self.pos += dt * self.vel
+        if self.ground is None:
+            self.pos += dt * self.vel
+        else:
+            self.ground.advance(self, dt)
         self.age += dt
         expired = (self.age >= self.maxage) | (abs(self.pos[:, 2]) > 1.24)
         self.age[expired] = 0
         self.spawn(expired)
+        if self.ground is not None:
+            self.ground.present(self, dt)
 
 
-def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz=240):
+def display(out, seed, sim, vertices, faces, ground):
+    sparks = {} if ground is None else ground.frame
+    np.savez_compressed(
+        out / "display.npz",
+        positions=sim.pos,
+        kinds=sim.kind,
+        age=sim.age / sim.maxage,
+        ribbon=vertices,
+        faces=faces,
+        **{"bolt%d" % i: v for i, v in enumerate(lightning(seed))},
+        **sparks,
+    )
+
+
+def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz=240, ground=None):
     out.mkdir(exist_ok=True, parents=True)
-    sim = Particles(seed)
+    sim = Particles(seed, ground=ground)
     pts = np.random.default_rng(seed).uniform(-2, 2, size=(1024, 3))
     div = float(abs(sim.field.divergence(pts, 0.8)).max())
     if div >= 1e-6:
@@ -193,15 +215,7 @@ def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz
         raise ArithmeticError("non-finite particles")
     if clouds:
         np.save(out / "motion.npy", np.stack(clouds))
-    np.savez_compressed(
-        out / "display.npz",
-        positions=sim.pos,
-        kinds=sim.kind,
-        age=sim.age / sim.maxage,
-        ribbon=vertices,
-        faces=faces,
-        **{"bolt%d" % i: v for i, v in enumerate(lightning(seed))},
-    )
+    display(out, seed, sim, vertices, faces, ground)
     result = dict(
         engine="P9/R2 offline curl field + ballistic, plume and crystal forces",
         seed=seed,
@@ -218,6 +232,8 @@ def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz
         samples60Hz=len(clouds),
         snapshots=checkpoints,
     )
+    if ground is not None:
+        result.update(engine="Offline Simplex vortex + triangular terrain", terrain=ground.report())
     if physics_library is not None:
         result.update(trailHz=trail_hz, trailBackend="native_centripetal_bishop")
     (out / "vfx.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
@@ -235,6 +251,17 @@ if __name__ == "__main__":
     )
     parser.add_argument("--physics-library", type=Path, help="optional local C++20 physics library")
     parser.add_argument("--trail-hz", type=int, choices=(240, 480), default=240)
+    parser.add_argument("--spark-library", type=Path, help="optional terrain and discrete curl backend")
+    parser.add_argument("--ground-map", type=Path, help="read-only exportedmap for particle collisions")
+    parser.add_argument("--spark-origin", type=float, nargs=2, metavar=("X", "DEPTH"))
     args = parser.parse_args()
+    options = (args.ground_map, args.spark_library, args.spark_origin)
+    emitter = None
+    if any(value is not None for value in options):
+        if not all(value is not None for value in options):
+            parser.error("--ground-map, --spark-library and --spark-origin must be given together")
+        from ground_sparks import GroundParticles
+
+        emitter = GroundParticles(*options, args.seed + 1)
     config = (args.out, args.seconds, args.seed, args.motion, args.raster, args.physics_library, args.trail_hz)
-    print(json.dumps(run(*config)))
+    print(json.dumps(run(*config, ground=emitter)))
