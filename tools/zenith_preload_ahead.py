@@ -14,6 +14,7 @@ from pathlib import Path
 
 from p9_turbo_v5_mapload_compiler import PRIVATE_TYPES, asset_index
 from zenith_preload_actors import ActorGraph
+from zenith_preload_cache_plan import build_cache
 from zenith_actor_tables import actor_table
 from zenith_preload_class import avatar, merge_profile
 from zenith_preload_schedule import build_schedules, quantity, require
@@ -25,7 +26,7 @@ def entry_stats(plan, sizes):
                 maps=len(plan.maps), counts=dict(plan.counts))
 
 
-def prepare(args):
+def prepare(args, global_queue=None):
     actors = None
     if getattr(args, "actors", None) is not None:
         actors = ActorGraph(args.actors)
@@ -38,7 +39,8 @@ def prepare(args):
     if args.avatar is not None:
         pair = json.loads((args.preview_out / "preload-check.json").read_bytes())
         chosen, details = avatar(args.class_xml, args.sdb, args.preview_out, args.avatar, pair)
-    for stage, plan, sizes in build_schedules(args):
+    idle = {}
+    for stage, plan, sizes in build_schedules(args, idle, global_queue):
         if chosen is not None:
             merge_profile(plan, chosen)
         if actors is not None:
@@ -51,6 +53,7 @@ def prepare(args):
     require(requested.keys() == set(args.exercise), "unknown stage to exercise")
     result = dict(stages=stats, totals=dict(totals), referenced_maps=len(distinct))
     result["class_profile"] = details
+    result["idle"] = idle
     if actors is not None:
         result["actor_graph"] = actors.audit()
     return result, requested
@@ -88,7 +91,23 @@ def read_group(pool, cache, keys, sources):
                 unresolved_in_cache=len(keys) - len(entries), ordered_sha256=sha256(evidence).hexdigest())
 
 
-def run_order(cache, sources, requested):
+def verify_global(pool, cache, sources, requested, queue):
+    seen = set()
+    for plan in requested.values():
+        seen.update(plan.entry)
+        seen.update(plan.later)
+    available = sources.keys()
+    covered = queue & seen & available
+    # 这是本批次已经校验的键，并非显存驻留承诺；不得跳过之前未实际取出的项。
+    result = read_group(pool, cache, queue - covered, sources)
+    result["distinct_in_stages"] = len(covered)
+    result["distinct_after_batch"] = len(covered) + result["read"]
+    actual = result["distinct_after_batch"] + result["unresolved_in_cache"]
+    require(actual == len(queue), "global request accounting drift")
+    return result
+
+
+def run_order(cache, sources, requested, global_work=None):
     results = {}
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="warmup") as pool:
         for name, plan in requested.items():
@@ -97,10 +116,13 @@ def run_order(cache, sources, requested):
             head = read_group(pool, cache, plan.entry, sources)
             tail = read_group(pool, cache, plan.later, sources)
             results[name] = dict(entry=head, later=tail, scope="verified, directly available requests")
+        if global_work is not None:
+            queue, report_data = global_work
+            report_data.update(verify_global(pool, cache, sources, requested, queue))
     return results
 
 
-def exercise(args, requested):
+def exercise(args, requested, global_work=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
         from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
@@ -108,11 +130,12 @@ def exercise(args, requested):
         sys.path.pop(0)
     sources = cached_files(args.cache, args.resource)
     with ResourceCache(args.cache) as cache:
-        return run_order(cache, sources, requested)
+        return run_order(cache, sources, requested, global_work)
 
 
 def report(args):
-    result, chosen = prepare(args)
+    global_queue = set()
+    result, chosen = prepare(args, global_queue)
     result["handoff_sha256"] = sha(args.handoff)
     result["scope"] = "offline map and direct actor references, not a complete visibility graph"
     result["not_measured"] = [
@@ -120,8 +143,12 @@ def report(args):
     ]
     if "actor_graph" in result:
         result["scope"] = "entry terrain and static actor closure; dynamic appearance is unresolved"
+    if getattr(args, "build_cache", None):
+        result["cache_build"] = build_cache(args, chosen, global_queue)
     if chosen:
-        result["exercise"] = exercise(args, chosen)
+        background = {}
+        result["exercise"] = exercise(args, chosen, (global_queue, background))
+        result["global_background"] = background
     result["stage_count"] = len(result["stages"])
     return result
 
@@ -136,6 +163,7 @@ def options(parser):
     parser.add_argument("--avatar", type=int)
     parser.add_argument("--class-xml", type=Path)
     parser.add_argument("--cache", type=Path)
+    parser.add_argument("--build-cache", choices=("stored", "lz4"), help="build a new verified external pack")
     parser.add_argument("--resource", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     parser.set_defaults(handler=run, parser=parser)
@@ -145,6 +173,8 @@ def validate(args):
     parser = args.parser
     if (args.avatar is None) != (args.class_xml is None):
         parser.error("provide --avatar and --class-xml together")
+    if args.build_cache and not args.exercise:
+        parser.error("--build-cache requires at least one --exercise stage")
     if args.exercise and (args.resource is None or args.cache is None):
         parser.error("--exercise requires --resource and --cache")
 

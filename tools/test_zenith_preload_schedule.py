@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from zenith_preload_class import examine, merge_profile
+from zenith_preload_cache_plan import output_folder, subset
 from zenith_preload_sdb import padded, write_element
 from zenith_preload_ahead import cached_files, run_order
 from zenith_preload_schedule import capacities, route, token
@@ -68,6 +69,26 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             examine(3, padded(body), {3: fields}, {"unit": fields[::-1]})
 
+    def test_selected_cache_excludes_unrelated_files(self):
+        graph, sectors, names = example()
+        plan = route(graph, sectors, capacities(dict.fromkeys(names, 1)))
+        with TemporaryDirectory() as space:
+            root = Path(space)
+            source = root / "source"
+            source.mkdir()
+            output_folder(root / "cache", [source])
+            for wrong in (source, source / "new"):
+                with self.assertRaises(ValueError):
+                    output_folder(wrong, [source])
+            for name in names | {"global.anim", "unused.anim", "unrelated.xml"}:
+                (source / name).write_bytes(name.encode())
+            files, links = subset({"mini": plan}, {"absent.anim", "global.anim"}, source)
+            self.assertEqual(set(files), names | {"global.anim"})
+            self.assertEqual(links["b.exportedmap"], names - {"b.exportedmap"})
+            (source / "a.exportedmap").rename(source / "different.exportedmap")
+            with self.assertRaises(ValueError):
+                subset({"mini": plan}, set(), source)
+
     def test_pack_queue_and_changed_source(self):
         graph, sectors, names = example()
         plan = route(graph, sectors, capacities(dict.fromkeys(names, 1)))
@@ -76,7 +97,7 @@ class ScheduleTests(unittest.TestCase):
             source = root / "source"
             source.mkdir()
             pack = root / "cache"
-            paths = {key: source / key for key in names}
+            paths = {key: source / key for key in names | {"wave.anim"}}
             for key, path in paths.items():
                 path.write_bytes(key.encode() * 192)
             stage_pack(paths, {}, pack, "lz4")
@@ -85,6 +106,17 @@ class ScheduleTests(unittest.TestCase):
                 result = run_order(cache, sources, {"mini": plan})["mini"]
                 self.assertEqual(result["entry"]["read"], 2)
                 self.assertEqual(result["later"]["read"], 2)
+                group = {"wave.anim", "absent.anim", "guard.modelinfo", "boss.modelinfo"}
+                audit = {}
+                repeated = run_order(cache, sources, {"mini": plan}, (group, audit))["mini"]
+                self.assertEqual(repeated["entry"]["ordered_sha256"], result["entry"]["ordered_sha256"])
+                self.assertEqual(audit["distinct_in_stages"], 2)
+                self.assertEqual(audit["read"], 1)
+                self.assertEqual(audit["unresolved_in_cache"], 1)
+                self.assertEqual(audit["distinct_after_batch"], 3)
+                paths["wave.anim"].write_bytes(b"changed")
+                with self.assertRaises(ValueError):
+                    run_order(cache, sources, {"mini": plan}, (group, {}))
                 paths["guard.modelinfo"].write_bytes(b"changed")
                 with self.assertRaises(ValueError):
                     run_order(cache, sources, {"mini": plan})

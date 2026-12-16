@@ -10,6 +10,7 @@ import json
 
 from zenith_preload import HEAD, TAIL
 from zenith_preload_graph import catalog, resource_key
+from zenith_preload_idle import bind_idle, connect
 from zenith_preload_sdb import decode_stage, joined, require, stage_hash
 from zenith_preload_store import INDEX, PRELOAD, STAGES, by_key, reader, sha, signature
 
@@ -98,7 +99,7 @@ def model_set(zone, group, linked, declared_keys, counts):
     return models
 
 
-def route(graph, sectors, linked):
+def route(graph, sectors, linked, idle=None):
     result = Provision()
     for sector in sectors:
         zone = graph["sectors"][sector.name]
@@ -107,6 +108,9 @@ def route(graph, sectors, linked):
         waves = model_set(zone, "waves", linked, keys, result.counts)
         resource = linked.get(zone["map"])
         require(resource and resource.endswith(".exportedmap"), "missing terrain")
+        if idle is not None and resource in idle[0]:
+            models = idle[0][resource]
+            initial.update(bind_idle(models, initial, idle[1], keys, result.counts))
         result.maps.add(resource)
         result.counts["sectors"] += 1
         if sector.name == graph["start"]:
@@ -129,7 +133,25 @@ def quantity(keys, sizes):
     return dict(count=len(keys), known=len(known), direct_bytes=sum(known), sha256=digest)
 
 
-def build_schedules(opts):
+def idle_assets(opts, head, pair, document, names, meta, queue):
+    # 从预览的逐行签名重新校验；每个映射都必须能在本次关卡图中独立定位。
+    source_sha = document["inputs"]["NpcList.db"]
+    idle = connect(head, pair["idle_opaque"], opts.sdb / "NpcList.db", source_sha, meta, queue)
+    authored = set()
+    for graph in document["stages"].values():
+        authored.update(zone["map"] for zone in graph["sectors"].values())
+    observed = {token(name) for name in idle}
+    require(observed <= authored, "idle map not in the verified stage graph")
+    meta["stage_maps_without_idle"] = len(authored - observed)
+    return idle, frozenset(names.values())
+
+
+def build_schedules(opts, idle_summary=None, global_queue=None):
+    if idle_summary is None:
+        idle_summary = {}
+    if global_queue is None:
+        global_queue = set()
+    require(not global_queue, "expected an empty global request set")
     path = opts.preview_out
     pair = json.loads((path / "preload-check.json").read_bytes())
     require(sha(opts.inventory) == pair["inputs"]["inventory"], "different archive")
@@ -142,13 +164,15 @@ def build_schedules(opts):
     sizes = catalog(opts.inventory)
     names = capacities(sizes)
     with reader(path / HEAD, PRELOAD) as head, reader(path / TAIL, (STAGES,)) as tail:
+        idle = idle_assets(opts, head, pair, document, names, idle_summary, global_queue)
+        idle_summary["global_catalog"] = quantity(global_queue, sizes)
         with reader(opts.sdb / "StageList.db", (INDEX,)) as source:
             for name, row in graph.items():
                 check_source_row(row, source)
                 if name not in entries:
                     continue
                 sectors = layers((head, tail), row, entries[name])
-                yield name, route(row, sectors, names), sizes
+                yield name, route(row, sectors, names, idle), sizes
 
 
 def check_source_row(row, source):
