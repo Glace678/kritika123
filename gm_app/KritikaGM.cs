@@ -16,6 +16,38 @@ using Json = System.Collections.Generic.Dictionary<string, object>;
 
 namespace Kritika
 {
+// 只统计当前进程内的三类界面回退。没有异常参数，不能读取配置、路径、用户输入或响应。
+internal static class GmViewDiagnostics
+{
+    private static long fontFallbacks;
+    private static long droppedCallbacks;
+    private static long unconfirmedDisconnects;
+
+    internal static void FontFallback()
+    {
+        Interlocked.Increment(ref fontFallbacks);
+    }
+
+    internal static void CallbackUnavailable()
+    {
+        Interlocked.Increment(ref droppedCallbacks);
+    }
+
+    internal static void DisconnectUnconfirmed()
+    {
+        Interlocked.Increment(ref unconfirmedDisconnects);
+    }
+
+    // 后台线程和 UI 线程并发计数；不持有 Form，不在回调失败时反过来调用 BeginInvoke。
+    internal static string Summary()
+    {
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "仅本次启动，未写入磁盘。\r\n字体回退：{0}\r\n界面投递失败：{1}\r\n未确认退出：{2}",
+            Interlocked.Read(ref fontFallbacks), Interlocked.Read(ref droppedCallbacks),
+            Interlocked.Read(ref unconfirmedDisconnects));
+    }
+}
+
 // Standalone Windows Desktop GM Management App (C# 5 / .NET Framework 4.0+, zero third-party deps).
 internal sealed class GMApp : Form
 {
@@ -174,6 +206,7 @@ internal sealed class GMApp : Form
         }
         catch
         {
+            GmViewDiagnostics.FontFallback();
         }
         return new Font(SystemFonts.MessageBoxFont.FontFamily, size, style);
     }
@@ -212,6 +245,10 @@ internal sealed class GMApp : Form
         info.Height = 44;
         info.Padding = new Padding(18, 8, 0, 0);
         info.Text = "输入本次启动管理员口令连接自建服。仅收藏地址，不保存口令。";
+        info.DoubleClick += delegate
+        {
+            MessageBox.Show(this, GmViewDiagnostics.Summary(), "本机界面诊断");
+        };
         Controls.Add(surface);
         Controls.Add(nav);
         Controls.Add(info);
@@ -440,6 +477,7 @@ internal sealed class GMApp : Form
         }
         catch (InvalidOperationException)
         {
+            GmViewDiagnostics.CallbackUnavailable();
         }
     }
     static string Error(Exception error)
@@ -557,10 +595,12 @@ internal sealed class GMApp : Form
                 }
                 catch (WebException error)
                 {
+                    GmViewDiagnostics.DisconnectUnconfirmed();
                     Error(error);
                 }
                 catch (Exception)
                 {
+                    GmViewDiagnostics.DisconnectUnconfirmed();
                 }
             });
         }
