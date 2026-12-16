@@ -7,10 +7,9 @@ import ctypes as ct
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 from zenith_duel_axes import world_xyz
-from zenith_physics_camera import DuelCamera
+from zenith_physics_camera import Control, DuelCamera
 from zenith_physics_duel import configure, replay
 from zenith_position_timeline import RemotePresentation
 
@@ -46,22 +45,26 @@ def run(native, frames, revisions, show=True, remote=False):
     try:
         if not show:
             return replay(native, room, frames, revisions)
-        camera = DuelCamera(native, dict(origin=ORIGIN), None, COUNT)
-        if remote:
-            camera.presenter = RemotePresentation(timing(), GROUND, COUNT)
-        probe = Probe(camera)
+        observer = ct.CDLL(str(Path(os.environ["ZENITH_PRACTICE_LIB"]).resolve(strict=True)))
+        camera = DuelCamera(observer, dict(origin=ORIGIN), None, COUNT)
         captured = []
-        original = native.kpu_camera_step
 
-        def capture(scene, control, pose, image):
-            captured.append(control)
-            return original(scene, control, pose, image)
+        def capture(status, function, arguments):
+            # Observe a *completed* call on a separate ctypes function object. Never replace its status.
+            if function is not observer.kpu_camera_step:
+                raise AssertionError("wrong camera call")
+            captured.append(Control.from_buffer_copy(arguments[1]))
+            return status
 
-        with patch.object(native, "kpu_camera_step", side_effect=capture):
-            try:
-                report = replay(native, room, frames, revisions, probe)
-            finally:
-                camera.close()
+        try:
+            if remote:
+                camera.presenter = RemotePresentation(timing(), GROUND, COUNT)
+            probe = Probe(camera)
+            observer.kpu_camera_step.errcheck = capture
+            report = replay(native, room, frames, revisions, probe)
+        finally:
+            del observer.kpu_camera_step.errcheck
+            camera.close()
         return report, camera.result(), probe.inputs, captured
     finally:
         native.kpu_duel_release(room)
@@ -81,6 +84,8 @@ class DUL1BoundaryTests(unittest.TestCase):
 
     def test_native_ground_walk_and_knock_up_control(self):
         report, _, wire, controls = run(self.native, FRAMES, {})
+        self.assertEqual(len(controls), COUNT)
+        self.assertIsNone(self.native.kpu_camera_step.errcheck)
         a = wire[1]["actors"][0]
         self.assertEqual(a["position"][2], 0.)
         self.assertGreater(a["position"][1], 0.)

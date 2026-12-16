@@ -3,6 +3,7 @@
 # 【线程模型与不变量】离线单写者，先按源字节逐块往返，再原子改名；只读映射供加载线程共享，关闭须等待所有读者。
 # 【安全修改指南（供人类与轻量 AI 阅读）】修改边界后重跑空图、环、损坏、错长和冲突测试。未解析引用保留在原报告，不可当作已加速。
 from collections import deque
+from dataclasses import dataclass
 from hashlib import sha256
 import mmap
 import os
@@ -77,7 +78,7 @@ def read_source(path):
     return data
 
 
-def append_file(stream, data, mode):
+def append_file(stream, data, mode, *, block_limit=None):
     offset = (stream.tell() + ALIGN - 1) & -ALIGN
     encoded = compress(data) if mode == "lz4" else data
     codec = LZ4
@@ -86,6 +87,8 @@ def append_file(stream, data, mode):
         codec = STORED
     if offset + len(encoded) > MAX_PACK:
         raise ValueError("cache would exceed 32-bit budget")
+    if block_limit is not None and offset + len(encoded) > block_limit:
+        raise OSError("cache would exceed configured block budget")
     stream.write(bytes(offset - stream.tell()))
     stream.write(encoded)
     return Record(offset, len(encoded), len(data), 0, codec, WITH_CRC, crc32c(data))
@@ -120,14 +123,30 @@ class ResourceCache:
         self.index.data.close()
 
 
-def build_verified(paths, order, temp, mode):
+@dataclass(frozen=True)
+class Sizing:
+    block_bytes: int
+    slack: int
+    digests: dict
+
+    def check_remaining(self, available):
+        if self.block_bytes + self.slack > available:
+            raise OSError("storage changed during map sizing")
+
+
+def build_verified(paths, order, temp, mode, *, plan=None):
+    block_limit = None
+    if plan is not None:
+        block_limit = plan.block_bytes
     hashes = {}
     records = {}
     with (temp / "warmup.blk").open("xb") as f:
         for key in order:
             data = read_source(paths[key])
-            records[key] = append_file(f, data, mode)
             hashes[key] = sha256(data).digest()
+            if plan is not None and plan.digests.get(key) != hashes[key]:
+                raise ValueError("source changed after cache sizing")
+            records[key] = append_file(f, data, mode, block_limit=block_limit)
         f.flush()
         os.fsync(f.fileno())
         length = f.tell()
@@ -150,46 +169,61 @@ def decoded_size(path):
     return path.stat().st_size
 
 
-def disk_budget(paths, order, output, mode):
+def encoded_budget(paths, order, mode, maximum, slack):
+    size = 0
+    digests = {}
+    for key in order:
+        raw = read_source(paths[key])
+        size = (size + ALIGN - 1) & -ALIGN
+        digests[key] = sha256(raw).digest()
+        length = len(raw)
+        if mode == "lz4":
+            length = min(length, len(compress(raw)))
+        size += length
+        if size > maximum:
+            raise OSError("verified cache will exceed available space or block budget")
+    return Sizing(size, slack, digests)
+
+
+def disk_budget(paths, order, output, mode, *, block_limit=None):
+    if block_limit is not None and (type(block_limit) is not int or not 1 <= block_limit <= MAX_PACK):
+        raise ValueError("cache block limit must be 1 to 2000000000 bytes")
     upper = sum(decoded_size(path) + ALIGN for path in paths.values())
     have = shutil.disk_usage(output.parent).free
     measured = mode == "lz4" and any(isinstance(path, MapSource) for path in paths.values())
     slack = 64 << 20
     if measured:
         slack = 256 << 20
-    if have >= min(upper, MAX_PACK) + slack:
-        return None
-    if not measured:
-        raise OSError("insufficient free space for verified cache")
-    # 地图片段场景做两遍。首遍无写盘，实算同顺序、同编码、同对齐后的大小；再留出 256 MiB 余量。
-    size = 0
-    for key in order:
-        raw = read_source(paths[key])
-        size = (size + ALIGN - 1) & -ALIGN
-        size += min(len(raw), len(compress(raw)))
-        if size > MAX_PACK or size + slack > have:
-            raise OSError("verified cache will exceed available space")
-    if size + slack > shutil.disk_usage(output.parent).free:
-        raise OSError("storage changed during map sizing")
-    return size
+    if block_limit is None:
+        if have >= min(upper, MAX_PACK) + slack:
+            return None
+        if not measured:
+            raise OSError("insufficient free space for verified cache")
+        block_limit = MAX_PACK
+    # 显式限额是 warmup.blk 的总上限，含 4 KiB 对齐空洞；绝不能用它替代磁盘余量。
+    plan = encoded_budget(paths, order, mode, min(block_limit, have - slack), slack)
+    plan.check_remaining(shutil.disk_usage(output.parent).free)
+    return plan
 
 
-def stage_pack(paths, graph, output, mode):
+def stage_pack(paths, graph, output, mode, *, block_limit=None):
     if output.is_symlink() or output.exists() or mode not in {"lz4", "stored"}:
         raise ValueError("expected a new cache and a known mode")
     if any(name != canonical(name) for name in paths):
         raise ValueError("expected canonical keys")
     edges = adjacency(paths, graph)
     order = list(rcm(edges))
-    planned = disk_budget(paths, order, output, mode)
+    planned = disk_budget(paths, order, output, mode, block_limit=block_limit)
     with TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "verified"
         stage.mkdir(mode=0o700)
-        report = build_verified(paths, order, stage, mode)
-        if planned is not None and report["block_bytes"] != planned:
+        report = build_verified(paths, order, stage, mode, plan=planned)
+        if planned is not None and report["block_bytes"] != planned.block_bytes:
             raise ValueError("input changed after map sizing")
         if planned is not None:
-            report["measured_size_before_write"] = planned
+            report["measured_size_before_write"] = planned.block_bytes
+        if block_limit is not None:
+            report["block_limit_bytes"] = block_limit
         if output.exists() or output.is_symlink():
             raise ValueError("cache already present")
         stage.rename(output)

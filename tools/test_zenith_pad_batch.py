@@ -7,7 +7,7 @@ import ctypes as ct
 import os
 import struct
 import unittest
-from unittest.mock import patch
+from contextlib import contextmanager
 
 from test_zenith_pad_sdl import attached
 from zenith_pad import CHORD
@@ -33,7 +33,33 @@ def event(window, kind, identity=None):
     return struct.pack("=IIIB51x", WINDOW, 0, identity, kind)
 
 
+@contextmanager
+def local_video():
+    key = "SDL_VIDEODRIVER"
+    before = os.environ.get(key)
+    os.environ[key] = "dummy"
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = before
+
+
 class FrameBoundary(unittest.TestCase):
+    def test_video_restore_on_nested_error(self):
+        key = "SDL_VIDEODRIVER"
+        original = os.environ.get(key)
+        with local_video():
+            os.environ[key] = "owned-test"
+            with self.assertRaisesRegex(RuntimeError, "abort"):
+                with local_video():
+                    self.assertEqual(os.environ[key], "dummy")
+                    raise RuntimeError("abort")
+            self.assertEqual(os.environ[key], "owned-test")
+        self.assertEqual(os.environ.get(key), original)
+
     def test_recover_needs_full_neutral_batch(self):
         for old, new in (("lt", "rt"), ("rt", "lt")):
             for name in CHORD:
@@ -98,7 +124,7 @@ class FrameBoundary(unittest.TestCase):
 
     def verify_unplug(self, lib, device, seat):
         info = {}
-        with patch.dict(os.environ, SDL_VIDEODRIVER="dummy"), screen(lib) as surface:
+        with local_video(), screen(lib) as surface:
             word, receipt = seat.take(None, capture(surface, device, info))
         self.assertEqual(info["stopped"], "controller-disconnected-or-remapped")
         self.assertFalse(word or receipt["armed"] or receipt["pending"])
@@ -106,7 +132,7 @@ class FrameBoundary(unittest.TestCase):
         self.assertEqual([edge["phase"] for edge in receipt["events"]], ["cancel", "cancel"])
 
     def test_owned_window_events(self):
-        with patch.dict(os.environ, SDL_VIDEODRIVER="dummy"), runtime() as (lib, _), screen(lib) as window:
+        with local_video(), runtime() as (lib, _), screen(lib) as window:
             with attached(lib) as (_, device):
                 device.events(window)
                 self.check_focus_events(window, device, lib)

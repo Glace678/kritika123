@@ -6,13 +6,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 import zstandard
 
@@ -156,19 +156,74 @@ class TerrainQueue(unittest.TestCase):
         maps = self.load()
         reserve = 256 << 20
         count = len(chd_pack.compress(self.raw))
-        low = SimpleNamespace(free=reserve + count - 1)
-        fits = SimpleNamespace(free=reserve + count)
-        with patch.object(chd_pack.shutil, "disk_usage", side_effect=[fits, low]):
-            with self.assertRaises(OSError):
-                stage_pack(maps, {}, self.output, "lz4")
+        plan = chd_pack.disk_budget(maps, [self.key], self.output, "lz4", block_limit=count)
+        self.assertEqual((plan.slack, plan.block_bytes), (reserve, count))
+        plan.check_remaining(reserve + count)
+        with self.assertRaisesRegex(OSError, "storage changed"):
+            plan.check_remaining(reserve + count - 1)
         self.assertFalse(self.output.exists())
-        with patch.object(chd_pack.shutil, "disk_usage", return_value=low):
-            with self.assertRaises(OSError):
-                stage_pack(maps, {}, self.output, "lz4")
-        with patch.object(chd_pack.shutil, "disk_usage", return_value=fits):
-            receipt = stage_pack(maps, {}, self.output, "lz4")
+        with self.assertRaisesRegex(OSError, "exceed"):
+            stage_pack(maps, {}, self.output, "lz4", block_limit=count - 1)
+        self.assertFalse(self.output.exists())
+        receipt = stage_pack(maps, {}, self.output, "lz4", block_limit=count)
         self.assertEqual(receipt["measured_size_before_write"], count)
+        self.assertEqual(receipt["block_limit_bytes"], count)
         self.assertEqual(receipt["block_bytes"], count)
+        self.assertEqual((self.output / "warmup.blk").stat().st_size, count)
+        with ResourceCache(self.output) as cache:
+            self.assertEqual(cache.read(self.key), self.raw)
+
+    def test_refuse_changed_bytes_of_equal_length_before_writing(self):
+        path = self.assets / "first.dds"
+        path.write_bytes(b"alpha")
+        sources = {path.name: path}
+        order = [path.name]
+        plan = chd_pack.disk_budget(sources, order, self.output, "stored", block_limit=5)
+        path.write_bytes(b"bravo")
+        stage = self.root / "scratch"
+        stage.mkdir()
+        with self.assertRaisesRegex(ValueError, "source changed after cache sizing"):
+            chd_pack.build_verified(sources, order, stage, "stored", plan=plan)
+        self.assertEqual((stage / "warmup.blk").stat().st_size, 0)
+        self.assertFalse(self.output.exists())
+
+    def test_alignment_and_write_budget_are_not_just_payload_sizes(self):
+        paths = {"a.bin": self.assets / "a.bin", "b.bin": self.assets / "b.bin"}
+        for path in paths.values():
+            path.write_bytes(b"x")
+        page = chd_pack.ALIGN
+        with self.assertRaises(OSError):
+            stage_pack(paths, {}, self.output, "stored", block_limit=page)
+        self.assertFalse(self.output.exists())
+        report = stage_pack(paths, {}, self.output, "stored", block_limit=page + 1)
+        self.assertEqual(report["block_bytes"], page + 1)
+        with BytesIO() as stream:
+            stream.write(b"x")
+            with self.assertRaisesRegex(OSError, "configured block budget"):
+                chd_pack.append_file(stream, b"y", "stored", block_limit=page)
+            self.assertEqual(stream.getvalue(), b"x")
+
+    def test_invalid_configured_budgets_fail_before_publishing(self):
+        maps = self.load()
+        for bad in (True, False, 0, -1, 2.5, chd_pack.MAX_PACK + 1):
+            with self.assertRaises(ValueError):
+                stage_pack(maps, {}, self.output, "lz4", block_limit=bad)
+            self.assertFalse(self.output.exists())
+
+    def test_preload_plan_forwards_user_ceiling(self):
+        maps = self.load()
+        count = len(chd_pack.compress(self.raw))
+        plan = SimpleNamespace(maps={self.key}, entry={self.key}, later=set())
+        args = SimpleNamespace(cache=self.output, resource=self.assets, actors=None, class_xml=None, sdb=None,
+                               preview_out=None, map_depot=self.folder, map_inputs=maps, build_cache="lz4",
+                               cache_block_limit=count - 1)
+        with self.assertRaises(OSError):
+            build_cache(args, {"stage": plan}, set())
+        self.assertFalse(self.output.exists())
+        args.cache_block_limit = count
+        report = build_cache(args, {"stage": plan}, set())
+        self.assertEqual(report["block_limit_bytes"], count)
+        self.assertEqual(report["block_bytes"], count)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@
 2. 使用 `tools/zenith_preload.py verify` 验证原库、StageList、资源清单和两层预览，再传入与预览同源的关卡图。
    原始静态库目录、对应 XML、可读模型描述根和待打包资源根分别指定；不得把工作目录指向安装目录。
 3. 首次创建缓存时传入 `--build-cache stored`，有系统 LZ4 库的 Linux 也可选 `lz4`。
-   重跑去掉该参数，保留缓存，报告另起新名。可重复传多个 `--exercise`。
+   重跑去掉该参数和可选的块预算，保留缓存，报告另起新名。可重复传多个 `--exercise`。
 
 ```sh
 python3 -B -m kritika_client_toolkit preload \
@@ -18,6 +18,20 @@ python3 -B -m kritika_client_toolkit preload \
   --class-xml "$STATIC_XML" --avatar 2 --actors "$ACTORS" --resource "$ASSETS" \
   --exercise Ep06Stage03 --cache "$WORK/cache" --build-cache stored --report "$WORK/first.json"
 ```
+
+### 磁盘紧张时限制块文件
+
+在构建命令中可同时指定 `--build-cache lz4 --cache-block-limit 100000000`。上限是正整数字节，
+范围 1 到 2,000,000,000，针对 `warmup.blk`，**包含块间 4 KiB 对齐填充，不含索引、键表和报告**。
+限制不替代磁盘检查：从真实空闲量另扣 64 MiB，含分片地图的 LZ4 任务扣 256 MiB。
+只传上限、不传构建参数时拒绝执行；不传上限时保留原有的保守估算快路径。
+
+设置上限会多读一遍输入，按实际顺序和编码计算块字节数，并再次检查可用空间。两遍间某项
+输入即使长度相同，散列不同也拒绝发布。目标必须是新目录。失败时先查磁盘余量和报错来源，
+不要把存档、原始资源、正在使用的缓存或报告当作腾挪空间。
+完成后比较 `cache_build` 下的 `measured_size_before_write`、`block_bytes` 与
+`block_limit_bytes`：前两项相等且不超过第三项。用 `python3 -B tools/test_zenith_map_depot.py`
+复核对齐、同长度替换、少一字节拒绝、恰好足够时的读取以及错误参数。
 
 可选：Linux 下用 `python3 -B tools/zenith_crc_build.py --output "$WORK/native"` 编译独立的 CRC32C 校验器，
 将该目录加入 PYTHONPATH。未安装时 Python 仍做全字节校验，不能因为慢就跳过。

@@ -57,4 +57,5 @@ def build_cache(args, requested, common):
         from kritika_client_toolkit.fast_streaming.chd_pack import stage_pack
     finally:
         sys.path.pop(0)
-    return stage_pack(files, graph, args.cache, args.build_cache)
+    limit = getattr(args, "cache_block_limit", None)
+    return stage_pack(files, graph, args.cache, args.build_cache, block_limit=limit)

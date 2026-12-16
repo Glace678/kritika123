@@ -219,6 +219,8 @@ def options(parser):
     parser.add_argument("--class-xml", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--build-cache", choices=("stored", "lz4"), help="build a new verified external pack")
+    parser.add_argument("--cache-block-limit", type=int,
+                        help="warmup.blk bytes including alignment, not the index")
     parser.add_argument("--resource", type=Path)
     parser.add_argument("--portal-table", type=Path, help="offline portal suggestions for the same handoff")
     parser.add_argument("--portal-sha256", help="independently checked portal table SHA-256")
@@ -248,6 +250,9 @@ def validate(args):
         parser.error("portal payload budget must be 1 byte to 256 MiB")
     if (args.avatar is None) != (args.class_xml is None):
         parser.error("provide --avatar and --class-xml together")
+    ceiling = getattr(args, "cache_block_limit", None)
+    if ceiling is not None and (not args.build_cache or not 1 <= ceiling <= 2_000_000_000):
+        parser.error("--cache-block-limit requires --build-cache and a byte ceiling from 1 to 2000000000")
     if args.build_cache and not args.exercise:
         parser.error("--build-cache requires at least one --exercise stage")
     if args.exercise and (args.resource is None or args.cache is None):

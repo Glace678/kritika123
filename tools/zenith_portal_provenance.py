@@ -98,8 +98,12 @@ def xml_index(paths, tag, wanted):
 
 
 def find_records(db, wanted):
+    return index_records(offline_rows(db), wanted)
+
+
+def index_records(records_to_match, wanted):
     rows = {}
-    for key, blob in offline_rows(db):
+    for key, blob in records_to_match:
         row = Reader(blob)
         name = row.string()
         require(stage_hash(name) == key, "NPC key mismatch")
