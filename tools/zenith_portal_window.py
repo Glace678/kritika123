@@ -15,7 +15,7 @@ from time import perf_counter_ns
 
 from zenith_portal_chain import predict
 from zenith_preload_sdb import require
-from zenith_preload_store import sha
+from zenith_map_depot import original_sha, physical
 
 
 @dataclass(frozen=True)
@@ -35,11 +35,15 @@ def generation(path):
 def catalog(sources):
     # 在预备阶段（单独计时）锚定只读输入。加载线程按标识检查版本并核对解包内容。
     result = {}
-    for key, path in sources.items():
+    for key, source in sources.items():
+        path = physical(source)
         before = generation(path)
-        digest = sha(path)
+        digest = original_sha(source)
         require(before == generation(path), "source changed while fingerprinting")
-        result[key] = Source(path, before[0], before, digest)
+        size = before[0]
+        if not isinstance(source, Path):
+            size = source.decoded
+        result[key] = Source(path, size, before, digest)
     return result
 
 

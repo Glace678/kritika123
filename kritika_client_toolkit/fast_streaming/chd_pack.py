@@ -11,6 +11,7 @@ import shutil
 from tempfile import TemporaryDirectory
 
 from .chd_blocks import LIMIT, compress, decompress
+from .chd_terrain import MapSource
 from .chd_hash import canonical, crc32c
 from .chd_perfect_hash import Index, LZ4, Record, STORED, WITH_CRC, build
 
@@ -62,6 +63,8 @@ def bandwidth(graph, order):
 
 
 def read_source(path):
+    if isinstance(path, MapSource):
+        return path.read()
     if path.is_symlink() or not path.is_file():
         raise ValueError("source is not a regular file")
     length = path.stat().st_size
@@ -141,6 +144,36 @@ def build_verified(paths, order, temp, mode):
     return result
 
 
+def decoded_size(path):
+    if isinstance(path, MapSource):
+        return path.decoded
+    return path.stat().st_size
+
+
+def disk_budget(paths, order, output, mode):
+    upper = sum(decoded_size(path) + ALIGN for path in paths.values())
+    have = shutil.disk_usage(output.parent).free
+    measured = mode == "lz4" and any(isinstance(path, MapSource) for path in paths.values())
+    slack = 64 << 20
+    if measured:
+        slack = 256 << 20
+    if have >= min(upper, MAX_PACK) + slack:
+        return None
+    if not measured:
+        raise OSError("insufficient free space for verified cache")
+    # 地图片段场景做两遍。首遍无写盘，实算同顺序、同编码、同对齐后的大小；再留出 256 MiB 余量。
+    size = 0
+    for key in order:
+        raw = read_source(paths[key])
+        size = (size + ALIGN - 1) & -ALIGN
+        size += min(len(raw), len(compress(raw)))
+        if size > MAX_PACK or size + slack > have:
+            raise OSError("verified cache will exceed available space")
+    if size + slack > shutil.disk_usage(output.parent).free:
+        raise OSError("storage changed during map sizing")
+    return size
+
+
 def stage_pack(paths, graph, output, mode):
     if output.is_symlink() or output.exists() or mode not in {"lz4", "stored"}:
         raise ValueError("expected a new cache and a known mode")
@@ -148,13 +181,15 @@ def stage_pack(paths, graph, output, mode):
         raise ValueError("expected canonical keys")
     edges = adjacency(paths, graph)
     order = list(rcm(edges))
-    ceiling = sum(path.stat().st_size + ALIGN for path in paths.values())
-    if shutil.disk_usage(output.parent).free < min(ceiling, MAX_PACK) + (64 << 20):
-        raise OSError("insufficient free space for verified cache")
+    planned = disk_budget(paths, order, output, mode)
     with TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "verified"
         stage.mkdir(mode=0o700)
         report = build_verified(paths, order, stage, mode)
+        if planned is not None and report["block_bytes"] != planned:
+            raise ValueError("input changed after map sizing")
+        if planned is not None:
+            report["measured_size_before_write"] = planned
         if output.exists() or output.is_symlink():
             raise ValueError("cache already present")
         stage.rename(output)

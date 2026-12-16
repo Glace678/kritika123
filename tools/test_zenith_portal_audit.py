@@ -59,6 +59,13 @@ class Audit(TestCase):
         self.assertEqual(result["stages"]["another"]["unmatched"], 1)
         self.assertFalse(result["all_directed_demand_present"])
 
+    def test_same_size_substitution_changes_binding(self):
+        original = self.count(set(self.sizes))
+        self.book.requirements["stage", "B"] = Need("b", frozenset({"b", "c.mesh"}), 0)
+        swapped = self.count({"a", "b", "c.mesh"})
+        self.assertEqual(original["totals"], swapped["totals"])
+        self.assertNotEqual(original["binding_sha256"], swapped["binding_sha256"])
+
     def test_empty_and_malformed(self):
         with self.assertRaises(ValueError):
             receipt(self.book, {}, set(self.sizes), self.sizes)

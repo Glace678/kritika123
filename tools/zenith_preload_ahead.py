@@ -17,6 +17,7 @@ from p9_turbo_v5_mapload_compiler import PRIVATE_TYPES, asset_index
 from zenith_preload_actors import ActorGraph
 from zenith_preload_cache_plan import build_cache
 from zenith_actor_tables import actor_table
+from zenith_map_depot import merge, original_sha, supplied
 from zenith_preload_class import avatar, merge_profile
 from zenith_preload_schedule import build_schedules, quantity, require
 from zenith_preload_store import sha
@@ -66,8 +67,9 @@ def prepare(args, global_queue=None, book=None):
     return result, requested
 
 
-def cached_files(cache_root, resource):
+def cached_files(cache_root, resource, maps=None):
     index, _, _ = asset_index(resource, PRIVATE_TYPES | {".xml"})
+    merge(index, maps)
     keys = (cache_root / "keys.txt").read_text(encoding="utf-8").splitlines()
     require(0 < len(set(keys)) == len(keys) <= 20000, "ambiguous cache keys")
     require(set(keys) <= index.keys(), "cache contains unknown files")
@@ -80,7 +82,7 @@ def cached_files(cache_root, resource):
 def verified_request(cache, key, sources):
     data = cache.read(key)
     digest = sha256(data).hexdigest()
-    require(sha(sources[key]) == digest, "cache source changed")
+    require(original_sha(sources[key]) == digest, "cache source changed")
     return [key, len(data), digest]
 
 
@@ -139,7 +141,7 @@ def open_verified_cache(path):
 
 
 def exercise(args, requested, global_work=None, portals=None):
-    sources = cached_files(args.cache, args.resource)
+    sources = cached_files(args.cache, args.resource, getattr(args, "map_inputs", None))
     with open_verified_cache(args.cache) as cache:
         ordered = run_order(cache, sources, requested, global_work)
         if portals is not None:
@@ -155,7 +157,7 @@ def full_portal_inventory(args):
     args.exercise = sorted(item["id"] for item in pair["stages"])
     book = PortalBook(args.exercise)
     _, requested = prepare(args, set(), book)
-    sources = cached_files(args.cache, args.resource)
+    sources = cached_files(args.cache, args.resource, getattr(args, "map_inputs", None))
     with open_verified_cache(args.cache) as cache, ThreadPoolExecutor(max_workers=2) as pool:
         require(cache.index.total == len(sources), "cache key inventory differs")
         tested = read_group(pool, cache, set(sources), sources)
@@ -167,7 +169,7 @@ def full_portal_inventory(args):
     return result
 
 
-def report(args):
+def report_body(args):
     if getattr(args, "portal_audit", False):
         return full_portal_inventory(args)
     global_queue = set()
@@ -195,10 +197,21 @@ def report(args):
     return result
 
 
+def report(args):
+    args = copy(args)
+    args.map_inputs = supplied(args)
+    result = report_body(args)
+    if args.map_inputs:
+        result["map_source"] = dict(offered=len(args.map_inputs), selection_sha256=args.map_proof)
+    return result
+
+
 def options(parser):
     parser.add_argument("--sdb", type=Path, required=True)
     parser.add_argument("--handoff", type=Path, required=True)
     parser.add_argument("--preview-out", type=Path, required=True)
+    parser.add_argument("--map-depot", type=Path, help="optional private compressed terrain sources")
+    parser.add_argument("--map-proof", help="expected SHA-256 of the separate terrain source receipt")
     parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--exercise", action="append", default=[])
     parser.add_argument("--actors", type=Path, help="AppleMain folder for model and mesh declarations")
@@ -218,6 +231,11 @@ def options(parser):
 
 def validate(args):
     parser = args.parser
+    folder = getattr(args, "map_depot", None)
+    if (folder is None) != (getattr(args, "map_proof", None) is None):
+        parser.error("supply terrain sources and the expected receipt digest together")
+    if folder is not None and not (args.exercise or getattr(args, "portal_audit", False)):
+        parser.error("terrain sources require a cache exercise or portal audit")
     portal = args.portal_events, args.portal_sha256, args.portal_table
     if getattr(args, "portal_audit", False):
         if args.portal_events or args.exercise or args.build_cache:

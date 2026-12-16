@@ -9,6 +9,7 @@ import sys
 
 from p9_turbo_v5_mapload_compiler import PRIVATE_TYPES, asset_index
 from zenith_actor_tables import actor_table
+from zenith_map_depot import merge
 from zenith_preload_sdb import require
 
 
@@ -31,8 +32,9 @@ def link_stage(plan, index, wanted, graph):
         graph[terrain].update(active - {terrain})
 
 
-def subset(requested, common, assets):
+def subset(requested, common, assets, maps=None):
     index, _, _ = asset_index(assets, PRIVATE_TYPES | {".xml"})
+    merge(index, maps)
     wanted = common & index.keys()
     graph = defaultdict(set)
     for plan in requested.values():
@@ -48,8 +50,8 @@ def subset(requested, common, assets):
 
 def build_cache(args, requested, common):
     sources = (args.resource, args.actors, args.class_xml, args.preview_out, args.sdb)
-    output_folder(args.cache, sources)
-    files, graph = subset(requested, common, args.resource)
+    output_folder(args.cache, (*sources, getattr(args, "map_depot", None)))
+    files, graph = subset(requested, common, args.resource, getattr(args, "map_inputs", None))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
         from kritika_client_toolkit.fast_streaming.chd_pack import stage_pack

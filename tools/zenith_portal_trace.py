@@ -8,16 +8,19 @@ from hashlib import sha256
 import json
 from time import perf_counter_ns, sleep
 
+from zenith_portal_identity import bindings, resources
 from zenith_portal_window import Window, catalog, io_pool
 from zenith_preload_sdb import require
 
 
-def stream(path):
+def stream(path, digest=None):
     require(not path.is_symlink() and path.is_file(), "expected event stream")
     require(0 < path.stat().st_size <= 8 << 20, "unsupported replay size")
     with path.open("rb") as f:
         for i, line in enumerate(f):
             require(i < 50000 and 0 < len(line) <= 4096, "invalid event")
+            if digest is not None:
+                digest.update(line)
             event = json.loads(line)
             require(isinstance(event, dict), "invalid observation")
             yield event
@@ -108,6 +111,8 @@ class Player:
         row["session"] = self.session
         row["stage"], row["origin"] = self.sector
         row["gate"] = gate
+        row["destination"] = event["destination"]
+        row["entrance"] = event["entrance"]
         self.finished_in_session += 1
         row["schedule_drift_ns"] = started - cutoff
         proof_start = perf_counter_ns()
@@ -148,13 +153,16 @@ def totals(rows):
 
 
 def replay(args, book, cache, sources):
+    events = sha256()
     player = Player(book, cache, sources, args.portal_budget)
     try:
-        for event in stream(args.portal_events):
+        for event in stream(args.portal_events, events):
             player.accept(event)
         require(player.finished_in_session > 0 and player.window is None, "missing door crossing")
     finally:
         player.release()
     return dict(scope="timed input replay, terrain and declared initial actors only", topology=book.summary(),
-                budget=args.portal_budget, table_sha256=args.portal_sha256, counts=totals(player.responses),
+                binding_sha256=bindings(book), events_sha256=events.hexdigest(),
+                catalog_sha256=resources(player.sources), budget=args.portal_budget,
+                table_sha256=args.portal_sha256, counts=totals(player.responses),
                 catalog_ns=player.catalog_ns, sessions=player.session, crossings=player.responses)

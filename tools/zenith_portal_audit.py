@@ -9,6 +9,7 @@ from itertools import chain
 from pathlib import PurePosixPath
 
 from zenith_preload_sdb import require
+from zenith_portal_identity import bindings
 
 
 def key_digest(name):
@@ -107,7 +108,8 @@ def receipt(book, plans, present, sizes):
     reasons = binding_failures(book)
     require(reasons["unresolved_directions"] == totals["unresolved"], "unresolved direction accounting")
     complete = totals["all_known_and_bound"] == totals["directed"]
-    return dict(scope="static directed demand, not player timings", topology=summary,
+    return dict(binding_sha256=bindings(book),
+                scope="static directed demand, not player timings", topology=summary,
                 stages=coverage, totals=dict(totals), known_demand=profile(targets, sizes),
                 destination_terrain=profile(terrain, sizes), birth_terrain=profile(spawn_maps, sizes),
                 missing_birth_terrain=profile(spawn_maps - present, sizes),
