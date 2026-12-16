@@ -34,7 +34,7 @@ struct Trial
         {
             const float sign = i == 0 ? 1.f : -1.f;
             scene.p.set(i, center + axis * (sign * halfSpan));
-            scene.v.set(i, axis * (-sign * 25.f));
+            scene.v.set(i, widen(axis * (-sign * 25.f)));
             scene.w.set(i, {});
             scene.orientation[i] = facing;
             scene.q[i] = Q::render(facing);
@@ -42,7 +42,7 @@ struct Trial
             scene.quiet[i] = 0;
         }
         scene.cache[Solid::slot(1, 0, 65)] = {};
-        const V crossed = scene.p[0] - scene.p[1] + (scene.v[0] - scene.v[1]) * dt;
+        const V crossed = scene.p[0] - scene.p[1] + renderValue((scene.v[0] - scene.v[1]) * dt);
         discreteMisses += dot(crossed, axis) < -2 * Solid::half;
         const auto before = scene.unstable;
         scene.step(*water, rng, 1);

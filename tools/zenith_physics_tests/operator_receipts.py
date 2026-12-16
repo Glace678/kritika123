@@ -48,6 +48,29 @@ def anisotropy(data, label):
                 below_limit=max(reported, relative) < 1.e-12)
 
 
+def corner_receipt(data):
+    energy = vector(data["corner_energy_J"], 5001)
+    require(energy[0] > energy[-1] >= 0, "corner not dissipative")
+    growth = max(after - before for before, after in zip(energy, energy[1:]))
+    require(growth == real(data["corner_max_gain_J"]) and growth <= 0, "corner energy increased")
+    counts = ("corner_contact_count", "corner_contact_steps", "corner_warm", "corner_order_rollbacks")
+    require(all(type(data[k]) is int and data[k] >= 0 for k in counts), "bad corner counter")
+    total, steps, warm, order = [data[k] for k in counts]
+    require(0 < steps <= 5000 and total >= steps and total > 100, "empty corner")
+    require(0 < warm <= total and order <= 2 * steps, "missing corner cache")
+    require(data["corner_unresolved"] == 0, "unresolved corner")
+    return dict(steps=steps, hits=total, warm=warm, order_retries=order, largest_growth_J=growth)
+
+
+def translation_receipt(data, exact):
+    translation = anisotropy(data, "translation")
+    require(abs(translation["mean_m"] - exact) < 1.e-4, "translation displacement")
+    require(data["translation_ticks"] == 240, "partial scalar comparison")
+    lanes = data["translation_lanes"]
+    require(type(lanes) is int and lanes in (1, 8, 16), "unknown integration backend")
+    return dict(translation, lanes=lanes, ticks=240)
+
+
 def contact(data):
     counts = [data[name] for name in ("stick", "apart", "slip")]
     require(all(type(n) is int and n > 0 for n in counts), "missing contact region")
@@ -56,10 +79,15 @@ def contact(data):
     bridge = anisotropy(data, "bridge")
     box = anisotropy(data, "box_limit")
     room = anisotropy(data, "room_float")
+    solid = {plane: anisotropy(data, "solid_" + plane) for plane in ("horizontal", "inclined")}
     require(box["recomputed"] > .08, "box model negative control")
     exact = discrete_stop(6.125, .55, 1 / 120)
     coincides(bridge["mean_m"], exact)
-    return dict(bridge=bridge, room_float=room, negative_control=box, discrete_stop_m=exact,
+    for measured in solid.values():
+        require(abs(measured["mean_m"] - exact) < 1.e-4, "centered contact displacement")
+    return dict(bridge=bridge, room_float=room, solid=solid, negative_control=box, discrete_stop_m=exact,
+                translation=translation_receipt(data, exact), corner=corner_receipt(data),
+                solid_isotropic=all(plane["below_limit"] for plane in solid.values()),
                 double_interface=bridge["below_limit"], both_paths=bridge["below_limit"] and room["below_limit"])
 
 
@@ -159,6 +187,8 @@ def contracts(contact_data, rotation_data, water_data):
     met = cone["double_interface"] and orbit["within_limits"] and lake["within_limits"]
     return {"EO-01": cone, "EO-02": orbit, "EO-03": lake,
             "numeric_bridge_limits": met, "including_room_float": met and cone["both_paths"],
+            "solid_room_limits": met and cone["solid_isotropic"],
+            "translation_limits": met and cone["translation"]["below_limit"],
             "scope": "three numerical checks only; neither the rest of EO nor clean-install acceptance",
             "formal_acceptance": False}
 

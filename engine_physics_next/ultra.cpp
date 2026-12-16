@@ -114,7 +114,8 @@ struct Room
             }
             auto q = blocks.q[i];
             float length = q.s * q.s + mag2(q.a);
-            if (!finite(blocks.p[i] + blocks.v[i] + blocks.w[i]) || !(std::abs(length - 1) < .0001f))
+            const auto motion = widen(blocks.p[i]) + blocks.v[i] + blocks.w[i];
+            if (!std::isfinite(motion.dot(motion)) || !(std::abs(length - 1) < .0001f))
             {
                 return false;
             }
@@ -185,8 +186,8 @@ struct Room
             copy(c.a);
             copy(c.b);
             copy(c.key);
-            copy(c.jn);
-            copy(c.jt);
+            copy(float(c.jn));
+            copy(renderValue(c.jt));
             copy(c.n);
         }
         for (auto &e : blocks.block.pieces)
@@ -271,8 +272,8 @@ struct Room
         copy(fabric.hair);
         copy(fabric.last);
         xyz(blocks.p);
-        xyz(blocks.v);
-        xyz(blocks.w);
+        blocks.v.preview(copy);
+        blocks.w.preview(copy);
         copy(blocks.q);
         copy(dolls);
         copy(blocks.sleep);
@@ -302,6 +303,16 @@ struct Room
         static_assert(sizeof(KpuWaterCell) == 4 * sizeof(double));
         copy(lake.conserved);
         saveGarment(copy);
+        // 保留旧字段顺序；本地诊断尾区包含接触积分状态，不改变网络包。
+        constexpr uint32_t ratesVersion = 4;
+        copy(ratesVersion);
+        xyz(blocks.v);
+        xyz(blocks.w);
+        for (const auto &point : blocks.cache)
+        {
+            copy(point.jn);
+            copy(point.jt);
+        }
         return end;
     }
 };

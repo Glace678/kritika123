@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】更改接触参数后运行 make ultra 与 tools/zenith_physics_tests/verify.py。
 #pragma once
 #include "fracture.hpp"
+#include "surface_frame.hpp"
 #include "../zenith/physics/sweep.hpp"
 namespace ultra
 {
@@ -32,18 +33,21 @@ struct Solid
     {
         int a, b, key;
         V arm, armB, n;
-        float depth, mass, jn;
-        V jt;
-        body::ContactFrame frame;
+        float depth;
+        double mass, jn;
+        Motion jt;
+        SurfaceFrame frame;
         float pseudo;
     };
     struct Cached
     {
         int a = -2, b = -2, key = 0;
-        float jn = 0;
-        V jt{}, n{};
+        double jn = 0;
+        Motion jt{};
+        V n{};
     };
-    XYZ<bodies> p, v, w;
+    XYZ<bodies> p;
+    Rates<bodies> v, w;
     Q q[bodies]{};
     zenith::physics::Rotation orientation[bodies]{};
     alignas(64) float massInv[bodies]{}, inertia[bodies]{}, rad[bodies]{}, rho[bodies]{};
@@ -56,6 +60,7 @@ struct Solid
     Fracture block;
     uint64_t hits = 0, convex = 0, epa = 0, unstable = 0, wasWet = 0, applied = 0, manifolds = 0,
              asleep = 0;
+    uint64_t orderRollbacks = 0;
     static constexpr float half = .071f;
     explicit Solid(Random &r)
     {
@@ -91,7 +96,7 @@ struct Solid
             auto &shard = block.pieces[i - B];
             V outward = shard.rest;
             p.set(i, pos + outward * 1.011f);
-            v.set(i, unit(outward) * 2.5f + change * .3f);
+            v.set(i, widen(unit(outward) * 2.5f + change * .3f));
             w.set(i, {r.both() * 6, r.both() * 5, r.both() * 4});
             rho[i] = i % 2 ? .54f : 2.05f;
             rad[i] = shard.bound;
@@ -141,9 +146,9 @@ struct Solid
         }
 
         V ra = pos - p[a], rb = b >= 0 ? pos - p[b] : V{};
-        const auto frame = body::ContactFrame::from(n);
+        const auto frame = SurfaceFrame::from(n);
         zenith::physics::Mobility mobility;
-        mobility.add(massInv[a], inertia[a], frame.components(n, ra));
+        mobility.add(massInv[a], inertia[a], frame.components(ra));
         if (b >= 0)
         {
             int s = root(a), t = root(b);
@@ -152,7 +157,7 @@ struct Solid
                 leader[t] = s;
             }
 
-            mobility.add(massInv[b], inertia[b], frame.components(n, rb));
+            mobility.add(massInv[b], inertia[b], frame.components(rb));
             if (sleep[a] != sleep[b])
             {
                 sleep[a] = sleep[b] = false;
@@ -160,12 +165,12 @@ struct Solid
             }
         }
         Contact &c = list[count++];
-        c = {a, b, k, ra, rb, n, depth, float(mobility.relaxation()), 0, {}, frame, 0};
+        c = {a, b, k, ra, rb, n, depth, mobility.relaxation(), 0, {}, frame, 0};
         auto &old = cache[slot(a, b, k)];
         if (old.a == a && old.b == b && old.key == k && dot(n, old.n) > .98f)
         {
-            c.jn = old.jn * .76f;
-            c.jt = (old.jt - n * dot(old.jt, n)) * .76f;
+            c.jn = old.jn * .76;
+            c.jt = frame.tangent(old.jt) * .76;
             ++applied;
         }
     }
@@ -259,8 +264,8 @@ struct Solid
         const V initial = old[a] - old[b];
         const V travel = p[a] - p[b] - initial;
         const float squared = mag2(travel);
-        const float speedA = mag2(w[a]) * rad[a] * rad[a];
-        const float speedB = mag2(w[b]) * rad[b] * rad[b];
+        const double speedA = w[a].dot(w[a]) * rad[a] * rad[a];
+        const double speedB = w[b].dot(w[b]) * rad[b] * rad[b];
         if (squared < .0025f && (speedA + speedB) * dt * dt < .0025f)
         {
             return false;
@@ -380,17 +385,17 @@ struct Solid
 
         manifolds += used == 4;
     }
-    void impulse(int a, V arm, V d)
+    void impulse(int a, V arm, Motion d)
     {
         v.set(a, v[a] + d * massInv[a]);
-        w.set(a, w[a] + cross(arm, d) * inertia[a]);
+        w.set(a, w[a] + widen(arm).cross(d) * inertia[a]);
     }
-    void impulse(const Contact &c, V d)
+    void impulse(const Contact &c, Motion d)
     {
         impulse(c.a, c.arm, d);
         if (c.b >= 0)
         {
-            impulse(c.b, c.armB, -d);
+            impulse(c.b, c.armB, d * -1);
         }
     }
     // 位置冲量不写 v 或 w。把法向穿透拆到整个接触岛，避免四个接触点反复推同一物体。
@@ -432,31 +437,44 @@ struct Solid
                 {
                     continue;
                 }
-                V dv = v[c.a] + cross(w[c.a], c.arm);
+                Motion dv = v[c.a] + w[c.a].cross(widen(c.arm));
                 if (c.b >= 0)
                 {
-                    dv -= v[c.b] + cross(w[c.b], c.armB);
+                    dv = dv - (v[c.b] + w[c.b].cross(widen(c.armB)));
                 }
-                impulse(c, c.frame.update(c.n, dv, c.mass, c.jn, c.jt));
+                impulse(c, c.frame.update(dv, c.mass, c.jn, c.jt));
             }
         }
     }
     // 速度 velocity [m/s]，角速度 spin [rad/s]，动能 kinetic energy [J]。
-    double energy(int i, V velocity, V spin) const
+    double energy(int i, Motion velocity, Motion spin) const
     {
-        auto norm2 = [](V vector) {
-            return double(vector.x) * vector.x + double(vector.y) * vector.y + double(vector.z) * vector.z;
-        };
-        return .5 * (norm2(velocity) / massInv[i] + norm2(spin) / inertia[i]);
+        return .5 * (velocity.dot(velocity) / massInv[i] + spin.dot(spin) / inertia[i]);
     }
-    bool restoreGains(const XYZ<bodies> &start, const XYZ<bodies> &spin, bool *rejected)
+    // 岛内求和按岛分组；对外的总动能按刚体序号求和。两种顺序必须分别非增。
+    // 只有岛内局部回滚可能改变总和时，才额外重新遍历向外报告的状态。
+    double orderedEnergy() const
+    {
+        double result = 0;
+        for (int i = 0; i < active; ++i)
+        {
+            result += energy(i, v[i], w[i]);
+        }
+        return result;
+    }
+    bool restoreGains(const Rates<bodies> &start, const Rates<bodies> &spin, bool *rejected)
     {
         double before[bodies]{}, after[bodies]{};
+        double totalIn = 0, totalOut = 0;
         for (int i = 0; i < active; ++i)
         {
             const int group = root(i);
-            before[group] += energy(i, start[i], spin[i]);
-            after[group] += energy(i, v[i], w[i]);
+            const double entry = energy(i, start[i], spin[i]);
+            const double trial = energy(i, v[i], w[i]);
+            before[group] += entry;
+            after[group] += trial;
+            totalIn += entry;
+            totalOut += trial;
             if (!std::isfinite(after[group]))
             {
                 throw "invalid contact velocity";
@@ -473,6 +491,22 @@ struct Solid
                 w.set(i, spin[i]);
                 changed = true;
             }
+        }
+        if (changed)
+        {
+            totalOut = orderedEnergy();
+        }
+        // 极端舍入导致按序总和上涨时，撤销本次接触速度事务并清掉参与岛的热缓存。
+        if (totalOut > totalIn)
+        {
+            ++orderRollbacks;
+            v = start;
+            w = spin;
+            for (int j = 0; j < count; ++j)
+            {
+                rejected[root(list[j].a)] = true;
+            }
+            changed = true;
         }
         if (changed)
         {
@@ -498,7 +532,7 @@ struct Solid
             for (int j = 0; j < count; j++)
             {
                 const auto &c = list[j];
-                impulse(c, c.n * c.jn + c.jt);
+                impulse(c, c.frame.normal * c.jn + c.jt);
             }
             relax(nullptr);
             bool rejected[bodies]{};
@@ -517,7 +551,7 @@ struct Solid
         bool moving[bodies]{};
         for (int i = 0; i < active; ++i)
         {
-            if (mag2(v[i]) + .01f * mag2(w[i]) > .0016f || p.y[i] > -.08f)
+            if (v[i].dot(v[i]) + .01f * w[i].dot(w[i]) > .0016f || p.y[i] > -.08f)
             {
                 quiet[i] = 0;
             }
@@ -604,7 +638,8 @@ struct Solid
             }
             if (!sleep[i])
             {
-                V a = p[i], vel = v[i], omega = w[i];
+                V a = p[i];
+                Motion vel = v[i], omega = w[i];
                 int k = Water::cell(a);
                 float surface = water.h[k];
                 float depth = i < B ? half : rad[i] * .6f;
@@ -615,21 +650,23 @@ struct Solid
                 {
                     ++wasWet;
                     float force = g * immersion / rho[i];
-                    V relative = vel - V{water.u[k], 0, water.v[k]} * (.8f / std::max(.03f, water.bed[k]));
-                    V drag = relative * (-immersion * len(relative) * 2.1f);
-                    vel += limited(drag + V{0, force, 0}, 50.f) * dt;
+                    const Motion current{water.u[k], 0, water.v[k]};
+                    const Motion relative = vel - current * (.8f / std::max(.03f, water.bed[k]));
+                    const Motion drag = relative * (-immersion * relative.norm() * 2.1f);
+                    vel = vel + capSpeed(drag + Motion{0, force, 0}, 50.f) * dt;
                     V normal =
                         unit({water.h[k - 1] - water.h[k + 1], 2 * dx, water.h[k - N] - water.h[k + N]});
-                    omega += cross(q[i].rotate({0, 1, 0}), normal) * (force * dt * 2.1f * (1 - immersion));
+                    const Motion torque = widen(cross(q[i].rotate({0, 1, 0}), normal));
+                    omega = omega + torque * (force * dt * 2.1f * (1 - immersion));
                     omega = omega * (1 - .04f * immersion);
                     if (immersion < 1 && std::abs(relative.y) > .035f)
                     {
-                        water.displace(k, -relative.y * std::min(.035f, depth * .056f));
+                        water.displace(k, float(-relative.y * std::min(.035f, depth * .056f)));
                     }
                 }
-                vel = limited(vel, 25);
-                a += vel * dt;
-                omega = limited(omega, 33);
+                vel = capSpeed(vel, 25);
+                a += renderValue(vel * dt);
+                omega = capSpeed(omega, 33);
                 if (a.x < .18f || a.x > 12.5f)
                 {
                     a.x = sat(a.x, .18f, 12.5f);

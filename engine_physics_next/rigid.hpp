@@ -4,7 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】改碰撞或缓存后运行 make check 及 tools/zenith_physics_tests/verify.py。
 #pragma once
 #include "math3.hpp"
-#include "contact_frame.hpp"
+#include "surface_frame.hpp"
 #include "kritika_phys_next.h"
 #include <array>
 #include <vector>
@@ -16,7 +16,9 @@
 #endif
 namespace body
 {
+using ultra::Motion;
 constexpr int B = KP_BODY_COUNT;
+using Translation = ultra::Rates<B>;
 constexpr float step = 1.f / 120.f;
 constexpr V radius{.155f, .155f, .155f};
 struct Box
@@ -161,36 +163,52 @@ struct Accel
     }
 };
 
-inline void scalar(float *p, float *v, float g, int start = 0)
+// 本帧重力先推进双精度速度，再把单步位移投影到旧的单精度位置。
+// 标量与两条 SIMD 路径在同一个表达式位置舍入，不能把量化结果写回速度。
+inline void scalar(float *position, double *rate, double gravity, int start = 0)
 {
     for (int i = start; i < B; ++i)
     {
-        v[i] += g;
-        p[i] += v[i] * step;
+        rate[i] += gravity;
+        position[i] += float(rate[i] * step);
     }
 }
 #ifdef KP_INTEL
-__attribute__((target("avx2"))) inline void simd8(float *p, float *v, float g)
+__attribute__((target("avx2"))) inline void simd8(float *position, double *rate, double gravity)
 {
+    static_assert(B % 8 == 0);
+    const auto acceleration = _mm256_set1_pd(gravity);
+    const auto period = _mm256_set1_pd(step);
     for (int i = 0; i < B; i += 8)
     {
-        auto vel = _mm256_add_ps(_mm256_load_ps(v + i), _mm256_set1_ps(g));
-        _mm256_store_ps(v + i, vel);
-        _mm256_store_ps(p + i,
-                        _mm256_add_ps(_mm256_load_ps(p + i), _mm256_mul_ps(vel, _mm256_set1_ps(step))));
+        const auto lower = _mm256_add_pd(_mm256_load_pd(rate + i), acceleration);
+        const auto upper = _mm256_add_pd(_mm256_load_pd(rate + i + 4), acceleration);
+        _mm256_store_pd(rate + i, lower);
+        _mm256_store_pd(rate + i + 4, upper);
+        const auto first = _mm256_cvtpd_ps(_mm256_mul_pd(lower, period));
+        const auto second = _mm256_cvtpd_ps(_mm256_mul_pd(upper, period));
+        const auto displacement = _mm256_set_m128(second, first);
+        _mm256_store_ps(position + i, _mm256_add_ps(_mm256_load_ps(position + i), displacement));
     }
 }
-__attribute__((target("avx512f"))) inline void simd16(float *p, float *v, float g)
+
+__attribute__((target("avx512f"))) inline void simd16(float *position, double *rate, double gravity)
 {
+    const auto acceleration = _mm512_set1_pd(gravity);
+    const auto period = _mm512_set1_pd(step);
     int i = 0;
     for (; i + 16 <= B; i += 16)
     {
-        auto vel = _mm512_add_ps(_mm512_load_ps(v + i), _mm512_set1_ps(g));
-        _mm512_store_ps(v + i, vel);
-        _mm512_store_ps(p + i,
-                        _mm512_add_ps(_mm512_load_ps(p + i), _mm512_mul_ps(vel, _mm512_set1_ps(step))));
+        for (int axis : {i, i + 8})
+        {
+            const auto next = _mm512_add_pd(_mm512_load_pd(rate + axis), acceleration);
+            _mm512_store_pd(rate + axis, next);
+            const auto displacement = _mm512_maskz_cvtpd_ps(0xff, _mm512_mul_pd(next, period));
+            const auto prior = _mm256_load_ps(position + axis);
+            _mm256_store_ps(position + axis, _mm256_add_ps(prior, displacement));
+        }
     }
-    scalar(p, v, g, i);
+    scalar(position, rate, gravity, i);
 }
 #endif
 struct alignas(64) Channel
@@ -216,9 +234,9 @@ struct Contact
     int a, b;
     V n;
     float depth;
-    float impulse = 0;
-    V friction{};
-    ContactFrame frame{};
+    double impulse = 0;
+    Motion friction{};
+    ultra::SurfaceFrame frame{};
 };
 // Slab TOI for the whole relative sweep, not just the end positions.
 inline bool sweep(V delta, V travel, V half, float &enter, V &normal)
@@ -259,7 +277,8 @@ inline bool sweep(V delta, V travel, V half, float &enter, V &normal)
 }
 struct Rigid
 {
-    XYZ p, v;
+    XYZ p;
+    Translation v;
     Accel tree;
     std::vector<Contact> contacts;
     std::array<Contact, B * 4> cache{};
@@ -300,12 +319,12 @@ struct Rigid
     void add(int a, int b, V n, float depth)
     {
         Contact c{a, b, n, depth};
-        c.frame = ContactFrame::from(n);
+        c.frame = ultra::SurfaceFrame::from(n);
         auto cached = cache[slot(a, b)];
         if (cached.a == a && cached.b == b && dot(cached.n, n) > .99f)
         {
-            c.impulse = cached.impulse * .9f;
-            c.friction = cached.friction * .9f;
+            c.impulse = cached.impulse * .9;
+            c.friction = c.frame.tangent(cached.friction) * .9;
         }
         contacts.push_back(c);
     }
@@ -338,12 +357,12 @@ struct Rigid
             add(a, b, along(axis, d.axis(axis) < 0 ? -1.f : 1.f), penetration);
         }
     }
-    void apply(const Contact &c, V impulse)
+    void apply(const Contact &c, Motion impulse)
     {
-        v.set(c.a, v.get(c.a) + impulse);
+        v.set(c.a, v[c.a] + impulse);
         if (c.b >= 0)
         {
-            v.set(c.b, v.get(c.b) - impulse);
+            v.set(c.b, v[c.b] - impulse);
         }
     }
     // 所有平移刚体质量均为 1 kg，动能 kinetic energy [J] 只取真实速度。
@@ -352,8 +371,8 @@ struct Rigid
         double total = 0;
         for (int i = 0; i < B; ++i)
         {
-            const V speed = v.get(i);
-            total += double(speed.x) * speed.x + double(speed.y) * speed.y + double(speed.z) * speed.z;
+            const Motion speed = v[i];
+            total += speed.dot(speed);
         }
         return .5 * total;
     }
@@ -365,12 +384,12 @@ struct Rigid
             {
                 // 只有平动时局部 W 恰是对角阵；静止地面不提供额外逆质量。
                 const double stepMass = c.b < 0 ? 1.0 : .5;
-                const V relative = v.get(c.a) - (c.b < 0 ? V{} : v.get(c.b));
-                apply(c, c.frame.update(c.n, relative, stepMass, c.impulse, c.friction));
+                const Motion relative = v[c.a] - (c.b < 0 ? Motion{} : v[c.b]);
+                apply(c, c.frame.update(relative, stepMass, c.impulse, c.friction));
             }
         }
     }
-    void resetImpulses(const XYZ &start)
+    void resetImpulses(const Translation &start)
     {
         v = start;
         for (auto &c : contacts)
@@ -385,7 +404,7 @@ struct Rigid
         const double before = energy();
         for (auto &c : contacts)
         {
-            apply(c, c.n * c.impulse + c.friction);
+            apply(c, c.frame.normal * c.impulse + c.friction);
             const V shift = c.n * (.78f * std::max(0.f, c.depth - .0002f) * (c.b < 0 ? 1.f : .5f));
             p.set(c.a, p.get(c.a) + shift);
             if (c.b >= 0)
@@ -417,11 +436,12 @@ struct Rigid
         }
 
         XYZ prev = p;
+        double *rates[] = {v.x, v.y, v.z};
         for (int a = 0; a < 3; ++a)
         {
             auto pos = p.c[a].f;
-            auto vel = v.c[a].f;
-            float g = a == 1 ? -9.81f * step : 0;
+            auto vel = rates[a];
+            const double g = a == 1 ? -9.81 * step : 0;
 #ifdef KP_INTEL
             if (lane == 16)
             {

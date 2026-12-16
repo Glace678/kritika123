@@ -7,7 +7,7 @@ OUT ?= .
 CXXFLAGS ?= -O3 -std=c++20 -Wall -Wextra -Werror -fPIC
 STRICT = -ffp-contract=off -fno-fast-math -fno-associative-math
 SRC = world.cpp convex.cpp
-CORE = ../zenith/physics/contact.hpp contact_frame.hpp
+CORE = ../zenith/physics/contact.hpp contact_frame.hpp surface_frame.hpp
 CORE += ../zenith/physics/rotation.hpp ../zenith/physics/vectors.hpp
 CORE += ../zenith/physics/water_wide.hpp ../zenith/physics/manifold.hpp
 CORE += zenith_wading_types.h ../zenith/physics/wading_force.hpp ../zenith/physics/wading_path.hpp
@@ -42,7 +42,8 @@ check: check.cpp $(HDR) $(BASIC_LIB)
 benchmark: all
 	python3 kp.py --output run
 ultra: $(ULTRA_LIB) ultra_check
-$(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp water_projection.hpp solid.hpp fracture.hpp textile.hpp $(HDR)
+$(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp \
+              water_projection.hpp solid.hpp surface_frame.hpp fracture.hpp textile.hpp $(HDR)
 	mkdir -p "$(OUT)"
 	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(ULTRA) -o $@
 ultra_check: ultra_check.cpp $(ULTRA_LIB)

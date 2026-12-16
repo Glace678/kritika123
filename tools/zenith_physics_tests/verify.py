@@ -153,6 +153,8 @@ def windows(output):
     compiler = "i686-w64-mingw32-g++"
     if not shutil.which(compiler):
         return {"ran": False, "reason": "no i686 MinGW"}
+    # invoke 的工作目录已经是 output。MinGW 用 -o 的完整拼写选择首选加载基址，
+    # 此处固定相对文件名以消除暂存目录差异，不关闭系统重定位和动态基址。
     dll = output / "zenith_physics.dll"
     command = [
         compiler, *FLAGS, *STRICT, "-mno-rtd", "-msse2", "-mfpmath=sse", "-static", "-shared",
@@ -160,7 +162,7 @@ def windows(output):
         "-Wl,--major-subsystem-version,5,--minor-subsystem-version,1",
         ENGINE / "zenith_bridge.cpp", ENGINE / "zenith_arena.cpp", ENGINE / "zenith_slice.cpp",
         ENGINE / "zenith_motion.cpp", ENGINE / "zenith_sweep.cpp", ENGINE / "zenith_camera.cpp",
-        ENGINE / "zenith_fabric.cpp", ENGINE / "zenith_pose.cpp", ENGINE / "zenith_bridge.def", "-o", dll,
+        ENGINE / "zenith_fabric.cpp", ENGINE / "zenith_pose.cpp", ENGINE / "zenith_bridge.def", "-o", dll.name,
     ]
     invoke(output, command, "bridge-build")
     raw = invoke(output, ["i686-w64-mingw32-objdump", "-p", dll], "bridge-inspection")
@@ -170,6 +172,9 @@ def windows(output):
     expected = set((ENGINE / "zenith_bridge.def").read_text(encoding="utf-8").split("EXPORTS\n")[1].split())
     if "pei-i386" not in raw or not expected == set(exports):
         raise RuntimeError("incorrect PE32 exports")
+    for flag in ("DYNAMIC_BASE", "NX_COMPAT"):
+        if not re.search(rf"^\s+{flag}\s*$", raw, re.MULTILINE):
+            raise RuntimeError(f"missing PE property: {flag}")
     for entry in ("MajorOSystemVersion", "MajorSubsystemVersion", "MinorOSystemVersion", "MinorSubsystemVersion"):
         expected = 5 if entry.startswith("Major") else 1
         if not re.search(rf"^{entry}\s+{expected}$", raw, re.MULTILINE):
@@ -249,6 +254,8 @@ def readiness(output, catalog):
     result["operator_sha256"] = sha(output / "operator_contracts.json")
     result["numeric_bridge_limits"] = report["numeric_bridge_limits"]
     result["including_room_float"] = report["including_room_float"]
+    result["translation_limits"] = report["translation_limits"]
+    result["solid_room_limits"] = report["solid_room_limits"]
     result["cold_runs"] = sha(output / "timings.json")
     return result
 
@@ -272,6 +279,7 @@ def main():
     ok = ok and result["sources_unchanged"] and result["bridge"]["ran"]
     ok = ok and result["ffi"]["ran"] and result["ffi"]["valid"] and result["ffi"]["exit"] == 0
     ok = ok and result["numeric_bridge_limits"] and result["including_room_float"]
+    ok = ok and result["solid_room_limits"] and result["translation_limits"]
     result["exit"] = int(not ok)
     write(destination / "receipt.json", result)
     print(json.dumps(result, indent=2))

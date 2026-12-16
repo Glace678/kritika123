@@ -1,5 +1,5 @@
 // 【模块职责】把刚体世界坐标的速度和旧冲量变到局部正交基，投影后还原世界切向量。
-// 【上游入口与下游输出】Rigid::solve 与 Solid::solve 调用，回传法向和切向的增量冲量。
+// 【上游入口与下游输出】旧单精度路径仅供 contact_check.cpp 负面对照；两个生产房间使用 surface_frame.hpp。
 // 【线程模型与不变量】房间步进线程独占每一对接触，历史冲量须来自相同的接触键。
 // 【安全修改指南（供人类与轻量 AI 阅读）】变更基矢或摩擦率后复跑 tools/zenith_physics_tests/verify.py。
 #pragma once

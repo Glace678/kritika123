@@ -358,10 +358,8 @@ extern "C" size_t kp_snapshot(const kp_world *w, void *out, size_t count)
         put(axis.f);
     }
 
-    for (auto &axis : w->rigid.v.c)
-    {
-        put(axis.f);
-    }
+    // kp_snapshot 为旧显示/对比接口；保持字节序与单精度字段宽度。
+    w->rigid.v.preview(put);
 
     for (auto &c : w->rigid.cache)
     {
@@ -369,8 +367,8 @@ extern "C" size_t kp_snapshot(const kp_world *w, void *out, size_t count)
         put(c.b);
         put(c.n);
         put(c.depth);
-        put(c.impulse);
-        put(c.friction);
+        put(float(c.impulse));
+        put(ultra::renderValue(c.friction));
     }
     put(w->rigid.collisions);
     put(w->water.landings);

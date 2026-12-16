@@ -3,6 +3,10 @@
 // 【线程模型与不变量】单进程单线程，20 个刚体的墙角测试不含重力、睡眠或阻尼辅助。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改摩擦计算时保留轴向限幅负对照和跨语言可读输出。
 #include "solid.hpp"
+#include "rigid.hpp"
+#include "contact_frame.hpp"
+#include <cstring>
+#include <type_traits>
 #include "zenith_bridge.h"
 #include <iomanip>
 #include <iostream>
@@ -60,6 +64,96 @@ double slide(double angle, bool wrong)
     throw std::runtime_error("did not stop");
 }
 
+// 走真实平动房间的接触列表、热缓存、重试和六遍投影。只让一个 1 kg 物体着地。
+// 该测试不把 32 位显示快照作为积分器输入，也不依赖图形帧的刷新率。
+double translationSlide(body::Rigid &room, double angle)
+{
+    const V up{0, 1, 0};
+    const auto slot = body::Rigid::slot(0, -1);
+    room.cache[slot] = {};
+    room.v.set(0, {speed * std::cos(angle), 0, speed * std::sin(angle)});
+    room.p.set(0, {});
+    double distance = 0;
+    const auto priorHits = room.collisions;
+    for (int tick = 0; tick < 240; ++tick)
+    {
+        const auto entry = room.v[0];
+        const double prior = std::hypot(entry.x, entry.z);
+        if (prior < 1.e-13)
+        {
+            require(room.collisions == priorHits + tick);
+            return distance;
+        }
+        room.contacts.clear();
+        room.v.set(0, {entry.x, entry.y - gravity * step, entry.z});
+        room.add(0, -1, up, 0);
+        if (tick > 0)
+        {
+            require(room.contacts.front().impulse > 0);
+        }
+        const double start = room.energy();
+        room.solve();
+        const auto next = room.v[0];
+        require(room.energy() <= start);
+        distance += .5 * (prior + std::hypot(next.x, next.z)) * step;
+    }
+    throw std::runtime_error("translation did not stop");
+}
+
+template <class T> bool sameBits(T a, T b)
+{
+    static_assert(std::is_trivially_copyable_v<T>);
+    static_assert(sizeof(ultra::Motion) == 3 * sizeof(double) && sizeof(V) == 3 * sizeof(float));
+    return std::memcmp(&a, &b, sizeof(T)) == 0;
+}
+
+// 同一个初始条件，逐帧对照双精度速度、单精度位置和累计冲量，防止预览截断掩盖差异。
+void equalRates(const body::Rigid &first, const body::Rigid &other)
+{
+    require(first.collisions == other.collisions);
+    require(first.contacts.size() == other.contacts.size());
+    for (int i = 0; i < body::B; ++i)
+    {
+        require(sameBits(first.v[i], other.v[i]));
+        require(sameBits(first.p.get(i), other.p.get(i)));
+    }
+    for (size_t j = 0; j < first.contacts.size(); ++j)
+    {
+        const auto &a = first.contacts[j];
+        const auto &b = other.contacts[j];
+        require(a.a == b.a && a.b == b.b && sameBits(a.impulse, b.impulse));
+        require(sameBits(a.friction, b.friction) && sameBits(a.n, b.n));
+    }
+}
+
+int compareRates()
+{
+    auto pure = std::make_unique<body::Rigid>(true);
+    auto native = std::make_unique<body::Rigid>(false);
+    std::unique_ptr<body::Rigid> packed;
+#ifdef KP_INTEL
+    if (native->lane == 16 && __builtin_cpu_supports("avx2"))
+    {
+        packed = std::make_unique<body::Rigid>(true);
+        packed->lane = 8;
+    }
+#endif
+    for (uint32_t tick = 0; tick < 240; ++tick)
+    {
+        pure->tick(tick);
+        native->tick(tick);
+        equalRates(*pure, *native);
+        if (packed)
+        {
+            packed->tick(tick);
+            equalRates(*pure, *packed);
+        }
+    }
+    require(pure->collisions > 0);
+    return native->lane;
+}
+
+// 已退役的单精度投影独立保留，仍逐项报告它不符合精度门槛。
 double frameSlide(double angle)
 {
     const V normal{0, 1, 0};
@@ -83,6 +177,42 @@ double frameSlide(double angle)
         distance += .5 * (prior + std::hypot(velocity.x, velocity.z)) * step;
     }
     throw std::runtime_error("native frame did not stop");
+}
+
+// 在真实单体接触岛加重力与地面约束，逐步走热缓存、分裂位置和能量回滚。
+// 质心处的单位质量滑块无附加力矩，以速度梯形积分测距，不量化渲染坐标。
+double solveSlide(double angle, V outward)
+{
+    ultra::Random random{79};
+    auto state = std::make_unique<ultra::Solid>(random);
+    auto &world = *state;
+    world.active = 1;
+    const auto frame = ultra::SurfaceFrame::from(outward);
+    const auto tangent = frame.across * std::cos(angle) + frame.alongPlane * std::sin(angle);
+    world.v.set(0, tangent * speed);
+    world.w.set(0, {});
+    world.p.set(0, {});
+    world.leader[0] = 0;
+    require(world.massInv[0] == 1);
+    double distance = 0;
+    for (int tick = 0; tick < 240; ++tick)
+    {
+        const double prior = frame.tangent(world.v[0]).norm();
+        if (prior < 1.e-13)
+        {
+            require(world.applied + 1 == world.hits && world.hits == uint64_t(tick));
+            require(!world.sleep[0] && world.w[0].norm() == 0);
+            return distance;
+        }
+        world.v.set(0, world.v[0] - frame.normal * (gravity * step));
+        world.count = 0;
+        world.add(0, -1, world.p[0], outward, 0, 0);
+        const double start = world.energy(0, world.v[0], world.w[0]);
+        world.solve();
+        require(world.energy(0, world.v[0], world.w[0]) <= start);
+        distance += .5 * (prior + frame.tangent(world.v[0]).norm()) * step;
+    }
+    throw std::runtime_error("sliding contact island did not stop");
 }
 
 template <class Solver> double directions(const char *key, Solver solve)
@@ -201,8 +331,8 @@ void cornerTick(ultra::Solid &world)
         world.quiet[i] = 0;
         world.sleep[i] = false;
         world.leader[i] = i;
-        world.p.set(i, world.p[i] + world.v[i] * ultra::dt);
-        const auto rate = ultra::Solid::precise(world.w[i]);
+        world.p.set(i, world.p[i] + ultra::renderValue(world.v[i] * ultra::dt));
+        const auto rate = world.w[i];
         world.orientation[i] = zenith::physics::advanceIsotropic(previous[i], rate, ultra::dt);
         world.q[i] = ultra::Q::render(world.orientation[i]);
         addWalls(world, i);
@@ -244,6 +374,7 @@ void corner()
     std::cout << "],\"corner_max_gain_J\":" << maxGain << ",\"corner_contact_steps\":" << withContacts;
     std::cout << ",\"corner_contact_count\":" << world.hits << ",\"corner_warm\":" << world.applied;
     std::cout << ",\"corner_unresolved\":" << world.unstable;
+    std::cout << ",\"corner_order_rollbacks\":" << world.orderRollbacks;
     require(previous < initial && maxGain <= 0 && world.hits > 100 && world.applied > 0);
 }
 } // namespace
@@ -259,6 +390,20 @@ int main()
     });
     const double native = directions("room_float", frameSlide);
     require(exact < 1.e-12 && wrong > .08 && native < 1.e-4);
+    auto bodyScene = std::make_unique<body::Rigid>(true);
+    const double translated = directions("translation", [&](double angle) {
+        return translationSlide(*bodyScene, angle);
+    });
+    require(translated < 1.e-12);
+    const int lanes = compareRates();
+    std::cout << "\"translation_ticks\":240,\"translation_lanes\":" << lanes << ",";
+    const double horizontal = directions("solid_horizontal", [](double angle) {
+        return solveSlide(angle, {0, 1, 0});
+    });
+    const double inclined = directions("solid_inclined", [](double angle) {
+        return solveSlide(angle, {.3f, .6f, .8f});
+    });
+    require(horizontal < 1.e-12 && inclined < 1.e-12);
     double peak = 0;
     int counts[3]{};
     for (unsigned int seed = 1; seed <= 10000; ++seed)

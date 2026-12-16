@@ -5,6 +5,7 @@
 
 from copy import deepcopy
 from hashlib import sha256
+import math
 import json
 from pathlib import Path
 import sys
@@ -40,9 +41,19 @@ def expect_rejection(rows, mutate):
 
 def check_controls(rows):
     actions = (
+        lambda data: data[0]["translation_distances_m"].pop(),
+        lambda data: data[0].update(translation_lanes=0),
+        lambda data: data[0].update(translation_ticks=239),
+        lambda data: data[0].update(corner_warm=0),
+        lambda data: data[0].update(corner_unresolved=1),
+        lambda data: data[0]["corner_energy_J"].pop(),
+        lambda data: data[0]["corner_energy_J"].__setitem__(320, 1.e14),
         lambda data: data[0]["bridge_distances_m"].pop(),
         lambda data: data[0]["bridge_distances_m"].__setitem__(1, float("nan")),
         lambda data: data[0].update(seeds=9999),
+        lambda data: data[0]["solid_horizontal_distances_m"].pop(),
+        lambda data: data[0]["solid_inclined_distances_m"].__setitem__(1, float("inf")),
+        lambda data: data[0].update(solid_horizontal_distances_m=[1.] * 360, solid_horizontal_relative_error=0),
         lambda data: data[0].update(box_limit_distances_m=data[0]["bridge_distances_m"]),
         lambda data: data[1]["oracle"].update(dps=50),
         lambda data: data[1]["checkpoints"].pop(),
@@ -70,13 +81,30 @@ def check_boundaries(rows):
     angular[1]["max_world_momentum_drift"] = 1.e-12
     angular[1]["checkpoints"][-1]["max_drift"] = 1.e-12
     require(not contracts(*angular)["numeric_bridge_limits"], "strict angular bound")
-    return 3
+    bad = deepcopy(rows)
+    source = bad[0]
+    readings = source["solid_inclined_distances_m"]
+    readings[0] *= 1.00000001
+    expected = math.fsum(readings) / len(readings)
+    source["solid_inclined_relative_error"] = max(abs(d / expected - 1) for d in readings)
+    require(not contracts(*bad)["solid_room_limits"], "early velocity quantization not caught")
+    drift = deepcopy(rows)
+    values = drift[0]["translation_distances_m"]
+    values[0] *= 1.00000001
+    mean = math.fsum(values) / len(values)
+    drift[0]["translation_relative_error"] = max(abs(d / mean - 1) for d in values)
+    require(not contracts(*drift)["translation_limits"], "translation drift not caught")
+    return 5
 
 
 def main(directory):
     rows, report = raw_data(directory)
     out = dict(malformed_rejected=check_controls(rows), thresholds_checked=check_boundaries(rows))
     out.update(bridge=report["numeric_bridge_limits"], both_paths=report["including_room_float"])
+    out["translation_limits"] = report["translation_limits"]
+    require(out["translation_limits"], "current translation measurement")
+    out["solid_room_limits"] = report["solid_room_limits"]
+    require(out["solid_room_limits"], "current solid room measurement")
     print(json.dumps(out, sort_keys=True))
 
 
