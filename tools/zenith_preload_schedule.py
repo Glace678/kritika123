@@ -99,10 +99,11 @@ def model_set(zone, group, linked, declared_keys, counts):
     return models
 
 
-def route(graph, sectors, linked, idle=None):
+def route(graph, sectors, linked, idle=None, book=None, stage=None):
     result = Provision()
     for sector in sectors:
         zone = graph["sectors"][sector.name]
+        prior = result.counts.copy()
         keys = declared(sector, result.counts)
         initial = model_set(zone, "initial", linked, keys, result.counts)
         waves = model_set(zone, "waves", linked, keys, result.counts)
@@ -111,6 +112,8 @@ def route(graph, sectors, linked, idle=None):
         if idle is not None and resource in idle[0]:
             models = idle[0][resource]
             initial.update(bind_idle(models, initial, idle[1], keys, result.counts))
+        if book is not None:
+            book.collect(stage, sector.name, resource, initial, waves, result.counts - prior)
         result.maps.add(resource)
         result.counts["sectors"] += 1
         if sector.name == graph["start"]:
@@ -146,7 +149,7 @@ def idle_assets(opts, head, pair, document, names, meta, queue):
     return idle, frozenset(names.values())
 
 
-def build_schedules(opts, idle_summary=None, global_queue=None):
+def build_schedules(opts, idle_summary=None, global_queue=None, book=None):
     if idle_summary is None:
         idle_summary = {}
     if global_queue is None:
@@ -156,11 +159,14 @@ def build_schedules(opts, idle_summary=None, global_queue=None):
     pair = json.loads((path / "preload-check.json").read_bytes())
     require(sha(opts.inventory) == pair["inputs"]["inventory"], "different archive")
     require(sha(opts.sdb / "StageList.db") == pair["inputs"]["stages"], "stage table changed")
-    document = json.loads(opts.handoff.read_bytes())
+    raw = opts.handoff.read_bytes()
+    document = json.loads(raw)
     require(sha(opts.sdb / "NpcList.db") == document["inputs"]["NpcList.db"], "NPC records changed")
     entries = {s["id"]: s for s in pair["stages"]}
     require(len(entries) == len(pair["stages"]), "repeated preloaded stage")
     graph = validate_graph(document, entries, pair)
+    if book is not None:
+        book.bind(opts.portal_table, opts.portal_sha256, sha256(raw).hexdigest(), graph)
     sizes = catalog(opts.inventory)
     names = capacities(sizes)
     with reader(path / HEAD, PRELOAD) as head, reader(path / TAIL, (STAGES,)) as tail:
@@ -172,7 +178,7 @@ def build_schedules(opts, idle_summary=None, global_queue=None):
                 if name not in entries:
                     continue
                 sectors = layers((head, tail), row, entries[name])
-                yield name, route(row, sectors, names, idle), sizes
+                yield name, route(row, sectors, names, idle, book, name), sizes
 
 
 def check_source_row(row, source):

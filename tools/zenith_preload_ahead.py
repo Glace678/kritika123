@@ -19,6 +19,8 @@ from zenith_actor_tables import actor_table
 from zenith_preload_class import avatar, merge_profile
 from zenith_preload_schedule import build_schedules, quantity, require
 from zenith_preload_store import sha
+from zenith_portal_book import PortalBook
+from zenith_portal_trace import replay
 
 
 def entry_stats(plan, sizes):
@@ -26,7 +28,7 @@ def entry_stats(plan, sizes):
                 maps=len(plan.maps), counts=dict(plan.counts))
 
 
-def prepare(args, global_queue=None):
+def prepare(args, global_queue=None, book=None):
     actors = None
     if getattr(args, "actors", None) is not None:
         actors = ActorGraph(args.actors)
@@ -40,11 +42,13 @@ def prepare(args, global_queue=None):
         pair = json.loads((args.preview_out / "preload-check.json").read_bytes())
         chosen, details = avatar(args.class_xml, args.sdb, args.preview_out, args.avatar, pair)
     idle = {}
-    for stage, plan, sizes in build_schedules(args, idle, global_queue):
+    for stage, plan, sizes in build_schedules(args, idle, global_queue, book):
         if chosen is not None:
             merge_profile(plan, chosen)
         if actors is not None:
             actors.apply(plan, sizes)
+        if book is not None:
+            book.expand(stage, actors, sizes)
         totals.update(plan.counts)
         distinct.update(plan.maps)
         stats[stage] = entry_stats(plan, sizes)
@@ -122,7 +126,7 @@ def run_order(cache, sources, requested, global_work=None):
     return results
 
 
-def exercise(args, requested, global_work=None):
+def exercise(args, requested, global_work=None, portals=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
         from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
@@ -130,12 +134,19 @@ def exercise(args, requested, global_work=None):
         sys.path.pop(0)
     sources = cached_files(args.cache, args.resource)
     with ResourceCache(args.cache) as cache:
-        return run_order(cache, sources, requested, global_work)
+        ordered = run_order(cache, sources, requested, global_work)
+        if portals is not None:
+            book, output = portals
+            output["portal_replay"] = replay(args, book, cache, sources)
+        return ordered
 
 
 def report(args):
     global_queue = set()
-    result, chosen = prepare(args, global_queue)
+    book = None
+    if getattr(args, "portal_events", None):
+        book = PortalBook(args.exercise)
+    result, chosen = prepare(args, global_queue, book)
     result["handoff_sha256"] = sha(args.handoff)
     result["scope"] = "offline map and direct actor references, not a complete visibility graph"
     result["not_measured"] = [
@@ -147,7 +158,10 @@ def report(args):
         result["cache_build"] = build_cache(args, chosen, global_queue)
     if chosen:
         background = {}
-        result["exercise"] = exercise(args, chosen, (global_queue, background))
+        events = None
+        if book is not None:
+            events = book, result
+        result["exercise"] = exercise(args, chosen, (global_queue, background), events)
         result["global_background"] = background
     result["stage_count"] = len(result["stages"])
     return result
@@ -165,12 +179,21 @@ def options(parser):
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--build-cache", choices=("stored", "lz4"), help="build a new verified external pack")
     parser.add_argument("--resource", type=Path)
+    parser.add_argument("--portal-table", type=Path, help="offline portal suggestions for the same handoff")
+    parser.add_argument("--portal-sha256", help="independently checked portal table SHA-256")
+    parser.add_argument("--portal-events", type=Path, help="paced JSONL crossing input")
+    parser.add_argument("--portal-budget", type=int, default=64 << 20, help="decoded resource byte ceiling")
     parser.add_argument("--report", type=Path, required=True)
     parser.set_defaults(handler=run, parser=parser)
 
 
 def validate(args):
     parser = args.parser
+    portal = args.portal_events, args.portal_sha256, args.portal_table
+    if any(portal) and not (all(portal) and args.exercise and args.actors):
+        parser.error("supply all three portal inputs together with --exercise and --actors")
+    if not 1 <= args.portal_budget <= 256 << 20:
+        parser.error("portal payload budget must be 1 byte to 256 MiB")
     if (args.avatar is None) != (args.class_xml is None):
         parser.error("provide --avatar and --class-xml together")
     if args.build_cache and not args.exercise:
