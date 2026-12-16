@@ -1,0 +1,207 @@
+# 【模块职责】将手柄授权表中的 16 个独立动作请求投影到既有双人练习核；只在观察到生命值下降时产生反馈。
+# 【上游入口与下游输出】每步接受一批有序事件和本地第二席输入，交还原始请求、模拟量、实际帧散列和回放字。
+# 【线程模型与不变量】60 Hz，首席单写者。多动作按序消费。焦点丢失时撤销缓存请求，不重放上一设备动作。
+# 【安全修改指南（供人类与轻量 AI 阅读）】不把练习室通用技能位当作原版技能已获准，不向外发包、不读写玩家状态。
+
+from collections import deque
+from contextlib import contextmanager
+import ctypes as ct
+from dataclasses import asdict
+from hashlib import sha256
+
+from zenith_duel_axes import world_xyz
+from zenith_pad import Pad, active
+from zenith_pad_feedback import ConfirmedFeedback, MAX_DURATION_MS, compose_feedback
+from zenith_physics import integer
+from zenith_physics_duel import SIZE, configure, controls, decode
+
+SKILL = 1
+DODGE = 2
+REQUESTS = {"dodge": DODGE, "attack": SKILL, "lift": SKILL, "skill": SKILL}
+CAPACITY = 64
+
+
+def point_at(actors):
+    if actors[1]["fields"]["hp"] <= 0:
+        return None
+    origin = world_xyz(actors[0]["position"])
+    target = world_xyz(actors[1]["position"])
+    return tuple(end - start for end, start in zip(target, origin, strict=True))
+
+
+def component(axis):
+    if abs(axis) < .25:
+        return 0
+    if axis < 0:
+        return -1
+    return 1
+
+
+def swapping_inputs(state, events):
+    # 同一帧左右换页时，两个单轴上报之间的瞬时全零不能把技能按成普通攻击。
+    # 先做纯扳机预读，仍按原事件顺序进行按下归属与弹起。
+    current = state.copy()
+    prior = {key for key, down in state.items() if down}
+    gap = []
+    conflicts = set()
+    for index, event in enumerate(events):
+        if not isinstance(event, (list, tuple)) or len(event) != 3:
+            continue
+        kind, key, value = event
+        if kind == "button" and value and prior and not any(current.values()):
+            gap.append(index)
+        if kind != "axis" or key not in ("lt", "rt"):
+            continue
+        current[key] = active(integer(value, 0, 32767), current[key])
+        pressed = {side for side, down in current.items() if down}
+        if pressed:
+            if len(prior | pressed) > 1:
+                conflicts.update(gap)
+            prior = pressed
+            gap.clear()
+    return conflicts
+
+
+def update(pad, event, *, swapping=False):
+    if not isinstance(event, (list, tuple)) or not event:
+        raise ValueError("expected one controller event")
+    kind = event[0]
+    if kind == "focus" and len(event) == 2:
+        return pad.focus(event[1])
+    if kind == "button" and len(event) == 3:
+        return pad.button(event[1], event[2], swapping=swapping)
+    if kind == "axis" and len(event) == 3:
+        pad.axis(event[1], event[2])
+        return ()
+    raise ValueError("unknown controller event")
+
+
+class Seat:
+    def __init__(self, skills):
+        self.pad = Pad(skills)
+        self.queue = deque()
+
+    def collect(self, events):
+        if not isinstance(events, (tuple, list)):
+            raise ValueError("expected an ordered controller batch")
+        with self.pad.batch():
+            return self.dispatch(events, swapping_inputs(self.pad.latched, events))
+
+    def dispatch(self, events, conflicts):
+        edges = []
+        discarded = []
+        for index, event in enumerate(events):
+            actions = update(self.pad, event, swapping=index in conflicts)
+            if not self.pad.enabled:
+                discarded.extend(edge.serial for edge in self.queue)
+                self.queue.clear()
+            for edge in actions:
+                edges.append(asdict(edge))
+                self.offer(edge)
+        return edges, discarded
+
+    def offer(self, edge):
+        if edge.phase != "down" or edge.action not in REQUESTS:
+            return
+        if len(self.queue) >= CAPACITY:
+            raise ValueError("too many pending actions; stop rather than overwrite")
+        self.queue.append(edge)
+
+    def take(self, target, events):
+        edges, discarded = self.collect(events)
+        view = self.pad.sample(target)
+        serial, buttons = None, 0
+        if self.queue:
+            current = self.queue.popleft()
+            serial = current.serial
+            buttons = REQUESTS[current.action]
+        sample = controls(component(view.x), component(view.z), buttons, 0, 0)
+        result = dict(view=asdict(view), events=edges, pending=len(self.queue), projected_request=serial,
+                      cancelled_inputs=discarded, armed=self.pad.armed)
+        return sample, result
+
+
+@contextmanager
+def room(native, seats):
+    configure(native)
+    handle = native.kpu_duel_create(*seats, 0)
+    if not handle:
+        raise RuntimeError("cannot create a local practice room")
+    try:
+        yield handle
+    finally:
+        native.kpu_duel_release(handle)
+
+
+def snapshot(native, handle, tick):
+    data = (ct.c_uint8 * SIZE)()
+    if native.kpu_duel_history(handle, tick, data, SIZE) != SIZE:
+        raise RuntimeError("missing authoritative practice frame")
+    raw = bytes(data)
+    parsed = decode(raw)
+    if parsed["tick"] != tick:
+        raise RuntimeError("practice frame sequence changed")
+    return parsed, sha256(raw).hexdigest()
+
+
+class FeedbackTrack:
+    def __init__(self, settings):
+        self.settings = settings
+        self.history = deque()
+
+    def observe(self, prior, current):
+        now = current["tick"] * 1000 // 60
+        while self.history and now - self.history[0].at_ms >= MAX_DURATION_MS:
+            self.history.popleft()
+        kinds = []
+        for index, kind in enumerate(("receive", "hit")):
+            before = prior["actors"][index]["fields"]["hp"]
+            after = current["actors"][index]["fields"]["hp"]
+            if before > after:
+                kinds.append(kind)
+                self.history.append(ConfirmedFeedback(kind, now))
+        effect = compose_feedback(self.settings, self.history, now)
+        return dict(confirmed=kinds, requested_motors=effect._asdict())
+
+
+def play(native, handle, seat, sources, feedback):
+    previous, _ = snapshot(native, handle, 0)
+    observations = []
+    frames = []
+    digests = []
+    for tick, (batch, other) in enumerate(sources, 1):
+        integer(tick, 1, 3600)
+        word, report = seat.take(point_at(previous["actors"]), batch)
+        integer(other, 0, 2**32 - 1)
+        if not native.kpu_duel_step(handle, word, other):
+            raise ValueError(f"practice rejected frame {tick}")
+        current, digest = snapshot(native, handle, tick)
+        report["tick"] = tick
+        if feedback:
+            report["feedback"] = feedback.observe(previous, current)
+        observations.append(report)
+        digests.append(digest)
+        frames.append([word, other])
+        previous = current
+    if not frames:
+        raise ValueError("empty practice stream")
+    return dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
+
+
+def practice(api, seats, skills, sources, config=None):
+    participant = Seat(skills)
+    feedback = None
+    if config:
+        feedback = FeedbackTrack(config)
+    with room(api.library, seats) as handle:
+        data = play(api.library, handle, participant, sources, feedback)
+    pad = participant.pad
+    ending = [asdict(e) for e in pad.focus(False)]
+    pending = [e.serial for e in participant.queue]
+    data.update(uids=seats, backend="scalar", tick_hz=60, record=min(len(data["frames"]), 600),
+                cancelled_at_end=ending, unprojected_at_end=pending, simultaneous_trigger_rejections=pad.conflicts,
+                inactive_rejections=pad.suppressed, controller_bindings=pad.skills,
+                unbound_rejections=pad.unbound,
+                formal_acceptance=False, direct_hardware_feedback=False,
+                scope="local practice only; 16 requests, generic drill actions, no game or network authority")
+    return data

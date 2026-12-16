@@ -7,6 +7,7 @@ from itertools import chain
 import struct
 
 from zenith_physics import integer, number, vector
+from zenith_duel_axes import world_xyz
 
 
 Word = ct.c_uint32
@@ -208,7 +209,7 @@ class DuelCamera:
             raise ValueError("duel camera geometry rejected")
 
     def locate(self, actor):
-        return [v + offset for offset, v in zip(self.origin, actor["position"])]
+        return [v + offset for offset, v in zip(self.origin, world_xyz(actor["position"]))]
 
     def submit(self, tick, snapshot):
         prior = self.history[(tick - 1) % len(self.history)]
@@ -219,7 +220,7 @@ class DuelCamera:
         a, b = snapshot["actors"]
         first = self.locate(a)
         second = self.locate(b)
-        height = max(a["position"][1], b["position"][1])
+        height = max(world_xyz(a["position"])[1], world_xyz(b["position"])[1])
         delayed = None
         if self.presenter:
             points = [first, second]

@@ -1,0 +1,128 @@
+# 【模块职责】查证 DUL1 地面轴、高度轴及速度在展示边界只换序一次。
+# 【上游入口与下游输出】使用冻结的原生练习库、非共面地图合成样本和真实历史修正。
+# 【线程模型与不变量】单进程隔离房间；帧摘要不变，未修正反例必须出现展示分歧。
+# 【安全修改指南】不要用静止演员或 y=z 向量替代测试中的非对称样本。
+
+import ctypes as ct
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from zenith_duel_axes import world_xyz
+from zenith_physics_camera import DuelCamera
+from zenith_physics_duel import configure, replay
+from zenith_position_timeline import RemotePresentation
+
+ORIGIN = [5., 2., 9.]
+SEATS = (91, 92)
+COUNT = 24
+FRAMES = [[4, 0], [4, 0]] + [[17, 2]] * (COUNT - 2)
+GROUND = ([0., .2, 1.2, 2.1], 2, 2, 20., 20.)
+
+
+class Probe:
+    def __init__(self, camera):
+        self.camera = camera
+        self.inputs = {}
+
+    def submit(self, tick, snapshot):
+        self.inputs[tick] = snapshot
+        self.camera.submit(tick, snapshot)
+
+
+def timing():
+    rows = []
+    for tick in range(COUNT):
+        instant = 65000. + tick * (1000. / 60.)
+        rows.append([instant - 44.5, instant - .5, instant, instant - 36.])
+    return dict(first_server_tick_ms=65000., timestamps_ms=rows, remote_seat=1)
+
+
+def run(native, frames, revisions, show=True, remote=False):
+    room = native.kpu_duel_create(*SEATS, 0)
+    if not room:
+        raise AssertionError("room allocation")
+    try:
+        if not show:
+            return replay(native, room, frames, revisions)
+        camera = DuelCamera(native, dict(origin=ORIGIN), None, COUNT)
+        if remote:
+            camera.presenter = RemotePresentation(timing(), GROUND, COUNT)
+        probe = Probe(camera)
+        captured = []
+        original = native.kpu_camera_step
+
+        def capture(scene, control, pose, image):
+            captured.append(control)
+            return original(scene, control, pose, image)
+
+        with patch.object(native, "kpu_camera_step", side_effect=capture):
+            try:
+                report = replay(native, room, frames, revisions, probe)
+            finally:
+                camera.close()
+        return report, camera.result(), probe.inputs, captured
+    finally:
+        native.kpu_duel_release(room)
+
+
+class DUL1BoundaryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        library = Path(os.environ["ZENITH_PRACTICE_LIB"]).resolve(strict=True)
+        cls.native = ct.CDLL(str(library))
+        configure(cls.native)
+
+    def test_axis_permutation_does_not_mutate_dul1_vector(self):
+        raw = [7., 11., -13.]
+        self.assertEqual(world_xyz(raw), (7., -13., 11.))
+        self.assertEqual(raw, [7., 11., -13.])
+
+    def test_native_ground_walk_and_knock_up_control(self):
+        report, _, wire, controls = run(self.native, FRAMES, {})
+        a = wire[1]["actors"][0]
+        self.assertEqual(a["position"][2], 0.)
+        self.assertGreater(a["position"][1], 0.)
+        self.assertEqual(controls[0].air_height, 0.)
+        self.assertEqual(list(controls[0].first), [ORIGIN[0] + a["position"][0], ORIGIN[1],
+                                                   ORIGIN[2] + a["position"][1]])
+        b = wire[20]["actors"][1]
+        x, z, y = b["position"]
+        self.assertGreater(y, 0.)
+        self.assertNotEqual(z, y)
+        self.assertEqual(list(controls[19].second), [ORIGIN[0] + x, ORIGIN[1] + y, ORIGIN[2] + z])
+        self.assertAlmostEqual(controls[19].air_height, y)
+        self.assertEqual(report, run(self.native, FRAMES, {}, show=False))
+
+    def test_interpolation_uses_world_velocity_and_slope(self):
+        presentation = RemotePresentation(timing(), GROUND, COUNT)
+        presentation.clock[:2] = [{"target_tick": 1.}, {"target_tick": 1.5}]
+        snapshot = {"actors": [{}, {"velocity": [48., 96., -24.]}]}
+        points = [[1., 1., 1.], [5., 2., 9.]]
+        presentation.project(1, snapshot, points)
+        points[1] = [5., 2., 9.]
+        snapshot["actors"][1]["velocity"] = [-48., 0., 0.]
+        row = presentation.project(2, snapshot, points)
+        self.assertAlmostEqual(row["sampled"][0], 5.2)
+        self.assertAlmostEqual(row["sampled"][1], 1.95)
+        self.assertAlmostEqual(row["sampled"][2], 9.2)
+        self.assertAlmostEqual(row["floor"], (.2 * 5.2 + 1.2 * 9.2) / 20.)
+        self.assertFalse(row["clipped"])
+
+    def test_native_correction_restores_full_camera_frames(self):
+        changed = [list(row) for row in FRAMES]
+        changed[0][0] = 8
+        clean, reference, _, _ = run(self.native, FRAMES, {}, remote=True)
+        bad, displaced, _, _ = run(self.native, changed, {}, remote=True)
+        corrected, restored, _, _ = run(self.native, changed, {5: [(1, SEATS[0], 4)]}, remote=True)
+        self.assertNotEqual(bad["sha256_by_tick"], clean["sha256_by_tick"])
+        self.assertNotEqual(displaced["frames"], reference["frames"])
+        self.assertEqual(corrected, clean)
+        self.assertEqual(restored["frames"], reference["frames"])
+        self.assertTrue(all("presentation" in frame for frame in restored["frames"]))
+        self.assertEqual(restored["corrected_steps"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

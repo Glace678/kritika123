@@ -13,6 +13,8 @@ def main():
     sys.path.insert(0, tools)
     import zenith_audio
     import zenith_physics
+    import zenith_pad_command
+    import zenith_linux_fold
     import zenith_stage_ground
     import zenith_preload_ahead
 
@@ -20,6 +22,8 @@ def main():
     commands = parser.add_subparsers(required=True)
     zenith_physics.register(commands)
     zenith_audio.register(commands)
+    zenith_pad_command.register(commands)
+    zenith_linux_fold.register(commands)
     zenith_stage_ground.register(commands)
     zenith_preload_ahead.register(commands)
     args = parser.parse_args()

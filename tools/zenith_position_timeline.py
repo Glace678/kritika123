@@ -5,6 +5,7 @@
 import math
 
 from zenith_physics import integer, number, vector
+from zenith_duel_axes import world_xyz
 
 
 HZ = 60
@@ -128,7 +129,8 @@ class RemotePresentation:
 
     def project(self, tick, snapshot, positions):
         state = self.clock[tick - 1]
-        velocity = snapshot["actors"][self.seat]["velocity"]
+        # 镜头已转换位置；这里仅把快照速度转换到相同的世界坐标。
+        velocity = world_xyz(snapshot["actors"][self.seat]["velocity"])
         self.ring[tick % SAMPLES] = (tick, positions[self.seat], velocity)
         target = state["target_tick"]
         start = math.floor(target)
