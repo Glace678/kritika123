@@ -5,6 +5,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -185,34 +186,46 @@ def assess(low, image):
     return final
 
 
-def study(width, height):
+def study(width, height, repeats=2):
     source=draw_band(width, height, 0, height)
-    image, runtime=render(source, 2)
+    image, runtime=render(source, repeats)
     if not np.isfinite(image).all():
         raise ValueError("Spatial stage produced nonfinite pixels")
     quality=assess(source, image)
     if quality["antiRingingMaxViolation"] > 3e-6:
         raise ValueError("GPU output exceeded the twelve-texel minmax envelope")
-    return {"input":[width, height], "output":[WIDTH, HEIGHT], "quality":quality, "software":runtime}
+    # 只保存 RGB 字节摘要。纹理输入与读回结果分开绑定，不能用一次图像冒充多次着色。
+    before = hashlib.sha256(source.astype("<f4", copy=False).tobytes(order="C")).hexdigest()
+    after = hashlib.sha256(image.astype("<f4", copy=False).tobytes(order="C")).hexdigest()
+    return {"input": [width, height], "output": [WIDTH, HEIGHT], "quality": quality, "software": runtime,
+            "inputSha256": before, "outputSha256": after}
 
 
 def main():
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument("--output", required=True, type=Path)
+    args.add_argument("--repeats", type=int, choices=range(2, 17), default=2)
+    args.add_argument("--temporal-plates", action="store_true")
     options=args.parse_args()
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
     os.environ["LIBGL_ALWAYS_SOFTWARE"]="1"
     os.environ["LP_NUM_THREADS"]="1"
     results=[]
     for width, height in [(1280, 720), (1920, 1080)]:
-        result=study(width, height)
+        result=study(width, height, options.repeats)
         print(width, height, result["quality"], flush=True)
         results.append(result)
+    time_probe = None
+    if options.temporal_plates:
+        from zenith_optics_temporal import run_plates
+        time_probe = run_plates()
     resident=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     if resident>=1288490188:
         raise ValueError("Process peak exceeded memory budget")
     answer={"pid":os.getpid(), "actual":results, "rssPeakBytes":resident,
             "scope":"full 4K analytic frames, 12 taps only; no learned weights or native game"}
+    if time_probe is not None:
+        answer["timeProbe"] = time_probe
     with options.output.open("x", encoding="utf-8") as stream:
         json.dump(answer, stream, indent=2, allow_nan=False)
         stream.write("\n")
