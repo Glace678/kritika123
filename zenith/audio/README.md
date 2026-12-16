@@ -98,3 +98,21 @@ python3 tools/zenith_audio_spatial.py --library scratch-zenith/libp14mix.so --ou
 五个高频带、13 种匀速载频、两极端距离和 11 万帧过环。实测互相关时差对照折入前半球的
 Woodworth 解析值；强度差分别对照几何头影设计曲线和带耳廓项的独立频域计算。
 方位估计只用已知脉冲、固定距离和双耳频谱，不能当作陌生声音、人耳或真实 FMOD 的成绩。
+
+## 16 个实球谐分量的独立积分对账
+
+方向采用 ACN 顺序，基函数按球面面积积分归一化。投影用 4 节点 Gauss–Legendre 纬向积分与
+8 个等间隔方位角，权重从球面平均还原至立体角。这与只令零阶常量为 1 的归一化不同。
+核验使用**另一套**节点和公式，不复用投影时的求积规则或生产多项式。
+
+```sh
+g++ -std=c++20 -O3 -ffp-contract=off -Wall -Wextra -Werror \
+  tools/zenith_audio_basis.cpp -o scratch-zenith/basis-probe
+python3 tools/zenith_audio_basis.py --probe scratch-zenith/basis-probe --output scratch-zenith/basis
+```
+
+原生探针逐点调用实际空间化方向配置，导出 16 个基函数、双耳各 4 个抽头及首达时差。
+Python 独立递推缔合勒让德函数和方向响应，在 4,096 个 Fibonacci 点上用 4π/N 累积
+完整的 16×16 Gram 矩阵。额外 6 根坐标轴只用于分量和方向约定核验，不参与积分。
+对角和非对角最大残差均须小于 0.0001；错误的常量项即使满足非对角项要求，也会被拒绝。
+输出目录须不存在。保留 receipt.json 和 basis.npz，不能把这项积分检查等同于听者定位实测。

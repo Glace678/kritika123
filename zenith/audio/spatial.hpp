@@ -1,4 +1,4 @@
-// 【模块职责】将单位方向投影到 ACN/SN3D 三阶实球谐，用 16 路系数合成双耳最小相位响应。
+// 【模块职责】将单位方向投影到 ACN 排序、单位球面范数的三阶实球谐，用 16 路系数合成双耳最小相位响应。
 // 【上游入口与下游输出】准备阶段投影解析耳廓模型；声场更新从方向与距离生成两个短 FIR 和传播延迟。
 // 【线程模型与不变量】采样率固定 48 kHz。各模式无堆分配；滤波器分母不含对输入方向的猜测。左为正，前为 X，上为 Z。
 // 【安全修改指南（供人类与轻量 AI 阅读）】先跑校准脉冲检查四象限、极点及前后混淆。解析头模不是个体实测耳廓。
@@ -39,7 +39,7 @@ inline Channels harmonics(Unit n) noexcept {
     const auto odd = std::sqrt(5.0 / 8.0);
     const auto inner = std::sqrt(3.0 / 8.0);
     const auto mixed = std::sqrt(15.0);
-    return {{
+    Channels basis{{
         1.0, y, z, x,
         root3 * x * y, root3 * y * z, 0.5 * (3.0 * zz - 1.0),
         root3 * z * x, 0.5 * root3 * (xx - yy),
@@ -47,6 +47,15 @@ inline Channels harmonics(Unit n) noexcept {
         0.5 * z * (5.0 * zz - 3.0), inner * x * (5.0 * zz - 1.0),
         0.5 * mixed * z * (xx - yy), odd * x * (xx - 3.0 * yy)
     }};
+    // 上式为 SN3D；按阶乘 sqrt((2l+1)/(4π)) 后，球面积分给出单位阵。
+    for (int level = 0; level <= 3; ++level) {
+        const auto norm = std::sqrt((2.0 * level + 1.0) / (4.0 * pi));
+        const int end = (level + 1) * (level + 1);
+        for (int index = level * level; index < end; ++index) {
+            basis[index] *= norm;
+        }
+    }
+    return basis;
 }
 
 inline Response analytic(Unit direction, double ear) noexcept {
@@ -72,13 +81,13 @@ inline Response analytic(Unit direction, double ear) noexcept {
 }
 
 inline void accumulate(EarBasis& target, Unit n, double ear, double weight) noexcept {
-    constexpr int dual[] = {1, 3, 3, 3, 5, 5, 5, 5, 5, 7, 7, 7, 7, 7, 7, 7};
     const auto source = analytic(n, ear);
     const auto basis = harmonics(n);
     for (int tap = 0; tap < 4; ++tap) {
-        const auto gain = source[tap] * weight;
+        // 求积的 weight 按单位平均分配；将它还原为立体角权重。
+        const auto gain = source[tap] * weight * (4.0 * pi);
         for (int order = 0; order < 16; ++order) {
-            target[tap][order] += gain * dual[order] * basis[order];
+            target[tap][order] += gain * basis[order];
         }
     }
 }
