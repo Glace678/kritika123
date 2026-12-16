@@ -42,9 +42,17 @@ check: check.cpp $(HDR) $(BASIC_LIB)
 benchmark: all
 	python3 kp.py --output run
 ultra: $(ULTRA_LIB) ultra_check
-$(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp solid.hpp fracture.hpp textile.hpp $(HDR)
+$(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp water_projection.hpp solid.hpp fracture.hpp textile.hpp $(HDR)
 	mkdir -p "$(OUT)"
 	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(ULTRA) -o $@
 ultra_check: ultra_check.cpp $(ULTRA_LIB)
 	$(CXX) $(CXXFLAGS) $(STRICT) ultra_check.cpp -L$(OUT) -lkritika_physics_next -Wl,-rpath,'$$ORIGIN' -o $(OUT)/ultra_check
 	$(OUT)/ultra_check 1000
+PROJECTION_TEST = ../tools/zenith_physics_tests/projection_check.cpp
+.PHONY: projection_check
+projection_check: $(PROJECTION_TEST) water_projection.hpp $(HDR)
+	mkdir -p "$(OUT)"
+	$(CXX) $(CXXFLAGS) $(STRICT) -frounding-math $< -o "$(OUT)/water_projection"
+	"$(OUT)/water_projection"
+	$(CXX) $(CXXFLAGS) $(STRICT) -frounding-math -DZENITH_FORCE_SCALAR $< -o "$(OUT)/water_scalar"
+	"$(OUT)/water_scalar"

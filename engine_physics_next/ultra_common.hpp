@@ -6,6 +6,7 @@
 #include "rigid.hpp"
 #include "../zenith/physics/rotation.hpp"
 #include "../zenith/physics/shallow_water.hpp"
+#include "water_projection.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -187,19 +188,7 @@ struct Water
         {
             throw "invalid shallow water step";
         }
-        wet = 0;
-        for (int k = 0; k < S; ++k)
-        {
-            const auto &cell = conserved[k];
-            const float surface = cell.h > zenith::water::dryDepth ? float(cell.h + cell.bed) : 0;
-            const float motion = std::abs(surface - h[k]) * (dx / dt);
-            foam[k] = std::max(0.f, std::max(foam[k] * .975f - .0001f, motion * 1.8f - .009f));
-            h[k] = surface;
-            bed[k] = float(cell.h);
-            u[k] = float(cell.hu);
-            v[k] = float(cell.hv);
-            wet += cell.h > zenith::water::dryDepth;
-        }
+        wet = zenith::water::projection::apply(conserved, {h, bed, u, v, foam}, S, dx / dt);
         // 每帧轮转五分之一格点，以真实水深和速度同时计算 Froude 与 Weber 准数。
         for (int k = N + int(tick % 5); k < S - N; k += 5)
         {
