@@ -243,6 +243,12 @@ def readiness(output, catalog):
     result["measurements"] = benchmark(output, library)
     result["sources_unchanged"] = snapshots == provenance()
     result["numerics"] = {name: sha(output / f"{name}.json") for name in ("contact", "water", "rotation")}
+    from operator_receipts import read_numeric
+    report = read_numeric(output, result["numerics"])
+    write(output / "operator_contracts.json", report)
+    result["operator_sha256"] = sha(output / "operator_contracts.json")
+    result["numeric_bridge_limits"] = report["numeric_bridge_limits"]
+    result["including_room_float"] = report["including_room_float"]
     result["cold_runs"] = sha(output / "timings.json")
     return result
 
@@ -265,6 +271,7 @@ def main():
     ok = measured["all_water_samples_under_160us"] and measured["legacy_room_budget"]
     ok = ok and result["sources_unchanged"] and result["bridge"]["ran"]
     ok = ok and result["ffi"]["ran"] and result["ffi"]["valid"] and result["ffi"]["exit"] == 0
+    ok = ok and result["numeric_bridge_limits"] and result["including_room_float"]
     result["exit"] = int(not ok)
     write(destination / "receipt.json", result)
     print(json.dumps(result, indent=2))

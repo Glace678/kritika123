@@ -18,6 +18,7 @@ class Need:
     terrain: str
     keys: frozenset
     unbound: int
+    causes: tuple = ()
 
 
 def endpoints(row, known):
@@ -60,15 +61,18 @@ def read_table(path, expected, source_sha, stages):
 
 
 def need_for(target, actors, sizes):
-    terrain, spawn, waves, issues = target
+    terrain, spawn, waves, source = target
+    issues = Counter(source)
     plan = Provision(entry={terrain, *spawn}, start_waves=set(waves))
     if actors is not None:
         actors.apply(plan, sizes)
-        issues += sum(plan.counts[k] for k in (
-            "entry_missing_documents", "entry_unsupported", "entry_no_default_mesh"))
+        for key in ("entry_missing_documents", "entry_unsupported", "entry_no_default_mesh"):
+            issues[key] += plan.counts[key]
     else:
-        issues += len(set(spawn) | set(waves))
-    return Need(terrain, frozenset(plan.entry), issues)
+        issues["missing_actor_input"] += len(set(spawn) | set(waves))
+    causes = tuple(sorted((kind, count) for kind, count in issues.items() if count))
+    require(all(type(n) is int and n > 0 for _, n in causes), "invalid binding count")
+    return Need(terrain, frozenset(plan.entry), sum(issues.values()), causes)
 
 
 class PortalBook:
@@ -87,8 +91,8 @@ class PortalBook:
             return
         group = self.selected.setdefault(stage, {})
         require(sector not in group, "repeated sector")
-        unresolved = sum(affected[k] for k in ("missing_initial", "missing_waves", "unmapped_initial",
-                                                "unmapped_waves", "idle_unresolved"))
+        fields = ("missing_initial", "missing_waves", "unmapped_initial", "unmapped_waves", "idle_unresolved")
+        unresolved = {key: affected[key] for key in fields if affected[key]}
         group[sector] = terrain, spawn, waves, unresolved
 
     def expand(self, stage, actors, sizes):
