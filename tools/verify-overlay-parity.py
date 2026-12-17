@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
+# 【模块职责】保留原版公式离线自检，另提供显式选择的实编双端伤害和强化对照。
+# 【上游入口与下游输出】从命令行运行；默认只读原始资源，专项模式输出独立的逐条核验数据。
+# 【线程模型与不变量】单控制进程逐轮调用 Java、Lua，强化仅用一次性合成角色，不加载真实玩家库。
+# 【安全修改指南（供人类与轻量 AI 阅读）】不得以专项替代旧版基线校验，不拿离线镜像声称游戏 UI 已实测。
 """Offline, standard-library verifier for one pinned server / client asset pair.
 Pass the untouched Resource directory, not an installed overlay. No DLLs, network,
 JVM, writeable database, real accounts, or generated application code are used by the classic check.
-The separate --zenith-impact command runs Java and Lua 5.1 on offline combat vectors only.
+The explicit --zenith-impact and --zenith-enhance checks use Java and Lua 5.1.
+Only the latter creates fresh disposable SQLite fixtures. Neither touches a player database.
 """
 
 import argparse
@@ -326,7 +331,7 @@ def selftest():
     check(p.runtime().call("F", [0]), 0, "Lua zero is true")
     check(p.runtime().call("F", [1]), 3, "index")
     try:
-        economy({"Enhance": read(OVERLAY / "Enhance.lua").replace("10+2*lv", "11+2*lv")})
+        economy({"Enhance": read(OVERLAY / "Enhance.lua").replace("10 + 2 * lv", "11 + 2 * lv")})
     except ValueError:
         pass
     else:
@@ -341,6 +346,11 @@ def selftest():
 
 
 def main():
+    if sys.argv[1:2] == ["--zenith-enhance"]:
+        from zenith_enhance_parity import command
+
+        command(sys.argv[2:])
+        return
     if sys.argv[1:2] == ["--zenith-impact"]:
         from zenith_impact_parity import command
 
