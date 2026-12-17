@@ -1,10 +1,11 @@
-// 【模块职责】提供可选只读 CRC32C，加速本地 CHD 预热器的块校验。
+// 【模块职责】提供可选只读 CRC32C 与字节路径 XXH64，加速本地 CHD 缓存的寻址和块校验。
 // 【上游入口与下游输出】仅接受 Python 不可变 bytes；复用 CPUID 判断后的硬件指令，缺指令时用同一多项式的查表实现。
 // 【线程模型与不变量】不缓存跨调用指针。持有不可变实参的引用至函数结束；放开解释器锁时不调用 Python API。
 // 【安全修改指南（供人类与轻量 AI 阅读）】运行 test_zenith_crc.py，对照 Castagnoli 标准向量、Python 与标量；不能把模块放进游戏目录。
 
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include "chd_hash.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -105,7 +106,27 @@ PyObject* reference(PyObject*, PyObject* bytes) {
     return checksum(bytes, scalar);
 }
 
+PyObject* pathHash(PyObject*, PyObject* bytes) {
+    if (!PyBytes_CheckExact(bytes)) {
+        PyErr_SetString(PyExc_TypeError, "expected an immutable byte path");
+        return nullptr;
+    }
+    const auto length = static_cast<std::size_t>(PyBytes_GET_SIZE(bytes));
+    if (length > 8192) {
+        PyErr_SetString(PyExc_ValueError, "resource key is too long");
+        return nullptr;
+    }
+    const U32 endian = 1;
+    if (*reinterpret_cast<const Byte*>(&endian) != 1) {
+        PyErr_SetString(PyExc_RuntimeError, "little-endian host required");
+        return nullptr;
+    }
+    std::string_view input(PyBytes_AS_STRING(bytes), length);
+    return PyLong_FromUnsignedLongLong(zenith::stream::xxh64(input));
+}
+
 PyMethodDef api[] = {
+    {"path_hash", pathHash, METH_O, "XXH64 of a canonical byte key, seed zero."},
     {"crc32c", checked, METH_O, "CRC32C with local CPU dispatch."},
     {"scalar", reference, METH_O, "Portable CRC32C for independent checks."},
     {nullptr, nullptr, 0, nullptr}

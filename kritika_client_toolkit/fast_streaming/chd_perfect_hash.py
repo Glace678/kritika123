@@ -8,7 +8,7 @@ import mmap
 from pathlib import Path
 import struct
 
-from .chd_hash import canonical, crc32c, xxh64
+from .chd_hash import canonical, crc32c, key_hash, xxh64
 from .chd_layout import BLOCK, ESCAPE, address, construct, parts
 
 
@@ -174,7 +174,9 @@ class Index:
         return self.rare[bucket]
 
     def locate(self, name):
-        fingerprint = xxh64(canonical(name).encode("utf-8"))
+        return self._resolve(name, key_hash(name))
+
+    def _resolve(self, name, fingerprint):
         bucket, base, step = parts(fingerprint, self.count, self.salt)
         slot = address(base, step, self.displacement(bucket), self.total)
         found, *row = SLOT.unpack_from(self.data, self.start + slot * SLOT.size)
@@ -202,7 +204,9 @@ class Index:
     def prove(self, items):
         touched = bytearray(self.total)
         for key, expected in items.items():
-            slot, record = self.locate(key)
+            # 校验器必须独立于可选原生路径，即使当前已加载扩展。
+            reference = xxh64(canonical(key).encode("utf-8"))
+            slot, record = self._resolve(key, reference)
             if touched[slot] or record != expected:
                 raise ValueError("CHD proof failed")
             touched[slot] = 1

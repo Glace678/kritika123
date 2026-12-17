@@ -42,7 +42,9 @@ def build(out):
     test = tools / "test_zenith_crc.py"
     checked = subprocess.check_output([sys.executable, "-B", str(test), "--native"], env=env)
     result = json.loads(checked)
-    result.update(cpp=sha(source), module=sha(library), test=sha(test), reference=sha(repo / relative / "chd_hash.py"))
+    result.update(cpp=sha(source), module=sha(library), test=sha(test))
+    result["reference"] = sha(repo / relative / "chd_hash.py")
+    result["hash_header"] = sha(source.with_name("chd_hash.hpp"))
     with (out / "verified.json").open("x", encoding="utf-8") as f:
         json.dump(result, f, sort_keys=True)
     return result

@@ -2,7 +2,9 @@
 # 【上游入口与下游输出】合法相对路径转为小写 UTF-8；调用方负责核实归属，禁止用路径拼出工作目录。
 # 【线程模型与不变量】纯函数，显式截断至无符号 64 位；指纹冲突必须由构建器拒绝。
 # 【安全修改指南（供人类与轻量 AI 阅读）】同步测试独立原生读取器和公开短向量，禁止以 Python 进程哈希代替。
+import re
 import struct
+import sys
 
 
 MASK = (1 << 64) - 1
@@ -13,13 +15,17 @@ P4 = 9650029242287828579
 P5 = 2870177450012600261
 
 
+FORBIDDEN = re.compile(r"[\x00-\x1f:]")
+BOUNDARY = re.compile(r"^[ ./]|[ ./]$|/[ ./]|[ ./]/")
+
+
 def canonical(name):
     if not isinstance(name, str) or not 0 < len(name) <= 2048:
         raise ValueError("invalid key length")
     path = name.replace("\\", "/").lower()
-    if ":" in path or any(ord(c) < 32 for c in path):
+    if FORBIDDEN.search(path):
         raise ValueError("invalid key")
-    if any(not part or part.strip(" .") != part for part in path.split("/")):
+    if BOUNDARY.search(path):
         raise ValueError("noncanonical key")
     return path
 
@@ -94,11 +100,21 @@ def crc32c_python(data):
 # 只有通过独立包内构建的扩展才可用。没有扩展的机器仍逐字节校验。
 try:
     from ._zenith_crc import backend, crc32c as native_crc
+    from . import _zenith_crc as extension
+    native_key = getattr(extension, "path_hash", None)
 except ModuleNotFoundError as error:
     if error.name != __package__ + "._zenith_crc":
         raise
     backend = "python"
     native_crc = None
+    native_key = None
+
+
+def key_hash(path):
+    data = canonical(path).encode("utf-8")
+    if native_key is not None and sys.byteorder == "little" and len(data) <= 8192:
+        return native_key(data)
+    return xxh64(data)
 
 
 def crc32c(data):
