@@ -94,9 +94,20 @@ def rules(resources):
             "launches": certified(resources)}
 
 
+def clocks(reading, hp, solo):
+    first, live, after, arrival, paid, ordinary = reading
+    require(all(v == int(v) for v in reading), "integral receipts")
+    require(0 < paid < hp and 0 < ordinary < hp, "spell gauge")
+    require(all(300_000_000 <= t < 366_000_000 for t in (first, live, after)), "hand window")
+    if solo:
+        require(2_867_000_000 <= arrival < 3_067_000_000 and paid > ordinary, "late spell window")
+    else:
+        require(arrival > 3_300_000_000, "legacy clock control")
+
+
 def checked_lines(lines, proof, solo):
-    names = ["before", "mana", "live", "after", "hits", "controls", "launch"]
-    columns = [5, 4, 5, 5, 5, 3, 14]
+    names = ["before", "mana", "live", "after", "hits", "clock", "controls", "launch"]
+    columns = [5, 4, 5, 5, 5, 7, 3, 14]
     require(len(lines) == len(names), "incomplete trial")
     data = {}
     for row, tag, length in zip(lines, names, columns):
@@ -116,6 +127,7 @@ def checked_lines(lines, proof, solo):
     require(0 < live[0] <= final[0] and final[1:] == before[1:], "expired panel, power or clock")
     require(live[0] + 1000 >= proof["delay_s"] * 1e9, "activation too early for nominal clock")
     ref, first, last, hp = data["hits"]
+    clocks(data["clock"], hp, solo)
     require(0 < ref < hp and 0 < first < hp, "no observed monster HP debit")
     require(all(v == int(v) for v in data["hits"]), "hit integer")
     if solo:
@@ -147,8 +159,10 @@ def negative(lines, ruleset):
     rejects = [
         lines[:-1], lines + [lines[0]], edit(2, 2, "NaN"), edit(1, 2, "0"),
         edit(2, 3, "0"), edit(2, 1, "10"), edit(3, 1, "5000000000"),
-        edit(3, 2, "1e8"), edit(4, 2, "0"), edit(4, 3, "-1"), edit(5, 1, "0"),
-        edit(6, 1, "9.75"), edit(6, 2, "240"), edit(6, 4, "146.7"), edit(6, 7, "13"), edit(6, 13, "6"),
+        edit(3, 2, "1e8"), edit(4, 2, "0"), edit(4, 3, "-1"), edit(6, 1, "0"),
+        edit(5, 1, "299999999"), edit(5, 2, "366000000"), edit(5, 3, "0"),
+        edit(5, 4, "2866999999"), edit(5, 4, "3067000000"), edit(5, 5, "1"),
+        edit(7, 1, "9.75"), edit(7, 2, "240"), edit(7, 4, "146.7"), edit(7, 7, "13"), edit(7, 13, "6"),
     ]
     for sample in rejects:
         try:
