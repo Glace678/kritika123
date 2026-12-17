@@ -114,21 +114,25 @@ def sample(native, source, index, seed):
     finally:
         native.kpu_mesh_release(again)
     require(previous == repeat, "nondeterministic replay")
-    return dict(seed=seed, source=index, sha256=repeat.hex(), **report)
+    return dict(seed=seed, source=index, sha256=repeat.hex(), **report), previous.hex()
 
 
 def properties(native, output):
     tick, inputs = source_shapes(native)
     rows = []
+    original = []
     for seed in range(1, 10001):
         index = seed % 4
         if index == 3:
             index += (seed // 4) % 20
         try:
-            rows.append(sample(native, inputs[index], index, seed))
+            report, before = sample(native, inputs[index], index, seed)
+            rows.append(report)
+            original.append(before)
         except (ValueError, ArithmeticError, RuntimeError) as failure:
             raise RuntimeError(f"seed {seed} source {index}: {failure}") from failure
     write(output / "slices.json", rows)
+    write(output / "original.json", original)
     errors = dict(nonfinite=0, uid_drift=0, positive_cycles=0, rollback_divergence=0, assertions_failed=0)
     record = dict(
         seeds=[row["seed"] for row in rows], runs=len(rows), errors=errors,
@@ -168,6 +172,16 @@ def compile_scene(output):
     return library, target
 
 
+def adjacency_check(output):
+    source = TESTS / "mesh_index_check.cpp"
+    target = output / "mesh-index-check"
+    invoke(output, ["g++", *FLAGS, *STRICT, source, "-o", target], "mesh-index-build")
+    report = json.loads(invoke(output, [target], "mesh-index"))
+    require(report["seeds"] == 10000 and report["signs"] == 800000, "partial pairing test")
+    require(report["maximum_edges"] == 3 * 131072, "maximum half-edge case missing")
+    return report
+
+
 def run(output, legacy, parser):
     hashes = provenance()
     write(output / "inputs.json", hashes)
@@ -184,6 +198,7 @@ def run(output, legacy, parser):
     evidence["under_500us_all"] = evidence["timing_ns"]["100"][2] < 500000
     evidence["scene_scope"] = "nonconvex_procedural_prisms_and_actual_native_room_fragments"
     evidence["properties"] = properties(native, output)
+    evidence["adjacency"] = adjacency_check(output)
     evidence["fracture"] = json.loads(invoke(output, [test], "fracture"))
     evidence["pe32"] = windows(output)
     if legacy and parser:
@@ -191,7 +206,8 @@ def run(output, legacy, parser):
         invoke(output, args, "raw-models")
         evidence["native_open_mesh_audit_sha256"] = sha(output / "raw.json")
     evidence["unchanged"] = hashes == provenance()
-    evidence["proof"] = {name: sha(output / (name + ".json")) for name in ("slices", "properties", "timings")}
+    products = ("slices", "original", "properties", "timings")
+    evidence["proof"] = {name: sha(output / (name + ".json")) for name in products}
     evidence["exit"] = int(not evidence["under_500us_all"] or not evidence["unchanged"])
     write(output / "receipt.json", evidence)
     print(json.dumps(evidence))

@@ -211,7 +211,29 @@ struct Cover
         return true;
     }
 
-    bool ear(Index a, Index b, Index c, const Loop &ring) const
+    // Only reject outside the same tolerance as turn(). The whole ring shares one conservative bound.
+    double orientationGuard(const Loop &ring) const
+    {
+        double radius = 1;
+        for (Index id : ring)
+        {
+            radius = std::max({radius, std::abs(xy[id].u), std::abs(xy[id].v)});
+        }
+        // span <= 2R, so turn()'s zero band <= 512 eps R^2. Allow a second margin for both products.
+        return 2048 * std::numeric_limits<double>::epsilon() * radius * radius;
+    }
+
+    static bool outside(Flat a, Flat b, Flat point, double guard)
+    {
+        const double cross = (b.u - a.u) * (point.v - a.v) - (b.v - a.v) * (point.u - a.u);
+        if (std::abs(cross) > guard)
+        {
+            return cross < 0;
+        }
+        return turn(a, b, point) < 0;
+    }
+
+    bool ear(Index a, Index b, Index c, const Loop &ring, double guard) const
     {
         if (turn(xy[a], xy[b], xy[c]) <= 0)
         {
@@ -224,11 +246,11 @@ struct Cover
                 continue;
             }
             const Flat point = xy[id];
-            if (turn(xy[a], xy[b], point) < 0 || turn(xy[b], xy[c], point) < 0)
+            if (outside(xy[a], xy[b], point, guard) || outside(xy[b], xy[c], point, guard))
             {
                 continue;
             }
-            if (turn(xy[c], xy[a], point) >= 0)
+            if (!outside(xy[c], xy[a], point, guard))
             {
                 return false;
             }
@@ -238,6 +260,7 @@ struct Cover
 
     bool triangulate(Loop ring)
     {
+        const double guard = orientationGuard(ring);
         Index cursor = 0;
         Index misses = 0;
         while (ring.size() > 3)
@@ -246,7 +269,7 @@ struct Cover
             const Index a = ring[(cursor + n - 1) % n];
             const Index b = ring[cursor];
             const Index c = ring[(cursor + 1) % n];
-            if (!ear(a, b, c, ring))
+            if (!ear(a, b, c, ring, guard))
             {
                 cursor = (cursor + 1) % n;
                 if (++misses >= n)

@@ -62,13 +62,15 @@ struct Audit
     std::vector<Edge> edges;
     Loop opposite;
     std::vector<Fan> stars;
+    std::vector<EdgeRow> rows;
 
     double measure(std::span<const Vertex> points, std::span<const Face> faces)
     {
         edges.resize(faces.size() * 3);
         opposite.resize(edges.size());
         stars.resize(points.size());
-        Scratch scratch{edges, opposite, stars};
+        rows.resize(points.size());
+        Scratch scratch{edges, opposite, stars, rows};
         auto point = [&](Index id) {
             return load(points[id].xyz);
         };
@@ -90,6 +92,7 @@ struct Part
     bool compact(const Vertices &pool, Audit &audit)
     {
         Loop indices(pool.size(), absent);
+        points.reserve(std::min(pool.size(), triangles.size() + 2));
         for (auto &face : triangles)
         {
             for (Index &id : face.v)
@@ -286,6 +289,14 @@ struct Cutter
         if (!(out.original > 0))
         {
             return -1;
+        }
+        const auto hint = points.size() + std::min(points.size(), faces.size());
+        pool.reserve(hint);
+        next.reserve(hint);
+        cover.xy.reserve(hint);
+        for (auto &part : out.sides)
+        {
+            part.triangles.reserve(faces.size());
         }
         pool.assign(points.begin(), points.end());
         next.assign(points.size(), absent);

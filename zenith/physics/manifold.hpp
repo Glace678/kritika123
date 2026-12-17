@@ -27,11 +27,19 @@ struct Fan
     Index degree;
 };
 
+// The mesh cutter can supply one entry per vertex. Small fixed room buffers retain sorted pairing.
+struct EdgeRow
+{
+    Index first;
+    Index mate;
+};
+
 struct Scratch
 {
     std::span<Edge> edges;
     std::span<Index> opposite;
     std::span<Fan> stars;
+    std::span<EdgeRow> rows{};
 
     void record(Index id, Index a, Index b)
     {
@@ -57,6 +65,65 @@ struct Scratch
             }
             opposite[a.id] = b.id;
             opposite[b.id] = a.id;
+        }
+        return true;
+    }
+
+    // Group by the lower vertex id. Opposite stores the next link until the edge is consumed.
+    void indexRows(Index vertices, Index length)
+    {
+        std::fill_n(rows.begin(), vertices, EdgeRow{length, length});
+        for (Index id = 0; id < length; ++id)
+        {
+            auto &row = rows[Index(edges[id].key >> 32)];
+            opposite[id] = row.first;
+            row.first = id;
+        }
+    }
+
+    bool linkRow(Index id, Index length)
+    {
+        Index unmatched = 0;
+        while (id != length)
+        {
+            const Index next = opposite[id];
+            const auto &edge = edges[id];
+            Index &previous = rows[Index(edge.key)].mate;
+            // Mate slots are shared across rows. A different key is a stale entry in the previous row.
+            if (previous == length || edges[previous].key != edge.key)
+            {
+                previous = id;
+                opposite[id] = length;
+                ++unmatched;
+            }
+            else
+            {
+                if (opposite[previous] != length || edges[previous].forward == edge.forward)
+                {
+                    return false;
+                }
+                opposite[previous] = id;
+                opposite[id] = previous;
+                --unmatched;
+            }
+            id = next;
+        }
+        return unmatched == 0;
+    }
+
+    bool pairMesh(Index vertices, Index length)
+    {
+        if (vertices > rows.size())
+        {
+            return pair(length);
+        }
+        indexRows(vertices, length);
+        for (const auto &row : rows.first(vertices))
+        {
+            if (!linkRow(row.first, length))
+            {
+                return false;
+            }
         }
         return true;
     }
@@ -115,7 +182,7 @@ struct Scratch
                 record(3 * i + k, tri[k], tri[(k + 1) % 3]);
             }
         }
-        if (!(six > 0) || !std::isfinite(six) || !pair(3 * triangles))
+        if (!(six > 0) || !std::isfinite(six) || !pairMesh(vertices, 3 * triangles))
         {
             return 0;
         }

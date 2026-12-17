@@ -95,10 +95,30 @@ def build(options, room):
     return dict(android_jar=JAR, api=28, platform_classes=hashes, actual_device=False, android_runtime=False)
 
 
+def verify_streams(path, row):
+    blob = path.read_bytes()
+    require(len(blob) == COUNT * 24, "partial touch stream")
+    frames = 0
+    commands = 0
+    last = 0
+    for ordinal, values in enumerate(struct.iter_unpack("<4IQ", blob), 1):
+        seed, next_frame, next_command, previews, signature = values
+        require(previews == seed == ordinal, "touch seed or preview mismatch")
+        require(next_frame > frames and next_command > commands, "missing seed events")
+        frames = next_frame
+        commands = next_command
+        last = signature
+    require(frames == row["frames"] and commands == row["commands"], "inconsistent touch totals")
+    require(last == int(row["signature"], 16), "last touch signature changed")
+    return hashlib.sha256(blob).hexdigest()
+
+
 def sample(output, terrain, index):
+    trace = output / f"streams-{index}.bin"
     durations = output / f"sample-{index}.le64"
-    cmd = ["java", "-Xmx512m", "-cp", output / "classes", CLASS + "TouchReplay", *terrain, durations, COUNT]
+    cmd = ["java", "-Xmx512m", "-cp", output / "classes", CLASS + "TouchReplay", *terrain, durations, COUNT, trace]
     row = json.loads(invoke(output, cmd, f"touch-{index}"))
+    row["stream_sha256"] = verify_streams(trace, row)
     raw = [x for x, in struct.iter_unpack("<q", durations.read_bytes())]
     require(len(raw) == COUNT and min(raw) > 0, "bad raw timing")
     require(row["streams"] == row["previews"] == row["repurposed"] == COUNT, "incomplete streams")
