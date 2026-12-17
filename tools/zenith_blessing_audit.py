@@ -123,7 +123,7 @@ def checked_lines(lines, proof, solo):
     final = data["after"]
     require(start > 0 and paid == start - math.ceil(start * proof["mp"]), "MP spent once")
     require(0 < billed < proof["delay_s"] * 1e9, "activation preceded payment")
-    require(data["controls"] == [5, 5 * int(solo)] and before[0] == 0 and before[-1] > 0, "missing controls")
+    require(data["controls"] == [5, 6 * int(solo)] and before[0] == 0 and before[-1] > 0, "missing controls")
     require(0 < live[0] <= final[0] and final[1:] == before[1:], "expired panel, power or clock")
     require(live[0] + 1000 >= proof["delay_s"] * 1e9, "activation too early for nominal clock")
     ref, first, last, hp = data["hits"]
