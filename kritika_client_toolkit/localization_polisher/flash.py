@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import labels
 from .movie import Inventory, LIMIT
+from .outlines import spacing
 from .polish import HANGUL, HEADER, entry
 
 
@@ -24,6 +25,7 @@ def register(commands):
     parser.add_argument("--ui-swf", required=True, type=Path)
     parser.add_argument("--dictionary", required=True, type=Path)
     parser.add_argument("--font-library", action="append", type=Path, default=[])
+    parser.add_argument("--measure-outlines", action="store_true")
     parser.set_defaults(handler=command)
 
 
@@ -114,7 +116,19 @@ def coverage(points, present):
     }
 
 
-def fonts(inputs, points):
+def visible_coverage(points, inspected):
+    covered, states = inspected
+    rendered = {k for k in points if not spacing(k)}
+    missing = sorted(rendered - covered)
+    sample = [{"unicode": f"U+{k:04X}", "occurrences": points[k]} for k in missing[:32]]
+    return {
+        "shapes": states, "excludingSpacing": len(rendered), "spacing": len(points) - len(rendered),
+        "nonempty": len(rendered & covered), "missing": mark(missing), "examples": sample,
+        "visibleLabelProof": None,
+    }
+
+
+def fonts(inputs, points, measure=False):
     if len(inputs) > 4:
         raise ValueError("Choose at most four local font libraries")
     hashes = set()
@@ -123,7 +137,10 @@ def fonts(inputs, points):
     for path in inputs:
         if not path.is_file() or path.is_symlink() or path.stat().st_size > LIMIT:
             raise ValueError("Unexpected font library")
-        inventory = Inventory(path.read_bytes())
+        selected = None
+        if measure:
+            selected = points
+        inventory = Inventory(path.read_bytes(), selected)
         if inventory.digest in hashes:
             raise ValueError("Duplicate font library")
         hashes.add(inventory.digest)
@@ -131,15 +148,18 @@ def fonts(inputs, points):
         for identity, face in inventory.fonts.items():
             if face.name == FACE:
                 bindings.append({"source": inventory.digest, "id": identity})
-            details["perFace"].append({
+            face_summary = {
                 "id": identity, "codes": coverage(points, set(face.codes)),
                 "shapeCandidates": coverage(points, face.recorded),
-            })
+            }
+            if measure:
+                face_summary["outlineCoverage"] = visible_coverage(points, face.inspected)
+            details["perFace"].append(face_summary)
         results.append(details)
     return {"normalName": FACE, "staticNameMatches": bindings, "files": results}
 
 
-def report(movie_path, table_path, libraries):
+def report(movie_path, table_path, libraries, measure=False):
     movie = labels.original(movie_path)
     terms = Dictionary().read(table_path)
     usage = literals(movie.actions.uses, terms.keys)
@@ -148,7 +168,7 @@ def report(movie_path, table_path, libraries):
         raise ValueError("Reviewed names missing")
     return {
         "file": movie.receipt(), "lookup": usage, "dictionary": terms.summary(),
-        "fonts": fonts(libraries, terms.points), "verifiedVisibleLabels": None,
+        "fonts": fonts(libraries, terms.points, measure), "verifiedVisibleLabels": None,
         "formalAcceptance": False,
         "limits": [
             "Static push sites are not a count of executed lookups. Some constants are commands or diagnostics.",
@@ -159,7 +179,9 @@ def report(movie_path, table_path, libraries):
 
 
 def command(args):
-    result = report(args.ui_swf, args.dictionary, args.font_library)
+    if args.measure_outlines and not args.font_library:
+        raise ValueError("Supply a font library to measure outlines")
+    result = report(args.ui_swf, args.dictionary, args.font_library, args.measure_outlines)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
     if result["lookup"]["missingExact"]["count"] or result["dictionary"]["explicitBoxRows"]:
         return 1

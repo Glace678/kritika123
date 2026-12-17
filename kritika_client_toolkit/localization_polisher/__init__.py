@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .direct import Direct
-from . import flash, labels
+from . import flash, labels, typography
 from .evidence import controls
 from .polish import Polish
 
@@ -18,6 +18,7 @@ SOURCE = "FontConfig_zh-Hans.txt"
 
 def register(commands):
     flash.register(commands)
+    typography.register(commands)
     parser = commands.add_parser("localization-polish", help="Offline Hans review, never edits inputs")
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--new-root", required=True, type=Path)

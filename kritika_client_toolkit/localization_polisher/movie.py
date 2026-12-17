@@ -122,7 +122,8 @@ class Actions:
 
 
 class Inventory:
-    def __init__(self, raw):
+    def __init__(self, raw, points=None):
+        self.points = points
         self.digest = sha256(raw).hexdigest()
         self.head = raw[:3].decode("ascii")
         self.tags = Counter()
@@ -161,7 +162,7 @@ class Inventory:
                 payload.take(2)
             self.actions.read(payload)
         elif tag in (48, 75):
-            identity, face = font(payload, tag)
+            identity, face = font(payload, tag, self.points)
             if identity in self.fonts:
                 raise ValueError("Duplicate font character identifier")
             self.fonts[identity] = face

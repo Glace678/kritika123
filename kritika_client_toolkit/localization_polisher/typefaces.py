@@ -5,6 +5,8 @@
 
 from dataclasses import dataclass
 
+from .outlines import measure
+
 
 @dataclass
 class Typeface:
@@ -13,6 +15,8 @@ class Typeface:
     flags: int
     codes: list
     recorded: set
+    inspected: tuple | None = None
+    advances: tuple | None = None
 
     def summary(self):
         return {
@@ -22,7 +26,7 @@ class Typeface:
         }
 
 
-def font(payload, tag):
+def font(payload, tag, points=None):
     identity = payload.number(2)
     flags = payload.number(1)
     payload.take(1)
@@ -35,7 +39,10 @@ def font(payload, tag):
     if flags & 4:
         codesize = 2
     if not count:
-        return identity, Typeface(name, tag, flags, [], set())
+        empty = Typeface(name, tag, flags, [], set())
+        if points is not None:
+            empty.inspected = set(), {}
+        return identity, empty
     start = payload.pos
     offsets = [payload.number(width) for _ in range(count + 1)]
     if offsets[0] != payload.pos - start or offsets != sorted(offsets):
@@ -46,8 +53,13 @@ def font(payload, tag):
     for index, code in enumerate(codes):
         if offsets[index + 1] - offsets[index] > 2:
             present.add(code)
+    advances = None
     if flags & 128:
-        payload.take(6 + 2 * count)
+        payload.take(6)
+        table = payload.take(2 * count)
+        if points is not None:
+            from struct import unpack
+            advances = unpack(f"<{count}h", table)
         for _ in range(count):
             if not payload.remaining():
                 raise ValueError("Missing glyph bounds")
@@ -56,4 +68,7 @@ def font(payload, tag):
         pairs = payload.number(2)
         payload.take(pairs * (2 * codesize + 2))
     payload.finish()
-    return identity, Typeface(name, tag, flags, codes, present)
+    face = Typeface(name, tag, flags, codes, present, advances=advances)
+    if points is not None:
+        face.inspected = measure(payload.data, start, offsets, codes, points)
+    return identity, face
