@@ -16,6 +16,7 @@ from contextlib import closing
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from zenith_crest_audit import parse, only, value
+from zenith_launch_audit import certified, validate
 
 FIRE = "ElementalEnchantFireLevel"
 CRIT = "CriticalDamageRatePlusToMonster"
@@ -89,12 +90,13 @@ def rules(resources):
     require(all(0 < amount and math.isfinite(amount) for _, amount in pairs), "nonfinite delta")
     mp = float(value(skill, "SkillDetailInfo/ConsumeMp"))
     require(0 < mp < 1 and float(value(skill, "SkillDetailInfo/Cooldown")) > delay + duration, "resource cost")
-    return {"mp": mp, "delay_s": delay, "duration_s": duration, "deltas": dict(pairs)}
+    return {"mp": mp, "delay_s": delay, "duration_s": duration, "deltas": dict(pairs),
+            "launches": certified(resources)}
 
 
 def checked_lines(lines, proof, solo):
-    names = ["before", "mana", "live", "after", "hits", "controls"]
-    columns = [5, 4, 5, 5, 5, 3]
+    names = ["before", "mana", "live", "after", "hits", "controls", "launch"]
+    columns = [5, 4, 5, 5, 5, 3, 14]
     require(len(lines) == len(names), "incomplete trial")
     data = {}
     for row, tag, length in zip(lines, names, columns):
@@ -103,6 +105,7 @@ def checked_lines(lines, proof, solo):
         values = [float(field) for field in fields[1:]]
         require(all(math.isfinite(sample) for sample in values), "nonfinite " + tag)
         data[tag] = values
+    validate(data["launch"], proof["launches"], solo)
     before = data["before"]
     start, paid, billed = data["mana"]
     live = data["live"]
@@ -145,6 +148,7 @@ def negative(lines, ruleset):
         lines[:-1], lines + [lines[0]], edit(2, 2, "NaN"), edit(1, 2, "0"),
         edit(2, 3, "0"), edit(2, 1, "10"), edit(3, 1, "5000000000"),
         edit(3, 2, "1e8"), edit(4, 2, "0"), edit(4, 3, "-1"), edit(5, 1, "0"),
+        edit(6, 1, "9.75"), edit(6, 2, "240"), edit(6, 4, "146.7"), edit(6, 7, "13"), edit(6, 13, "6"),
     ]
     for sample in rejects:
         try:
