@@ -4,48 +4,9 @@
 【安全修改指南（供人类与轻量 AI 阅读）】角度以向量叉积和点积计算，不用不稳定的截断反余弦。
 """
 
-from pathlib import Path
-
 import numpy as np
 
-BASE = Path(__file__).resolve().parent
-VERTEX_ES = """#version 300 es
-void main() {
-  vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
-  gl_Position = vec4(corners[gl_VertexID], 0.0, 1.0);
-}
-"""
-FAMILY_ES = """precision highp float;
-precision highp int;
-#define float2 vec2
-#define float3 vec3
-#define float4 vec4
-"""
-PROBE_ES = """
-uniform highp sampler2D centerInput;
-uniform highp sampler2D historyInput;
-uniform highp sampler2D extentInput;
-uniform highp sampler2D tensorInput;
-layout (location = 0) out vec4 limited;
-layout (location = 1) out vec4 tangent;
-void main() {
-    ivec2 at = ivec2(gl_FragCoord.xy);
-    vec3 center = texelFetch(centerInput, at, 0).xyz;
-    vec3 history = texelFetch(historyInput, at, 0).xyz;
-    vec3 bound = texelFetch(extentInput, at, 0).xyz;
-    vec3 moments = texelFetch(tensorInput, at, 0).xyz;
-    limited = centerRay(center, history, bound);
-    tangent = tangentFrame(moments);
-}
-"""
-
-
-def core():
-    return (BASE / "optics_math.hlsl").read_text(encoding="utf8")
-
-
-def fragment_es():
-    return "#version 300 es\n" + FAMILY_ES + core() + PROBE_ES
+from .gles_pixels import BASE, FAMILY_ES, PROBE_ES, VERTEX_ES, core, fragment_es
 
 
 def fixture(seed, count=4096):

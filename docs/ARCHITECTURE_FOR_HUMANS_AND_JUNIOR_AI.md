@@ -1,0 +1,137 @@
+# 五分钟定位，十分钟改对一处
+
+这份手册写给第一次接手本项目的人。先选一个能重放的操作，只改一个行为，保留失败前的证据。
+两仓路径分别以服务端或客户端仓库根目录为起点。目录规划和现有实现有差异时，以实际文件和调用关系为准。
+
+**开始前**：记录两仓的提交、未提交差异与启用的选项。准备新的测试目录，不在游戏目录、正式数据库或原始备份上运行写操作。
+看日志先找第一条失败，不要先改阈值或清掉失败记录。上行指玩家请求，下行指服务器回应；UID 指某个物品实例的唯一标识。
+
+## 客户端：先看输入与输出，再动算法
+
+以下路径从客户端仓根开始。先执行 `python -B -m kritika_client_toolkit -h`，
+再用 `python -B -m kritika_client_toolkit 子命令 -h` 确认当前参数。凡是写结果的步骤，都使用空的隔离目录。
+命令入口是 `kritika_client_toolkit/cli.py`，它将参数交给显式注册的处理函数；并非所有工具都在此注册。
+
+| 职责与现存入口 | 最小修改步骤 | 失败时先查 |
+|---|---|---|
+| 归档与地图：`tools/zenith_map_depot.py`、`tools/zenith_build_ground.py`、`tools/zenith_stage_ground.py` | 先确认目录索引、成员长度和摘要，再跑 `stage-ground` 的定位与碰撞查询。保留无法唯一匹配的地名作为拒绝样本。 | 场景能读、门不通时，从 `tools/zenith_portal_trace.py` 回查目标门、扇区编号和服务器许可。不能用最近邻猜落点。 |
+| 预加载：`kritika_client_toolkit/fast_streaming/`、`tools/zenith_preload_ahead.py` | 用 `preload` 先估算块大小；看 `chd_catalog.py` 的键与 `chd_blocks.py` 的数据。做精确预算及少一字节对照。 | 少一字节须拒绝且无半份缓存。相同输入的块、索引和键应逐字节相同。缓存命中不是实机首帧。 |
+| 本地化：`kritika_client_toolkit/localization_polisher/` | `localization-polish` 只输出新目录；`localization-flash` 读取现有字形；`localization-typography` 检查完整轮廓与实际宽度。改字后逐条对照文本和格式占位。 | 文本相同仍出方块，先看 `outlines.py` 和 `typefaces.py`；静态轮廓存在不是运行时指定字体已生效。 |
+| 角色与预览：`zenith/mesh/`、`model_viewer_upgrade/` | 网格调整先查 `partition.py` 分簇、`oct.py` 法线、`dqs.py` 蒙皮、`face.py` 面部数据；检查绑定和极端姿态。 | 分簇后核对顶点、骨数、UV 与边界一致性。用 `zenith.html` 的相同镜头做参考；预览不能代替原客户端。 |
+| 光学：`zenith/optics/`、`tools/zenith_optics_oracle.py` | 改共享 `optics_math.hlsl` 后验证 `rig_pixels.hlsl` 与 `gles_pixels.py` 的同源计算。关注零色差、退化切线和相机切换。 | GLES 3.0 要测独立顶点与片段链接，不能拿 3.1 计算路径代替。MSL 文本、DXIL 编译和在设备上渲染是三种证据。 |
+| 物理、动作与特效：`engine_physics_next/`、`zenith/physics/`、`vfx_engine_next/` | 从 `physics` 选择实际入口，固定时间步与随机种子，再对照标量与向量路径；用 `tools/zenith_physics_tests/` 下的接触、水域、时间线与回放检查。 | 看 `zenith_bridge.def` 与结构尺寸；同批输入分别看水域、刚体、布料及全房间，不能拿单核计时当整帧。 |
+| 镜头与提示：`native_runtime_bridge/camera_director/` | 视锥、碰撞与构图分别查 `lens_query.hpp`、`whisker_spring_arm.hpp`、`dual_focus_framing.hpp`。改 HUD 再核对 `caption_msdf.hlsl`。 | 用相同轨迹重放角落退让、锁定切换、字幕重叠；避免开始绘制后再推进游戏状态。 |
+| 声音：`zenith/audio/`、`tools/zenith_audio.py` | `audio` 先核对声道、采样率及块长；检查 `callback.cpp`、`spatial.hpp`、`lagrange.hpp` 的延迟和声像。 | 先测静音、脉冲、移动声源及多次回调；静态输出无削顶并不证明实机无卡音。 |
+| 桌面、手柄与触控：`cross_platform_runtimes/`、`tools/zenith_pad_command.py` | `fold` 校验目录映射，不直接修改游戏目录；`pad` 比较按压、释放、切页。Android 查看 `TouchController.java` 和 `DuelPad.java`。 | 先查坐标变换和页面焦点，再看指针取消、断开后释放。主机回放不是四系统真机验收。 |
+| 启动和管理：`kritika_test/tools/KritikaLauncher.cs`、`gm_app/KritikaGM.cs` | C# 5、.NET 4.0、x86 编译，逐项检查 PE 头、导入和桥导出；管理写测试只能指向新建的测试库。 | 查配置来源和工作目录；检查 `tools/zenith_install_tests/` 下的安装与回滚脚本时用隔离副本，不改玩家目录。 |
+
+### 两端同时改时
+
+1. **先写对照表。** 一行一个真实输入，列明接口版本、字段宽度、单位、坐标系、无效值、更新时机。
+2. **分开固定输入。** 服务端保留收到的业务值、结算前后和实际输出；客户端保留解码、呈现值及调用时刻。
+3. **确认最早分歧。** 首个不同字段通常比最后的画面症状更有用。先查编解码与精度，再查数值或显示。
+4. **做回退验证。** 用同一输入比较新旧开关、异常拒绝、重连及重放。只接受能从当前源码复现的记录。
+
+## 从玩家的操作定位代码
+
+例如，角色强化后攻击力没有变化。先对比“强化前、服务器提交后、重登后”的物品 UID、等级、装备位和面板值。
+如果等级没变，先查第 6、7、10 行；如果等级已变但伤害没变，转第 4 行；如果只在重登后丢失，转第 1、6 行。
+先写一个能复现差异的断言，再动对应的一层。这样可以避免一处错误被多层补丁掩盖。
+
+下表的左列是**职责名称**，右列是**本版本的真实入口**。前缀省略服务端的
+`server-source/src/main/java/org/jfzr/`，类名省略 `.java`。没有把逻辑分区说成全部物理迁移完毕。
+
+| 领域（按需求编号） | 看哪里、如何改 | 最小验证与不能丢的行为 |
+|---|---|---|
+| 01 `gateway` | 用 `handler/GatewayHandler` 和 `handler/GameHandler.onPacket` 区分登录服与游戏服。新上行在 `buildRoutes` 选正确的会话、村庄或战斗前置条件，通过 `gateway/UnifiedOpcodeDispatcher` 绑定，不在入口重复消费。 | 先用 `ZenithDispatchRegression` 复查四种开关组合，再对照新建与重登快照；过期移交不得创建第二份角色。查表计时不等于完整响应。 |
+| 02 `world.town` | 从 `game/TownTravelSync` 查落点，再沿 `net/aoi/VillagePositionStream`、`SpatialAoiGrid`、`TieredInterestGrid` 查观察者。先明确位置单位和有效村庄，再改兴趣半径。 | 运行 `PositionStreamTest`、`TieredGridTest`。同村两端实收，异村不得收到；跨边界、重登、离村逐个看列表。 |
+| 03 `world.stage` | `handler/StageHandler` 管入口与生命周期；`world/stage/StageGraphReader` 读结构，`StageWaveRuntime` 推进，`StageWaveProtocol` 编解码，`StagePortals` 查门。先核对事件、扇区、目标，再处理条件。 | `StageWaveRegression`、`StageRoomIntegrationRegression`、`ZenithStageObserverCheck`；点亮过门、失败、掉线和二次进图。结构遍历成功不代表全部关卡可通。 |
+| 04 `combat.engine` | 查 `combat/SkillCast` 的施法上下文、`HitFeedbackValidator` 的命中证据，再到 `DamageFormulaEngine`、`ZenithImpact`、`ToughnessEngine` 和 `game/PlayerStatusCalculator`。先约定时间与倍率单位，再改公式。 | `ZenithDamageLimits`、`P12CombatReportRegression`；对比白板与强化装备。核对实际扣血、耗蓝、拒绝分支和帧序，不把普通攻击当已归因技能。 |
+| 05 `pvp.arena` | 从 `pvp/arena/DuelFrame` 追至 `DuelMotion`、`DuelTimeline`，结算前核对 `PracticeRating` 与 `PracticeSeason`；训练、匹配和赛季统计分别处理。 | `DuelReplay`、`RatingCheck`；比较按帧摘要，覆盖修正窗口两侧、重复帧和断开。离线回放不等于联网竞技。 |
+| 06 `character.inventory` | `feature/InventoryActions` 分流，`data/dao/InventoryActionDao`、`InventoryDao` 与 `InventoryCapacityDao` 决定实例归属、槽位和容量，`protocol/InventoryBuilder` 生成视图。先检查同一物品是否只是换页。 | `ZenithIdentityRegression`；测满包、跨页、穿脱和重登。物品 UID 是实例标识，不等于模板 ID 或格号。失败不能留下空位、重复物品或多扣钱。 |
+| 07 `economy.market` | 商店从 `game/TownShopSync` 下钻；回购与分解看 `economy/BuyBackService`、`DisassembleService`；双录由 `economy/zenith/UnifiedGameLedgerRepository` 处理，拍卖看 `AuctionEscrow`。用同一事务、同一 UID 和交易键核对转出与转入。 | `ZenithLedgerRegression`、`ZenithLedgerProperties`、`ZenithShopNetworkProperties`；中途失败、重复确认、余额和 UID 对账。未走主账的路径不能靠补一行日志冒充已接入。 |
+| 08 `social.community` | `social/community/FriendRequests` 解析请求，`CommunityIdentity` 判定对象，`FriendLedger` 维护关系；聊天另见 `economy/ChatSync`。先标清账号、角色、房间各自作用域。 | `ZenithSocialRegression`、`ZenithSocialLoopback`；依次检查双端好友状态、重发、拒绝与分属不同房间的消息隔离。 |
+| 09 `progression` | 从 `world/quest/QuestXmlCorpus` 和 `QuestSdbRules` 读要求，`QuestNpcScope` 收窄目标，`data/dao/QuestRuntimeDao` 与 `QuestDao` 判进度，`game/QuestSync` 回放。变动前先找前置任务和奖励来源。 | `QuestNpcScopeRegression`、`QuestCompletionRegression`、`QuestGuideSessionRegression`；覆盖接取、错误 NPC、重登、领取两次。缺少触发语义不能推定任务已完成。 |
+| 10 `balance.design` | `balance/SingleplayerBalanceProfile` 是配置入口；升级与掉落看 `SoloProgressionPolicy`、`SoloLootPolicy`，强化看 `balance/EnhanceService` 和 `economy/zenith/EnhancementPrd`。先改一处参数，再测关闭开关的原始结果。 | `BalanceVectors` 对照 Lua 与 Java；`server-source/tools/zenith_forge_loopback.py` 验证重登后的保底进度。报告逐次抽取和失败连长，不把仿真路径数写成网络样本数。 |
+| 11 `fairplay.authority` | `fairplay/SessionObservations` 收集观测，`CombatConsistencyValidator`、`MovementConsistencyValidator`、`EconomyAndProtocolValidator` 判定各自不变量；`fairplay/telemetry/SequentialMonitor` 汇总。 | 只在隔离样本上运行 `FairPlayValidatorRegression`，保留正常延迟与乱序重放对照，不对真实账号施加操作。模拟零误差不等于线上零误判。 |
+| 12 `admin.console` | 从 `admin/AdminControlPlane`、`AdminAuth` 看权限边界，`ConsoleData` 负责数据，`LiveGmOperator`、`SqliteWriteBatchEngine` 涉及受控写入。默认选择只读入口。 | `AdminControlPlaneRegression` 只用新建的隔离测试库；确认匿名拒绝、失败不落库、受控成功只有一次。不能拿真实玩家档验证管理功能。 |
+
+### 操作如何到达玩家
+
+```text
+连接 → net/ConnectionHandler.dispatch
+  ├─ 登录或选角 → handler/GatewayHandler
+  └─ 游戏服 → handler/GameHandler.onPacket → GameBatch → 已冻结的路由表
+      ├─ 内存状态：房间、施法、位置 → 约束核验 → 有效的观察者集合
+      └─ 持久状态：检查角色和物品 → 同一事务改余额、实例与配对记录
+         ├─ 完成提交 → 业务结果与客户端快照 → 客户端显示
+         └─ 失败回滚 → 用相同身份重新读取，确认没有半次变更
+```
+
+这张图是排查顺序，不代表每条消息都要写库。先在相应处理器检查实际接入。
+协议层负责字段顺序和消息边界，业务规则不应散落在编码函数中。新增处理器需要旧模式、成功、拒绝与重放四类对照。
+
+## 修改前后按这个顺序重跑
+
+先准备两个干净的测试副本。以下是 Linux 或其他兼容 Bash 终端的示例。每个变量都要设为绝对路径。
+`SERVER` 与 `CLIENT` 指两仓副本，`OUTPUT` 指两仓以外的新建空目录，`RESOURCE` 指只读资源副本的 Resource 层。
+`SPEC` 为收到的完整总纲原件。用受信的本地工具链，不要从日志中复制陌生的可执行命令。
+
+```bash
+set -euo pipefail
+: "${SERVER:?}" "${CLIENT:?}" "${OUTPUT:?}" "${RESOURCE:?}"
+(cd "$SERVER/server-source" && python3 -B test.py --build-dir "$OUTPUT/build" \
+  --resource-root "$RESOURCE" --require-probes)
+(cd "$CLIENT" && python3 -B -m kritika_client_toolkit -h)
+for side in server client; do
+  project="$SERVER"
+  if [ "$side" = client ]; then
+    project="$CLIENT"
+  fi
+  (cd "$project" && git diff --check && python3 -B tools/test_readability_lint.py)
+  python3 -B "$project/tools/readability_lint.py" --root "$project" \
+    --output "$OUTPUT/$side-lint.json"
+done
+```
+
+- 服务端用 JDK 21；先保证有只读参考包、依赖和完整的脚本目录。黄金探针对比同一输入的**两端返回与内容**。
+  同样拒绝非法样本也可能一致；不要把每次子调用的返回码都当作 0。
+- 每仓先看 8 个单测是否都实际执行，再核对 13 项指标及逐文件清单。若历史引用不可用，
+  用 `--reference` 明确给出对应仓库独立、未经修改的基线副本，不能把当前目录作为自己的基准。
+- 上表的回归类名用于在项目内定位用例。把相应场景加入回归，不要假设运行基础套件就执行了所有扩展入口。
+- 手写脚本只用 Python 3.11 或更新兼容版本，需项目规定的语法分析依赖。所有生成物放到仓外；
+  编译完成后用新进程跑正例、拒绝、回退、重连四类测试，保存原始命令、时间、输入摘要、输出和返回码。
+
+### 冷编、复查与交付是三件事
+
+```bash
+CHECK="$SERVER/tools/VERIFY_ZENITH_DELIVERY.py"
+python3 -B "$CHECK" index --spec "${SPEC:?}"
+python3 -B "$CHECK" rehearse --server "$SERVER" --client "$CLIENT" --work "$OUTPUT/cold"
+python3 -B "$CHECK" review --server "$SERVER" --client "$CLIENT" --work "$OUTPUT/cold"
+```
+
+第一次演练前 `cold` 不能存在。演练需要 Linux 的 C++ 与 i686 交叉编译器、
+支持 .NET 4.0 的 C# 工具、Java、着色器工具，以及两仓匹配的本地只读依赖。
+演练先把指定源文件装入仅用于自测的压缩包，分离只读外部输入，再从空目录解开、逐项构建。
+复查会重新比对源文件、二进制、参数和日志。两步均成功只说明该组输入可构建，**不证明**玩家设备可用。
+只有完整的正式证据目录存在时，才运行：
+
+```bash
+python3 -B "$CHECK" audit --server "$SERVER" --client "$CLIENT" --work "${EVIDENCE:?}"
+```
+
+查看首个失败的锁、对应的实测和证据缺口。不能用演练目录代替正式证据；没有独立判定器的要求必须保持未通过。
+记录性能时保留所有轮次、样本总数、中位数、尾部和范围，并注明设备、后端与测试入口。
+每次实际替换前须在独立副本上确认清单、安装、完整回滚、重复回滚和故障回滚。禁止写入真实存档或覆盖原始资源。
+
+### 排障速查表
+
+| 现象 | 先核对 | 下一步 |
+|---|---|---|
+| 同一操作响应两次 | 会话、路由、交易键、重试次数 | 对比第二次请求前后的余额、UID 与流水。只修最早重复执行的那层。 |
+| 过门后怪物消失 | 关卡、扇区、触发条件、门目标 | 从同一角色重进，检查触发与创建记录；没有正向链接时不要猜。 |
+| 出现乱码或断字 | 源编码、替换占位、字体轮廓及字宽 | 比较原字节、解析值、映射值和实际呈现，按首次分歧排查。 |
+| 编译通过，启动失败 | 目标架构、依赖路径、PE 导入与运行平台 | 在目标环境复现，保留启动日志。静态兼容结果不能替代启动。 |
+| 单项计时正常，整帧超时 | 输入规模、争用、内存和各层计时口径 | 先在无其他负载的独立进程重复相同场景；保留每个慢样本。 |
+| 回执不一致 | 两仓摘要、参考版本、构建与样本标识 | 新建隔离目录，从最近未变更的输入重跑；不要改旧回执。 |
