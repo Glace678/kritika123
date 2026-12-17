@@ -17,6 +17,7 @@ def main():
     import zenith_linux_fold
     import zenith_stage_ground
     import zenith_preload_ahead
+    from . import localization_polisher
 
     parser = argparse.ArgumentParser(prog="python -m kritika_client_toolkit")
     commands = parser.add_subparsers(required=True)
@@ -26,5 +27,6 @@ def main():
     zenith_linux_fold.register(commands)
     zenith_stage_ground.register(commands)
     zenith_preload_ahead.register(commands)
+    localization_polisher.register(commands)
     args = parser.parse_args()
     return args.handler(args)

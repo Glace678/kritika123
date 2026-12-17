@@ -1,0 +1,178 @@
+# 【模块职责】只读解析 SWF 声明长度、帧头、标签和旧版界面常量，不启动播放器。
+# 【上游入口与下游输出】静态核查入口读取完整 Main.swf 和字体库，按标签边界汇总字符串与字体。
+# 【线程模型与不变量】单线程受限解压，禁止忽略尾随字节、未闭合记录或缺失的常量索引。
+# 【安全修改指南（供人类与轻量 AI 阅读）】新标签只在明示结构后纳入覆盖范围；常量被引用不等于用户能看到。
+
+from collections import Counter
+from hashlib import sha256
+import zlib
+
+from .typefaces import font
+
+
+LIMIT = 96 * 1024 * 1024
+
+
+class Cursor:
+    def __init__(self, data):
+        self.data = data
+        self.pos = 0
+
+    def remaining(self):
+        return len(self.data) - self.pos
+
+    def take(self, count):
+        if count < 0 or count > self.remaining():
+            raise ValueError("SWF record outside range")
+        start = self.pos
+        self.pos += count
+        return self.data[start:self.pos]
+
+    def number(self, size):
+        return int.from_bytes(self.take(size), "little")
+
+    def string(self):
+        end = self.data.index(0, self.pos)
+        word = self.take(end - self.pos)
+        self.take(1)
+        return word.decode("utf-8")
+
+    def finish(self):
+        if self.remaining():
+            raise ValueError("Unexpected bytes after record")
+
+
+def movie(raw):
+    if len(raw) < 12 or len(raw) > LIMIT:
+        raise ValueError("SWF size")
+    expected = int.from_bytes(raw[4:8], "little")
+    if not 12 < expected <= LIMIT:
+        raise ValueError("SWF expansion")
+    payload = raw[8:]
+    if raw[:3] in (b"CWS", b"CFX"):
+        decoder = zlib.decompressobj()
+        payload = decoder.decompress(payload, expected - 7)
+        if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise ValueError("SWF frame incomplete or overlong")
+    elif raw[:3] not in (b"FWS", b"GFX"):
+        raise ValueError("Unsupported Flash stream")
+    if len(payload) != expected - 8:
+        raise ValueError("Declared SWF size mismatch")
+    bits = payload[0] >> 3
+    cursor = Cursor(payload)
+    cursor.take((5 + 4 * bits + 7) // 8)
+    cursor.take(4)
+    return cursor
+
+
+class Actions:
+    def __init__(self):
+        self.words = Counter()
+        self.uses = Counter()
+        self.pool = []
+        self.direct = 0
+        self.references = 0
+        self.records = 0
+
+    def pool_values(self, body):
+        amount = body.number(2)
+        pool = [body.string() for _ in range(amount)]
+        body.finish()
+        self.pool = pool
+        self.words.update(pool)
+
+    def push(self, body):
+        lengths = {1: 4, 2: 0, 3: 0, 4: 1, 5: 1, 6: 8, 7: 4}
+        while body.remaining():
+            kind = body.number(1)
+            if not kind:
+                value = body.string()
+                self.words[value] += 1
+                self.uses[value] += 1
+                self.direct += 1
+            elif kind in (8, 9):
+                index = body.number(kind - 7)
+                if index >= len(self.pool):
+                    raise ValueError("Unresolved pool index")
+                self.references += 1
+                self.uses[self.pool[index]] += 1
+            elif kind in lengths:
+                body.take(lengths[kind])
+            else:
+                raise ValueError("Unsupported ActionPush variant")
+
+    def read(self, block):
+        self.pool = []
+        while block.remaining():
+            kind = block.number(1)
+            self.records += 1
+            if self.records > 4_000_000:
+                raise ValueError("Too many action records")
+            if not kind:
+                block.finish()
+                return
+            if kind < 128:
+                continue
+            body = Cursor(block.take(block.number(2)))
+            if kind == 0x88:
+                self.pool_values(body)
+            elif kind == 0x96:
+                self.push(body)
+        raise ValueError("Action stream has no terminator")
+
+
+class Inventory:
+    def __init__(self, raw):
+        self.digest = sha256(raw).hexdigest()
+        self.head = raw[:3].decode("ascii")
+        self.tags = Counter()
+        self.actions = Actions()
+        self.fonts = {}
+        self.total = 0
+        self.visit(movie(raw), 0)
+
+    def visit(self, cursor, depth):
+        if depth > 32:
+            raise ValueError("Sprite nesting")
+        while cursor.remaining():
+            head = cursor.number(2)
+            tag = head >> 6
+            size = head & 63
+            if size == 63:
+                size = cursor.number(4)
+            payload = Cursor(cursor.take(size))
+            self.total += 1
+            if self.total > 1_000_000:
+                raise ValueError("Too many tags")
+            self.tags[tag] += 1
+            if tag == 0:
+                payload.finish()
+                cursor.finish()
+                return
+            self.inspect(tag, payload, depth)
+        raise ValueError("Missing SWF End")
+
+    def inspect(self, tag, payload, depth):
+        if tag == 39:
+            payload.take(4)
+            self.visit(payload, depth + 1)
+        elif tag in (12, 59):
+            if tag == 59:
+                payload.take(2)
+            self.actions.read(payload)
+        elif tag in (48, 75):
+            identity, face = font(payload, tag)
+            if identity in self.fonts:
+                raise ValueError("Duplicate font character identifier")
+            self.fonts[identity] = face
+
+    def receipt(self):
+        actions = self.actions
+        return {
+            "sha256": self.digest, "format": self.head, "tags": self.tags,
+            "actionRecords": actions.records, "literalPushes": actions.direct,
+            "constantReferences": actions.references, "distinct": len(actions.words),
+            "literalOccurrences": sum(actions.words.values()),
+            "pushedDistinct": len(actions.uses), "pushedOccurrences": sum(actions.uses.values()),
+            "fonts": [face.summary() for face in self.fonts.values()],
+        }
