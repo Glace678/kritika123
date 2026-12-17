@@ -91,7 +91,8 @@ def rules(resources):
     mp = float(value(skill, "SkillDetailInfo/ConsumeMp"))
     require(0 < mp < 1 and float(value(skill, "SkillDetailInfo/Cooldown")) > delay + duration, "resource cost")
     return {"mp": mp, "delay_s": delay, "duration_s": duration, "deltas": dict(pairs),
-            "launches": certified(resources)}
+            "launches": certified(resources), "badge_hash": sdbm(value(buff, "Id")) & 0xFFFFFFFF,
+            "badge_level": int(value(level, "Level"))}
 
 
 def clocks(reading, hp, solo):
@@ -105,10 +106,31 @@ def clocks(reading, hp, solo):
         require(arrival > 3_300_000_000, "legacy clock control")
 
 
+def badge(text, name, proof, solo):
+    fields = text.split("\t")
+    require(len(fields) == 4 and fields[0] == name and fields[1].isdecimal(), "icon columns")
+    serial = int(fields[1])
+    require(0 < serial < 2 ** 32, "player serial")
+    if not solo:
+        require(fields[2:] == ["-", "-"], "unexpected vanilla icon")
+        return None
+    raw = bytes.fromhex(fields[2])
+    end = bytes.fromhex(fields[3])
+    require(len(raw) == 30 and len(end) == 12, "icon layout")
+    token, target, source, owner, tag, level, seconds, seed = struct.unpack("<5IHfI", raw)
+    subject, prior, projectile = struct.unpack("<3I", end)
+    require(target == source == owner == subject == serial, "non-self effect")
+    require(token == prior and token > 0 and token != serial and token != 17, "unmatched effect")
+    require(tag == proof["badge_hash"] and level == proof["badge_level"], "unverified buff")
+    require(math.isfinite(seconds) and 0 < seconds <= proof["duration_s"], "remaining lifetime")
+    require(projectile == 0, "bound projectile on self effect")
+    return {"actor": serial, "id": token, "tag": tag, "level": level, "seconds": seconds, "seed": seed}
+
+
 def checked_lines(lines, proof, solo):
     names = ["before", "mana", "live", "after", "hits", "clock", "controls", "launch"]
     columns = [5, 4, 5, 5, 5, 7, 3, 14]
-    require(len(lines) == len(names), "incomplete trial")
+    require(len(lines) == len(names) + 2, "incomplete trial")
     data = {}
     for row, tag, length in zip(lines, names, columns):
         fields = row.split("\t")
@@ -117,6 +139,8 @@ def checked_lines(lines, proof, solo):
         require(all(math.isfinite(sample) for sample in values), "nonfinite " + tag)
         data[tag] = values
     validate(data["launch"], proof["launches"], solo)
+    data["timer"] = badge(lines[-2], "timer", proof, solo)
+    data["native"] = badge(lines[-1], "native", proof, solo)
     before = data["before"]
     start, paid, billed = data["mana"]
     live = data["live"]
@@ -132,6 +156,8 @@ def checked_lines(lines, proof, solo):
     require(all(v == int(v) for v in data["hits"]), "hit integer")
     if solo:
         verify_transitions(before, live, final, proof)
+        remaining = proof["duration_s"] + proof["delay_s"] - live[0] * 1e-9
+        require(data["timer"]["seconds"] + 1e-5 >= remaining, "lifetime truncated at activation")
         require(first > ref and last == ref, "damage increase and return")
     else:
         require(live[1:] == before[1:] and 0 < last < hp and final[0] >= 33e9, "vanilla must not gain stats")
@@ -164,6 +190,13 @@ def negative(lines, ruleset):
         edit(5, 4, "2866999999"), edit(5, 4, "3067000000"), edit(5, 5, "1"),
         edit(7, 1, "9.75"), edit(7, 2, "240"), edit(7, 4, "146.7"), edit(7, 7, "13"), edit(7, 13, "6"),
     ]
+    source = lines[-1].split("\t")
+    rejects.extend([edit(8, 0, "native"), edit(9, 0, "timer"), edit(9, 1, "0"), edit(9, 2, "-"),
+                    edit(8, 2, source[2][:-2]), edit(9, 3, source[3][:-2]), edit(8, 3, "00" * 12)])
+    for column, offset in ((2, 4), (2, 8), (2, 12), (2, 16), (2, 20), (3, 4), (3, 8)):
+        raw = bytearray.fromhex(source[column])
+        raw[offset] ^= 1
+        rejects.append(edit(9, column, raw.hex()))
     for sample in rejects:
         try:
             checked_lines(sample, ruleset, True)
