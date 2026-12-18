@@ -4,11 +4,14 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】先运行 test_zenith_preload.py，再用原件重读所有行。任务条件是整个集合，不为每个难度多读一份资源。
 
 from dataclasses import dataclass
-from struct import iter_unpack, pack, unpack_from
+from functools import lru_cache
+from struct import Struct, iter_unpack, pack
 
 SLOTS = ("Models", "Effects", "Animations", "Sounds", "Textures")
 MAX_ROW = 8 * 1024 * 1024
 EMPTY = ((), (), (), (), ())
+WORD = Struct("<I")
+MAX_CACHED_TEXT = 256
 
 
 def require(ok, message):
@@ -67,7 +70,10 @@ class Reader:
         return self.blob[start:self.at]
 
     def count(self, limit=65536):
-        value = unpack_from("<I", self.take(4))[0]
+        end = self.at + WORD.size
+        require(end <= len(self.blob), "preload boundary")
+        value, = WORD.unpack_from(self.blob, self.at)
+        self.at = end
         require(value <= limit, "count too large")
         return value
 
@@ -75,7 +81,7 @@ class Reader:
         n = self.count(4096)
         require(n > 0, "missing NUL terminator")
         value = self.take(2 * n).decode("utf-16le")
-        require(value.endswith("\0") and "\0" not in value[:-1], "invalid preload string")
+        require(value.find("\0") == len(value) - 1, "invalid preload string")
         return value[:-1]
 
     def strings(self):
@@ -128,12 +134,24 @@ def padded_size(used):
     return max(1024, 1 << (used - 1).bit_length())
 
 
-def write_string(out, text):
+def encoded_text(text):
     require("\0" not in text, "embedded NUL")
     raw = text.encode("utf-16le") + b"\x00\x00"
     require(len(raw) <= 8192, "string too long")
-    out.extend(pack("<I", len(raw) // 2))
-    out.extend(raw)
+    return WORD.pack(len(raw) // 2) + raw
+
+
+# 常见资源路径跨关重复。只缓存已验证的短字符串，限制跨关驻留内存。
+@lru_cache(maxsize=4096)
+def cached_text(text):
+    return encoded_text(text)
+
+
+def write_string(out, text):
+    if len(text) > MAX_CACHED_TEXT:
+        out.extend(encoded_text(text))
+    else:
+        out.extend(cached_text(text))
 
 
 def write_strings(out, values):

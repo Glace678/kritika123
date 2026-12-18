@@ -5,6 +5,7 @@
 
 import json
 import sqlite3
+from struct import pack
 import tempfile
 import unittest
 from contextlib import closing
@@ -13,7 +14,7 @@ from pathlib import Path
 from zenith_preload import HEAD, READY, TAIL, compile_layers, resolve_sector, verify_layers
 from zenith_preload_graph import graph_bytes, resource_key
 from zenith_preload_sdb import EMPTY, Quest, Sector, decode_stage, encode_stage, joined, split_by_entry
-from zenith_preload_sdb import stage_hash, write_string
+from zenith_preload_sdb import Reader, stage_hash, write_string
 from zenith_preload_store import CLASSES, COLUMNS, IDLE, INDEX, PRELOAD, STAGES, add, fresh, sha
 
 
@@ -64,6 +65,23 @@ class BinaryTests(unittest.TestCase):
         for blob in copies:
             with self.assertRaises(ValueError):
                 decode_stage(blob)
+
+    def test_string_wire_boundaries(self):
+        for value in ("", "Folder\\显卡", "🌌" * 257, "a" * 4095):
+            original = value.encode("utf-16le") + b"\0\0"
+            target = bytearray()
+            for _ in range(2):
+                write_string(target, value)
+            wire = pack("<I", len(original) // 2) + original
+            self.assertEqual(target, wire * 2)
+            reader = Reader(bytes(target))
+            self.assertEqual((reader.string(), reader.string()), (value, value))
+        for invalid in ("a" * 4096, "a\0b"):
+            with self.assertRaises(ValueError):
+                write_string(bytearray(), invalid)
+        for invalid in (b"\1", pack("<I", 0), pack("<I", 1) + b"a\0", pack("<I", 2) + bytes(4)):
+            with self.assertRaises(ValueError):
+                Reader(invalid).string()
 
     def test_direct_edges(self):
         sizes = {"hero.m": 25, "optional.m": 2, "b.m": 16}
