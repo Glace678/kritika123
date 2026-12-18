@@ -8,7 +8,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from . import labels
+from . import labels, symbols
 from .movie import Inventory, LIMIT
 from .outlines import spacing
 from .polish import HANGUL, HEADER, entry
@@ -26,6 +26,10 @@ def register(commands):
     parser.add_argument("--dictionary", required=True, type=Path)
     parser.add_argument("--font-library", action="append", type=Path, default=[])
     parser.add_argument("--measure-outlines", action="store_true")
+    parser.add_argument(
+        "--author-symbol-sources", nargs=2, type=Path, metavar=("ORIGINAL_CN", "ORIGINAL_KO"),
+        help="Cross-check literal box rows against the pinned original dictionary pair",
+    )
     parser.set_defaults(handler=command)
 
 
@@ -60,11 +64,12 @@ def literals(uses, terms):
 
 
 class Dictionary:
-    def __init__(self):
+    def __init__(self, capture_boxes=False):
         self.keys = set()
         self.points = Counter()
         self.explicit_boxes = 0
         self.hash = sha256()
+        self.box_values = {} if capture_boxes else None
 
     def row(self, raw):
         key, value = entry(raw)
@@ -72,6 +77,8 @@ class Dictionary:
             raise ValueError("Duplicate key")
         self.keys.add(key)
         self.explicit_boxes += int("\u25a1" in value)
+        if self.box_values is not None and "\u25a1" in value:
+            self.box_values[key] = value
         self.points.update(map(ord, value))
 
     def header(self, source):
@@ -159,14 +166,14 @@ def fonts(inputs, points, measure=False):
     return {"normalName": FACE, "staticNameMatches": bindings, "files": results}
 
 
-def report(movie_path, table_path, libraries, measure=False):
+def report(movie_path, table_path, libraries, measure=False, author_sources=None):
     movie = labels.original(movie_path)
-    terms = Dictionary().read(table_path)
+    terms = Dictionary(author_sources is not None).read(table_path)
     usage = literals(movie.actions.uses, terms.keys)
     expected = labels.checked_names(movie.actions.uses)
     if terms.hash.hexdigest() == INTERFACE and not expected.keys() <= terms.keys:
         raise ValueError("Reviewed names missing")
-    return {
+    result = {
         "file": movie.receipt(), "lookup": usage, "dictionary": terms.summary(),
         "fonts": fonts(libraries, terms.points, measure), "verifiedVisibleLabels": None,
         "formalAcceptance": False,
@@ -177,11 +184,17 @@ def report(movie_path, table_path, libraries, measure=False):
         ],
     }
 
+    if author_sources is not None:
+        result["authorSymbols"] = symbols.compare(terms.box_values, *author_sources, mark)
+    return result
+
 
 def command(args):
     if args.measure_outlines and not args.font_library:
         raise ValueError("Supply a font library to measure outlines")
-    result = report(args.ui_swf, args.dictionary, args.font_library, args.measure_outlines)
+    result = report(
+        args.ui_swf, args.dictionary, args.font_library, args.measure_outlines, args.author_symbol_sources,
+    )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
     if result["lookup"]["missingExact"]["count"] or result["dictionary"]["explicitBoxRows"]:
         return 1
