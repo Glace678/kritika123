@@ -86,3 +86,23 @@ python model_viewer_upgrade/p9_workshop.py --selection <骨骼选择清单> --ri
 「实际渲染链 · 实验」选择历史帧并点击「生成原脸时域诊断照」。相邻上一帧根据实际深度参与合成，
 跳帧或 `-1` 显示切镜；取消「合成历史」可做当前帧对照。结果写入独立的本机画布，不改变主预览。
 此入口使用 1000×640 的诊断颜色和本机 EGL；不接触原作材质，未声明硬件性能。
+
+### 本机离线 8K 诊断定格（Phase 14）
+
+`p9_workshop.py` 的 `--photo8k` 模式不启动 HTTP，也不要求显示器。
+默认输出工坊自身的原创球体；`--photo-calibration` 选择原创斜边、重叠面和花色验收场景。
+使用已授权的动作选择参数时可用 `--photo-frame N` 取对应帧，不修改输入或游戏目录。
+
+```sh
+python -B model_viewer_upgrade/p9_workshop.py --photo8k /existing/private/diagnostic.png
+python -B tools/test_zenith_tiled_photo.py --work /existing/private --receipt /existing/private/8k.json
+```
+
+导出为 7680×4320 的 RGB PNG；几何按整帧投影，每像素独立评估同一全局坐标中的 2×2
+覆盖与深度，先做盒式平均再量化。分块始终落在输出像素边界，没有被接缝截断的滤波足迹。
+`--photo-tile` 和 `--photo-band` 只影响内存工作集，不改变视域。逐条带压缩 PNG，不驻留整帧。
+目标必须是新文件，目标目录必须已存在并支持硬链接；确认整张 PNG 写完才排他发布。
+现有 PNG 就算与目标名碰撞也完全不改。验证仅保留数字、哈希和测量回执，不保留图像。
+
+这是 Linux CPU 软件工坊的诊断色，不是游戏原版材质、超分辨算法、镜头景深或时域历史。
+原游戏 Windows 11 真机、完整授权动作摄影和命令行之外的编辑器接线需分别验证。

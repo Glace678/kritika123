@@ -8,11 +8,15 @@ import numpy as np
 
 
 def projected(motion, surface, size, jitter):
-    width, height = size
     base = motion.source.positions
+    return project_points(base, surface.positions, size, jitter)
+
+
+def project_points(base, vertices, size, jitter):
+    width, height = size
     center = (base.min(axis=0) + base.max(axis=0)) * .5
     diagonal = np.linalg.norm(np.ptp(base, axis=0))
-    points = (surface.positions - center) / diagonal
+    points = (vertices - center) / diagonal
     angle = np.deg2rad(9.)
     cosine, sine = np.cos(angle), np.sin(angle)
     points[:, 1:] = points[:, 1:] @ np.array([[cosine, sine], [-sine, cosine]])
@@ -20,8 +24,8 @@ def projected(motion, surface, size, jitter):
     return np.column_stack((xy, .5 - .5 * points[:, 2]))
 
 
-def coverage(points, width, height):
-    low = np.maximum(np.floor(points[:, :2].min(axis=0)).astype(int), 0)
+def coverage(points, width, height, left_top=(0, 0)):
+    low = np.maximum(np.floor(points[:, :2].min(axis=0)).astype(int), left_top)
     high = np.minimum(np.ceil(points[:, :2].max(axis=0)).astype(int), [width, height])
     if np.any(high <= low):
         return None
@@ -45,7 +49,7 @@ def paint(areas, current, previous, width, height):
     owners = np.full((height, width), -1, dtype=np.int32)
     velocity = np.zeros((height, width, 4), dtype=np.float32)
     color = np.empty((height, width, 3), dtype=np.float32)
-    color[:] = [.06, .10, .19]
+    color[:] = BACKGROUND
     for number, face in enumerate(areas):
         region = coverage(current[face], width, height)
         if region is None:
@@ -62,6 +66,13 @@ def paint(areas, current, previous, width, height):
         velocity[ys, xs, 2] = past[:, 2]
         velocity[ys, xs, 3] = 1.0
         # 自制诊断配色依附三角拓扑，明确不是游戏材质。
-        palette = np.array([.55, .34, .26]) + .17 * np.sin(number * .73)
-        color[ys, xs] = palette * (.84 + .16 * mass[:, :1])
+        color[ys, xs] = diagnostic_color(number, mass)
     return color, depth, owners, velocity
+
+
+BACKGROUND = (.06, .10, .19)
+
+
+def diagnostic_color(number, mass):
+    palette = np.array([.55, .34, .26]) + .17 * np.sin(number * .73)
+    return palette * (.84 + .16 * mass[:, :1])

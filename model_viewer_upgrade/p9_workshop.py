@@ -109,6 +109,11 @@ def main():
     parser.add_argument("--motion-clip")
     parser.add_argument("--face-capture", type=Path)
     parser.add_argument("--temporal-photo", action="store_true")
+    parser.add_argument("--photo8k", type=Path, help="Offline diagnostic PNG, no HTTP server")
+    parser.add_argument("--photo-frame", type=int, default=0)
+    parser.add_argument("--photo-tile", type=int, default=512)
+    parser.add_argument("--photo-band", type=int, default=96)
+    parser.add_argument("--photo-calibration", action="store_true")
     args = parser.parse_args()
     if args.temporal_photo and args.face_capture is None:
         parser.error("--temporal-photo requires --face-capture")
@@ -122,6 +127,20 @@ def main():
         if not all(scope):
             parser.error("Provide a verified selection, rig reference and all three explicit raw source names")
         recovery = authority(*scope)
+    if args.photo8k is not None:
+        if args.temporal_photo or args.port:
+            parser.error("Offline stills do not use the HTTP or temporal mode")
+        from zenith.optics.tiled_photo import export, subject
+
+        try:
+            geometry = subject(recovery, args.photo_frame, args.photo_calibration)
+            report = export(args.photo8k, geometry, args.photo_tile, args.photo_band)
+        except (ValueError, OSError, ArithmeticError) as error:
+            parser.error(str(error))
+        print(json.dumps(report, sort_keys=True))
+        return
+    if args.photo_calibration:
+        parser.error("--photo-calibration requires --photo8k")
     with server(args.port, recovery) as app:
         app.zenith_temporal_photo = args.temporal_photo
         print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
