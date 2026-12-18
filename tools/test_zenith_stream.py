@@ -2,16 +2,21 @@
 # 【上游入口与下游输出】小样本在全新临时目录中构建，覆盖孤点、环、重复别名、坏索引和损坏数据。
 # 【线程模型与不变量】不读取真实游戏文件；失败时不覆盖已存在缓存。LZ4 原生测试需 Linux 系统库。
 # 【安全修改指南（供人类与轻量 AI 阅读）】以静态已知哈希和原始字节核对，不允许把目录定位成功等同于载荷可用。
+import hashlib
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kritika_client_toolkit.fast_streaming.chd_blocks import compress, decompress
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical, crc32c, xxh64
+from kritika_client_toolkit.fast_streaming.chd_layout import encode
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache, adjacency, bandwidth, rcm, stage_pack
-from kritika_client_toolkit.fast_streaming.chd_perfect_hash import BLOCKED, INDEX_ONLY, Index, Record, build
+from kritika_client_toolkit.fast_streaming.chd_perfect_hash import (
+    BLOCKED, HEADER, INDEX_ONLY, MAGIC, Index, Record, build, dimensions,
+)
 
 
 class WarmupTests(unittest.TestCase):
@@ -60,6 +65,41 @@ class WarmupTests(unittest.TestCase):
             with self.assertRaises(KeyError):
                 runtime.read("not-a-key.dds")
         return report
+
+    def test_read_borrows_validated_offsets_not_the_slow_decoder(self):
+        self.verify_roundtrip("stored")
+        with ResourceCache(self.pack) as cache:
+            rows = {key: cache.index.locate(key)[1] for key in self.files}
+            with patch.object(Index, "displacement", side_effect=AssertionError("scalar decoder called")):
+                with patch.object(Record, "pack", side_effect=AssertionError("record repacked")):
+                    self.assertEqual(cache.read("A.DDS"), self.files["a.dds"].read_bytes())
+            with patch.object(Index, "displacement", wraps=cache.index.displacement) as scalar:
+                self.assertEqual(cache.index.prove(rows)["image_size"], len(self.files))
+                self.assertEqual(scalar.call_count, len(self.files))
+
+    def test_all_seed_encodings(self):
+        record = Record(0, 1, 1, 0, INDEX_ONLY, 0, 0)
+        key = "one/asset"
+        for seed in (0, 223, 224, 1369, 8383, 8384, 0xffffffff):
+            with self.subTest(seed=seed):
+                raw = self.single_slot(key, record, seed)
+                self.pack.write_bytes(raw)
+                with Index(self.pack) as index:
+                    self.assertEqual(index.displacement(0), seed)
+                    self.assertEqual(index.locate(key), (0, record))
+                    self.assertEqual(index.prove({key: record})["image_size"], 1)
+                    self.assertTrue(index._seeds.readonly)
+                    self.assertEqual(index._seeds.nbytes, 4)
+                    with self.assertRaises(KeyError):
+                        index.locate("different/asset")
+
+    @staticmethod
+    def single_slot(key, record, seed):
+        labels, overflow, rare = encode([seed])
+        count, start = dimensions(1, overflow, rare)
+        body = labels + bytes(start - HEADER.size - len(labels)) + record.pack(xxh64(key.encode()), 1)
+        prefix = HEADER.pack(MAGIC, 1, count, overflow, 0, start, 1, bytes(32))[:32]
+        return prefix + hashlib.sha256(prefix + body).digest() + body
 
     def test_stored(self):
         report = self.verify_roundtrip("stored")

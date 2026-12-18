@@ -2,6 +2,7 @@
 # 【上游入口与下游输出】输入逻辑路径、归档号、偏移、长度、编码及可选内容校验；查询不访问目录树。
 # 【线程模型与不变量】打开时核验头、范围与 SHA；CRC 未知标志和冲突标志不得被用于加载实际内容。
 # 【安全修改指南（供人类与轻量 AI 阅读）】修改布局须同步原生读取端和已知向量，检查同名冲突与未知键，不发布私有索引。
+from array import array
 from dataclasses import dataclass
 import hashlib
 import mmap
@@ -33,7 +34,7 @@ class Record:
     flags: int
     checksum: int
 
-    def pack(self, hashed, archives):
+    def validate(self, archives):
         if self.codec == CONFLICT:
             if self != BLOCKED:
                 raise ValueError("invalid conflict record")
@@ -46,6 +47,9 @@ class Record:
                 raise ValueError("cannot serve unchecked assets")
             if self.codec == STORED and self.stored != self.decoded:
                 raise ValueError("uncompressed length mismatch")
+
+    def pack(self, hashed, archives):
+        self.validate(archives)
         return SLOT.pack(hashed, self.offset, self.stored, self.decoded, self.archive,
                          self.codec, self.flags, self.checksum)
 
@@ -132,7 +136,7 @@ class Index:
         self.ranks = HEADER.size + count
         self.extra = directory + 4
         self.rare = self.read_rare(self.extra + over, rare)
-        self.validate_ranks()
+        self._seeds = self.decode_displacements()
 
     def read_rare(self, offset, count):
         result = {}
@@ -145,15 +149,35 @@ class Index:
             last = bucket
         return result
 
-    def validate_ranks(self):
+    def decode_displacements(self):
+        # 至多一百万桶；每桶占四字节。原索引与校验和不变。
+        seeds = array("I")
+        if seeds.itemsize != 4:
+            raise ValueError("native uint32 required")
+        seeds = array("I", [0]) * self.count
         rank = 0
+        seen_rare = 0
         for group in range(0, self.count, BLOCK):
             if WORD.unpack_from(self.data, self.ranks + 4 * (group // BLOCK))[0] != rank:
                 raise ValueError("seed rank mismatch")
-            pos = HEADER.size + group
-            rank += sum(b >= ESCAPE for b in self.data[pos:min(pos + BLOCK, self.ranks)])
-        if rank != self.overflow:
+            for bucket in range(group, min(group + BLOCK, self.count)):
+                seed = self.data[HEADER.size + bucket]
+                if seed >= ESCAPE:
+                    seed, rank, seen_rare = self.decode_extended(bucket, seed, rank, seen_rare)
+                seeds[bucket] = seed
+        if rank != self.overflow or seen_rare != len(self.rare):
             raise ValueError("overflow count mismatch")
+        return memoryview(seeds).toreadonly()
+
+    def decode_extended(self, bucket, seed, rank, seen_rare):
+        if rank >= self.overflow:
+            raise ValueError("overflow count mismatch")
+        high = self.data[self.extra + rank]
+        if high != 255:
+            return seed + (high << 5), rank + 1, seen_rare
+        if bucket not in self.rare:
+            raise ValueError("missing extended seed")
+        return self.rare[bucket], rank + 1, seen_rare + 1
 
     def __enter__(self):
         return self
@@ -174,16 +198,17 @@ class Index:
         return self.rare[bucket]
 
     def locate(self, name):
-        return self._resolve(name, key_hash(name))
-
-    def _resolve(self, name, fingerprint):
+        fingerprint = key_hash(name)
         bucket, base, step = parts(fingerprint, self.count, self.salt)
-        slot = address(base, step, self.displacement(bucket), self.total)
+        slot = address(base, step, self._seeds[bucket], self.total)
+        return self.read_slot(name, fingerprint, slot)
+
+    def read_slot(self, name, fingerprint, slot):
         found, *row = SLOT.unpack_from(self.data, self.start + slot * SLOT.size)
         if found != fingerprint:
             raise KeyError(name)
         record = Record(*row)
-        record.pack(found, self.archives)
+        record.validate(self.archives)
         return slot, record
 
     def fetch(self, name, backing, unpack=None):
@@ -206,8 +231,10 @@ class Index:
         for key, expected in items.items():
             # 校验器必须独立于可选原生路径，即使当前已加载扩展。
             reference = xxh64(canonical(key).encode("utf-8"))
-            slot, record = self._resolve(key, reference)
-            if touched[slot] or record != expected:
+            bucket, base, step = parts(reference, self.count, self.salt)
+            slot = address(base, step, self.displacement(bucket), self.total)
+            _, record = self.read_slot(key, reference, slot)
+            if self.locate(key) != (slot, record) or touched[slot] or record != expected:
                 raise ValueError("CHD proof failed")
             touched[slot] = 1
         if not all(touched):
