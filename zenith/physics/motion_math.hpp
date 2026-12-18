@@ -20,6 +20,16 @@ struct Blend
 // 令 s=-vT/x。q=(1-u)^3[1+(3-s)u+c u²]，q'=(1-u)²[-s+(2c+4s-12)u-5cu²]。
 // 0<=s<=3 保证括号中三项都不正。3<s<=8 时选 c=2(s-3)，判别式 24(s-3)(s-8)<=0。
 // 对更高初速度，在归零后以常零 C² 延拓，不伪造原给定窗内存在单个单调五次式。
+// 在 u=.4 的极平点附近，直接相乘会让相邻采样出现舍入反跳。
+// 从该点积分同一个二次斜率因子，不修改五次式或有效窗。
+inline long double centeredBlend(long double z, long double s)
+{
+    const long double gap = 8 - s;
+    const long double uniform = .6L * gap * z * (.36L + z * (-.6L + z / 3));
+    const long double quadratic = 10 * (s - 3) * z * z * z * (.12L + z * (-.3L + .2L * z));
+    return .1296L + .01728L * gap - uniform - quadratic;
+}
+
 inline bool blend(double x, double v, double window, double elapsed, Blend &out)
 {
     if (!(x >= 0 && x <= 1.e6 && v <= 0 && v >= -1.e8))
@@ -53,11 +63,22 @@ inline bool blend(double x, double v, double window, double elapsed, Blend &out)
     const long double c = s > 3 ? 2 * (s - 3) : std::max(0.L, 6 - 3 * s);
     const long double u = static_cast<long double>(elapsed) / effective;
     const long double tail = 1 - u;
-    const long double q = tail * tail * tail * (1 + (3 - s + c * u) * u);
+    const long double z = u - .4L;
+    long double q = tail * tail * tail * (1 + (3 - s + c * u) * u);
     const long double b = 2 * c + 4 * s - 12;
-    const long double slope = -s + u * (b - 5 * c * u);
+    long double slope = -s + u * (b - 5 * c * u);
+    long double curvature = b - 10 * c * u;
+    if (s > 3)
+    {
+        if (std::abs(z) <= .0625L)
+        {
+            q = centeredBlend(z, s);
+        }
+        slope = -.6L * (8 - s) - 10 * (s - 3) * z * z;
+        curvature = -20 * (s - 3) * z;
+    }
     const long double dq = tail * tail * slope;
-    const long double ddq = tail * (tail * (b - 10 * c * u) - 2 * slope);
+    const long double ddq = tail * (tail * curvature - 2 * slope);
     out = {double(x * q), double(x * dq / effective), double(x * ddq / effective / effective), effective};
     return true;
 }

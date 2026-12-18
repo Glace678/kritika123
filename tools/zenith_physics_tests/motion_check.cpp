@@ -39,6 +39,23 @@ long double polynomial(long double value, long double speed, long double halfAcc
     return value + t * (speed + t * (halfAcceleration + t * (c + t * (b + t * a))));
 }
 
+void plateau()
+{
+    constexpr double x0 = 2.7543267631584749;
+    constexpr double v0 = -304.68186509538947;
+    constexpr double window = .10848010644661718;
+    double out[4]{};
+    require(kpu_blend(x0, v0, window, 0, out), "plateau setup");
+    const double middle = .4 * out[3];
+    double previous = x0;
+    for (double point : {std::nextafter(middle, 0.), middle, std::nextafter(middle, window)})
+    {
+        require(kpu_blend(x0, v0, window, point, out), "plateau sample");
+        require(out[0] >= 0 && out[0] <= previous && out[1] <= 0, "plateau rounded upward");
+        previous = out[0];
+    }
+}
+
 void blends()
 {
     double peak = 0;
@@ -227,6 +244,7 @@ int main()
 {
     negatives();
     std::cout << std::setprecision(17) << "{";
+    plateau();
     blends();
     cameras();
     trails();
