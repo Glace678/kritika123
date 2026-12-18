@@ -12,6 +12,20 @@ import find_zenith_cn_settlement as locate
 
 
 class Locator(unittest.TestCase):
+    def test_96_mib_boundary_and_parent_refusal(self):
+        path = self.root / "rule.xml"
+        with path.open("wb") as source:
+            source.truncate(96 << 20)
+        report = locate.file_report(self.root, path.name)
+        self.assertEqual(report["status"], "found_unverified_content")
+        with path.open("rb") as source:
+            self.assertEqual(report["sha256"], hashlib.file_digest(source, "sha256").hexdigest())
+        with path.open("ab") as source:
+            source.write(b" ")
+        self.assertEqual(locate.file_report(self.root, path.name)["status"], "file_size_outside_limit")
+        self.assertEqual(locate.file_report(self.root, "../rule.xml")["status"], "invalid_relative_path")
+
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

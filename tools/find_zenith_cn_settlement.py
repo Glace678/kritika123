@@ -11,12 +11,15 @@ import stat
 from xml.etree import ElementTree
 
 INDEX_SHA256 = "697afc0b4f0cb6142894e7f3adeb3973f5211371eb391d3d344f1ef5bb8ffbdd"
-MAX_BYTES = 24 << 20
+MAX_BYTES = 96 << 20
+INDEX_MAX_BYTES = 24 << 20
 
 
 def regular(root, relative):
     current = root
     parts = relative.split("/")
+    if any(part in ("", ".", "..") or ":" in part or "\\" in part for part in parts):
+        raise ValueError("invalid_relative_path")
     for depth, part in enumerate(parts):
         current /= part
         meta = current.lstat()
@@ -54,11 +57,18 @@ def file_report(root, relative):
     result = {"name": relative}
     try:
         path, size = regular(root, relative)
+        checksum = hashlib.sha256()
         with path.open("rb") as source:
-            raw = source.read(MAX_BYTES + 1)
-        if len(raw) != size:
-            raise ValueError("size_changed_while_reading")
-        result.update(size=size, sha256=hashlib.sha256(raw).hexdigest(), status="found_unverified_content")
+            remaining = size
+            while remaining:
+                block = source.read(min(remaining, 1 << 18))
+                if not block:
+                    raise ValueError("size_changed_while_reading")
+                remaining -= len(block)
+                checksum.update(block)
+            if source.read(1):
+                raise ValueError("size_changed_while_reading")
+        result.update(size=size, sha256=checksum.hexdigest(), status="found_unverified_content")
     except FileNotFoundError:
         result["status"] = "missing"
     except ValueError as error:
@@ -76,9 +86,12 @@ def survey(root):
     if index["sha256"] != INDEX_SHA256:
         index["status"] = "version_mismatch"
         return report, 2
-    path, _ = regular(root, index["name"])
+    path, size = regular(root, index["name"])
+    if size > INDEX_MAX_BYTES:
+        index["status"] = "file_size_outside_limit"
+        return report, 2
     with path.open("rb") as source:
-        raw = source.read(MAX_BYTES + 1)
+        raw = source.read(INDEX_MAX_BYTES + 1)
     if hashlib.sha256(raw).hexdigest() != INDEX_SHA256:
         index["status"] = "version_mismatch"
         return report, 2

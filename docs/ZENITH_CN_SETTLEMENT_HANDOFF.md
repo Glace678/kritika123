@@ -17,3 +17,8 @@ $LASTEXITCODE
 
 交接后再用服务端 `tools/zenith_settlement_source_audit.py --require-complete`（输入权威 XML 树和已有静态
 `DropRuleInfos.db`）复核规则覆盖。另由隔离空库正常启动并实际跑副本结算，二者都不能用本机文件名或哈希替代。
+
+规则文件按块计算指纹，单文件上限为 96 MiB；不修改原件。
+服务端覆盖审计会区分全量清单内的冲突、空键和实际结算引用，不会把未覆盖项计为通过。
+七个路径就绪仅解开结算导入。完整起服还要求 `DBList.xml` 指定的 `Item/CategoryDropInfo_CN.xml`；
+没有同版本明文时，不可改用其他地区或空表。如果要补这份，只提供该路径的原始 XML，切勿附存档。
