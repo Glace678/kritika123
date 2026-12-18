@@ -43,7 +43,8 @@ benchmark: all
 	python3 kp.py --output run
 ultra: $(ULTRA_LIB) ultra_check
 $(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp \
-              water_projection.hpp solid.hpp surface_frame.hpp fracture.hpp textile.hpp $(HDR)
+              water_projection.hpp solid.hpp surface_frame.hpp fracture.hpp textile.hpp $(HDR) \
+              ../zenith/physics/portable_bits.hpp
 	mkdir -p "$(OUT)"
 	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(ULTRA) -o $@
 ultra_check: ultra_check.cpp $(ULTRA_LIB)
