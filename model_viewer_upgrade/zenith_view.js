@@ -5,7 +5,7 @@
  */
 'use strict';
 
-import {compileProgram, linearColor, OKLAB_SHADER, ThinLens} from '/zenith-optics.js';
+import {compileProgram, linearColor, OKLAB_SHADER, previewPalette, ThinLens} from '/zenith-optics.js';
 import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
 
 const byId = id => document.getElementById(id);
@@ -217,8 +217,10 @@ class GeometryViewport {
     const active = byId('dye').checked;
     this.gl.uniform1i(uniform.applyDye, active ? 1 : 0);
     if (active) {
-      const colors = ['dye1', 'dye2', 'dye3'].flatMap(id => linearColor(byId(id).value));
-      this.gl.uniform3fv(uniform['dyes[0]'], colors);
+      const colors = ['dye1', 'dye2', 'dye3'].map(id => linearColor(byId(id).value));
+      const amount = Number(byId('dye-transport').value) / 100;
+      const target = ['target1', 'target2', 'target3'].map(id => linearColor(byId(id).value));
+      this.gl.uniform3fv(uniform['dyes[0]'], previewPalette(colors, target, amount).flat());
     }
   }
 }
@@ -594,6 +596,9 @@ function controls() {
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
   for (const key of ['outline', 'rotation', 'tilt', 'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3']) {
+    byId(key).addEventListener('input', () => painter?.draw());
+  }
+  for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
   for (const key of ['optic-profile', 'optic-scale']) {

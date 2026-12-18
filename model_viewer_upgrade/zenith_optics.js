@@ -171,3 +171,96 @@ export class ThinLens {
     gl.enable(gl.DEPTH_TEST);
   }
 }
+
+const LMS = [
+  [.4122214708, .5363325363, .0514459929],
+  [.2119034982, .6806995451, .1073969566],
+  [.0883024619, .2817188376, .6299787005],
+];
+const LAB = [
+  [.2104542553, .7936177850, -.0040720468],
+  [1.9779984951, -2.4285922050, .4505937099],
+  [.0259040371, .7827717662, -.8086757660],
+];
+const INVERSE_LAB = [
+  [1, .3963377774, .2158037573],
+  [1, -.1055613458, -.0638541728],
+  [1, -.0894841775, -1.2914855480],
+];
+const RGB = [
+  [4.0767416621, -3.3077115913, .2309699292],
+  [-1.2684380046, 2.6097574011, -.3413193965],
+  [-.0041960863, -.7034186147, 1.7076147010],
+];
+
+const FRAMES = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+  [1, 1, 0],
+  [1, -1, 0],
+  [1, 0, 1],
+  [1, 0, -1],
+  [0, 1, 1],
+  [0, 1, -1],
+  [1, 1, 1],
+  [1, 1, -1],
+  [1, -1, 1],
+  [1, -1, -1],
+].map(axis => axis.map(value => value / Math.hypot(...axis)));
+
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+export function linearToLab(rgb) {
+  const cones = LMS.map(row => Math.cbrt(dot(row, rgb)));
+  return LAB.map(row => dot(row, cones));
+}
+
+export function labToLinear(lab) {
+  const cones = INVERSE_LAB.map(row => dot(row, lab) ** 3);
+  return RGB.map(row => dot(row, cones));
+}
+
+function orderedProjection(palette, axis) {
+  return palette.map((lab, index) => ({sample: dot(lab, axis), index}))
+    .sort((a, b) => (a.sample - b.sample) || (a.index - b.index));
+}
+
+export function slicedCouplings(first, second) {
+  if (first.length !== second.length || first.length < 1 || first.length > 32) {
+    throw new RangeError('Expected equal, bounded palettes');
+  }
+  for (const color of [...first, ...second]) {
+    if (color.length !== 3 || !color.every(Number.isFinite)) {
+      throw new RangeError('Expected finite three-channel colors');
+    }
+  }
+  return FRAMES.map(axis => ({
+    axis: [...axis], start: orderedProjection(first, axis), end: orderedProjection(second, axis),
+  }));
+}
+
+export function previewPalette(first, second, amount) {
+  if (!Number.isFinite(amount) || amount < 0 || amount > 1) {
+    throw new RangeError('Palette transport strength must be between zero and one');
+  }
+  const left = first.map(linearToLab);
+  const right = second.map(linearToLab);
+  const slices = slicedCouplings(left, right);
+  if (amount === 0) {
+    return first.map(color => [...color]);
+  }
+  const result = left.map(color => [...color]);
+  // 13 symmetric projections form a tight frame with Gram matrix (13/3) I.
+  for (const {axis, start, end} of slices) {
+    for (const [rank, source] of start.entries()) {
+      const move = amount * (end[rank].sample - source.sample) * (3 / FRAMES.length);
+      for (let k = 0; k < 3; k++) {
+        result[source.index][k] += move * axis[k];
+      }
+    }
+  }
+  return result.map(color => labToLinear(color).map(value => Math.max(0, Math.min(1, value))));
+}

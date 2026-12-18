@@ -54,8 +54,8 @@ def checked_mask(sites):
 
 def axis_pass(values):
     output = np.empty_like(values, dtype=np.int32)
-    for index, row in enumerate(values.tolist()):
-        output[index] = parabola_row(row)
+    for index, row in enumerate(values):
+        output[index] = parabola_row(row.tolist())
     return output
 
 

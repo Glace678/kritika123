@@ -1,3 +1,8 @@
+# 【模块职责】复核核心源码语法树和跨平台字节，生成不依赖自报的十三项统计。
+# 【上游入口与下游输出】指定源码和基线或对照目录后，写独立报告并用退出码表示严格结论。
+# 【线程模型与不变量】只读源码语法，PowerShell 一次解析每批脚本，禁止实际运行被检查脚本。
+# 【安全修改指南】增设规则前先写反例和安全通过的用例，不能为清门禁缩窄真实覆盖。
+
 #!/usr/bin/env python3
 """Measure the same grammar on a pinned Git tree and on the working tree.
 
@@ -32,6 +37,7 @@ C_LANGUAGES = {
     ".java": "java",
     ".cs": "c_sharp",
     ".js": "javascript",
+    ".mjs": "javascript",
     ".cpp": "cpp",
     ".hpp": "cpp",
     ".h": "cpp",
@@ -569,7 +575,7 @@ STRINGS = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 def brief_scope(path):
     if path.startswith("server-source/src/"):
         return path.endswith(".java")
-    return Path(path).suffix in {".cs", ".js", ".ps1", ".py"}
+    return Path(path).suffix in {".cs", ".js", ".mjs", ".ps1", ".py"}
 
 
 def brief_census(files, server):
