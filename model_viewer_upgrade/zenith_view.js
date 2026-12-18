@@ -523,7 +523,66 @@ async function takeTemporalPhoto() {
   }
 }
 
+function shutterSelection() {
+  const current = state.motion;
+  if (!current) {
+    return {demo: true};
+  }
+  if (Number(byId('motion-frame').value) !== current.frame || byId('motion-method').value !== current.method) {
+    throw Error('请等待当前帧核验后再拍摄。');
+  }
+  return {token: current.token, frame: current.frame, method: current.method, version: byId('mesh-version').value};
+}
+
+async function shutterReply(path, request) {
+  const response = await fetch(path, request);
+  const data = await response.json();
+  if (!response.ok) {
+    throw Error(data.error || '诊断快门暂不可用。');
+  }
+  return data;
+}
+
+async function awaitShutter(id) {
+  const path = '/zenith/shutter/' + id;
+  for (let attempt = 0; attempt < 480; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const data = await shutterReply(path);
+    if (data.state === 'ready') {
+      return path + '/download';
+    }
+  }
+  throw Error('等待诊断照超时。');
+}
+
+async function takeShutter() {
+  const button = byId('shutter-take');
+  const report = byId('shutter-report');
+  const download = byId('shutter-download');
+  button.disabled = true;
+  download.hidden = true;
+  try {
+    const selection = shutterSelection();
+    let label = '自有示范几何';
+    if (!selection.demo) {
+      label = '授权帧 ' + (selection.frame + 1) + ' · ' + selection.method.toUpperCase();
+    }
+    report.value = '正在后台生成：' + label;
+    const request = {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(selection)};
+    const started = await shutterReply('/zenith/shutter', request);
+    download.href = await awaitShutter(started.id);
+    download.hidden = false;
+    report.value = '已生成 7680 × 4320：' + label + '。请下载。';
+  } catch (error) {
+    report.value = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function controls() {
+  byId('shutter-take').addEventListener('click', takeShutter);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
   byId('mesh-file').addEventListener('change', selectFile);
   byId('subdivide').addEventListener('click', refineFile);

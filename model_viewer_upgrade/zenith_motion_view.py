@@ -104,3 +104,21 @@ def temporal_subject(token):
     motion = entry[1]
     require("faceDependencyBones" in motion.report, "Temporal photograph requires the authorized original face")
     return motion
+
+
+def shutter_frame(token, frame, method, version):
+    clear_old()
+    entry = SESSIONS.get(token)
+    require(entry is not None, "Verified motion session expired")
+    _, motion, refined, _ = entry
+    require(0 <= frame < len(motion.skin), "Frame outside verified clip")
+    require(version in ("source", "refined"), "Unsupported diagnostic mesh")
+    require(method in ("lbs", "dqs"), "Unsupported diagnostic skinning")
+    if method == "dqs":
+        require("faceDependencyBones" not in motion.report, "Original face requires LBS")
+    surface = motion.source
+    if version == "refined":
+        surface = refined
+    require(len(surface.positions) <= 12000 and len(surface.faces) <= 20000, "Diagnostic mesh bound")
+    # Freeze only this frame and the selected topology; do not retain the archive or full clip.
+    return surface, motion.skin[frame].copy(), method

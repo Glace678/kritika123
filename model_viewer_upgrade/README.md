@@ -106,3 +106,20 @@ python -B tools/test_zenith_tiled_photo.py --work /existing/private --receipt /e
 
 这是 Linux CPU 软件工坊的诊断色，不是游戏原版材质、超分辨算法、镜头景深或时域历史。
 原游戏 Windows 11 真机、完整授权动作摄影和命令行之外的编辑器接线需分别验证。
+
+### 本机 8K 诊断快门
+
+在现有工坊的「穹极网格观察室」按「导出 8K 诊断照」，处理完点击
+「下载 8K PNG」。加载经验证的动作时使用最后核验的帧、LBS/DQS 和
+原始/细分几何。没有经验证的动作时只渲染工坊自有示范球面（不导出
+未知网格或游戏资产）。图片使用诊断色与固定离屏构图，不复刻预览
+相机、光学材质、原生渲染或 Windows 画面。
+
+快门仅在既有 127.0.0.1 控件运行。一次一个后台任务，不打开新端口，
+不接收文件或磁盘路径。结果文件只在进程管理的临时目录内生成，完成
+后只留一张至多 16 MiB 的短期内存结果；重新拍摄会替换旧下载。
+原命令行 `--photo8k` 工作流不受影响。
+
+复跑：`node tools/test_zenith_shutter_controls.js` 验证按钮和帧冻结；
+`python -B tools/test_zenith_workshop_shutter.py` 验证真实 HTTP、生成
+三个 7680 × 4320 PNG 和临时清理。Node 控件测试不等同真实浏览器。

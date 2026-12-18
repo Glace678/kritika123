@@ -38,6 +38,12 @@
 <label>水平转角 <input id="rotation" type="range" min="-180" max="180" value="0"></label>
 <label>俯仰 <input id="tilt" type="range" min="-80" max="80" value="9"></label>
 <p>使用鼠标拖动改变视角。仅展示几何，不改写原始文件。</p>
+<details open><summary>8K 诊断快门</summary>
+<button type="button" id="shutter-take">导出 8K 诊断照</button>
+<a id="shutter-download" hidden download>下载 8K PNG</a>
+<output id="shutter-report" role="status" aria-live="polite">未加载授权动作时仅导出自有示范几何。</output>
+<p>纯离屏几何诊断色，不复刻预览相机、游戏贴图或原生游戏画面。</p>
+</details>
 <details><summary>离线镜头与染色</summary>
 <label>薄透镜景深 <input id="dof" type="checkbox"></label>
 <label>预览焦距点（毫米） <input id="focus" type="range" min="900" max="1550" value="1125"></label>

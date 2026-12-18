@@ -17,13 +17,14 @@ sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 from zenith_motion_view import authority, face_authority
+import zenith_shutter
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, data, kind, status=200):
+    def reply(self, data, kind, status=200, download=None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -34,6 +35,8 @@ class Handler(BaseHTTPRequestHandler):
             "frame-ancestors 'none'; base-uri 'none'; connect-src 'self'",
         )
         self.send_header("Cache-Control", "no-store")
+        if download is not None:
+            self.send_header("Content-Disposition", 'attachment; filename="' + download + '"')
         self.end_headers()
         self.wfile.write(data)
 
@@ -47,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if zenith_geometry.get(self):
+        if zenith_shutter.get(self) or zenith_geometry.get(self):
             return
         if self.path == "/":
             return self.reply((ROOT / "p9.html").read_bytes(), "text/html; charset=utf-8")
@@ -60,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_error(403)
-        if zenith_geometry.post(self):
+        if zenith_shutter.post(self) or zenith_geometry.post(self):
             return
         if self.path not in ("/audit", "/export"):
             return self.send_error(404)
@@ -93,8 +96,19 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(b'{"error":"unsupported or invalid rig"}', "application/json", 422)
 
 
+class WorkshopServer(HTTPServer):
+    def server_close(self):
+        try:
+            shutter = getattr(self, "shutter", None)
+            if shutter is not None:
+                shutter.close()
+        finally:
+            super().server_close()
+
+
 def server(port=0, recovery=None):
-    app = HTTPServer(("127.0.0.1", port), Handler)
+    app = WorkshopServer(("127.0.0.1", port), Handler)
+    app.shutter = zenith_shutter.Shutter()
     app.zenith_recovery = recovery
     return app
 
