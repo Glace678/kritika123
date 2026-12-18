@@ -1,3 +1,7 @@
+# 【模块职责】把工作台几何投影为有界 8K 诊断静帧，按块处理采样、可见性和 PNG 输出。
+# 【上游入口与下游输出】离线工作台使用自有或已绑定的几何，输出新 PNG，既有图片不被覆盖。
+# 【线程模型与不变量】逐块处理仍使用同一全局像素坐标；限制缓冲，边缘样本不随分块改变。
+# 【安全修改指南】修改后核对三种网格和整图像素；Linux CPU 导出不等同 Windows 真机游戏摄影。
 """Export a bounded 8K diagnostic still from the offline geometry workbench, without a display."""
 
 from hashlib import sha256

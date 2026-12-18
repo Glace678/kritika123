@@ -1,3 +1,7 @@
+# 【模块职责】比较三种分块布局输出的完整 8K 诊断图，并独立检查子像素覆盖规则。
+# 【上游入口与下游输出】在独立目录启动工作台导出器，读取 PNG 并输出逐网格像素和边界验证记录。
+# 【线程模型与不变量】各次导出独占新文件；必须拒绝覆盖，RGB 结果与首张全图逐字节一致。
+# 【安全修改指南】仅核验 Linux CPU 工作台的自有校准几何，不等同游戏内镜头、GPU 或 Windows 真机。
 """Validate real workshop still export against two different grids and independent filters."""
 
 from hashlib import file_digest, sha256
