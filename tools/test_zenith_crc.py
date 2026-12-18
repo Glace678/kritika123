@@ -6,6 +6,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+from itertools import product
 from pathlib import Path
 import sys
 
@@ -38,9 +39,34 @@ def names():
     yield "🪐" * 2048
 
 
+def check_ascii_parser():
+    require(chd_hash.native_ascii is not None)
+    alphabet = tuple(chr(value) for value in range(128))
+    samples = product(alphabet, repeat=2)
+    for pair in samples:
+        name = "".join(pair)
+        try:
+            original = chd_hash.canonical(name).encode("utf-8")
+        except ValueError as expected:
+            try:
+                chd_hash.key_hash(name)
+            except ValueError as rejected:
+                require(str(expected) == str(rejected))
+                continue
+            raise ValueError("invalid ASCII path was accepted")
+        require(chd_hash.key_hash(name) == chd_hash.xxh64(original))
+    for raw in (b"Upper/asset", b"scene\\asset", b"scene//key", b"a" * 2049):
+        try:
+            chd_hash.native_ascii(raw)
+        except ValueError:
+            continue
+        raise ValueError("non-normalized ASCII was accepted by native interface")
+
+
 def check_names(native):
     cases = list(names())
     if native:
+        check_ascii_parser()
         require(chd_hash.native_key is not None)
         for n in range(130):
             raw = bytes(range(n))

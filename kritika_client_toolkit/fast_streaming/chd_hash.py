@@ -102,15 +102,22 @@ try:
     from ._zenith_crc import backend, crc32c as native_crc
     from . import _zenith_crc as extension
     native_key = getattr(extension, "path_hash", None)
+    native_ascii = getattr(extension, "validated_ascii_path_hash", None)
 except ModuleNotFoundError as error:
     if error.name != __package__ + "._zenith_crc":
         raise
     backend = "python"
     native_crc = None
     native_key = None
+    native_ascii = None
 
 
 def key_hash(path):
+    if native_ascii is not None and sys.byteorder == "little" and type(path) is str and path.isascii():
+        if not 0 < len(path) <= 2048:
+            raise ValueError("invalid key length")
+        normalized = path.replace("\\", "/").lower().encode("ascii")
+        return native_ascii(normalized)
     data = canonical(path).encode("utf-8")
     if native_key is not None and sys.byteorder == "little" and len(data) <= 8192:
         return native_key(data)

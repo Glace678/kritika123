@@ -125,8 +125,44 @@ PyObject* pathHash(PyObject*, PyObject* bytes) {
     return PyLong_FromUnsignedLongLong(zenith::stream::xxh64(input));
 }
 
+bool boundary(unsigned char value) {
+    return value == ' ' || value == '.' || value == '/';
+}
+
+PyObject* validatedAsciiPathHash(PyObject*, PyObject* bytes) {
+    if (!PyBytes_CheckExact(bytes)) {
+        PyErr_SetString(PyExc_TypeError, "expected an immutable byte path");
+        return nullptr;
+    }
+    const auto size = PyBytes_GET_SIZE(bytes);
+    if (size < 1 || size > 2048) {
+        PyErr_SetString(PyExc_ValueError, "invalid key length");
+        return nullptr;
+    }
+    const auto* name = reinterpret_cast<const Byte*>(PyBytes_AS_STRING(bytes));
+    bool hasBoundary = boundary(name[0]) || boundary(name[size - 1]);
+    Byte previous = 0;
+    for (Py_ssize_t i = 0; i < size; ++i) {
+        const Byte value = name[i];
+        if (value < 32 || value == ':' || value > 127) {
+            PyErr_SetString(PyExc_ValueError, "invalid key");
+            return nullptr;
+        }
+        const bool notNormalized = value == '\\' || (value >= 'A' && value <= 'Z');
+        hasBoundary |= notNormalized || (previous == '/' && boundary(value))
+            || (value == '/' && boundary(previous));
+        previous = value;
+    }
+    if (hasBoundary) {
+        PyErr_SetString(PyExc_ValueError, "noncanonical key");
+        return nullptr;
+    }
+    return pathHash(nullptr, bytes);
+}
+
 PyMethodDef api[] = {
     {"path_hash", pathHash, METH_O, "XXH64 of a canonical byte key, seed zero."},
+    {"validated_ascii_path_hash", validatedAsciiPathHash, METH_O, "Validate and hash normalized ASCII."},
     {"crc32c", checked, METH_O, "CRC32C with local CPU dispatch."},
     {"scalar", reference, METH_O, "Portable CRC32C for independent checks."},
     {nullptr, nullptr, 0, nullptr}
