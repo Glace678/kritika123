@@ -3,12 +3,15 @@
 # 【线程模型与不变量】顺序执行；不以合成驱动输出冒充硬件支持或游戏启动。
 # 【安全修改指南（供人类与轻量 AI 阅读）】保留多卡、版本、回退和目录拒绝场景；实机验收另做。
 
+from hashlib import sha256
 from pathlib import Path
 import os
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import json
 import subprocess
 
@@ -132,6 +135,107 @@ class LinuxRules(unittest.TestCase):
             os.link(first, first.parent / "second")
             with self.assertRaises(ValueError):
                 launch.checked(first.parent, "a")
+
+
+def header_only(dll=False):
+    # Production verifier reads these headers only. This fixture has no sections, entry point or code.
+    image = bytearray(64)
+    image[:2] = b"MZ"
+    struct.pack_into("<I", image, 60, 64)
+    flags = 0x2002 if dll else 2
+    return bytes(image) + b"PE\0\0" + struct.pack("<HHIIIHHH", 332, 0, 0, 0, 0, 96, flags, 267)
+
+
+class PinnedConfiguration(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.game = self.root / "kritika_test"
+        self.game.mkdir(mode=0o700)
+        original = Path(__file__).resolve().parents[2] / "kritika_test"
+        names = ("SYSTEMCONFIG.XML", "worldlist.xml", "patchconfig.INI")
+        self.names = dict(zip(launch.FILES, names))
+        for name, alternate in self.names.items():
+            content = (original / name).read_bytes()
+            self.assertEqual(sha256(content).hexdigest(), launch.FILES[name])
+            (self.game / alternate).write_bytes(content)
+        self.exe = self.game / "JFZR.exe"
+        self.exe.write_bytes(header_only())
+        self.pin = sha256(header_only()).hexdigest()
+
+    def verify(self, dxvk=None):
+        return launch.verify_copy(self.game, self.pin, dxvk)
+
+    def test_all_three_fold_and_real_plan_uses_approved_basename(self):
+        exe, config = self.verify()
+        self.assertEqual((exe, config), (self.exe, self.game / "SYSTEMCONFIG.XML"))
+        args = options()
+        args.isolated_copy = self.game
+        args.game_sha256 = self.pin
+        args.new_state = self.root / "fresh"
+        with patch.object(launch, "provider", return_value=("wine", Path("/fixture/wine"))), patch.object(
+            launch, "local_socket", return_value="unix:/fixture/pulse"
+        ), patch.object(launch.subprocess, "run", side_effect=AssertionError("plan ran a process")):
+            result = launch.plan(args, surface(False, True))
+        self.assertEqual(result.command, ("/fixture/wine", str(self.exe), "--config", config.name))
+        self.assertFalse(args.new_state.exists())
+        self.assertFalse(result.description["formal_acceptance"])
+
+    def test_candidate_with_wrong_content_and_each_duplicate_is_rejected(self):
+        for name, alternate in self.names.items():
+            tested = self.game / alternate
+            content = tested.read_bytes()
+            with self.subTest(name=name):
+                tested.write_bytes(content + b"example")
+                with self.assertRaisesRegex(ValueError, "unexpected content"):
+                    self.verify()
+                tested.write_bytes(content)
+                extra = self.game / name
+                extra.write_bytes(content)
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+                    self.verify()
+                extra.unlink()
+                self.verify()
+
+    def test_case_variants_do_not_relax_type_link_or_permissions(self):
+        target = self.game / "SYSTEMCONFIG.XML"
+        saved = self.root / "configuration data"
+        target.rename(saved)
+        target.symlink_to(saved)
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            self.verify()
+        target.unlink()
+        target.mkdir()
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            self.verify()
+        target.rmdir()
+        os.link(saved, target)
+        with self.assertRaisesRegex(ValueError, "linked or shared writable"):
+            self.verify()
+        target.unlink()
+        saved.rename(target)
+        target.chmod(0o620)
+        with self.assertRaisesRegex(ValueError, "linked or shared writable"):
+            self.verify()
+
+    def test_binary_name_and_dxvk_pin_are_still_strict(self):
+        renamed = self.exe.with_name("jfzr.EXE")
+        self.exe.rename(renamed)
+        with self.assertRaisesRegex(ValueError, "JFZR.exe"):
+            self.verify()
+        renamed.rename(self.exe)
+        dxvk = self.game / "d3D9.DLL"
+        dxvk.write_bytes(header_only(dll=True))
+        pin = sha256(header_only(dll=True)).hexdigest()
+        with self.assertRaisesRegex(ValueError, "unexpected local D3D9"):
+            self.verify()
+        with self.assertRaisesRegex(ValueError, "d3d9.dll"):
+            self.verify(pin)
+        dxvk.rename(dxvk.with_name("d3d9.dll"))
+        self.verify(pin)
+        with self.assertRaisesRegex(ValueError, "unexpected content"):
+            self.verify("0" * 64)
 
 
 if __name__ == "__main__":

@@ -39,8 +39,11 @@ def exact_root(path):
 
 def checked(root, name):
     matches = [p for p in root.iterdir() if p.name.casefold() == name.casefold()]
-    path = root / name
-    require(matches == [path] and not path.is_symlink() and path.is_file(), "missing or ambiguous " + name)
+    require(len(matches) == 1, "missing or ambiguous " + name)
+    path = matches[0]
+    # The three pinned configuration files are data. Runtime binaries must keep their exact names.
+    allowed = path.name.isascii() if name in FILES else path.name == name
+    require(allowed and not path.is_symlink() and path.is_file(), "missing or ambiguous " + name)
     details = path.stat()
     require(details.st_nlink == 1 and not details.st_mode & 0o022, "linked or shared writable " + name)
     require(0 < details.st_size <= 256 << 20, "invalid size: " + name)
@@ -78,8 +81,12 @@ def verify_copy(root, pin, dxvk):
     require(location.name == "kritika_test", "expected a dedicated kritika_test copy")
     require(location.stat().st_uid == os.getuid() and not location.stat().st_mode & 0o022,
             "expected a local, privately managed copy")
+    config = None
     for name, digest in FILES.items():
-        verify_hash(checked(location, name), digest)
+        selected = checked(location, name)
+        verify_hash(selected, digest)
+        if name == "systemconfig.xml":
+            config = selected
     exe = checked(location, "JFZR.exe")
     verify_hash(exe, pin)
     verify_x86(exe, False)
@@ -89,7 +96,8 @@ def verify_copy(root, pin, dxvk):
         dll = checked(location, "d3d9.dll")
         verify_hash(dll, dxvk)
         verify_x86(dll, True)
-    return exe
+    require(config is not None, "missing launch configuration")
+    return exe, config
 
 
 def new_state(path, game):
@@ -158,13 +166,13 @@ def plan(args, host):
     pulse = local_socket()
     require(pulse and host.pulse_service != "unconfirmed", "no local PulseAudio or PipeWire-Pulse evidence")
     kind, loader = provider(args)
-    exe = verify_copy(args.isolated_copy, args.game_sha256, args.dxvk_sha256)
+    exe, config = verify_copy(args.isolated_copy, args.game_sha256, args.dxvk_sha256)
     new_state(args.new_state, exe.parent)
     renderer = rendering(kind, args, host)
     argv = [str(loader)]
     if kind == "proton":
         argv.append("run")
-    argv.extend((str(exe), "--config", "systemconfig.xml"))
+    argv.extend((str(exe), "--config", config.name))
     values = environment(kind, args, renderer, pulse)
     info = host.report()
     info.update(engine=kind, requested_renderer=renderer, requested_rate_hz=48000,
