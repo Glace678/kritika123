@@ -2,9 +2,9 @@
 // 【上游入口与下游输出】由 make projection_check 调用，比较五个输出数组与湿格计数。
 // 【线程模型与不变量】每个进程串行测试；作用域外输入和末端哨兵不得被写入。
 // 【安全修改指南】保留强制标量路径；不要把双精度守恒量提前转换成单精度。
+#include "../../zenith/physics/portable_bits.hpp"
 #include "../../engine_physics_next/water_projection.hpp"
 #include <array>
-#include <bit>
 #include <cfenv>
 #include <cstdio>
 #include <cstring>
@@ -61,7 +61,7 @@ static bool compare(const std::vector<Cell> &cells, const Buffers &input, int co
 
 static void setHistory(Buffers &previous, unsigned i, int fixture, double random)
 {
-    const auto quiet = std::bit_cast<float>(UINT32_C(0x7fc12345));
+    const auto quiet = zenith::bits::copy<float>(UINT32_C(0x7fc12345));
     previous[0][i] = fixture == 2 && i % 5 == 0 ? quiet : float(.27 - random);
     previous[4][i] = float(.03 * random);
     if (fixture == 2 && i % 3 == 0)

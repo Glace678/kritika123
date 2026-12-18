@@ -1,0 +1,200 @@
+"""【模块职责】用本机有沙箱的 Chromium 实点工坊快门并验证有区分度的拓扑、选帧和蒙皮。
+【上游入口与下游输出】只用自有几何夹具与现有进程内工坊；浏览器下载仅保存在新临时目录。
+【线程模型与不变量】单 HTTP 服务及后台快门，阻断页面的非回环请求，不安装或下载浏览器。
+【安全修改指南】使用已验证的本机浏览器，不关沙箱；此证据不是原生游戏画面。
+"""
+
+import argparse
+from contextlib import contextmanager
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import tempfile
+import threading
+
+import numpy as np
+from PIL import Image
+
+from test_zenith_workshop_shutter import server
+from zenith.mesh.analytic import sphere
+from zenith.mesh.native import Surface
+from zenith.mesh.refine import refine
+from zenith.mesh.rig import Motion, posed
+from zenith.optics.tiled_photo import fitted
+
+
+def own_lod_motion():
+    points, faces, uv = sphere(5, 8, irregular=.9, azimuth_bias=.83)
+    points *= [.76, 1.4, .53]
+    points[2, 1] += .15
+    normals = points / np.linalg.norm(points, axis=1)[:, None]
+    weights = np.repeat([[.4, .6]], len(points), axis=0)
+    material = np.zeros(len(faces), dtype=np.int64)
+    model = Surface("Self-owned two-joint test", "", points, normals, faces,
+                    uv, weights, np.arange(2), material, True)
+    skin = np.repeat(np.eye(4)[None, None, :, :], 4, axis=0).reshape((2, 2, 4, 4))
+    turn = np.deg2rad(62.)
+    cosine, sine = np.cos(turn), np.sin(turn)
+    skin[1, 0, :2, :2] = [[cosine, -sine], [sine, cosine]]
+    skin[1, 1, :2, :2] = [[cosine, sine], [-sine, cosine]]
+    skin[1, 1, 0, 3] = .22
+    original = sha256(points.tobytes()).hexdigest()
+    return Motion(model, skin, ("owned-one", "owned-two"), 30.,
+                  {"frames": 2, "sourceSha256": {"ownedProceduralSource": original}})
+
+
+def framing_witness(motion, refined):
+    base = motion.source.positions
+    posed_surface = posed(refined, motion.skin[1])
+    width, height = 640, 360
+    independently_normalized = base_anchor(base, posed_surface.positions)
+    projected = diagnostic_projection(independently_normalized, width, height)
+    vertices = posed_surface.positions
+    old, *_ = fitted(refined.positions, vertices, refined.faces, width, height)
+    actual, *_ = fitted(refined.positions, vertices, refined.faces, width, height, reference=base)
+    np.testing.assert_allclose(actual, projected[refined.faces], atol=1e-12, rtol=0.)
+    shift = float(np.max(np.abs(old[..., :2] - actual[..., :2])))
+    assert shift > 1., "fixture did not distinguish the old LOD auto-framing"
+    return shift
+
+
+def base_anchor(points, vertices):
+    low = points.min(axis=0)
+    high = points.max(axis=0)
+    return (vertices - (low + high) / 2) / np.linalg.norm(high - low)
+
+
+def diagnostic_projection(points, width, height):
+    theta = 9. * np.pi / 180.
+    x = width / 2 + points[:, 0] * 1.01 * height
+    y = height / 2 + (np.cos(theta) * points[:, 1] - np.sin(theta) * points[:, 2]) * 1.01 * height
+    z = .5 - .5 * (np.sin(theta) * points[:, 1] + np.cos(theta) * points[:, 2])
+    return np.stack((x, y, z), axis=1)
+
+
+@contextmanager
+def workshop(motion):
+    with server(0, (motion, {})) as app:
+        thread = threading.Thread(target=app.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{app.server_port}"
+        finally:
+            app.shutdown()
+            thread.join(timeout=5)
+
+
+def page_for(chromium, base):
+    context = chromium.new_context(accept_downloads=True, viewport={"width": 1250, "height": 900})
+    def loopback(route):
+        if route.request.url.startswith(base + "/"):
+            route.continue_()
+        else:
+            route.abort()
+    context.route("**/*", loopback)
+    return context, context.new_page()
+
+
+def activate_motion(page, base):
+    from playwright.sync_api import expect
+
+    page.goto(base + "/zenith", wait_until="domcontentloaded")
+    expect(page.locator("#recover-motion")).not_to_have_attribute("hidden", "")
+    page.locator("summary").filter(has_text="原件动作定格").click()
+    page.locator("#recover-motion").click()
+    expect(page.locator("#motion-frame")).to_be_enabled(timeout=20000)
+
+
+def pose(page, frame, method, version, vertices):
+    from playwright.sync_api import expect
+
+    if int(page.locator("#motion-frame").input_value()) != frame:
+        locator = page.locator("#motion-frame")
+        locator.focus()
+        key = "Home"
+        if frame == 1:
+            key = "End"
+        locator.press(key)
+    if page.locator("#motion-method").input_value() != method:
+        page.locator("#motion-method").select_option(method)
+    expect(page.locator("#motion-clock")).to_contain_text(f"{frame + 1} / 2 帧", timeout=20000)
+    expect(page.locator("#motion-clock")).to_contain_text(method.upper(), timeout=20000)
+    page.locator("#mesh-version").select_option(version)
+    expect(page.locator("#metrics")).to_contain_text(f"{vertices} 顶点", timeout=20000)
+
+
+def photo(page, base, directory, index, frame, method, version):
+    from playwright.sync_api import expect
+
+    button = page.locator("#shutter-take")
+    route = base + "/zenith/shutter"
+    with page.expect_request(lambda request: request.url == route and request.method == "POST") as event:
+        button.click()
+    data = event.value.post_data_json
+    assert data["frame"] == frame and data["method"] == method and data["version"] == version
+    link = page.locator("#shutter-download")
+    expect(link).to_be_visible(timeout=120000)
+    expect(page.locator("#shutter-report")).to_contain_text(f"授权帧 {frame + 1} · {method.upper()}")
+    with page.expect_download() as event:
+        link.click()
+    download = event.value
+    assert download.suggested_filename == "zenith-8k-diagnostic.png"
+    file = directory / f"fixture-{index}.png"
+    download.save_as(file)
+    raw = file.read_bytes()
+    with Image.open(BytesIO(raw)) as image:
+        assert image.format == "PNG" and image.mode == "RGB" and image.size == (7680, 4320)
+        image.verify()
+    return sha256(raw).hexdigest()
+
+
+def witness(chromium, base, directory, motion, refined):
+    context, page = page_for(chromium, base)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        activate_motion(page, base)
+        source_count = len(motion.source.positions)
+        refined_count = len(refined.positions)
+        assert refined_count > source_count
+        cases = ((0, "lbs", "source", source_count), (0, "lbs", "refined", refined_count),
+                 (1, "lbs", "refined", refined_count), (1, "dqs", "refined", refined_count))
+        photos = []
+        for index, (frame, method, version, vertices) in enumerate(cases):
+            pose(page, frame, method, version, vertices)
+            photos.append(photo(page, base, directory, index, frame, method, version))
+        assert not errors, errors
+        assert len(set(photos)) == len(cases), "LOD, frame, or skinning choice lost in the real export"
+        return photos
+    finally:
+        context.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chromium", type=Path, required=True, help="Existing verified local Chromium executable")
+    parser.add_argument("--work", type=Path, required=True, help="Existing scratch directory")
+    args = parser.parse_args()
+    try:
+        from playwright.sync_api import sync_playwright
+    except ModuleNotFoundError:
+        parser.error("Optional browser witness requires the separately installed Playwright package")
+    motion = own_lod_motion()
+    refined, _ = refine(motion.source)
+    shift = framing_witness(motion, refined)
+    switches = ["--disable-background-networking", "--disable-component-update"]
+    with tempfile.TemporaryDirectory(prefix="zenith-ui-witness-", dir=args.work) as folder:
+        with workshop(motion) as base, sync_playwright() as suite:
+            browser = suite.chromium.launch(executable_path=str(args.chromium.resolve()), headless=True,
+                                            chromium_sandbox=True, args=switches)
+            try:
+                photos = witness(browser, base, Path(folder), motion, refined)
+                print(f"Browser {browser.version}: {len(photos)} distinct selected LOD/frame/skinning PNGs")
+                print(f"Previous 640×360 projection shifted by {shift:.3f} px; original framing matches oracle")
+                print("Ordered SHA-256:", " ".join(photos))
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    main()

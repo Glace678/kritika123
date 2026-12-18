@@ -3,9 +3,9 @@
 // 【线程模型与不变量】内部对象不跨 ABI；序列化仅取显式字段，不拷贝编译器结构体填充。
 // 【安全修改指南（供人类与轻量 AI 阅读）】标记、序号、初始值须与 DuelFrame 同步，变动后重新生成四路证据。
 #pragma once
+#include "portable_bits.hpp"
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstdint>
 #include <limits>
 
@@ -109,7 +109,7 @@ struct Snapshot
         put(value.uid, 8);
         for (double item : {value.x, value.z, value.y, value.vx, value.vz, value.vy})
         {
-            put(std::bit_cast<std::uint64_t>(item), 8);
+            put(zenith::bits::copy<std::uint64_t>(item), 8);
         }
         for (int item : value.state)
         {

@@ -25,10 +25,11 @@ LIFETIME = 300
 
 
 def raster(selection):
+    reference = None
     if selection is None:
         geometry = original_scene(False)
     else:
-        surface, skin, method = selection
+        surface, skin, method, reference = selection
         if method == "dqs":
             rendered, _ = deform(surface, skin)
         else:
@@ -36,7 +37,7 @@ def raster(selection):
         geometry = (surface.positions, rendered.positions, rendered.faces)
     with tempfile.TemporaryDirectory(prefix="zenith-shutter-") as folder:
         path = Path(folder) / "diagnostic.png"
-        export(path, geometry, 512, 96)
+        export(path, geometry, 512, 96, reference=reference)
         with path.open("rb") as source:
             data = source.read(MAX_REPLY + 1)
     if len(data) > MAX_REPLY:

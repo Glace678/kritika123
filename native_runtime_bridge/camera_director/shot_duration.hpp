@@ -3,8 +3,8 @@
 // 【线程模型与不变量】只用局部整数；非负 binary64 的位模式按数值递增，尾数乘积可精确容纳在 192 位内。
 // 【安全修改指南（供人类与轻量 AI 阅读）】更改最短或最长片长时须重验移位范围、精确等号与相邻浮点数。
 #pragma once
+#include "../../zenith/physics/portable_bits.hpp"
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -85,9 +85,9 @@ inline double minimum(double requested, double jerk)
     {
         return requested;
     }
-    const Word j = std::bit_cast<Word>(jerk);
-    Word left = std::bit_cast<Word>(requested);
-    Word right = std::bit_cast<Word>(ceiling);
+    const Word j = zenith::bits::copy<Word>(jerk);
+    Word left = zenith::bits::copy<Word>(requested);
+    Word right = zenith::bits::copy<Word>(ceiling);
     if (covers(left, j))
     {
         return requested;
@@ -105,6 +105,6 @@ inline double minimum(double requested, double jerk)
             left = middle;
         }
     }
-    return std::bit_cast<double>(right);
+    return zenith::bits::copy<double>(right);
 }
 } // namespace zenith::cinema::duration

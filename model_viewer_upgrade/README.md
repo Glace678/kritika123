@@ -123,3 +123,17 @@ python -B tools/test_zenith_tiled_photo.py --work /existing/private --receipt /e
 复跑：`node tools/test_zenith_shutter_controls.js` 验证按钮和帧冻结；
 `python -B tools/test_zenith_workshop_shutter.py` 验证真实 HTTP、生成
 三个 7680 × 4320 PNG 和临时清理。Node 控件测试不等同真实浏览器。
+
+可选真浏览器复跑（需要本机已验证的 Chromium、Playwright、NumPy 和
+Pillow，不安装或联网索取浏览器）：
+
+```sh
+WORK="$(mktemp -d "$PWD/../zenith-browser.XXXXXX")"
+TMPDIR="$WORK" OPENBLAS_NUM_THREADS=1 python -B tools/test_zenith_workshop_browser.py \
+  --chromium /path/to/verified/chromium --work "$WORK"
+```
+
+此测试保持 Chromium 沙箱，点击真实工坊控件下载四张临时图：同帧
+切换原始/细分，细分切换动画帧，同帧切换 LBS/DQS。使用同一自有
+双关节网格，并校验细分快门与预览复用原始几何范围，不因换 LOD
+重新居中或缩放。固定离屏镜头和诊断色仍有意与交互式预览不同。

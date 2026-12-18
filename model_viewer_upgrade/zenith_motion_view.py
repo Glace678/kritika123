@@ -121,4 +121,4 @@ def shutter_frame(token, frame, method, version):
         surface = refined
     require(len(surface.positions) <= 12000 and len(surface.faces) <= 20000, "Diagnostic mesh bound")
     # Freeze only this frame and the selected topology; do not retain the archive or full clip.
-    return surface, motion.skin[frame].copy(), method
+    return surface, motion.skin[frame].copy(), method, motion.source.positions.copy()

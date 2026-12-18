@@ -53,13 +53,19 @@ def subject(recovery, frame, calibration):
     return motion.source.positions, surface.positions, surface.faces
 
 
-def fitted(base, vertices, faces, width, height):
+def fitted(base, vertices, faces, width, height, *, reference=None):
     if (len(base) == 0 or vertices.shape != base.shape or base.shape[1:] != (3,)
             or not np.isfinite(base).all() or not np.isfinite(vertices).all() or np.ptp(base).max() == 0):
         raise ValueError("Unfit photograph geometry")
     if not 1 <= len(faces) <= 20000 or np.min(faces) < 0 or np.max(faces) >= len(base):
         raise ValueError("Invalid photograph triangles")
-    points = project_points(base, vertices, (width, height), np.zeros(2))
+    framing = base
+    if reference is not None:
+        if (reference.ndim != 2 or reference.shape[1] != 3 or not 1 <= len(reference) <= 12000
+                or not np.isfinite(reference).all() or np.ptp(reference).max() == 0):
+            raise ValueError("Invalid photograph framing reference")
+        framing = reference
+    points = project_points(framing, vertices, (width, height), np.zeros(2))
     if not np.isfinite(points).all() or np.max(np.abs(points[:, :2])) > 20 * max(width, height):
         raise ValueError("Photograph projection outside supported bounds")
     triangles = points[faces]
@@ -141,13 +147,13 @@ def png(out, width, height, stripes):
     return digest.hexdigest()
 
 
-def export(target, geometry, tile_width, band_height):
+def export(target, geometry, tile_width, band_height, *, reference=None):
     if not 32 <= tile_width <= 1024 or not 16 <= band_height <= 128:
         raise ValueError("Photograph tiles outside bounded layout")
     if target.suffix.casefold() != ".png" or target.exists() or target.is_symlink():
         raise ValueError("Choose a new .png file in an existing local directory")
     width, height = RESOLUTION
-    scene = fitted(*geometry, width * SAMPLES, height * SAMPLES)
+    scene = fitted(*geometry, width * SAMPLES, height * SAMPLES, reference=reference)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         temporary = Path(folder) / "still.png"
         with temporary.open("xb") as out:

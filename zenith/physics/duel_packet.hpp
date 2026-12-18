@@ -3,6 +3,7 @@
 // 【线程模型与不变量】记录格式逐字段小端，不依赖结构体填充。CRC 仅发现损坏，不验证身份或来源。
 // 【安全修改指南（供人类与轻量 AI 阅读）】仅用于自己的离线练习。不得由回放恢复线上会话、奖励、权限或存档。
 #pragma once
+#include "portable_bits.hpp"
 #include "arena.hpp"
 #include <cstring>
 #include <memory>
@@ -137,7 +138,7 @@ struct Decoder
         src += 8;
         for (double *field : {&actor.x, &actor.z, &actor.y, &actor.vx, &actor.vz, &actor.vy})
         {
-            *field = std::bit_cast<double>(wide(src));
+            *field = zenith::bits::copy<double>(wide(src));
             if (!(std::abs(*field) <= 1000.))
             {
                 return false;
