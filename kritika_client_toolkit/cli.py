@@ -14,6 +14,7 @@ def main():
     import zenith_audio
     import zenith_physics
     import zenith_duel_caption_view
+    import zenith_duel_ghost
     import zenith_pad_command
     import zenith_linux_fold
     import zenith_stage_ground
@@ -25,6 +26,7 @@ def main():
     commands = parser.add_subparsers(required=True)
     zenith_physics.register(commands)
     zenith_duel_caption_view.register(commands)
+    zenith_duel_ghost.register(commands)
     zenith_audio.register(commands)
     zenith_pad_command.register(commands)
     zenith_linux_fold.register(commands)
