@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>本机网格双侧切割</title>
+<style>
+body{font:16px system-ui;background:#131827;color:#eee;margin:2rem}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem}
+label{display:inline-block;margin:.4rem} input[type=number]{width:6rem}
+canvas{width:100%;max-width:720px;background:#171f30} pre{white-space:pre-wrap}
+</style>
+<h1>本机网格双侧切割</h1>
+<p><a href="/zenith">返回原网格工坊</a>。仅允许启动时明确授权的静态 FE126；不修改输入或游戏文件。</p>
+<form id="cut-form">
+<label>选择 .Mesh <input id="cut-file" type="file" accept=".Mesh,.mesh" required></label>
+<label>法向 X <input id="cut-x" type="number" step="any" value="0" required></label>
+<label>Y <input id="cut-y" type="number" step="any" value="0" required></label>
+<label>Z <input id="cut-z" type="number" step="any" value="1" required></label>
+<label>距离 <input id="cut-d" type="number" step="any" value="0" required></label>
+<button>计算两个封闭半体</button>
+</form>
+<pre id="cut-report" role="status">尚未计算。橙色是原生生成的封盖。</pre>
+<main>
+<section><h2>下半体</h2><canvas id="lower" width="720" height="560"></canvas></section>
+<section><h2>上半体</h2><canvas id="upper" width="720" height="560"></canvas></section>
+</main>
+<script src="/zenith-cut.js" type="module"></script>

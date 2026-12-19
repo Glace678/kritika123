@@ -211,3 +211,42 @@ python -B model_viewer_upgrade/zenith_legacy_start.py --viewer-dir <本机旧工
 但不把其送入摄影棚。打开终端给出的本机地址；在原模型列表选中获准模型后点
 「Offline studio: selected owned model」。程序同时对照实际解析网格、连续顶点/索引
 拓扑和机主许可，然后送入同源已校验动作路径。原查看器的普通模型不会被改成获准对象。
+
+### 本机双侧切割（Linux，默认关闭）
+
+这不是旧的碎裂记录播放器，也不是原版游戏动作。只处理你明确拥有、预先
+批准 SHA‑256 的静态闭合 FE126 `.Mesh`。保留原索引，不修洞、不变更源
+文件；成功才显示两个独立的半体和橙色封盖。当前限 512 KiB、512 顶点、
+1,024 三角面；不支持蒙皮、原档案或商业素材。
+
+在受控 Linux 构建目录执行：
+
+```sh
+OUT="$(realpath -- "$HOME/zenith-native")"
+make -C engine_physics_next "OUT=$OUT" "$OUT/libkritika_physics_next.so"
+sha256sum "$OUT/libkritika_physics_next.so" /path/to/your-authored.Mesh
+python3 -B model_viewer_upgrade/p9_workshop.py \
+  --cut-library "$OUT/libkritika_physics_next.so" \
+  --cut-library-sha256 "$CUT_LIBRARY_SHA256" \
+  --cut-mesh-sha256 "$MESH_SHA256"
+```
+
+用输出的本机端口打开 `/zenith`，点击 **Local FE126 sealed mesh cut**，
+选取同一份网格并输入平面法向和距原点的平面常数。有两件以上自有素材时
+可重复提供 `--cut-mesh-sha256`。不提供这些参数时不加载库、不公开入口。
+只在工坊同源解析选定字节，不接受 HTTP 文件路径，不对外监听。响应的
+摘要用于确认收到的内容未变，不是对服务器身份的证明。界面实测单次耗时
+不是 500 次性能验收，也不代表原版客户端、Windows 或实服已通过。
+
+本仓持久回归：
+
+```sh
+python3 -B model_viewer_upgrade/test_zenith_cut.py
+python3 -B model_viewer_upgrade/test_zenith_cut_browser.py \
+  --chromium /path/to/verified/chromium --library "$OUT/libkritika_physics_next.so" \
+  --library-sha256 "$CUT_LIBRARY_SHA256" --output /path/to/new-isolated-directory
+```
+
+浏览器测试只为第一方程序生成带孔网格，不需任何以前的证据、截图或商业
+素材。它会分别检查默认/开启、两个 WebGL 半体、原生封盖孔洞、合法未击中、
+开口及未授权输入、原查看器与旧碎裂路径。
