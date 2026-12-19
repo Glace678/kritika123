@@ -70,10 +70,10 @@ struct Poly
         faces[n++] = f;
     }
 
-    void init()
+    void init(Site half)
     {
         n = 0;
-        constexpr Site axes[] = {{.48, 0, 0}, {0, .48, 0}, {0, 0, .48}};
+        const Site axes[] = {{half.x, 0, 0}, {0, half.y, 0}, {0, 0, half.z}};
         for (int a = 0; a < 3; ++a)
         {
             for (double sign : {-1., 1.})
@@ -234,6 +234,17 @@ struct Shard
     }
 };
 
+struct FractureBox
+{
+    Site half{.48, .48, .48};
+    Site inner{.46, .46, .46};
+
+    double volume() const
+    {
+        return (2 * half.x) * (2 * half.y) * (2 * half.z);
+    }
+};
+
 struct Fracture
 {
     static_assert(F < 32);
@@ -243,9 +254,9 @@ struct Fracture
     double residual[4]{};
     int bonds = 0;
 
-    static void build(Poly &cell, const Site *seeds, int owner)
+    static void build(Poly &cell, const Site *seeds, int owner, Site half)
     {
-        cell.init();
+        cell.init(half);
         const auto a = seeds[owner];
         for (int j = 0; j < F; ++j)
         {
@@ -259,6 +270,11 @@ struct Fracture
 
     void split(Random &random)
     {
+        split(random, FractureBox{});
+    }
+
+    void split(Random &random, const FractureBox &bounds)
+    {
         if (broken)
         {
             throw "cannot reuse an active fracture";
@@ -266,7 +282,7 @@ struct Fracture
         std::array<Site, F> seeds;
         for (auto &q : seeds)
         {
-            q = {.46 * random.both(), .46 * random.both(), .46 * random.both()};
+            q = {bounds.inner.x * random.both(), bounds.inner.y * random.both(), bounds.inner.z * random.both()};
         }
         std::array<Site, F> centers;
         for (int epoch = 0; epoch <= 3; ++epoch)
@@ -274,7 +290,7 @@ struct Fracture
             for (int i = 0; i < F; ++i)
             {
                 Poly cell;
-                build(cell, seeds.data(), i);
+                build(cell, seeds.data(), i, bounds.half);
                 centers[i] = cell.centroid(seeds[i]);
                 const Site move = centers[i] - seeds[i];
                 residual[epoch] += move.dot(move);
@@ -287,7 +303,7 @@ struct Fracture
             seeds = centers;
         }
         checkGraph();
-        constexpr double volume = .96 * .96 * .96;
+        const double volume = bounds.volume();
         if (std::abs(total - volume) >= 1.e-5 * volume)
         {
             throw "fragment volume lost";

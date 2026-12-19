@@ -236,6 +236,10 @@ def dispatch(api, data, args):
         from zenith_physics_slice import slice_mesh
 
         return slice_mesh(api, data, args.operator == "slice-room")
+    if args.operator == "scene-strike":
+        from zenith_scene_strike import strike_scene
+
+        return strike_scene(api, data)
     if args.operator == "sweep":
         from zenith_physics_sweep import sweep
 
@@ -283,7 +287,7 @@ def run(args):
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
     additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera", "shot", "labels", "cloth")
-    parser.add_argument("operator", choices=modes + additional + ("replay",))
+    parser.add_argument("operator", choices=modes + additional + ("replay", "scene-strike"))
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")

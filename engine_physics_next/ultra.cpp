@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】新增持久物理量须同时更新有效性检查、快照与双运行复核。
 #include "solid.hpp"
 #include "textile.hpp"
+#include "scene_swing.hpp"
 #include "../zenith/physics/fabric_solver.hpp"
 #include <memory>
 #include "ultra.h"
@@ -26,6 +27,7 @@ struct Room
     KpuFabricPose samples[2]{};
     bool queued = false;
     Mannequin dolls[R];
+    SwingScene scene;
     uint32_t tick = 0;
     uint64_t nanos = 0;
     bool bad = false;
@@ -52,15 +54,23 @@ struct Room
             lake.displace(128 * N + 128, .19f);
         }
 
-        blocks.step(lake, random, tick);
+        if (scene.bound)
+        {
+            scene.act(blocks, dolls, random);
+        }
+        blocks.step(lake, random, tick, !scene.bound);
         for (int j = 0; j < R; ++j)
         {
-            dolls[j].move(tick, j, lake);
+            dolls[j].move(tick, j, lake, !scene.bound);
         }
 
         fabric.step(tick, lake);
         lake.step(tick, random);
         ++tick;
+        if (scene.bound)
+        {
+            scene.observe(blocks, dolls, tick);
+        }
         return true;
     }
     bool valid() const
@@ -242,6 +252,23 @@ struct Room
         copy(queued);
         copy(samples);
     }
+    template <class Copy> void saveScene(Copy &copy) const
+    {
+        if (!scene.bound)
+        {
+            return;
+        }
+        constexpr uint32_t sceneVersion = 5;
+        copy(sceneVersion);
+        copy(scene.pillar);
+        copy(scene.box.half);
+        copy(scene.box.inner);
+        copy(scene.from);
+        copy(scene.to);
+        copy(scene.strength);
+        copy(scene.pending);
+        copy(scene.last);
+    }
     size_t dump(void *dest, size_t n) const
     {
         static_assert(sizeof(V) == 12 && sizeof(Q) == 16 && sizeof(Mannequin::Joint) == 52);
@@ -313,6 +340,7 @@ struct Room
             copy(point.jn);
             copy(point.jt);
         }
+        saveScene(copy);
         return end;
     }
 };
@@ -480,6 +508,38 @@ extern "C" int kpu_shard(void *obj, uint32_t index, KpuShardView *out, uint32_t 
     }
     std::copy_n(scene.residual, 4, view.residual);
     *out = view;
+    return 1;
+}
+
+extern "C" int kpu_room_bind_pillar(void *world, const double center[3], const double half[3])
+{
+    auto *room = static_cast<Room *>(world);
+    if (!room || room->bad || room->tick || room->scene.bound || !scenePoint(center) || !half)
+    {
+        return 0;
+    }
+    return room->scene.place(ultra::world(center), {half[0], half[1], half[2]});
+}
+
+extern "C" int kpu_room_drive_swing(void *world, const double from[3], const double to[3], double impulse)
+{
+    auto *room = static_cast<Room *>(world);
+    const bool validSegment = scenePoint(from) && scenePoint(to) && impulse > 0 && impulse <= 24.;
+    if (!room || room->bad || !room->scene.bound || !validSegment)
+    {
+        return 0;
+    }
+    return room->scene.enqueue(ultra::world(from), ultra::world(to), float(impulse));
+}
+
+extern "C" int kpu_room_read_swing(void *world, KpuSwingFrame *out, uint32_t bytes)
+{
+    const auto *room = static_cast<const Room *>(world);
+    if (!room || room->bad || !room->scene.bound || !out || bytes != sizeof(*out))
+    {
+        return 0;
+    }
+    *out = room->scene.last;
     return 1;
 }
 

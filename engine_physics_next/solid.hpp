@@ -84,12 +84,17 @@ struct Solid
     }
     void impact(V pos, V change, Random &r)
     {
+        impact(pos, change, r, FractureBox{});
+    }
+
+    void impact(V pos, V change, Random &r, const FractureBox &bounds)
+    {
         if (block.broken || mag2(change) < 25.f)
         {
             return;
         }
 
-        block.split(r);
+        block.split(r, bounds);
         active = bodies;
         for (int i = B; i < bodies; i++)
         {
@@ -615,9 +620,9 @@ struct Solid
         grid.next[i] = grid.head[x + 32 * z];
         grid.head[x + 32 * z] = i;
     }
-    void step(Water &water, Random &r, uint32_t tick)
+    void step(Water &water, Random &r, uint32_t tick, bool legacyScene = true)
     {
-        if (tick == 18)
+        if (legacyScene && tick == 18)
         {
             impact({6.4f, 1.65f, 6.4f}, {2, -7, 0}, r);
         }

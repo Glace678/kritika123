@@ -36,7 +36,7 @@ struct Mannequin
             bone[j].p = bone[parent[j]].p + rest[j];
         }
     }
-    void move(int frame, int i, Water &water)
+    void move(int frame, int i, Water &water, bool legacyScene)
     {
         float t = frame * dt, s = std::sin(t * 6.f + i);
         auto &hip = bone[0];
@@ -44,7 +44,7 @@ struct Mannequin
                   6.4f + (i / 2 ? 1.6f : -1.6f)};
         hip.v += ((goal - hip.p) * 195.f - hip.v * 19.f + V{0, -g, 0}) * dt;
         hip.p += hip.v * dt;
-        if ((frame + 61 * i) % 240 == 0)
+        if (legacyScene && (frame + 61 * i) % 240 == 0)
         {
             hip.v.x += 1.75f;
             hip.omega.z += 7.5f;
@@ -68,7 +68,7 @@ struct Mannequin
             Q goal = a.q * Q::axis({1, 0, 0}, wanted);
             Q error = goal * b.q.conj();
             b.omega += (error.a * (error.s >= 0 ? 180.f : -180.f) - b.omega * 12.f) * dt;
-            if ((frame + 61 * i) % 240 == 0)
+            if (legacyScene && (frame + 61 * i) % 240 == 0)
             {
                 b.omega.y += k % 2 ? 11.f : -11.f;
             }
