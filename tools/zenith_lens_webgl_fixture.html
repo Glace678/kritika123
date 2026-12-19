@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- 【模块职责】用生产 ThinLens 模块渲染原创深度夹具。 -->
+<!-- 【上游入口与下游输出】指定本机受信任模块，从真实 WebGL2 读取 RGBA8。 -->
+<!-- 【线程模型与不变量】仅使用同源测试文件；一个浏览器上下文一次创建一组固定纹理。 -->
+<!-- 【安全修改指南】不使用原版资源或账户；不能据此宣称所有材质或 Windows 已验证。 -->
+<meta charset="utf-8">
+<pre id="receipt"></pre>
+<script type="module">
+const receipt = document.querySelector("#receipt");
+const WIDTH = 512;
+const HEIGHT = 64;
+const LEFT = 256;
+const CY = 32;
+
+function pixelRows(gl, left, bottom, width, height) {
+  const out = new Uint8Array(width * height * 4);
+  gl.readPixels(left, bottom, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+  const values = [];
+  for (let i = 0; i < out.length; i += 4) {
+    const red = out[i];
+    if (red !== out[i + 1] || red !== out[i + 2] || out[i + 3] !== 255) {
+      throw new Error("unexpected color or alpha in gray-scale optical fixture");
+    }
+    values.push(red);
+  }
+  return values;
+}
+
+function colorDepth(gl, x, y, width, height, value, depth) {
+  gl.scissor(x, y, width, height);
+  gl.clearColor(value, value, value, 1);
+  gl.clearDepth(depth);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+}
+
+function foreground(lens, gl, target, first, second) {
+  lens.use(true);
+  gl.viewport(0, 0, WIDTH, HEIGHT);
+  gl.enable(gl.SCISSOR_TEST);
+  colorDepth(gl, 0, 0, LEFT, HEIGHT, 0, first);
+  colorDepth(gl, LEFT, 0, WIDTH - LEFT, HEIGHT, 1, second);
+  gl.disable(gl.SCISSOR_TEST);
+  lens.render(target);
+  return pixelRows(gl, LEFT - 4, CY, 8, 1);
+}
+
+function staircase(lens, gl, difference, thin) {
+  lens.use(true);
+  gl.enable(gl.SCISSOR_TEST);
+  colorDepth(gl, 0, 0, WIDTH, HEIGHT, 1, .26);
+  for (let y = 0; y < HEIGHT; y += 1) {
+    const edge = LEFT + Math.floor((y - CY) * difference);
+    const x = thin ? edge : 0;
+    const width = thin ? 1 : edge + 1;
+    colorDepth(gl, x, y, width, 1, 0, .20);
+  }
+  gl.disable(gl.SCISSOR_TEST);
+  lens.render(1400);
+  const foreground = [];
+  const pixels = pixelRows(gl, 0, 0, WIDTH, HEIGHT);
+  for (let y = 8; y < HEIGHT - 8; y += 1) {
+    const edge = LEFT + Math.floor((y - CY) * difference);
+    for (let x = edge - 3; x <= edge; x += 1) {
+      if (thin && x !== edge) {
+        continue;
+      }
+      foreground.push(pixels[y * WIDTH + x]);
+    }
+  }
+  return foreground;
+}
+
+function border(lens, gl, x) {
+  lens.use(true);
+  gl.enable(gl.SCISSOR_TEST);
+  colorDepth(gl, 0, 0, WIDTH, HEIGHT, 1, .26);
+  colorDepth(gl, x, 0, 1, HEIGHT, 0, .20);
+  gl.disable(gl.SCISSOR_TEST);
+  lens.render(1400);
+  return pixelRows(gl, x, 8, 1, 48);
+}
+
+function sameSurface(lens, gl, dx, dy) {
+  lens.use(true);
+  gl.enable(gl.SCISSOR_TEST);
+  colorDepth(gl, 0, 0, WIDTH, HEIGHT, 0, .20);
+  for (let y = 20; y < 45; y += 1) {
+    for (let x = 241; x < 272; x += 1) {
+      const spot = Math.max(0, 1 - Math.hypot(x - 256.5, y - 32.5) / 5);
+      const z = .20 + (x - LEFT) * dx + (y - CY) * dy;
+      colorDepth(gl, x, y, 1, 1, spot, z);
+    }
+  }
+  gl.disable(gl.SCISSOR_TEST);
+  lens.render(1400);
+  return pixelRows(gl, 250, 26, 13, 13);
+}
+
+function attachments(lens, gl) {
+  lens.use(true);
+  const depthBits = gl.getFramebufferAttachmentParameter(
+    gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE);
+  const redBits = gl.getFramebufferAttachmentParameter(
+    gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_RED_SIZE);
+  lens.use(false);
+  return {depthBits, redBits};
+}
+
+async function render() {
+  const query = new URL(location.href).searchParams.get("side");
+  if (query !== "before" && query !== "after") {
+    throw new Error("expected exact test asset");
+  }
+  const {ThinLens} = await import("./" + query + ".js");
+  const canvas = document.createElement("canvas");
+  document.body.append(canvas);
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+  const gl = canvas.getContext("webgl2");
+  if (!gl) {
+    throw new Error("real WebGL2 context is required");
+  }
+  const lens = new ThinLens(gl, WIDTH, HEIGHT);
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return {
+    renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    version: gl.getParameter(gl.VERSION),
+    format: attachments(lens, gl),
+    dimensions: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+    edge: foreground(lens, gl, 1400, .20, .26),
+    reverse: foreground(lens, gl, 1400, .26, .20),
+    focus: foreground(lens, gl, 1050, .20, .20),
+    outerFocus: foreground(lens, gl, 1080, .26, .26),
+    distantFocus: foreground(lens, gl, 1360, .82, .82),
+    nearBlur: foreground(lens, gl, 1400, .20, .20),
+    farBlur: foreground(lens, gl, 985, .26, .26),
+    slope: sameSurface(lens, gl, .001, 0),
+    oblique: sameSurface(lens, gl, -.001, .00075),
+    flat: sameSurface(lens, gl, 0, 0),
+    stairs: staircase(lens, gl, .65, false),
+    thin: staircase(lens, gl, .2, true),
+    thinSteep: staircase(lens, gl, -.71, true),
+    leftBorder: border(lens, gl, 0),
+    rightBorder: border(lens, gl, WIDTH - 1),
+    error: gl.getError(),
+  };
+}
+
+try {
+  receipt.textContent = JSON.stringify(await render());
+} catch (error) {
+  receipt.textContent = JSON.stringify({failure: String(error.stack || error)});
+}
+</script>

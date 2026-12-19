@@ -56,19 +56,83 @@ const CIRCLE_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D colors;
-uniform sampler2D depths;
+uniform highp sampler2D depths;
 uniform vec2 resolution;
 uniform vec2 lens;
 uniform float focus;
 out vec4 pixel;
-float diameter(float distance) {
-  return abs(lens.x*lens.x*(distance-focus)/(lens.y*distance*(focus-lens.x)));
+float radiusPixels(float distance) {
+  // D24 plus binary32 rounding cannot distinguish smaller focus offsets.
+  float offset = abs(distance - focus);
+  if (offset <= 0.00025) {
+    return 0.0;
+  }
+  float diameter = lens.x * lens.x * offset / (lens.y * distance * (focus - lens.x));
+  return min(12.0, 0.5 * diameter * resolution.x / 36.0);
+}
+// A depth extremum has no consistent one-sided slope. In particular a thin
+// silhouette with background on both sides must not extrapolate either jump.
+float limitedSlope(float before, float after) {
+  if (sign(before) != sign(after)) {
+    return 0.0;
+  }
+  return sign(before) * min(abs(before), abs(after));
+}
+float depthAt(ivec2 position, ivec2 limit) {
+  return texelFetch(depths, clamp(position, ivec2(0), limit), 0).r;
+}
+float localSlope(ivec2 origin, ivec2 axis, ivec2 limit, float center) {
+  ivec2 lo = origin - axis;
+  ivec2 hi = origin + axis;
+  float nearDepth = depthAt(lo, limit);
+  float farDepth = depthAt(hi, limit);
+  float before = center - nearDepth;
+  float after = farDepth - center;
+  if (any(lessThan(lo, ivec2(0)))) {
+    return limitedSlope(after, depthAt(hi + axis, limit) - farDepth);
+  }
+  if (any(greaterThan(hi, limit))) {
+    return limitedSlope(nearDepth - depthAt(lo - axis, limit), before);
+  }
+  return limitedSlope(before, after);
+}
+void accumulate(vec2 coord, vec2 slope, float center, inout vec3 sum, inout float mass) {
+  vec2 index = coord * resolution - 0.5;
+  ivec2 start = ivec2(floor(index));
+  vec2 fraction = fract(index);
+  ivec2 limit = ivec2(resolution) - 1;
+  ivec2 origin = ivec2(gl_FragCoord.xy);
+  for (int y = 0; y < 2; ++y) {
+    for (int x = 0; x < 2; ++x) {
+      ivec2 texel = clamp(start + ivec2(x, y), ivec2(0), limit);
+      float depth = depthAt(texel, limit);
+      vec2 travel = vec2(texel - origin);
+      float predicted = center + dot(slope, travel);
+      // Bound D24 sample/subtraction error, including extrapolation over the tap offset.
+      float rounding = 0.00000012 * (2.0 + abs(travel.x) + abs(travel.y));
+      if (depth > max(center, predicted) + rounding) {
+        continue;
+      }
+      vec2 blend = mix(1.0 - fraction, fraction, vec2(x, y));
+      float weight = blend.x * blend.y * (1.0 - smoothstep(.04, .18, abs(depth - center)));
+      sum += texelFetch(colors, texel, 0).rgb * weight;
+      mass += weight;
+    }
+  }
 }
 void main() {
-  float center = texture(depths, uv).r;
-  vec3 base = texture(colors, uv).rgb;
+  ivec2 origin = ivec2(gl_FragCoord.xy);
+  float center = texelFetch(depths, origin, 0).r;
+  vec3 base = texelFetch(colors, origin, 0).rgb;
   float distance = 950.0 + center * 500.0;
-  float radius = min(12.0, .5 * diameter(distance) * resolution.x / 36.0);
+  float radius = radiusPixels(distance);
+  if (radius == 0.0) {
+    pixel = vec4(base, 1.0);
+    return;
+  }
+  ivec2 limit = ivec2(resolution) - 1;
+  vec2 slope = vec2(localSlope(origin, ivec2(1,0), limit, center),
+                    localSlope(origin, ivec2(0,1), limit, center));
   const vec2 offsets[8] = vec2[8](
     vec2(.95,0),vec2(0,.95),vec2(-.95,0),vec2(0,-.95),
     vec2(.52,.52),vec2(-.52,.52),vec2(.52,-.52),vec2(-.52,-.52));
@@ -76,10 +140,7 @@ void main() {
   float mass = 3.0;
   for (int i=0; i<8; ++i) {
     vec2 nearUV = uv + offsets[i] * radius / resolution;
-    float other = texture(depths, nearUV).r;
-    float weight = 1.0 - smoothstep(.04, .18, abs(other-center));
-    sum += texture(colors, nearUV).rgb * weight;
-    mass += weight;
+    accumulate(nearUV, slope, center, sum, mass);
   }
   pixel = vec4(sum / mass, 1.0);
 }

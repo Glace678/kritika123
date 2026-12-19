@@ -20,7 +20,7 @@ layout(location=0) in vec3 point;
 layout(location=1) in vec3 shadeNormal;
 layout(location=2) in vec2 outlineCode;
 layout(location=3) in vec2 textureUV;
-uniform vec2 rotation;
+uniform vec3 rotation;
 uniform float aspect;
 uniform float shell;
 out vec3 normalView;
@@ -36,7 +36,10 @@ vec3 rotate(vec3 x) {
   vec3 yaw = vec3(cs*x.x+sn*x.z, x.y, cs*x.z-sn*x.x);
   cs = cos(rotation.y);
   sn = sin(rotation.y);
-  return vec3(yaw.x, cs*yaw.y-sn*yaw.z, cs*yaw.z+sn*yaw.y);
+  vec3 pitch = vec3(yaw.x, cs*yaw.y-sn*yaw.z, cs*yaw.z+sn*yaw.y);
+  cs = cos(rotation.z);
+  sn = sin(rotation.z);
+  return vec3(cs*pitch.x-sn*pitch.y, sn*pitch.x+cs*pitch.y, pitch.z);
 }
 void main() {
   vec3 vertex = rotate(point + shell * octDirection(outlineCode));
@@ -129,7 +132,6 @@ class GeometryViewport {
     const gl = this.gl;
     const width = this.canvas.width;
     const height = this.canvas.height;
-    const radians = Math.PI / 180;
     const depthOn = byId('dof').checked;
     this.lens.use(depthOn);
     gl.useProgram(this.program);
@@ -137,8 +139,7 @@ class GeometryViewport {
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(this.uniform.aspect, width / height);
-    gl.uniform2f(this.uniform.rotation, Number(byId('rotation').value) * radians,
-      Number(byId('tilt').value) * radians);
+    this.applyRotation(this.uniform);
     if (byId('outline').checked) {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.FRONT);
@@ -194,14 +195,12 @@ class GeometryViewport {
 
   drawToBuffer(lighting, aspect) {
     const gl = this.gl;
-    const radians = Math.PI / 180;
     const uniform = lighting ? this.lightUniform : this.uniform;
     gl.useProgram(lighting ? this.lightProgram : this.program);
     this.applyDye(uniform);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uniform.aspect, aspect);
-    gl.uniform2f(uniform.rotation, Number(byId('rotation').value) * radians,
-      Number(byId('tilt').value) * radians);
+    this.applyRotation(uniform);
     if (byId('outline').checked) {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.FRONT);
@@ -211,6 +210,12 @@ class GeometryViewport {
     }
     gl.uniform1f(uniform.shell, 0);
     gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+  }
+
+  applyRotation(uniform) {
+    const radians = Math.PI / 180;
+    this.gl.uniform3f(uniform.rotation, Number(byId('rotation').value) * radians,
+      Number(byId('tilt').value) * radians, Number(byId('roll').value) * radians);
   }
 
   applyDye(uniform = this.uniform) {
@@ -595,7 +600,7 @@ function controls() {
   byId('mesh-version').addEventListener('change', renderMesh);
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
-  for (const key of ['outline', 'rotation', 'tilt', 'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3']) {
+  for (const key of ['outline', 'rotation', 'tilt', 'roll', 'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
   for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {

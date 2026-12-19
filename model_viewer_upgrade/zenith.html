@@ -37,6 +37,7 @@
 <label>轮廓 <input id="outline" type="checkbox" checked></label>
 <label>水平转角 <input id="rotation" type="range" min="-180" max="180" value="0"></label>
 <label>俯仰 <input id="tilt" type="range" min="-80" max="80" value="9"></label>
+<label>预览滚转 <input id="roll" type="range" min="-180" max="180" value="0"></label>
 <p>使用鼠标拖动改变视角。仅展示几何，不改写原始文件。</p>
 <details open><summary>8K 诊断快门</summary>
 <button type="button" id="shutter-take">导出 8K 诊断照</button>
@@ -46,7 +47,7 @@
 </details>
 <details><summary>离线镜头与染色</summary>
 <label>薄透镜景深 <input id="dof" type="checkbox"></label>
-<label>预览焦距点（毫米） <input id="focus" type="range" min="900" max="1550" value="1125"></label>
+<label>预览对焦距离（毫米） <input id="focus" type="range" min="900" max="1550" value="1125"></label>
 <label>开启三带 Oklab 预览 <input id="dye" type="checkbox"></label>
 <div class="palette"><label>带 1<input id="dye1" type="color" value="#56afbe"></label>
 <label>带 2<input id="dye2" type="color" value="#ba8bec"></label>
