@@ -8,6 +8,8 @@
 export const OKLAB_SHADER = `
 uniform bool applyDye;
 uniform vec3 dyes[3];
+uniform bool dyeSlot;
+uniform vec3 dyeSlotTarget;
 vec3 toOklab(vec3 c) {
   vec3 cone = mat3(
     0.4122214708,0.2119034982,0.0883024619,
@@ -39,6 +41,28 @@ vec3 fromOklab(vec3 v) {
 vec3 encodeSrgb(vec3 linearColor) {
   vec3 v = clamp(linearColor, 0.0, 1.0);
   return mix(1.055 * pow(v, vec3(1.0/2.4)) - .055, v * 12.92, lessThanEqual(v, vec3(.0031308)));
+}
+vec3 materialDye(vec3 base, bool displayEncoded) {
+  vec3 source = clamp(base, 0.0, 1.0);
+  if (displayEncoded) {
+    source = mix(pow((source + .055) / 1.055, vec3(2.4)), source / 12.92,
+                 lessThanEqual(source, vec3(.04045)));
+  }
+  float lightness = clamp(toOklab(source).x, 0.0, 1.0);
+  vec3 target = toOklab(dyeSlotTarget);
+  float low = 0.0;
+  float high = 1.0;
+  for (int step = 0; step < 16; ++step) {
+    float scale = (low + high) * .5;
+    vec3 rgb = fromOklab(vec3(lightness, target.yz * scale));
+    if (all(greaterThanEqual(rgb, vec3(0.0))) && all(lessThanEqual(rgb, vec3(1.0)))) {
+      low = scale;
+    } else {
+      high = scale;
+    }
+  }
+  vec3 inGamut = clamp(fromOklab(vec3(lightness, target.yz * low)), 0.0, 1.0);
+  return displayEncoded ? encodeSrgb(inGamut) : inGamut;
 }
 vec3 dyed(float uv, float localLuminance) {
   int zone = min(2, int(floor(clamp(uv, 0.0, 0.999999) * 3.0)));

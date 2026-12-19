@@ -12,6 +12,7 @@ def main():
     tools = str(Path(__file__).resolve().parents[1] / "tools")
     sys.path.insert(0, tools)
     import zenith_audio
+    import zenith_duel_sound
     import zenith_physics
     import zenith_duel_caption_view
     import zenith_duel_ghost
@@ -28,6 +29,7 @@ def main():
     zenith_duel_caption_view.register(commands)
     zenith_duel_ghost.register(commands)
     zenith_audio.register(commands)
+    zenith_duel_sound.register(commands)
     zenith_pad_command.register(commands)
     zenith_linux_fold.register(commands)
     zenith_stage_ground.register(commands)

@@ -34,6 +34,16 @@
 <output id="shadow-report" role="status">关闭（不改主画面）</output>
 <p>左近级、右远级。地面检查点固定在世界坐标；移动相机改变两级深度图中心。</p></details>
 <label class="file">打开本机 FE126 网格 <input id="mesh-file" type="file" accept=".Mesh,.mesh" hidden></label>
+<details>
+<summary>仅原始网格 · 作者材质槽染色</summary>
+<label>作者绑定 JSON <input id="slot-dye-file" type="file" accept=".json"></label>
+<label>开启局部染色 <input id="slot-dye-active" type="checkbox" disabled></label>
+<label>目标材质槽 <select id="slot-dye-target"></select></label>
+<label>目标颜色 <input id="slot-dye-color" type="color" value="#ff00a0"></label>
+<output id="slot-dye-report" role="status">未绑定作者材质槽</output>
+<p>JSON 提供 format="zenith-author-slots-v1"、meshSha256、slots 名称和 spans 三角面区间，
+每段包含 start、count、slot（从零起）；必须按原三角面顺序覆盖整张网格。不是原版槽位。</p>
+</details>
 <button type="button" id="subdivide" disabled>执行曲率细分</button>
 <details><summary>原件动作定格</summary>
 <label>描述槽 <select id="motion-slot"><option>1</option><option>2</option></select></label>

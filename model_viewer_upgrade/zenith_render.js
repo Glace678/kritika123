@@ -120,7 +120,11 @@ void main() {
   if (applyDye) {
     lit = dyed(uvPreview.x, .54 + .44 * halfLambert);
   }
-  color = vec4(daylightSurface(lit + highlight, n), 1.0);
+  vec3 surface = daylightSurface(lit + highlight, n);
+  if (dyeSlot) {
+    surface = materialDye(surface, false);
+  }
+  color = vec4(surface, 1.0);
 }
 `;
 }

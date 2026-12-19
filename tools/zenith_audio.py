@@ -65,7 +65,7 @@ def new_wave(path):
         os.link(pending, path)
 
 
-def render(args, source, native):
+def render(args, source, native, score=None):
     frames = source.getnframes()
     channels = source.getnchannels()
     required = {"pass": 2, "music": 2, "source": 1, "impact": 2}
@@ -73,7 +73,7 @@ def render(args, source, native):
     ensure(source.getframerate() == RATE and source.getsampwidth() == 2, "requires 48000 Hz PCM16")
     ensure(0 < frames <= (4294967295 - 36) // 4, "WAV frame count unsupported")
     ensure(args.sound is None or args.mode == "impact", "--sound requires impact mode")
-    timeline = schedule(args.events, frames)
+    timeline = schedule(args.events, frames) if score is None else score
     events = Events(native, args.sound, args.tier)
     playback = None
     if getattr(args, "device", None) is not None:

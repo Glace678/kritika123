@@ -16,14 +16,16 @@ import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js'
 
 const byId = id => document.getElementById(id);
 const STUDIO_UNIFORMS = ['useStudio', 'studioOffset', 'studioFocal'];
-const PREVIEW_UNIFORMS = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...STUDIO_UNIFORMS,
+const PREVIEW_UNIFORMS = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', 'dyeSlot', 'dyeSlotTarget',
+  ...STUDIO_UNIFORMS,
   ...DAYLIGHT_UNIFORMS];
 const status = byId('status');
 const metrics = byId('metrics');
 const scope = byId('scope');
 const state = {file: null, view: null, atlas: null, motion: null, generation: 0, scene: 'mesh',
-  material: null, materialStatus: '未加载有机主许可的脸部材质。'};
+  material: null, materialStatus: '未加载有机主许可的脸部材质。', dyeSlots: null};
 let painter;
+let dyeSelection = 0;
 let demoMesh;
 let shadows;
 const photoMotions = new Map();
@@ -106,7 +108,11 @@ void main() {
   if (applyDye) {
     neutral = dyed(uvPreview.x, .53 + .47 * stepped + rim);
   }
-  color = vec4(daylightSurface(neutral, normal), 1.0);
+  vec3 surface = daylightSurface(neutral, normal);
+  if (dyeSlot) {
+    surface = materialDye(surface, true);
+  }
+  color = vec4(surface, 1.0);
 }
 `;
 
@@ -239,7 +245,7 @@ class GeometryViewport {
       gl.disable(gl.CULL_FACE);
     }
     gl.uniform1f(uniform.shell, 0);
-    this.drawBody();
+    this.drawBody(uniform);
     if (depthOn) {
       this.lens.render(Number(byId('focus').value));
     }
@@ -262,7 +268,7 @@ class GeometryViewport {
     const gl = this.gl;
     this.optics = new OpticsLayer(gl, this.opticSources);
     this.lightProgram = compileProgram(gl, GLSL_VERTEX, geometryLighting(this.opticSources));
-    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...STUDIO_UNIFORMS, ...DAYLIGHT_UNIFORMS];
+    const names = PREVIEW_UNIFORMS;
     this.lightUniform = Object.fromEntries(names.map(name =>
       [name, gl.getUniformLocation(this.lightProgram, name)]));
   }
@@ -357,14 +363,17 @@ class GeometryViewport {
       gl.disable(gl.CULL_FACE);
     }
     gl.uniform1f(uniform.shell, 0);
-    this.drawBody();
+    this.drawBody(uniform);
   }
 
-  drawBody() {
+  drawBody(uniform) {
     const gl = this.gl;
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
     let count = this.count;
     this.canvas.dataset.meshletSkipped = '0';
+    if (this.drawSlotDye(uniform)) {
+      return;
+    }
     const culling = this.meshlets && !byId('studio-camera').checked;
     const mode = culling ? byId('meshlet').value : 'both';
     if (mode !== 'both') {
@@ -408,6 +417,26 @@ class GeometryViewport {
   rotationAngles() {
     const radians = Math.PI / 180;
     return ['rotation', 'tilt', 'roll'].map(key => Math.fround(Number(byId(key).value) * radians));
+  }
+
+  drawSlotDye(uniform) {
+    const slots = state.dyeSlots;
+    if (this.detached || !slots || slots.mesh !== this.renderedMesh || state.motion ||
+        !byId('slot-dye-active').checked || byId('studio-camera').checked) {
+      return false;
+    }
+    const gl = this.gl;
+    if (!uniform.dyeSlot || !uniform.dyeSlotTarget) {
+      return false;
+    }
+    const slot = Number(byId('slot-dye-target').value);
+    gl.uniform3fv(uniform.dyeSlotTarget, linearColor(byId('slot-dye-color').value));
+    for (const span of slots.spans) {
+      gl.uniform1i(uniform.dyeSlot, Number(span.slot === slot));
+      gl.drawElements(gl.TRIANGLES, span.count * 3, gl.UNSIGNED_SHORT, span.start * 6);
+    }
+    gl.uniform1i(uniform.dyeSlot, 0);
+    return true;
   }
 
   applyRotation(uniform) {
@@ -558,6 +587,78 @@ function renderMesh() {
   scope.value = mesh.sourceSha256 ? 'FE126 · 仅本机几何' : '原创几何样例';
 }
 
+function clearSlots() {
+  dyeSelection++;
+  state.dyeSlots = null;
+  byId('slot-dye-file').value = '';
+  byId('slot-dye-active').checked = false;
+  byId('slot-dye-active').disabled = true;
+  byId('slot-dye-target').replaceChildren();
+  byId('slot-dye-report').value = '未绑定作者材质槽';
+}
+
+function checkedSlots(data, mesh) {
+  if (!mesh?.sourceSha256 || mesh.sourceSha256 !== data.meshSha256 || data.format !== 'zenith-author-slots-v1') {
+    throw Error('材质槽与当前原始网格不匹配。');
+  }
+  if (!Array.isArray(data.slots) || data.slots.length < 2 || data.slots.length > 8 ||
+      !Array.isArray(data.spans) || !data.spans.length || data.spans.length > 64) {
+    throw Error('材质槽数量无效。');
+  }
+  if (new Set(data.slots).size !== data.slots.length ||
+      data.slots.some(name => typeof name !== 'string' || !name.trim() || name.length > 48)) {
+    throw Error('材质槽名称无效。');
+  }
+  let covered = 0;
+  const used = new Set();
+  for (const span of data.spans) {
+    if (span.start !== covered || !Number.isSafeInteger(span.count) || span.count < 1 ||
+        !Number.isSafeInteger(span.slot) || span.slot < 0 || span.slot >= data.slots.length) {
+      throw Error('材质三角面区间不连续或无效。');
+    }
+    covered += span.count;
+    used.add(span.slot);
+  }
+  if (covered !== mesh.triangles || used.size !== data.slots.length) {
+    throw Error('材质槽未完整覆盖实际三角面。');
+  }
+  return {mesh, spans: data.spans};
+}
+
+async function loadSlots(event) {
+  const file = event.target.files[0];
+  const mesh = state.view?.source;
+  clearSlots();
+  const selection = dyeSelection;
+  if (!file) {
+    painter?.draw();
+    return;
+  }
+  try {
+    if (file.size > 16384) {
+      throw Error('材质槽文件过大。');
+    }
+    const data = JSON.parse(await file.text());
+    if (selection !== dyeSelection) {
+      return;
+    }
+    if (mesh !== state.view?.source || state.motion) {
+      throw Error('加载期间已切换网格或动作。');
+    }
+    state.dyeSlots = checkedSlots(data, mesh);
+    byId('slot-dye-target').replaceChildren(...data.slots.map((name, index) => new Option(name, index)));
+    byId('slot-dye-active').disabled = false;
+    byId('slot-dye-report').value = '已绑定 ' + data.slots.length + ' 个作者槽（仅原始网格）';
+  } catch (error) {
+    if (selection !== dyeSelection) {
+      return;
+    }
+    byId('slot-dye-report').value = error.message;
+  }
+  painter?.optics?.resetHistory();
+  painter?.draw();
+}
+
 function accepted(data) {
   state.view = data;
   byId('mesh-version').options[1].disabled = !data.refined;
@@ -571,6 +672,7 @@ async function selectFile(event) {
     return;
   }
   const generation = ++state.generation;
+  clearSlots();
   clearFaceForLoad();
   state.file = null;
   state.motion = null;
@@ -1125,6 +1227,13 @@ function controls() {
   byId('styled-take').addEventListener('click', takeStyledFrame);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
   byId('mesh-file').addEventListener('change', selectFile);
+  byId('slot-dye-file').addEventListener('change', loadSlots);
+  for (const id of ['slot-dye-active', 'slot-dye-target', 'slot-dye-color']) {
+    byId(id).addEventListener('input', () => {
+      painter?.optics?.resetHistory();
+      painter?.draw();
+    });
+  }
   byId('subdivide').addEventListener('click', refineFile);
   byId('motion-file').addEventListener('change', selectMotion);
   byId('motion-frame').addEventListener('change', chooseFrame);

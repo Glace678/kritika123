@@ -70,6 +70,17 @@ python3 -m kritika_client_toolkit audio source --library scratch-zenith/libp14mi
 素材再试听，先用原 `--output` 渲染。此工具只将原生三阶球谐／模态 DSP 的立体声结果交给声卡，
 不是原版音频事件、FMOD 回调注册或 Win11 播放证明。
 
+## 试听已确认的原创对练命中
+
+`python3 -m kritika_client_toolkit duel-sound --clip OWNED.dlr --clip-sha256 SHA
+--physics OWNED_PHYSICS.so --physics-sha256 SHA --mixer OWNED_MIXER.so --mixer-sha256 SHA --output NEW.wav`
+只读取本人开局录制。原生复演核对每个 Score 位、对方 HP 降低量和累计命中数，
+每个 60 Hz 命中时刻按 800 samples/tick 送入原混音器。打印的位置来自被击座位，
+固定作者听位与距离比例仅是试听设计，材质是原创 body 合成；不推断真实材质、耳速或原游戏音效。
+空间域是原混音器共享总线，后来命中会改变尚未结束的尾音；同帧多位置命中不作假定位，明确拒绝。
+不选择 `--device` 不发声；可改用显式 `--device default|null`。此入口不访问原游戏、
+网络、真实帐号或 FMOD，也不是 Windows 设备验证。
+
 ## 对接边界与测量解释
 
 由宿主独占启停，先停流，再调用 `kz_start(mode,48000)`（编号顺序 0 pass、1 source、2 impact、
