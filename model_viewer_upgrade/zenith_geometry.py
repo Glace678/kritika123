@@ -26,7 +26,8 @@ ASSETS = {"/zenith": ("zenith.html", "text/html; charset=utf-8"),
           "/zenith.js": ("zenith_view.js", "application/javascript"),
           "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
-          "/zenith-render.js": ("zenith_render.js", "application/javascript")}
+          "/zenith-render.js": ("zenith_render.js", "application/javascript"),
+          "/zenith-meshlet.js": ("zenith_meshlet.js", "application/javascript")}
 OPTICS_ROOT = ROOT.parent / "zenith" / "optics"
 BODY_LIMIT = 4_194_304
 VERTEX_LIMIT = 12_000

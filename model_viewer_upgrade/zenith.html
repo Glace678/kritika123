@@ -37,6 +37,9 @@
 <label>轮廓 <input id="outline" type="checkbox" checked></label>
 <label>水平转角 <input id="rotation" type="range" min="-180" max="180" value="0"></label>
 <label>俯仰 <input id="tilt" type="range" min="-80" max="80" value="9"></label>
+<label>原创球体表面显示 <select id="meshlet" disabled>
+<option value="both">双面（原预览）</option><option value="front">仅正面</option>
+<option value="cone">仅正面，保守跳过背面簇</option></select></label>
 <label>预览滚转 <input id="roll" type="range" min="-180" max="180" value="0"></label>
 <p>使用鼠标拖动改变视角。仅展示几何，不改写原始文件。</p>
 <details open><summary>8K 诊断快门</summary>

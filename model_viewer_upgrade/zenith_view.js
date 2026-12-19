@@ -8,12 +8,15 @@
 import {compileProgram, linearColor, OKLAB_SHADER, previewPalette, ThinLens} from '/zenith-optics.js';
 import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
 
+import {DemoMeshlets} from '/zenith-meshlet.js';
+
 const byId = id => document.getElementById(id);
 const status = byId('status');
 const metrics = byId('metrics');
 const scope = byId('scope');
 const state = {file: null, view: null, atlas: null, motion: null, generation: 0, scene: 'mesh'};
 let painter;
+let demoMesh;
 
 const GLSL_VERTEX = `#version 300 es
 layout(location=0) in vec3 point;
@@ -95,6 +98,8 @@ class GeometryViewport {
     this.vao = gl.createVertexArray();
     this.buffers = Array.from({length: 5}, () => gl.createBuffer());
     this.count = 0;
+    this.meshletBuffer = gl.createBuffer();
+    this.meshlets = null;
     gl.bindVertexArray(this.vao);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.037, .073, .105, 1);
@@ -110,12 +115,16 @@ class GeometryViewport {
 
   upload(mesh) {
     const gl = this.gl;
-    this.attribute(0, new Float32Array(mesh.positions), 3, gl.FLOAT, false);
+    const positions = new Float32Array(mesh.positions);
+    const indices = new Uint16Array(mesh.indices);
+    this.meshlets = mesh === demoMesh ? new DemoMeshlets(positions, indices) : null;
+    byId('meshlet').disabled = !this.meshlets;
+    this.attribute(0, positions, 3, gl.FLOAT, false);
     this.attribute(1, new Float32Array(mesh.normals), 3, gl.FLOAT, false);
     this.attribute(2, new Int16Array(mesh.oct), 2, gl.SHORT, true);
     this.attribute(3, new Float32Array(mesh.uv), 2, gl.FLOAT, false);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(mesh.indices), gl.STATIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     this.count = mesh.indices.length;
     this.draw();
   }
@@ -141,6 +150,7 @@ class GeometryViewport {
     gl.uniform1f(this.uniform.aspect, width / height);
     this.applyRotation(this.uniform);
     if (byId('outline').checked) {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.FRONT);
       gl.uniform1f(this.uniform.shell, .0055);
@@ -148,7 +158,7 @@ class GeometryViewport {
       gl.disable(gl.CULL_FACE);
     }
     gl.uniform1f(this.uniform.shell, 0);
-    gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+    this.drawBody();
     if (depthOn) {
       this.lens.render(Number(byId('focus').value));
     }
@@ -202,6 +212,7 @@ class GeometryViewport {
     gl.uniform1f(uniform.aspect, aspect);
     this.applyRotation(uniform);
     if (byId('outline').checked) {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.FRONT);
       gl.uniform1f(uniform.shell, .0055);
@@ -209,7 +220,33 @@ class GeometryViewport {
       gl.disable(gl.CULL_FACE);
     }
     gl.uniform1f(uniform.shell, 0);
-    gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
+    this.drawBody();
+  }
+
+  drawBody() {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
+    let count = this.count;
+    this.canvas.dataset.meshletSkipped = '0';
+    const mode = this.meshlets ? byId('meshlet').value : 'both';
+    if (mode !== 'both') {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+    }
+    if (mode === 'cone') {
+      const radians = Math.PI / 180;
+      const {indices, skipped} = this.meshlets.visible(Number(byId('rotation').value) * radians,
+        Number(byId('tilt').value) * radians);
+      this.canvas.dataset.meshletSkipped = String(skipped);
+      this.canvas.dataset.meshletTotal = String(this.meshlets.clusters.length);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.meshletBuffer);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STREAM_DRAW);
+      count = indices.length;
+    }
+    gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
+    if (mode !== 'both') {
+      gl.disable(gl.CULL_FACE);
+    }
   }
 
   applyRotation(uniform) {
@@ -600,7 +637,9 @@ function controls() {
   byId('mesh-version').addEventListener('change', renderMesh);
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
-  for (const key of ['outline', 'rotation', 'tilt', 'roll', 'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3']) {
+  const controls = ['outline', 'meshlet', 'rotation', 'tilt', 'roll',
+    'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3'];
+  for (const key of controls) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
   for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {
@@ -644,6 +683,7 @@ async function start() {
     byId('recover-motion').hidden = !access.enabled;
     byId('temporal-photo-controls').hidden = !access.temporalPhoto;
     if (state.generation === 0 && state.scene === 'mesh') {
+      demoMesh = data.source;
       accepted(data);
       if (painter) {
         status.textContent = '本机几何预览已就绪。可打开已持有的 FE126 网格。';
