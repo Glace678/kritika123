@@ -72,10 +72,81 @@ struct Edge
     }
 };
 
+#ifdef ZENITH_ROD_LANES
+// 只打包原顺序的四条互不接触的边，不移动任何依赖边。未知形状按标量求解。
+struct EdgeQuad
+{
+    std::array<double, 4> rest;
+    std::array<double, 4> alpha;
+    std::array<double, 4> inverse;
+    bool eligible = false;
+
+    void compile(const Edge *edges)
+    {
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            const auto &e = edges[lane];
+            for (int prior = 0; prior < lane; ++prior)
+            {
+                const auto &older = edges[prior];
+                if (e.a == older.a || e.a == older.b || e.b == older.a || e.b == older.b)
+                {
+                    return;
+                }
+            }
+            rest[lane] = e.rest;
+            alpha[lane] = e.alpha;
+            inverse[lane] = e.inverse;
+        }
+        eligible = true;
+    }
+
+    __attribute__((target("avx2")))
+    void enforce(const Edge *edges, Nodes &positions, double *tension) const
+    {
+        const Vector v0 = positions[edges[0].b] - positions[edges[0].a];
+        const Vector v1 = positions[edges[1].b] - positions[edges[1].a];
+        const Vector v2 = positions[edges[2].b] - positions[edges[2].a];
+        const Vector v3 = positions[edges[3].b] - positions[edges[3].a];
+        const auto x = _mm256_setr_pd(v0.x, v1.x, v2.x, v3.x);
+        const auto y = _mm256_setr_pd(v0.y, v1.y, v2.y, v3.y);
+        const auto z = _mm256_setr_pd(v0.z, v1.z, v2.z, v3.z);
+        const auto xy = _mm256_add_pd(_mm256_mul_pd(x, x), _mm256_mul_pd(y, y));
+        const auto squared = _mm256_add_pd(xy, _mm256_mul_pd(z, z));
+        const auto length = _mm256_sqrt_pd(_mm256_add_pd(squared, _mm256_set1_pd(1.e-24)));
+        const auto multiplier = _mm256_loadu_pd(tension);
+        const auto stretch = _mm256_sub_pd(_mm256_loadu_pd(rest.data()), length);
+        const auto loss = _mm256_mul_pd(_mm256_loadu_pd(alpha.data()), multiplier);
+        const auto correction =
+            _mm256_mul_pd(_mm256_sub_pd(stretch, loss), _mm256_loadu_pd(inverse.data()));
+        _mm256_storeu_pd(tension, _mm256_add_pd(multiplier, correction));
+        std::array<double, 4> scale;
+        _mm256_storeu_pd(scale.data(), _mm256_div_pd(correction, length));
+        const Vector directions[]{v0, v1, v2, v3};
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            const auto &e = edges[lane];
+            const auto change = directions[lane] * scale[lane];
+            if (e.a >= columns)
+            {
+                positions[e.a] = positions[e.a] - change;
+            }
+            if (e.b >= columns)
+            {
+                positions[e.b] = positions[e.b] + change;
+            }
+        }
+    }
+};
+#endif
+
 struct Pattern
 {
     std::array<Shape, tubes> cage;
     std::array<Edge, links> edges;
+#ifdef ZENITH_ROD_LANES
+    std::array<EdgeQuad, links / 4> quads;
+#endif
     std::array<double, strands> segment;
     int count = 0;
     double width = 0;
@@ -135,6 +206,12 @@ struct Pattern
             }
         }
         connect(rest);
+#ifdef ZENITH_ROD_LANES
+        for (int edge = 0; edge + 4 <= count; edge += 4)
+        {
+            quads[edge / 4].compile(edges.data() + edge);
+        }
+#endif
         return count <= links;
     }
 
@@ -280,9 +357,38 @@ struct ConstraintPass
         rot[id] = update(current, local);
     }
 
+#ifdef ZENITH_ROD_LANES
+    __attribute__((target("avx2")))
+    int solveQuads(const Pattern &material)
+    {
+        int edge = 0;
+        for (; edge + 4 <= material.count; edge += 4)
+        {
+            const auto &quad = material.quads[edge / 4];
+            if (quad.eligible)
+            {
+                quad.enforce(material.edges.data() + edge, x, tension + edge);
+                continue;
+            }
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                material.edges[edge + lane].enforce(x, tension[edge + lane]);
+            }
+        }
+        return edge;
+    }
+#endif
+
     void solveEdges(const Pattern &material)
     {
-        for (int i = 0; i < material.count; ++i)
+        int first = 0;
+#ifdef ZENITH_ROD_LANES
+        if (__builtin_cpu_supports("avx2"))
+        {
+            first = solveQuads(material);
+        }
+#endif
+        for (int i = first; i < material.count; ++i)
         {
             material.edges[i].enforce(x, tension[i]);
         }
