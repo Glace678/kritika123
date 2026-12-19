@@ -14,5 +14,9 @@ canvas{width:100%;height:auto;border:1px solid #618497} label{margin-right:1rem}
 <p><label>光圈 <select id="aperture"><option>1.4</option><option>2.8</option><option>5.6</option></select></label>
 <label>对焦 <input id="focus-distance" type="range" min="950" max="1450" value="950"></label>
 <label>曝光 <input id="exposure" type="range" min="20" max="200" value="100"></label></p>
+<p><label><input id="street-mode" type="checkbox">原创街景与实时日照</label>
+<label>时刻（从午夜起，分钟） <input id="night-clock" type="range" min="0" max="1439" value="0" disabled></label>
+<label>横移 <input id="night-pan" type="range" min="-60" max="60" value="0" disabled></label></p>
+<p>街景使用工坊日照模型随时刻开关暖灯。取消勾选可返回固定镜头校准场景。</p>
 <output id="night-report"></output><p><a href="/zenith">返回工坊</a></p>
 <script type="module" src="/zenith-night.js"></script></html>

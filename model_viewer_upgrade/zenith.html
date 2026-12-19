@@ -68,6 +68,17 @@
 <output id="shutter-report" role="status" aria-live="polite">未加载授权动作时仅导出自有示范几何。</output>
 <p>纯离屏几何诊断色。启用透视构图时保存此视角；不复制游戏贴图、预览灯光或原生游戏画面。</p>
 </details>
+<details open><summary>有样式高清快照</summary>
+<button type="button" id="styled-take">保存 1920 × 1080 有样式 PNG</button>
+<a id="styled-download" hidden download="zenith-styled-1080p.png">下载高清 PNG</a>
+<output id="styled-report" role="status" aria-live="polite">使用当前已验证动作姿势。</output>
+<p>保留原预览的景深、三带染色和灯光，也可写入已核验的原创脸部材质。
+不采用独立距离场、透视试镜或重建实验；不改原有 8K 几何诊断快门。</p></details>
+<details open><summary>授权原网格的脸部 SDF</summary>
+<label>使用已核验的原创脸部材质 <input id="mesh-face" type="checkbox" disabled></label>
+<label>脸部材质光向 <input id="mesh-face-angle" type="range" min="0" max="345" step="15" value="90" disabled></label>
+<output id="mesh-face-report" role="status">未加载有机主许可的脸部材质。</output>
+<p>只对有本机许可的剪辑及原始 LBS UV 生效。不从动作名推断原版人物材质。</p></details>
 <details><summary>离线镜头与染色</summary>
 <label>薄透镜景深 <input id="dof" type="checkbox"></label>
 <label>预览对焦距离（毫米） <input id="focus" type="range" min="900" max="1550" value="1125"></label>

@@ -10,14 +10,18 @@ import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.j
 
 import {DemoMeshlets} from '/zenith-meshlet.js';
 import {bindShadow} from '/zenith-shadow.js';
+import {FacePass, prepareFace} from '/zenith-face-style.js';
 import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js';
 
 const byId = id => document.getElementById(id);
 const STUDIO_UNIFORMS = ['useStudio', 'studioOffset', 'studioFocal'];
+const PREVIEW_UNIFORMS = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...STUDIO_UNIFORMS,
+  ...DAYLIGHT_UNIFORMS];
 const status = byId('status');
 const metrics = byId('metrics');
 const scope = byId('scope');
-const state = {file: null, view: null, atlas: null, motion: null, generation: 0, scene: 'mesh'};
+const state = {file: null, view: null, atlas: null, motion: null, generation: 0, scene: 'mesh',
+  material: null, materialStatus: '未加载有机主许可的脸部材质。'};
 let painter;
 let demoMesh;
 let shadows;
@@ -106,8 +110,9 @@ void main() {
 `;
 
 class GeometryViewport {
-  constructor(canvas) {
+  constructor(canvas, detached = false) {
     this.canvas = canvas;
+    this.detached = detached;
     this.gl = canvas.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true});
     if (!this.gl) {
       throw Error('此电脑的本机浏览器没有 WebGL2。距离场视图仍可用。');
@@ -116,11 +121,10 @@ class GeometryViewport {
     this.program = compileProgram(gl, GLSL_VERTEX, GLSL_FRAGMENT);
     this.lens = new ThinLens(gl, canvas.width, canvas.height);
     gl.useProgram(this.program);
-    this.uniform = {};
-    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...STUDIO_UNIFORMS, ...DAYLIGHT_UNIFORMS];
-    for (const name of names) {
-      this.uniform[name] = gl.getUniformLocation(this.program, name);
-    }
+    const locations = PREVIEW_UNIFORMS.map(name => [name, gl.getUniformLocation(this.program, name)]);
+    this.uniform = Object.fromEntries(locations);
+    this.facePass = null;
+    this.faceError = '';
     this.vao = gl.createVertexArray();
     this.buffers = Array.from({length: 5}, () => gl.createBuffer());
     this.count = 0;
@@ -143,8 +147,11 @@ class GeometryViewport {
     const gl = this.gl;
     const positions = new Float32Array(mesh.positions);
     const indices = new Uint16Array(mesh.indices);
+    this.renderedMesh = mesh;
     this.meshlets = mesh === demoMesh ? new DemoMeshlets(positions, indices) : null;
-    byId('meshlet').disabled = !this.meshlets || byId('studio-camera').checked;
+    if (!this.detached) {
+      byId('meshlet').disabled = !this.meshlets || byId('studio-camera').checked;
+    }
     this.attribute(0, positions, 3, gl.FLOAT, false);
     this.attribute(1, new Float32Array(mesh.normals), 3, gl.FLOAT, false);
     this.attribute(2, new Int16Array(mesh.oct), 2, gl.SHORT, true);
@@ -155,40 +162,72 @@ class GeometryViewport {
     this.draw();
   }
 
+  legacyProgram(studio) {
+    const gl = this.gl;
+    gl.disableVertexAttribArray(4);
+    this.canvas.dataset.faceLayer = 'off';
+    const style = !studio && selectedFaceStyle(this.renderedMesh);
+    if (style && !this.faceError) {
+      try {
+        if (!this.facePass) {
+          this.facePass = new FacePass(gl, GLSL_VERTEX, GLSL_FRAGMENT, PREVIEW_UNIFORMS, style.binding.assets);
+        }
+        this.facePass.use(style.binding, style.layer);
+        this.canvas.dataset.faceLayer = String(style.layer);
+        return this.facePass.uniform;
+      } catch (error) {
+        if (this.detached) {
+          throw error;
+        }
+        this.faceError = '本机可选脸部着色器无法建立。';
+        byId('mesh-face').checked = false;
+        updateFaceControls(this.renderedMesh, this.faceError);
+      }
+    }
+    gl.useProgram(this.program);
+    return this.uniform;
+  }
+
   draw() {
     const profile = byId('optic-profile');
     const studio = byId('studio-camera').checked;
-    profile.disabled = studio || !this.opticSources;
-    byId('meshlet').disabled = studio || !this.meshlets;
+    if (!this.detached) {
+      profile.disabled = studio || !this.opticSources;
+      byId('meshlet').disabled = studio || !this.meshlets;
+      updateFaceControls(this.renderedMesh, this.faceError);
+    }
     if (!studio && profile.value !== 'legacy' && this.opticSources) {
+      this.canvas.dataset.faceLayer = 'off';
       this.drawOptics(profile.value);
       return;
     }
-    byId('optic-report').value = '关闭';
-    byId('dof').disabled = studio;
+    if (!this.detached) {
+      byId('optic-report').value = '关闭';
+      byId('dof').disabled = studio;
+    }
     this.canvas.dataset.opticsMode = 'legacy';
     const gl = this.gl;
     const width = this.canvas.width;
     const height = this.canvas.height;
     const depthOn = !studio && byId('dof').checked;
     this.lens.use(depthOn);
-    gl.useProgram(this.program);
-    this.applyDye();
-    this.applyDaylight(this.uniform);
+    const uniform = this.legacyProgram(studio);
+    this.applyDye(uniform);
+    this.applyDaylight(uniform);
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniform1f(this.uniform.aspect, width / height);
-    this.applyRotation(this.uniform);
-    this.applyStudio(this.uniform, studio);
+    gl.uniform1f(uniform.aspect, width / height);
+    this.applyRotation(uniform);
+    this.applyStudio(uniform, studio);
     if (byId('outline').checked) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.FRONT);
-      gl.uniform1f(this.uniform.shell, .0055);
+      gl.uniform1f(uniform.shell, .0055);
       gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
       gl.disable(gl.CULL_FACE);
     }
-    gl.uniform1f(this.uniform.shell, 0);
+    gl.uniform1f(uniform.shell, 0);
     this.drawBody();
     if (depthOn) {
       this.lens.render(Number(byId('focus').value));
@@ -237,6 +276,7 @@ class GeometryViewport {
   drawToBuffer(lighting, aspect) {
     const gl = this.gl;
     const uniform = lighting ? this.lightUniform : this.uniform;
+    gl.disableVertexAttribArray(4);
     gl.useProgram(lighting ? this.lightProgram : this.program);
     this.applyDye(uniform);
     this.applyDaylight(uniform);
@@ -288,7 +328,9 @@ class GeometryViewport {
     gl.uniform1i(uniform.useStudio, Number(enabled));
     const report = byId('studio-report');
     if (!enabled) {
-      report.value = '关闭（原正交预览）';
+      if (!this.detached) {
+        report.value = '关闭（原正交预览）';
+      }
       return;
     }
     const focal = Math.max(16, Math.min(135, Number(byId('studio-focal').value)));
@@ -314,7 +356,9 @@ class GeometryViewport {
     gl.uniform1i(uniform.useDaylight, Number(enabled));
     if (!enabled) {
       gl.clearColor(.037, .073, .105, 1);
-      report.value = '关闭（原预览）';
+      if (!this.detached) {
+        report.value = '关闭（原预览）';
+      }
       return;
     }
     const minute = Number(byId('day-minute').value);
@@ -326,8 +370,10 @@ class GeometryViewport {
     gl.clearColor(...frame.fog, 1);
     const hh = String(Math.floor(minute / 60)).padStart(2, '0');
     const mm = String(minute % 60).padStart(2, '0');
-    report.value = hh + ':' + mm + ' · 天顶 ' + frame.skyY.toFixed(2) + ' kcd/m² · 暖灯 ' +
-      Math.round(100 * frame.lampWeight) + '%（' + frame.lampKelvin + ' K）';
+    if (!this.detached) {
+      report.value = hh + ':' + mm + ' · 天顶 ' + frame.skyY.toFixed(2) + ' kcd/m² · 暖灯 ' +
+        Math.round(100 * frame.lampWeight) + '%（' + frame.lampKelvin + ' K）';
+    }
   }
 
   applyDye(uniform = this.uniform) {
@@ -355,6 +401,79 @@ async function fetchData(path, file) {
     throw Error(data.error || '本机预览失败');
   }
   return data;
+}
+
+function matchingFace(mesh) {
+  const binding = state.material;
+  const sourceVersion = byId('mesh-version').value === 'source';
+  if (binding && binding.mesh === mesh && binding.pose === state.motion && sourceVersion) {
+    return binding;
+  }
+  return null;
+}
+
+function faceMode() {
+  return !byId('studio-camera').checked && byId('optic-profile').value === 'legacy';
+}
+
+function updateFaceControls(mesh, failure = '') {
+  const binding = matchingFace(mesh);
+  const ready = Boolean(binding) && faceMode() && !failure;
+  const toggle = byId('mesh-face');
+  toggle.disabled = !ready;
+  byId('mesh-face-angle').disabled = !ready || !toggle.checked;
+  let label = state.materialStatus;
+  if (binding && !faceMode()) {
+    label = '原预览模式下才启用脸部材质。';
+  } else if (state.material && !binding) {
+    label = '只支持获准的原始 LBS 网格。';
+  }
+  byId('mesh-face-report').value = failure || label;
+}
+
+function selectedFaceStyle(mesh) {
+  const binding = matchingFace(mesh);
+  if (!binding || !byId('mesh-face').checked || !faceMode()) {
+    return null;
+  }
+  const layer = Number(byId('mesh-face-angle').value) / 15;
+  if (!Number.isInteger(layer) || layer < 0 || layer >= 24) {
+    throw RangeError('脸部光向超出范围。');
+  }
+  return {binding, layer};
+}
+
+function clearFaceForLoad() {
+  state.material = null;
+  state.materialStatus = '等待当前本机动作的脸部材质核验。';
+  painter?.draw();
+}
+
+function setFaceForPose(binding, statusText) {
+  state.material = binding;
+  state.materialStatus = statusText;
+  if (!binding) {
+    byId('mesh-face').checked = false;
+  }
+  painter?.draw();
+}
+
+async function loadFaceForPose(data) {
+  const generation = state.generation;
+  try {
+    const binding = await prepareFace(data);
+    if (generation === state.generation && state.view === data) {
+      if (binding) {
+        setFaceForPose(binding, '本机授权脸部材质已核验 · 仅原创几何。');
+      } else {
+        setFaceForPose(null, '这段剪辑没有可用的本机脸部材质许可。');
+      }
+    }
+  } catch (error) {
+    if (generation === state.generation && state.view === data) {
+      setFaceForPose(null, error.message);
+    }
+  }
 }
 
 function renderMesh() {
@@ -385,6 +504,7 @@ async function selectFile(event) {
     return;
   }
   const generation = ++state.generation;
+  clearFaceForLoad();
   state.file = null;
   state.motion = null;
   byId('motion-frame').disabled = true;
@@ -398,10 +518,12 @@ async function selectFile(event) {
       state.file = file;
       accepted(data);
       byId('subdivide').disabled = false;
+      setFaceForPose(null, '普通几何未加载可定格的脸部动作。');
       status.textContent = '已读入原始三角、UV 与法线。未编辑源文件。';
     }
   } catch (error) {
     if (generation === state.generation) {
+      setFaceForPose(null, '未加载所选动作的脸部材质。');
       status.textContent = error.message + ' 上次预览未被覆盖。';
     }
   }
@@ -432,6 +554,7 @@ function motionAccepted(data) {
   accepted(data);
   byId('mesh-version').value = previous;
   renderMesh();
+  loadFaceForPose(data);
 }
 
 async function selectMotion(event) {
@@ -440,6 +563,7 @@ async function selectMotion(event) {
     return;
   }
   const generation = ++state.generation;
+  clearFaceForLoad();
   state.motion = null;
   state.file = null;
   byId('subdivide').disabled = true;
@@ -455,6 +579,7 @@ async function selectMotion(event) {
     }
   } catch (error) {
     if (generation === state.generation) {
+      setFaceForPose(null, '未加载所选动作的脸部材质。');
       status.textContent = error.message + ' 上次预览未被覆盖。';
     }
   }
@@ -462,6 +587,7 @@ async function selectMotion(event) {
 
 async function chooseRecovered() {
   const generation = ++state.generation;
+  clearFaceForLoad();
   state.motion = null;
   state.file = null;
   byId('subdivide').disabled = true;
@@ -476,6 +602,7 @@ async function chooseRecovered() {
     }
   } catch (error) {
     if (generation === state.generation) {
+      setFaceForPose(null, '未加载归档动作的脸部材质。');
       status.textContent = error.message;
     }
   }
@@ -486,6 +613,7 @@ async function chooseFrame() {
     return;
   }
   const generation = ++state.generation;
+  clearFaceForLoad();
   const frame = byId('motion-frame').value;
   try {
     const mode = byId('motion-method').value;
@@ -495,6 +623,7 @@ async function chooseFrame() {
     }
   } catch (error) {
     if (generation === state.generation) {
+      setFaceForPose(null, '所选帧未通过脸部材质核验。');
       status.textContent = error.message;
     }
   }
@@ -505,6 +634,7 @@ async function refineFile() {
     return;
   }
   const generation = ++state.generation;
+  clearFaceForLoad();
   const button = byId('subdivide');
   button.disabled = true;
   status.textContent = '正在做共边细分、保棱与双调和权重扩散…';
@@ -513,10 +643,12 @@ async function refineFile() {
     if (generation === state.generation) {
       accepted(data);
       const audit = data.audit;
+      setFaceForPose(null, '重建几何不使用获准的原网格脸部材质。');
       status.textContent = '曲率细分已完成。实际保棱段：' + audit.measuredCreaseSegments + '。';
     }
   } catch (error) {
     if (generation === state.generation) {
+      setFaceForPose(null, '原几何不绑定可定格脸部材质。');
       status.textContent = error.message + ' 原几何仍可查看。';
     }
   } finally {
@@ -662,6 +794,82 @@ function shutterSelection() {
   return {token: current.token, frame: current.frame, method: current.method, version: byId('mesh-version').value};
 }
 
+// Synchronously draw the committed pose before any encoding or later UI event can observe it.
+function styledFrame() {
+  if (!state.motion || state.scene !== 'mesh' || !painter) {
+    throw Error('先打开已核验的动作帧，并切回模型视图。');
+  }
+  if (byId('studio-camera').checked || byId('optic-profile').value !== 'legacy') {
+    throw Error('有样式快照仅支持具备薄透镜景深的原预览模式。');
+  }
+
+  const selected = shutterSelection();
+  const mesh = state.view[selected.version];
+  if (!mesh || Number(byId('motion-frame').value) !== selected.frame
+      || byId('motion-method').value !== selected.method) {
+    throw Error('所选动作与几何尚未就绪。');
+  }
+  if (state.materialStatus.startsWith('等待') && byId('mesh-face').checked) {
+    throw Error('等当前脸部材质通过核验再拍照。');
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = 1920;
+  canvas.height = 1080;
+  const snapshot = new GeometryViewport(canvas, true);
+  try {
+    snapshot.upload(mesh);
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const pixels = copy.getContext('2d');
+    if (!pixels) {
+      throw Error('无法建立独立 PNG 像素缓冲。');
+    }
+    pixels.drawImage(canvas, 0, 0);
+    return {copy, selected, layer: canvas.dataset.faceLayer};
+  } finally {
+    snapshot.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+function encodeStyledPng(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(value => {
+      if (value) {
+        resolve(value);
+      } else {
+        reject(Error('无法编码有样式的 PNG。'));
+      }
+    }, 'image/png');
+  });
+}
+
+async function takeStyledFrame() {
+  const button = byId('styled-take');
+  const report = byId('styled-report');
+  const download = byId('styled-download');
+  button.disabled = true;
+  try {
+    const {copy, selected, layer} = styledFrame();
+    let label = '授权帧 ' + (selected.frame + 1) + ' · ' + selected.method.toUpperCase();
+    if (layer !== 'off') {
+      label += ' · 脸部光向 ' + Number(layer) * 15 + '°';
+    }
+    report.value = '正在编码：' + label;
+    const blob = await encodeStyledPng(copy);
+    if (!download.hidden) {
+      URL.revokeObjectURL(download.href);
+    }
+    download.href = URL.createObjectURL(blob);
+    download.hidden = false;
+    report.value = '已冻结 1920 × 1080：' + label;
+  } catch (error) {
+    report.value = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function studioShot() {
   if (!byId('studio-camera').checked) {
     return null;
@@ -746,15 +954,19 @@ async function choosePhotoAction(event) {
     return;
   }
   const generation = ++state.generation;
+  clearFaceForLoad();
   try {
     const data = await fetchData('/zenith/pose/' + selected.token + '/' + selected.frame + '/' + selected.method);
     if (generation === state.generation) {
       motionAccepted(data);
     }
   } catch (error) {
-    photoMotions.delete(action);
-    updatePhotoActions();
-    byId('photo-action-report').value = error.message;
+    if (generation === state.generation) {
+      setFaceForPose(null, '所选动作未通过脸部材质核验。');
+      photoMotions.delete(action);
+      updatePhotoActions();
+      byId('photo-action-report').value = error.message;
+    }
   }
 }
 
@@ -793,6 +1005,7 @@ function controls() {
   }
   shadows = bindShadow();
   byId('shutter-take').addEventListener('click', takeShutter);
+  byId('styled-take').addEventListener('click', takeStyledFrame);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
   byId('mesh-file').addEventListener('change', selectFile);
   byId('subdivide').addEventListener('click', refineFile);
@@ -805,7 +1018,7 @@ function controls() {
   byId('face-tab').addEventListener('click', () => switchScene('face'));
   const controls = ['outline', 'meshlet', 'rotation', 'tilt', 'roll',
     'studio-camera', 'studio-focal', 'studio-x', 'studio-y', 'studio-z',
-    'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3'];
+    'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3', 'mesh-face', 'mesh-face-angle'];
   for (const key of controls) {
     byId(key).addEventListener('input', () => painter?.draw());
   }

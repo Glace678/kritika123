@@ -21,6 +21,7 @@ from zenith.mesh.oct import outline
 from zenith.mesh.refine import refine
 import zenith_motion_view as motion_view
 from zenith_expressions import identify
+from zenith_face_material import atlas_payload, attachment
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
@@ -34,6 +35,7 @@ ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
           "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
           "/zenith-render.js": ("zenith_render.js", "application/javascript"),
+          "/zenith-face-style.js": ("zenith_face_style.js", "application/javascript"),
           "/zenith-daylight.js": ("zenith_daylight.js", "application/javascript"),
           "/zenith-meshlet.js": ("zenith_meshlet.js", "application/javascript"),
           "/zenith-shadow.js": ("zenith_shadow.js", "application/javascript")}
@@ -128,6 +130,10 @@ def get(handler):
         config = handler.server.zenith_expressions
         reply(handler, config[0] if config is not None else {"entries": []})
         return True
+    if path == "/zenith/face-material-atlas":
+        return face_material_asset(handler, atlas=True)
+    if path == "/zenith/face-material-shader":
+        return face_material_asset(handler, atlas=False)
     if path == "/zenith/sample":
         reply(handler, sample())
         return True
@@ -152,11 +158,37 @@ def get(handler):
     return False
 
 
+def face_material_asset(handler, atlas):
+    if handler.server.zenith_face_material is None:
+        reply(handler, {"error": "No authorized offline face material"}, 404)
+    elif atlas:
+        reply(handler, atlas_payload())
+    else:
+        source = (ROOT / "zenith_face_material.glsl").read_bytes()
+        handler.reply(source, "text/plain; charset=utf-8")
+    return True
+
+
+def attach_face_material(handler, data, motion, action):
+    material = handler.server.zenith_face_material
+    if material is None:
+        return
+    sha = handler.server.zenith_expressions[0]["source_sha256"]
+    try:
+        binding = attachment(material, motion.report, data, sha, action, True, "source")
+    except (ValueError, ArithmeticError):
+        # The old geometry must remain available if a particular pose is not eligible.
+        return
+    if binding is not None:
+        data["motion"]["faceMaterial"] = binding
+
+
 def send_motion(handler, data, token):
     motion = motion_view.SESSIONS[token][1]
     action = identify(handler.server.zenith_expressions, motion)
     if action is not None:
         data["motion"]["photoAction"] = action
+        attach_face_material(handler, data, motion, action)
     return reply(handler, data)
 
 

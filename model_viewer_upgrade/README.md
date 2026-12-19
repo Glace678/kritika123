@@ -180,3 +180,19 @@ python -B tools/test_zenith_daylight.py <候选源码树> <先前源码树> <Chr
 只有验证过的 ZIP 或归档剪辑摘要实际命中才可选，最多记两条当前预览剪辑；
 其余动作显示为不可播放。选中后可逐帧定格，再调整三盏补光和离线日照。
 三灯默认关闭，不改变基线；功能只在本机 Workshop，不是原游戏资源映射或 Win11。
+
+### 获准原网格的脸部材质与有样式快照
+
+如拥有网格、骨骼、剪辑及对应原网格的 UV 裁切，可以在命令行选择本机配置：
+`python3 model_viewer_upgrade/p9_workshop.py --expressions <动作表.xml> --expression-bindings <动作剪辑清单.json> --face-material <本机材质许可.json>`。
+启动后进入 `/zenith`，打开相符的 FE126 动作包，选择「原始」网格和 LBS，再打开「授权原网格的脸部 SDF」。
+不带这些选项、把配置塞进 ZIP、换剪辑、切换 DQS 或选择细分网格都不会把脸部材质套进现有模型。
+
+本机许可中的 `kind` 固定为 `zenith-owned-face-material-v1`，且需显式 `enabled: true`；
+`sources` 分别钉住同一套 `mesh`、`bone`、`anim` 的 SHA-256，另外需要 `descriptor_sha256`、
+`expression_sha256`、独立剪辑清单里相符的 `action`、`topology_uv_sha256`、权利人确认的
+`region: [u0, v0, u1, v1]`。拓扑摘要输入是按顺序拼接的 Float32 小端 UV 与 Uint32 小端索引。
+配置只在本机读取。此实现不推断原版角色是否有适配 UV，也不代替游戏渲染。
+
+「有样式高清快照」用相同的定格姿势与绘制程序生成 1920×1080 PNG，可保留薄透镜景深、Oklab 染色、
+摄影灯和获准脸部材质的角度。在编码时移动滑杆不会改变已冻结的帧。旧 8K 快门仍是独立的纯几何诊断。

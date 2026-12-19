@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+from zenith_face_material import configure_material
 from zenith_motion_view import authority, face_authority
 import zenith_shutter
 
@@ -106,11 +107,12 @@ class WorkshopServer(HTTPServer):
             super().server_close()
 
 
-def server(port=0, recovery=None, expressions=None):
+def server(port=0, recovery=None, expressions=None, face_material=None):
     app = WorkshopServer(("127.0.0.1", port), Handler)
     app.shutter = zenith_shutter.Shutter()
     app.zenith_recovery = recovery
     app.zenith_expressions = expressions
+    app.zenith_face_material = face_material
     return app
 
 
@@ -126,6 +128,7 @@ def main():
     parser.add_argument("--temporal-photo", action="store_true")
     parser.add_argument("--expressions", type=Path)
     parser.add_argument("--expression-bindings", type=Path)
+    parser.add_argument("--face-material", type=Path, help="Local opt-in for one authorized offline face chart")
     parser.add_argument("--photo8k", type=Path, help="Offline diagnostic PNG, no HTTP server")
     parser.add_argument("--photo-frame", type=int, default=0)
     parser.add_argument("--photo-tile", type=int, default=512)
@@ -161,9 +164,10 @@ def main():
     from zenith_expressions import configure
     try:
         expressions = configure(args.expressions, args.expression_bindings)
+        material = configure_material(args.face_material, expressions)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
-    with server(args.port, recovery, expressions) as app:
+    with server(args.port, recovery, expressions, material) as app:
         app.zenith_temporal_photo = args.temporal_photo
         print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
         app.serve_forever()
