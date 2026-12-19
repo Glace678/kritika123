@@ -112,6 +112,9 @@
 <label>3D 内部分辨率 <select id="optic-scale"><option value="0.50">50%</option>
 <option value="0.67">67%</option><option value="0.77">77%</option><option value="1.00">100%</option></select></label>
 <output id="optic-report">关闭</output>
+<label>光学渲染附件上限 <select id="optic-target-budget"><option value="0">不限（默认）</option>
+<option value="12">12 MiB</option><option value="24">24 MiB</option><option value="48">48 MiB</option></select></label>
+<p>仅限制光学 FBO 名义字节；不包括画布和其他纹理，非驱动显存读数。</p>
 <label>静止视角时序历史（移动时清空） <input id="optic-temporal" type="checkbox"></label>
 <label>按帧动态缩放与原创远景火点 <input id="frame-mpc" type="checkbox"></label>
 <label>目标帧时间 <select id="frame-budget"><option value="16.667">16.7 ms</option>

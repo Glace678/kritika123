@@ -155,6 +155,34 @@ function locs(gl, program, names) {
   return Object.fromEntries(names.map(name => [name, gl.getUniformLocation(program, name)]));
 }
 
+// 名义附件字节：RGBA32F 16，DEPTH_COMPONENT24 按 4 对齐；不计驱动开销或画布。
+const SCENE_BPP = 16 + 4 + 16;
+const HISTORY_BPP = 16 + 4 + 16;
+
+function dimensionsFor(width, height, ratio, cap) {
+  const dims = [Math.max(4, Math.round(width * ratio)), Math.max(4, Math.round(height * ratio))];
+  if (!cap || dims[0] * dims[1] * SCENE_BPP <= cap) {
+    return dims;
+  }
+  if (cap < 16 * SCENE_BPP) {
+    throw Error('光学附件预算低于最小场景。');
+  }
+  let low = 0;
+  let high = ratio;
+  let feasible = [4, 4];
+  for (let step = 0; step < 32; step++) {
+    const scale = (low + high) / 2;
+    const candidate = [Math.max(4, Math.floor(width * scale)), Math.max(4, Math.floor(height * scale))];
+    if (candidate[0] * candidate[1] * SCENE_BPP <= cap) {
+      feasible = candidate;
+      low = scale;
+    } else {
+      high = scale;
+    }
+  }
+  return feasible;
+}
+
 export class OpticsLayer {
   constructor(gl, sources) {
     this.gl = gl;
@@ -171,15 +199,26 @@ export class OpticsLayer {
     this.sources = sources;
   }
 
-  replace(width, height) {
+  releaseScene() {
     const gl = this.gl;
-    if (this.size) {
-      for (const value of [this.color, this.depth, this.moments]) {
+    for (const value of [this.color, this.depth, this.moments]) {
+      if (value) {
         gl.deleteTexture(value);
       }
+    }
+    if (this.scene) {
       gl.deleteFramebuffer(this.scene);
+    }
+    if (this.tensor) {
       gl.deleteFramebuffer(this.tensor);
     }
+    this.color = this.depth = this.moments = this.scene = this.tensor = null;
+    this.size = null;
+  }
+
+  replace(width, height) {
+    const gl = this.gl;
+    this.releaseScene();
     gl.activeTexture(gl.TEXTURE0);
     this.color = texture(gl, width, height, gl.RGBA32F);
     this.depth = texture(gl, width, height, gl.DEPTH_COMPONENT24);
@@ -190,10 +229,16 @@ export class OpticsLayer {
     this.sceneFormat = 'RGBA32F';
   }
 
-  begin(outWidth, outHeight, ratio) {
-    const width = Math.max(4, Math.round(outWidth * ratio));
-    const height = Math.max(4, Math.round(outHeight * ratio));
-    if (!this.size || width !== this.size[0] || height !== this.size[1]) {
+  begin(outWidth, outHeight, ratio, cap = 0) {
+    const [width, height] = dimensionsFor(outWidth, outHeight, ratio, cap);
+    const resized = !this.size || width !== this.size[0] || height !== this.size[1];
+    const pixels = width * height;
+    this.cap = cap;
+    this.historyLimited = cap > 0 && pixels * (SCENE_BPP + HISTORY_BPP) > cap;
+    if (cap && (resized || this.historyLimited)) {
+      this.resetHistory();
+    }
+    if (resized) {
       this.replace(width, height);
     }
     const gl = this.gl;
@@ -213,7 +258,15 @@ export class OpticsLayer {
     this.history?.reset();
   }
 
+  nominalBytes() {
+    const bytes = size => size ? size[0] * size[1] : 0;
+    return SCENE_BPP * bytes(this.size) + HISTORY_BPP * bytes(this.history?.size);
+  }
+
   resolvedFrame(renderKey) {
+    if (renderKey !== null && this.historyLimited) {
+      return {color: this.color, stage: 'budget-off'};
+    }
     if (renderKey === null) {
       this.resetHistory();
       return {color: this.color, stage: 'off'};

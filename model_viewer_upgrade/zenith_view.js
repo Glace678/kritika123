@@ -212,6 +212,9 @@ class GeometryViewport {
       byId('dof').disabled = studio;
     }
     this.optics?.resetHistory();
+    if (this.optics?.cap) {
+      this.optics.releaseScene();
+    }
     this.canvas.dataset.temporalHistory = 'off';
     this.canvas.dataset.opticsMode = 'legacy';
     const gl = this.gl;
@@ -276,7 +279,9 @@ class GeometryViewport {
     if (plan) {
       scale = Math.min(scale, plan.scale);
     }
-    const dimensions = this.optics.begin(width, height, scale);
+    const limit = this.detached ? 0 : Number(byId('optic-target-budget').value) * 1048576;
+    const dimensions = this.optics.begin(width, height, scale, limit);
+    scale = Math.min(scale, dimensions[0] / width, dimensions[1] / height);
     this.drawToBuffer(lighting, width / height);
     this.frameParticles = null;
     if (plan) {
@@ -286,7 +291,8 @@ class GeometryViewport {
     this.canvas.dataset.temporalHistory = this.optics.display(width, height, spatial, lighting, history);
     byId('dof').disabled = true;
     const text = dimensions.join('×') + ' → ' + width + '×' + height + ' · ' + this.optics.sceneFormat;
-    byId('optic-report').value = text;
+    const status = limit ? ' · ' + this.optics.nominalBytes() + ' / ' + limit + ' B 名义附件' : '';
+    byId('optic-report').value = text + status;
     this.canvas.dataset.opticsMode = profile;
   }
 
@@ -1120,7 +1126,7 @@ function controls() {
   for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
-  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal']) {
+  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget']) {
     byId(key).addEventListener('change', () => painter?.draw());
   }
   for (const key of ['azimuth', 'softness', 'field']) {

@@ -46,11 +46,16 @@ function shard(piece) {
 }
 
 function validate(doc) {
-  check(doc?.operator === 'scene-strike' && doc.scope === 'authored local scene');
+  const paid = doc?.operator === 'paid-practice-scene';
+  check((paid || doc?.operator === 'scene-strike') && doc.scope === 'authored local scene');
+  if (paid) {
+    check(Number.isSafeInteger(doc.castId) && doc.castId > 0);
+  }
   check(Array.isArray(doc.frames) && doc.frames.length >= 1 && doc.frames.length <= 240);
   check(Array.isArray(doc.shards) && doc.shards.length <= 20);
   const timed = Object.hasOwn(doc.frames[0], 'shard_poses');
   check(!timed || doc.frames.length <= 120);
+  check(!paid || (!timed && doc.frames.length === 4));
   let count = 0;
   for (const [i, frame] of doc.frames.entries()) {
     check(frame.tick === i + 1 && Number.isInteger(frame.kind) && frame.kind >= 0 && frame.kind <= 3);
@@ -63,7 +68,11 @@ function validate(doc) {
     if (frame.kind === 2) {
       check(Number.isInteger(frame.joint) && frame.joint >= 1 && frame.joint <= 11);
       vector(frame.anchor, 3, 32);
-      rotation(frame.rotation);
+      if (paid) {
+        vector(frame.angularDelta, 3, 32);
+      } else {
+        rotation(frame.rotation);
+      }
     }
   }
   check(count === doc.shards.length);
@@ -174,7 +183,13 @@ function update() {
       report.textContent += ' · 实拍碎片位姿';
     }
   }
-  if (frame.kind === 2) {
+  if (data.operator === 'paid-practice-scene') {
+    report.textContent += ' · 已付费演练 ' + data.castId;
+    if (frame.kind === 2) {
+      const delta = frame.angularDelta.map(value => value.toFixed(5)).join(', ');
+      report.textContent += ' · 关节 ' + frame.joint + ' · 原生角变化 [' + delta + ']';
+    }
+  } else if (frame.kind === 2) {
     showJoint(frame);
     report.textContent += ' · 关节 ' + frame.joint + ' · 姿态 x ' + frame.rotation[1].toFixed(6);
   }
