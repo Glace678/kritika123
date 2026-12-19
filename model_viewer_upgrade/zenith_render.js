@@ -8,6 +8,8 @@
 import {compileProgram, OKLAB_SHADER} from '/zenith-optics.js';
 import {DAYLIGHT_SHADER} from '/zenith-daylight.js';
 
+import {StaticHistory} from '/zenith-temporal-live.js';
+
 const FULLSCREEN = `#version 300 es
 void main() {
   vec2 corners[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
@@ -166,6 +168,7 @@ export class OpticsLayer {
     this.displayLocations = locs(gl, this.displayPass, names);
     this.size = null;
     this.sceneFormat = null;
+    this.sources = sources;
   }
 
   replace(width, height) {
@@ -206,14 +209,31 @@ export class OpticsLayer {
     gl.uniform1i(location, code);
   }
 
-  display(outWidth, outHeight, reconstruct, rim) {
+  resetHistory() {
+    this.history?.reset();
+  }
+
+  resolvedFrame(renderKey) {
+    if (renderKey === null) {
+      this.resetHistory();
+      return {color: this.color, stage: 'off'};
+    }
+    if (!this.history) {
+      this.history = new StaticHistory(this.gl, this.sources,
+        [FULLSCREEN, HEADER, SOURCE], [texture, framebuffer]);
+    }
+    return this.history.resolve(this, renderKey);
+  }
+
+  display(outWidth, outHeight, reconstruct, rim, renderKey = null) {
     const gl = this.gl;
     gl.disable(gl.DEPTH_TEST);
+    const frame = this.resolvedFrame(renderKey);
     if (reconstruct) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.tensor);
       gl.viewport(0, 0, ...this.size);
       gl.useProgram(this.tensorPass);
-      this.sampler(this.tensorLocations.sourceColor, 0, this.color);
+      this.sampler(this.tensorLocations.sourceColor, 0, frame.color);
       gl.uniform2i(this.tensorLocations.inputSize, ...this.size);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
@@ -221,7 +241,7 @@ export class OpticsLayer {
     gl.viewport(0, 0, outWidth, outHeight);
     gl.useProgram(this.displayPass);
     const value = this.displayLocations;
-    this.sampler(value.sourceColor, 0, this.color);
+    this.sampler(value.sourceColor, 0, frame.color);
     this.sampler(value.sourceDepth, 1, this.depth);
     this.sampler(value.tensors, 2, this.moments);
     gl.uniform2i(value.inputSize, ...this.size);
@@ -230,5 +250,6 @@ export class OpticsLayer {
     gl.uniform1i(value.useSpatial, reconstruct ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST);
+    return frame.stage;
   }
 }

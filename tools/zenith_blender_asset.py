@@ -1,0 +1,293 @@
+"""【模块职责】以真实 Blender 4.3.2 把私有曲率网格打成能编辑并重新导入的分簇资产。
+【上游入口与下游输出】现有 refined-private.npz、明确一方绑定／可选 PNG；新建 .blend 和 GLB。
+【线程模型与不变量】只处理单进程私有素材，不丢索引、四权重、UV 或独立分簇；不执行输入。
+【安全修改指南】缺原版绑定不得猜测；已验证的平层一方骨架不代表库存角色或 D3D9 实机。
+"""
+from argparse import ArgumentParser
+from collections import defaultdict
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import struct
+import sys
+import zipfile
+
+import bpy
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from zenith.mesh.partition import audit, batches, MAX_BONES, MAX_VERTICES
+
+
+LIMIT = 16 * 1024 ** 2
+NPZ_LIMIT = 64 * 1024 ** 2
+
+
+def require(ok, comment):
+    if not ok:
+        raise ValueError(comment)
+
+
+def data_file(path, digest=None):
+    require(path.is_file() and not path.is_symlink(), "explicit local regular file required")
+    with path.open("rb") as source:
+        raw = source.read(LIMIT + 1)
+    require(0 < len(raw) <= LIMIT, "local asset size exceeds bound")
+    if digest is not None:
+        require(sha256(raw).hexdigest() == digest, "local asset digest differs")
+    return raw
+
+
+def arrays(raw, fields):
+    with zipfile.ZipFile(BytesIO(raw)) as container:
+        items = container.infolist()
+        names = {item.filename for item in items}
+        require(len(items) == len(names) <= 16 and sum(item.file_size for item in items) <= NPZ_LIMIT,
+                "unexpected mesh array bundle")
+        require(all("/" not in name and name.endswith(".npy") for name in names), "unexpected archive path")
+    with np.load(BytesIO(raw), allow_pickle=False) as bundle:
+        return {name: bundle[name] for name in fields}
+
+
+def mesh_payload(raw):
+    fields = ("positions", "indices", "normals", "uv", "skinWeights", "boneIds")
+    data = arrays(raw, fields)
+    vertices, normals, uv = (data[key] for key in ("positions", "normals", "uv"))
+    count = len(vertices)
+    require(vertices.shape == normals.shape == (count, 3) and uv.shape == (count, 2)
+            and 3 <= count <= 140_000, "mesh attribute sizes differ")
+    require(all(np.isfinite(rows).all() for rows in (vertices, normals, uv)), "nonfinite mesh attribute")
+    require(float(np.max(abs(vertices))) <= 100_000 and float(np.max(abs(uv))) <= 1.0,
+            "asset pose or unit-square texture out of scope")
+    require(float(np.min(uv)) >= 0, "negative UV unsupported")
+    require(np.allclose(np.linalg.norm(normals, axis=1), 1., atol=1.e-5, rtol=0.), "expected unit normals")
+    faces = data["indices"]
+    require(len(data["skinWeights"]) == count and 1 <= len(faces) <= 280_000, "indices or weights out of scope")
+    return data
+
+
+def rest_payload(opts, bones):
+    if not len(bones):
+        require(opts.bind is None and opts.bind_sha256 is None, "unexpected static rig")
+        return {}
+    require(opts.bind is not None and opts.bind_sha256 is not None, "missing genuine independent-joint bind")
+    raw = arrays(data_file(opts.bind, opts.bind_sha256), ("boneIds", "heads", "tails"))
+    require(np.array_equal(raw["boneIds"], bones), "rest identities differ from mesh")
+    head, tail = raw["heads"], raw["tails"]
+    require(head.shape == tail.shape == (len(bones), 3), "rest transform shape")
+    require(all(np.isfinite(values).all() and float(np.max(abs(values))) <= 100_000 for values in (head, tail)),
+            "nonfinite rest or out of scope")
+    require(np.all(np.linalg.norm(tail - head, axis=1) > .001), "zero-length bone")
+    return {int(bone): (axis(left), axis(right)) for bone, left, right in zip(bones, head, tail, strict=True)}
+
+
+def axis(value):
+    x, y, z = map(float, value)
+    return x, -z, y
+
+
+def joint(identity):
+    return f"AuthorJoint_{identity}"
+
+
+def material(opts):
+    mat = bpy.data.materials.new("Owned authored surface")
+    mat.diffuse_color = (.20, .53, .62, 1)
+    if opts.texture is not None:
+        require(opts.texture_sha256 is not None, "texture digest is required")
+        texture = data_file(opts.texture, opts.texture_sha256)
+        require(len(texture) > 24 and texture[:8] == b"\x89PNG\r\n\x1a\n", "only explicit PNG supported")
+        width, height = struct.unpack_from(">II", texture, 16)
+        require(0 < width <= 2048 and 0 < height <= 2048, "texture exceeds local bound")
+        image = bpy.data.images.load(str(opts.texture), check_existing=False)
+        require(tuple(image.size) == (width, height), "decoded PNG shape mismatch")
+        image.pack()
+        require(data_file(opts.texture, opts.texture_sha256) == texture, "texture changed during import")
+        mat.use_nodes = True
+        node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        shader = mat.node_tree.nodes.get("Principled BSDF")
+        mat.node_tree.links.new(node.outputs["Color"], shader.inputs["Base Color"])
+    else:
+        require(opts.texture_sha256 is None, "missing texture")
+    return mat
+
+
+def object_mesh(name, source, batch, mat):
+    mesh = bpy.data.meshes.new(name)
+    points = [axis(source["positions"][i]) for i in batch.vertices]
+    normals = [axis(source["normals"][i]) for i in batch.vertices]
+    mesh.from_pydata(points, [], batch.triangles.tolist())
+    require(not mesh.validate(), "Blender changed input topology")
+    mesh.update()
+    require(all(face.area > 0 for face in mesh.polygons), "degenerate surface")
+    layer = mesh.uv_layers.new(name="UV")
+    for loop in mesh.loops:
+        u, v = source["uv"][batch.vertices[loop.vertex_index]]
+        layer.data[loop.index].uv = (u, 1. - v)
+    for face in mesh.polygons:
+        face.use_smooth = True
+    mesh.normals_split_custom_set_from_vertices(normals)
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.append(mat)
+    return obj
+
+
+def bind_object(obj, batch, rest):
+    if not len(batch.palette):
+        return
+    rig = bpy.data.armatures.new(obj.name + "_rig")
+    carrier = bpy.data.objects.new(obj.name + "_rig", rig)
+    bpy.context.collection.objects.link(carrier)
+    bpy.context.view_layer.objects.active = carrier
+    bpy.ops.object.mode_set(mode="EDIT")
+    for identity in batch.palette:
+        bone = rig.edit_bones.new(joint(identity))
+        bone.head, bone.tail = rest[int(identity)]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    obj.parent = carrier
+    modifier = obj.modifiers.new("Verified owned bind", "ARMATURE")
+    modifier.object = carrier
+    groups = [obj.vertex_groups.new(name=joint(identity)) for identity in batch.palette]
+    for index, (slots, weights) in enumerate(zip(batch.slots, batch.weights, strict=True)):
+        for slot, weight in zip(slots, weights, strict=True):
+            if weight:
+                groups[slot].add([index], float(weight), "REPLACE")
+
+
+def point_key(coordinate):
+    return tuple(round(float(value), 6) for value in coordinate)
+
+
+def weight_key(vertex, groups):
+    values = [(groups[link.group].name, float(link.weight)) for link in vertex.groups if link.weight > 0]
+    return tuple(sorted(values))
+
+
+def signatures(obj):
+    result = defaultdict(set)
+    for vertex in obj.data.vertices:
+        result[point_key(obj.matrix_world @ vertex.co)].add(weight_key(vertex, obj.vertex_groups))
+    return result
+
+
+def weights_close(actual, expected):
+    if len(actual) != len(expected):
+        return False
+    for (first, value), (second, want) in zip(actual, expected, strict=True):
+        if first != second or abs(value - want) > 1.e-6:
+            return False
+    return True
+
+
+def gltf_json(path):
+    raw = data_file(path)
+    identifier, version, length, size, kind = struct.unpack_from("<4sIII4s", raw)
+    require(identifier == b"glTF" and version == 2 and length == len(raw) and kind == b"JSON",
+            "bad exported GLB frame")
+    require(0 < size <= len(raw) - 20, "bad GLB JSON block")
+    return json.loads(raw[20:20 + size])
+
+
+def inspect_glb(path, expected_faces, skinned, textured):
+    document = gltf_json(path)
+    accessors = document["accessors"]
+    faces = 0
+    palettes = [len(row["joints"]) for row in document.get("skins", [])]
+    require(all(1 <= length <= MAX_BONES for length in palettes), "GLB palette overflow")
+    images = document.get("images", [])
+    require(bool(palettes) == skinned and bool(images) == textured, "exported attributes missing")
+    require(all("bufferView" in image and "uri" not in image for image in images), "texture not embedded")
+    for mesh in document["meshes"]:
+        for part in mesh["primitives"]:
+            index = accessors[part["indices"]]
+            attributes = part["attributes"]
+            require({"POSITION", "NORMAL", "TEXCOORD_0"} <= attributes.keys(), "lost surface attributes")
+            if skinned:
+                require({"JOINTS_0", "WEIGHTS_0"} <= attributes.keys(), "lost glTF skin weights")
+            points = accessors[attributes["POSITION"]]["count"]
+            require(points <= MAX_VERTICES and index["componentType"] in (5121, 5123), "GLB index overflow")
+            require(index["count"] % 3 == 0 and part.get("mode", 4) == 4, "lost triangle indices")
+            faces += index["count"] // 3
+    require(faces == expected_faces, "GLB exported a different triangle count")
+    return dict(triangles=faces, palettes=palettes, embeddedImageCount=len(document.get("images", [])))
+
+
+def inspect_reimport(path, reference, faces):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    status = bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
+    require("FINISHED" in status, "Blender cannot reopen exported GLB")
+    bpy.context.view_layer.update()
+    output = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
+    require(len(output) == len(reference), "different imported mesh count")
+    count = 0
+    for obj in output:
+        source = reference.get(obj.name)
+        require(source is not None, "different local mesh identity")
+        require(signatures_match(obj, source), "GLB reimport changed source skin or vertex")
+        count += len(obj.data.polygons)
+    require(count == faces, "GLB reopened a different triangle count")
+    return count
+
+
+def signatures_match(obj, source):
+    points = signatures(obj)
+    if points.keys() != source.keys() or not obj.data.uv_layers:
+        return False
+    for coordinate, variants in source.items():
+        for expected in variants:
+            if not any(weights_close(actual, expected) for actual in points[coordinate]):
+                return False
+    for coordinate, variants in points.items():
+        for actual in variants:
+            if not any(weights_close(actual, expected) for expected in source[coordinate]):
+                return False
+    return True
+
+
+def export(opts):
+    require(bpy.app.background and bpy.app.version == (4, 3, 2), "requires headless Blender 4.3.2")
+    source = mesh_payload(data_file(opts.mesh, opts.mesh_sha256))
+    faces, weights, bones = (source[key] for key in ("indices", "skinWeights", "boneIds"))
+    rest = rest_payload(opts, bones)
+    packed = list(batches(faces, weights, bones))
+    proof = audit(packed, faces, weights, bones)
+    output = opts.output.resolve()
+    output.mkdir()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mat = material(opts)
+    models = {}
+    for index, part in enumerate(packed):
+        model = object_mesh(f"zenith_part_{index:03}", source, part, mat)
+        bind_object(model, part, rest)
+        models[model.name] = signatures(model)
+    blend, exchange = output / "asset.blend", output / "asset.glb"
+    require("FINISHED" in bpy.ops.wm.save_as_mainfile(filepath=str(blend)), "Blender save failed")
+    gltf = bpy.ops.export_scene.gltf(filepath=str(exchange), export_format="GLB", export_animations=False)
+    require("FINISHED" in gltf, "Blender glTF export failed")
+    wire = inspect_glb(exchange, len(faces), bool(len(bones)), opts.texture is not None)
+    imported = inspect_reimport(exchange, models, len(faces))
+    return dict(scope="owned geometry with explicit flat bind; not native D3D9",
+                version=bpy.app.version_string, sourceSha256=opts.mesh_sha256, partition=proof,
+                glb=wire, importedTriangles=imported, glbSha256=sha256(data_file(exchange)).hexdigest(),
+                blendSha256=sha256(data_file(blend)).hexdigest())
+
+
+def main():
+    args = ArgumentParser(description=__doc__)
+    args.add_argument("--output", type=Path, required=True)
+    for key in ("mesh", "bind", "texture"):
+        args.add_argument("--" + key, type=Path, required=key == "mesh")
+        args.add_argument("--" + key + "-sha256", required=key == "mesh")
+    opts = args.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    report = export(opts)
+    with (opts.output / "asset-receipt.json").open("x", encoding="utf-8") as receipt:
+        json.dump(report, receipt, allow_nan=False)
+        receipt.write("\n")
+
+
+if __name__ == "__main__":
+    main()

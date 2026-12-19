@@ -34,6 +34,7 @@ ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
           "/zenith.js": ("zenith_view.js", "application/javascript"),
           "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
+          "/zenith-temporal-live.js": ("zenith_temporal_live.js", "application/javascript"),
           "/zenith-render.js": ("zenith_render.js", "application/javascript"),
           "/zenith-frame-mpc.js": ("zenith_frame_mpc.js", "application/javascript"),
           "/zenith-face-style.js": ("zenith_face_style.js", "application/javascript"),
@@ -126,7 +127,8 @@ def get(handler):
         reply(handler, sources)
         return True
     if path == "/zenith/lighting-source":
-        files = {"math": "optics_math.hlsl", "spatial": "spatial_math.hlsl", "cel": "cel_math.hlsl"}
+        files = {"math": "optics_math.hlsl", "spatial": "spatial_math.hlsl", "cel": "cel_math.hlsl",
+                 "temporal": "temporal_math.hlsl"}
         reply(handler, {key: (OPTICS_ROOT / file).read_text(encoding="utf-8") for key, file in files.items()})
         return True
     if path == "/zenith/expressions":
