@@ -29,17 +29,20 @@ float3 frameColor(int2 pixel) {
 }
 
 void neighborhood(int2 pixel, out float3 average, out float3 deviation) {
+    // 先围绕中心像素归一差量，避免亮部微纹理的方差被消减。
+    float3 origin = toYCoCg(frameColor(pixel));
     average = float3(0.0, 0.0, 0.0);
     float3 squared = average;
     for (int row = -1; row <= 1; ++row) {
         for (int col = -1; col <= 1; ++col) {
-            float3 color = toYCoCg(frameColor(pixel + int2(col, row)));
+            float3 color = toYCoCg(frameColor(pixel + int2(col, row))) - origin;
             average += color;
             squared += color * color;
         }
     }
     average /= 9.0;
     deviation = sqrt(max(float3(0.0, 0.0, 0.0), squared / 9.0 - average * average));
+    average += origin;
 }
 
 float3 historyAt(int2 pixel) {

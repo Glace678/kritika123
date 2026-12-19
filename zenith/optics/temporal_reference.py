@@ -27,17 +27,20 @@ vec3 priorSample(vec2 coordinate) {
     return mix(aa, bb, phase.y);
 }
 void stats(ivec2 at, out vec3 mu, out vec3 sigma) {
+    // Center before squaring to preserve faint texture on bright surfaces.
+    vec3 origin = toYCoCg(current(at));
     mu = vec3(0);
     vec3 second = vec3(0);
     for(int y=-1; y<=1; ++y) {
       for(int x=-1; x<=1; ++x) {
-        vec3 value = toYCoCg(current(at+ivec2(x,y)));
+        vec3 value = toYCoCg(current(at+ivec2(x,y))) - origin;
         mu += value;
         second += value * value;
       }
     }
     mu /= 9.0;
     sigma = sqrt(max(vec3(0), second/9.0-mu*mu));
+    mu += origin;
 }
 void main() {
     ivec2 at = ivec2(gl_FragCoord.xy);

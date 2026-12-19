@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- 【模块职责】显示可操作的原创双骨惯性预览和独立背部道具。 -->
+<!-- 【上游入口与下游输出】从本机工坊进入，按键驱动页面自己的实际画布。 -->
+<!-- 【线程模型与不变量】只在本机浏览器中运行，切到其他页面不改任何游戏状态。 -->
+<!-- 【安全修改指南（供人类与轻量 AI 阅读）】不要用原版资产替换原创展示或假称真机。 -->
+<html lang="zh-CN"><meta charset="utf-8">
+<title>本机骨骼工坊 · 惯性预览</title>
+<style>
+body{background:#10202a;color:#eff9ff;font:17px system-ui;margin:2rem}
+main{max-width:680px;margin:auto} canvas{width:100%;height:auto;border:1px solid #6a8c9e}
+button,label{margin-right:1rem} output{display:block;margin:1rem 0}
+</style>
+<main>
+<h1>双骨躯干与背部道具惯性</h1>
+<p>原创骨架与模型。点击走路或跑动，再急停观察。只影响此页面，不修改游戏文件或其他工坊视图。</p>
+<canvas id="body" width="640" height="480"></canvas>
+<p><label><input id="enabled" type="checkbox">惯性表现</label>
+<label><input id="prop" type="checkbox" checked>背部道具</label></p>
+<button id="walk">走路</button><button id="run">跑动</button><button id="stop">急停</button>
+<output id="status" aria-live="polite">就绪</output>
+<p><a href="/zenith">返回工坊</a></p>
+</main><script type="module" src="/zenith-life.js"></script></html>
