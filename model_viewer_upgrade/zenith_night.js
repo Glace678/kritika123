@@ -4,7 +4,7 @@
 // 【安全修改指南】原始发光体要保留亮度大于1；不能把预制圆图当做镜头验证。
 
 import {ThinLens} from '/zenith-optics.js';
-import {daylight} from '/zenith-daylight.js';
+import {daylight, photometry} from '/zenith-daylight.js';
 
 function paint(gl, location, rgba, depth) {
   gl.scissor(...location);
@@ -30,19 +30,45 @@ function neighborhood(gl, width, height, street) {
     paint(gl, [x, ground, front, top - ground], wallColor(light, .31 + index * .03), 1);
     paint(gl, [x, top - 2, front, 2], wallColor(light, .14), 1);
   }
+  if (street.panes) {
+    paneRows(gl, width, height, street.pan, light.lamp);
+  }
   return light;
 }
 
-function emitters(gl, width, height, pan, weight) {
+function paneRows(gl, width, height, pan, lamp) {
+  const outer = [0.007, 0.010, 0.017, 1];
+  const pane = lamp.map(channel => channel * 0.36).concat(1);
+  for (let building = 0; building < 4; ++building) {
+    const left = Math.floor(width * (.07 + .23 * building)) + pan;
+    for (const horizontal of [.045, .125]) {
+      const x = left + Math.floor(width * horizontal);
+      const y = Math.floor(height * (.38 + .045 * (building % 2)));
+      paint(gl, [x, y, 24, 18], outer, .72);
+      paint(gl, [x + 2, y + 2, 9, 14], pane, .72);
+      paint(gl, [x + 13, y + 2, 9, 14], pane, .72);
+    }
+  }
+}
+
+function emitters(gl, width, height, pan, weight, authoredLamp) {
   if (weight <= 0) {
     return;
   }
   for (let index = 0; index < 7; ++index) {
     const x = Math.floor(width * (.18 + .105 * index)) + pan;
     const y = Math.floor(height * (.52 + .11 * Math.cos(index)));
-    const glow = [40 - 3 * index, 19, 2 + 2 * index].map(channel => channel * weight);
+    const glow = emitterColor(index, weight, authoredLamp);
     paint(gl, [x, y, 1, 1], [...glow, 1], 1);
   }
+}
+
+function emitterColor(index, weight, authoredLamp) {
+  if (authoredLamp) {
+    const intensity = (40 - 3 * index) / 0.43;
+    return authoredLamp.map(channel => channel * intensity);
+  }
+  return [40 - 3 * index, 19, 2 + 2 * index].map(channel => channel * weight);
 }
 
 export function nightScene(lens, gl, focus, aperture, exposure, street = null) {
@@ -52,7 +78,8 @@ export function nightScene(lens, gl, focus, aperture, exposure, street = null) {
   gl.enable(gl.SCISSOR_TEST);
   if (street) {
     const light = neighborhood(gl, width, height, street);
-    emitters(gl, width, height, street.pan, light.lampWeight);
+    const authoredLamp = street.panes ? light.lamp : null;
+    emitters(gl, width, height, street.pan, light.lampWeight, authoredLamp);
     paint(gl, [Math.floor(width * .50), 35, 5, Math.floor(height * .60)], wallColor(light, .1), 0);
     paint(gl, [0, 35, width, 7], wallColor(light, .17), 0);
   } else {
@@ -62,6 +89,24 @@ export function nightScene(lens, gl, focus, aperture, exposure, street = null) {
   }
   gl.disable(gl.SCISSOR_TEST);
   lens.render(focus, aperture, exposure);
+}
+
+function displayPhotometry(output, minute, enabled) {
+  output.value = '';
+  if (enabled) {
+    try {
+      output.value = describeLighting(minute);
+    } catch (error) {
+      output.value = '模型光度数据不可用：' + error.message;
+    }
+  }
+}
+
+function describeLighting(minute) {
+  const reading = photometry(minute);
+  const sky = reading.zenithCctKelvin === null ? '超出估算域' : Math.round(reading.zenithCctKelvin) + ' K';
+  return '模型照度 ' + Math.round(reading.diffuseLux) + ' lx · 天顶相关色温 ' + sky
+    + ' · 窗灯 ' + reading.lampKelvin + ' K';
 }
 
 function start() {
@@ -78,6 +123,8 @@ function start() {
     const fields = ['focus-distance', 'aperture', 'exposure'].map(id => document.getElementById(id));
     const street = document.querySelector('#street-mode');
     const clock = document.querySelector('#night-clock');
+    const lighting = document.querySelector('#night-lighting');
+    const panes = document.querySelector('#street-panes');
     const pan = document.querySelector('#night-pan');
     const lens = new ThinLens(gl, canvas.width, canvas.height, {hdr: true});
     const draw = () => {
@@ -85,12 +132,14 @@ function start() {
       const enabled = street.checked;
       clock.disabled = !enabled;
       pan.disabled = !enabled;
+      panes.disabled = !enabled;
       const minute = Number(clock.value);
-      const scene = enabled ? {minute, pan: Number(pan.value)} : null;
+      const scene = enabled ? {minute, pan: Number(pan.value), panes: panes.checked} : null;
       nightScene(lens, gl, focus, aperture, exposure / 100, scene);
       report.value = 'RGBA16F · f/' + aperture + ' · 对焦 ' + focus + ' mm';
+      displayPhotometry(lighting, minute, scene?.panes === true);
     };
-    [street, clock, pan, ...fields].forEach(field => field.addEventListener('input', draw));
+    [street, clock, panes, pan, ...fields].forEach(field => field.addEventListener('input', draw));
     clock.addEventListener('input', () => {
       const minute = Number(clock.value);
       const hours = String(Math.floor(minute / 60)).padStart(2, '0');

@@ -3,6 +3,10 @@
  * 【线程模型与不变量】纯周期函数；跨日不跳，低于地平线不把 Perez 日照冒充夜空。
  * 【安全修改指南】光度与显示曝光分离。改系数或清屏后，复跑一天全域和两条 WebGL 路径。 */
 'use strict';
+import {PLANCKIAN_CURVE} from '/zenith-planck-curve.js';
+import {createPlanckEstimate} from '/zenith-planck.js';
+
+let estimateZenithCct;
 
 // Preetham, Shirley and Smits, SIGGRAPH 1999, Appendix A.2 (Y, x, y).
 const COEFFICIENTS = [
@@ -122,6 +126,47 @@ export function daylight(minute) {
   const lamp = LAMP.map(component => lampWeight * .43 * component);
   return {sky, fog, sun, lamp, direction, lampWeight, lampKelvin: LAMP_TEMPERATURE,
     skyY: fraction * skyRaw[0], chromaticity: skyRaw.slice(1), height};
+}
+
+// Perez field integral, not the exposed/camera RGB. The simulation's Y is in kcd/m².
+function diffuseHemisphere(theta, source, rings, slices) {
+  let sum = 0;
+  for (let ring = 0; ring < rings; ++ring) {
+    const y = (ring + .5) / rings;
+    const horizon = Math.sqrt(1 - y * y);
+    for (let sector = 0; sector < slices; ++sector) {
+      const angle = 2 * Math.PI * (sector + .5) / slices;
+      const x = horizon * Math.cos(angle);
+      const z = horizon * Math.sin(angle);
+      const dot = x * source[0] + y * source[1] + z * source[2];
+      const gamma = Math.acos(Math.min(1, Math.max(-1, dot)));
+      const [luminance] = daylightCoordinates(theta, y, gamma);
+      sum += Math.max(0, luminance) * y;
+    }
+  }
+  return 1000 * sum * (2 * Math.PI / (rings * slices));
+}
+
+function zenithCctWhenLit(x, y, weight) {
+  if (weight === 0) {
+    return {kelvin: null, uvDistance: null};
+  }
+  estimateZenithCct ??= createPlanckEstimate(PLANCKIAN_CURVE);
+  return estimateZenithCct(x, y);
+}
+
+export function photometry(minute, rings = 16, slices = 48) {
+  if (!Number.isFinite(minute) || !Number.isInteger(rings) || !Number.isInteger(slices)
+      || rings < 4 || rings > 128 || slices < 8 || slices > 384) {
+    throw RangeError('光度采样范围有误。');
+  }
+  const {height, theta, direction} = solarPose(minute);
+  const sunlight = smooth(-.11, .12, height);
+  const diffuseLux = sunlight === 0 ? 0 : sunlight * diffuseHemisphere(theta, direction, rings, slices);
+  const [x, y] = lookSky(theta, direction, 1, 0).slice(1);
+  const chroma = zenithCctWhenLit(x, y, sunlight);
+  return {diffuseLux, zenithXY: [x, y], zenithCctKelvin: chroma.kelvin,
+    zenithUvDistance: chroma.uvDistance, lampKelvin: LAMP_TEMPERATURE};
 }
 
 export const DAYLIGHT_UNIFORMS = [

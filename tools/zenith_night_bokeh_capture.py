@@ -130,8 +130,24 @@ def photograph(page, base, original):
     return dict(wide=wide, narrow=narrow, sources=sources)
 
 
+def scene_routes(project):
+    folder = project / "model_viewer_upgrade"
+    routes = {"night": ("zenith_night.js", "/zenith-night.js"),
+              "optics": ("zenith_optics.js", "/zenith-optics.js")}
+    model = {"daylight": ("zenith_daylight.js", "/zenith-daylight.js"),
+             "planck": ("zenith_planck.js", "/zenith-planck.js"),
+             "curve": ("zenith_planck_curve.js", "/zenith-planck-curve.js")}
+    exact_pair = [key for key in ("planck", "curve") if (folder / model[key][0]).is_file()]
+    require(len(exact_pair) in (0, 2), "incomplete Planckian scene deployment")
+    if exact_pair:
+        require((folder / model["daylight"][0]).is_file(), "missing active daylight source")
+        routes.update(model)
+    return routes
+
+
 def capture(project, browser, out):
     start = time.time_ns()
+    routes = scene_routes(project)
     with workshop(project, out.with_suffix(".stderr")) as (base, pid), sync_playwright() as tools:
         chrome = tools.chromium.launch(executable_path=str(browser), chromium_sandbox=True,
             args=["--disable-background-networking", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
@@ -149,15 +165,15 @@ def capture(project, browser, out):
                                 distinct_edits=distinct_edits)
             print(json.dumps(source_audit), flush=True)
             require(not outside and distinct_edits == int(square), "incorrect local source scope")
-            paths = {"night": "/zenith-night.js", "optics": "/zenith-optics.js"}
-            replies = {key: view.request.get(base + path) for key, path in paths.items()}
+            replies = {key: view.request.get(base + path) for key, (_, path) in routes.items()}
             require(all(response.ok for response in replies.values()), "Workshop did not serve sources")
             served = {key: digest(response.body()) for key, response in replies.items()}
             captures.append(dict(evidence, changed=changed, outside=outside.copy(), served=served))
             view.close()
         version = chrome.version
         chrome.close()
-    paths = ["zenith_optics.js", "zenith_night.js", "zenith_night.html", "zenith_geometry.py", "p9_workshop.py"]
+    paths = [name for name, _ in routes.values()]
+    paths.extend(("zenith_night.html", "zenith_geometry.py", "p9_workshop.py"))
     pins = {name: digest((project / "model_viewer_upgrade" / name).read_bytes()) for name in paths}
     pins["capture"] = digest(Path(__file__).read_bytes())
     with browser.open("rb") as executable:

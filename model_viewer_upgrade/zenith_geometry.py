@@ -36,6 +36,8 @@ ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
           "/zenith-render.js": ("zenith_render.js", "application/javascript"),
           "/zenith-face-style.js": ("zenith_face_style.js", "application/javascript"),
+          "/zenith-planck.js": ("zenith_planck.js", "application/javascript"),
+          "/zenith-planck-curve.js": ("zenith_planck_curve.js", "application/javascript"),
           "/zenith-daylight.js": ("zenith_daylight.js", "application/javascript"),
           "/zenith-meshlet.js": ("zenith_meshlet.js", "application/javascript"),
           "/zenith-shadow.js": ("zenith_shadow.js", "application/javascript")}
