@@ -13,6 +13,7 @@ import {bindShadow} from '/zenith-shadow.js';
 import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js';
 
 const byId = id => document.getElementById(id);
+const STUDIO_UNIFORMS = ['useStudio', 'studioOffset', 'studioFocal'];
 const status = byId('status');
 const metrics = byId('metrics');
 const scope = byId('scope');
@@ -20,6 +21,8 @@ const state = {file: null, view: null, atlas: null, motion: null, generation: 0,
 let painter;
 let demoMesh;
 let shadows;
+const photoMotions = new Map();
+let photoEntries = [];
 
 const GLSL_VERTEX = `#version 300 es
 layout(location=0) in vec3 point;
@@ -27,6 +30,9 @@ layout(location=1) in vec3 shadeNormal;
 layout(location=2) in vec2 outlineCode;
 layout(location=3) in vec2 textureUV;
 uniform vec3 rotation;
+uniform bool useStudio;
+uniform vec3 studioOffset;
+uniform float studioFocal;
 uniform float aspect;
 uniform float shell;
 out vec3 normalView;
@@ -47,11 +53,25 @@ vec3 rotate(vec3 x) {
   sn = sin(rotation.z);
   return vec3(cs*pitch.x-sn*pitch.y, sn*pitch.x+cs*pitch.y, pitch.z);
 }
+vec4 perspectivePreview(vec3 vertex) {
+  const float near = 0.08;
+  const float far = 12.0;
+  const float orbitRadius = 1.6;
+  float depth = orbitRadius - vertex.z;
+  float focalScale = studioFocal / 18.0;
+  float clipZ = (far + near) / (far - near) * depth - 2.0 * far * near / (far - near);
+  return vec4(vertex.x * focalScale, vertex.y * focalScale * aspect, clipZ, depth);
+}
 void main() {
-  vec3 vertex = rotate(point + shell * octDirection(outlineCode));
+  vec3 pointWithShell = point + shell * octDirection(outlineCode);
   normalView = rotate(shadeNormal);
   uvPreview = textureUV;
-  gl_Position = vec4(vertex.x * 2.02 / aspect, vertex.y * 2.02, -vertex.z, 1.0);
+  if (useStudio) {
+    gl_Position = perspectivePreview(rotate(pointWithShell - studioOffset));
+  } else {
+    vec3 vertex = rotate(pointWithShell);
+    gl_Position = vec4(vertex.x * 2.02 / aspect, vertex.y * 2.02, -vertex.z, 1.0);
+  }
 }
 `;
 
@@ -97,7 +117,8 @@ class GeometryViewport {
     this.lens = new ThinLens(gl, canvas.width, canvas.height);
     gl.useProgram(this.program);
     this.uniform = {};
-    for (const name of ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...DAYLIGHT_UNIFORMS]) {
+    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...STUDIO_UNIFORMS, ...DAYLIGHT_UNIFORMS];
+    for (const name of names) {
       this.uniform[name] = gl.getUniformLocation(this.program, name);
     }
     this.vao = gl.createVertexArray();
@@ -123,7 +144,7 @@ class GeometryViewport {
     const positions = new Float32Array(mesh.positions);
     const indices = new Uint16Array(mesh.indices);
     this.meshlets = mesh === demoMesh ? new DemoMeshlets(positions, indices) : null;
-    byId('meshlet').disabled = !this.meshlets;
+    byId('meshlet').disabled = !this.meshlets || byId('studio-camera').checked;
     this.attribute(0, positions, 3, gl.FLOAT, false);
     this.attribute(1, new Float32Array(mesh.normals), 3, gl.FLOAT, false);
     this.attribute(2, new Int16Array(mesh.oct), 2, gl.SHORT, true);
@@ -135,18 +156,21 @@ class GeometryViewport {
   }
 
   draw() {
-    const profile = byId('optic-profile').value;
-    if (profile !== 'legacy' && this.opticSources) {
-      this.drawOptics(profile);
+    const profile = byId('optic-profile');
+    const studio = byId('studio-camera').checked;
+    profile.disabled = studio || !this.opticSources;
+    byId('meshlet').disabled = studio || !this.meshlets;
+    if (!studio && profile.value !== 'legacy' && this.opticSources) {
+      this.drawOptics(profile.value);
       return;
     }
     byId('optic-report').value = '关闭';
-    byId('dof').disabled = false;
+    byId('dof').disabled = studio;
     this.canvas.dataset.opticsMode = 'legacy';
     const gl = this.gl;
     const width = this.canvas.width;
     const height = this.canvas.height;
-    const depthOn = byId('dof').checked;
+    const depthOn = !studio && byId('dof').checked;
     this.lens.use(depthOn);
     gl.useProgram(this.program);
     this.applyDye();
@@ -155,6 +179,7 @@ class GeometryViewport {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(this.uniform.aspect, width / height);
     this.applyRotation(this.uniform);
+    this.applyStudio(this.uniform, studio);
     if (byId('outline').checked) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
       gl.enable(gl.CULL_FACE);
@@ -187,7 +212,7 @@ class GeometryViewport {
     const gl = this.gl;
     this.optics = new OpticsLayer(gl, this.opticSources);
     this.lightProgram = compileProgram(gl, GLSL_VERTEX, geometryLighting(this.opticSources));
-    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...DAYLIGHT_UNIFORMS];
+    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...STUDIO_UNIFORMS, ...DAYLIGHT_UNIFORMS];
     this.lightUniform = Object.fromEntries(names.map(name =>
       [name, gl.getUniformLocation(this.lightProgram, name)]));
   }
@@ -218,6 +243,7 @@ class GeometryViewport {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uniform.aspect, aspect);
     this.applyRotation(uniform);
+    this.applyStudio(uniform, false);
     if (byId('outline').checked) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
       gl.enable(gl.CULL_FACE);
@@ -235,7 +261,8 @@ class GeometryViewport {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
     let count = this.count;
     this.canvas.dataset.meshletSkipped = '0';
-    const mode = this.meshlets ? byId('meshlet').value : 'both';
+    const culling = this.meshlets && !byId('studio-camera').checked;
+    const mode = culling ? byId('meshlet').value : 'both';
     if (mode !== 'both') {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
@@ -256,6 +283,22 @@ class GeometryViewport {
     }
   }
 
+  applyStudio(uniform, enabled) {
+    const gl = this.gl;
+    gl.uniform1i(uniform.useStudio, Number(enabled));
+    const report = byId('studio-report');
+    if (!enabled) {
+      report.value = '关闭（原正交预览）';
+      return;
+    }
+    const focal = Math.max(16, Math.min(135, Number(byId('studio-focal').value)));
+    const position = [Number(byId('studio-x').value), Number(byId('studio-y').value),
+      -Number(byId('studio-z').value)];
+    gl.uniform3fv(uniform.studioOffset, position);
+    gl.uniform1f(uniform.studioFocal, focal);
+    report.value = focal + ' mm · 构图模式（暂停预览景深、重建和网格簇剔除，原设置保留）';
+  }
+
   applyRotation(uniform) {
     const radians = Math.PI / 180;
     this.gl.uniform3f(uniform.rotation, Number(byId('rotation').value) * radians,
@@ -265,6 +308,8 @@ class GeometryViewport {
   applyDaylight(uniform) {
     const gl = this.gl;
     const report = byId('daylight-report');
+    const lights = ['photo-key', 'photo-rim', 'photo-catch'].map(id => Number(byId(id).value) / 100);
+    gl.uniform3fv(uniform.photoLights, lights);
     const enabled = byId('daylight').checked;
     gl.uniform1i(uniform.useDaylight, Number(enabled));
     if (!enabled) {
@@ -365,6 +410,14 @@ async function selectFile(event) {
 function motionAccepted(data) {
   const current = data.motion;
   state.motion = current;
+  if (current.photoAction) {
+    photoMotions.delete(current.photoAction);
+    photoMotions.set(current.photoAction, current);
+    if (photoMotions.size > 2) {
+      photoMotions.delete(photoMotions.keys().next().value);
+    }
+  }
+  updatePhotoActions();
   const frame = byId('motion-frame');
   frame.max = String(current.frames - 1);
   frame.value = String(current.frame);
@@ -609,6 +662,16 @@ function shutterSelection() {
   return {token: current.token, frame: current.frame, method: current.method, version: byId('mesh-version').value};
 }
 
+function studioShot() {
+  if (!byId('studio-camera').checked) {
+    return null;
+  }
+  const ids = {focal: 'studio-focal', x: 'studio-x', y: 'studio-y', z: 'studio-z',
+    yaw: 'rotation', pitch: 'tilt', roll: 'roll'};
+  const fields = Object.entries(ids).map(([key, id]) => [key, Number(byId(id).value)]);
+  return Object.fromEntries(fields);
+}
+
 async function shutterReply(path, request) {
   const response = await fetch(path, request);
   const data = await response.json();
@@ -638,9 +701,16 @@ async function takeShutter() {
   download.hidden = true;
   try {
     const selection = shutterSelection();
+    const camera = studioShot();
+    if (camera) {
+      selection.camera = camera;
+    }
     let label = '自有示范几何';
     if (!selection.demo) {
       label = '授权帧 ' + (selection.frame + 1) + ' · ' + selection.method.toUpperCase();
+    }
+    if (camera) {
+      label += ' · 定格透视 ' + camera.focal + ' mm';
     }
     report.value = '正在后台生成：' + label;
     const request = {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -653,6 +723,38 @@ async function takeShutter() {
     report.value = error.message;
   } finally {
     button.disabled = false;
+  }
+}
+
+function updatePhotoActions() {
+  const select = byId('photo-action');
+  select.replaceChildren(new Option('选择已校验动作', ''));
+  for (const item of photoEntries) {
+    const option = new Option(item.label, item.id);
+    option.disabled = !photoMotions.has(item.id);
+    select.append(option);
+  }
+  select.disabled = !photoEntries.some(item => photoMotions.has(item.id));
+  select.value = state.motion?.photoAction || '';
+  byId('photo-action-report').value = photoEntries.length + ' 条动作 · ' + photoMotions.size + ' 条机主剪辑已绑定';
+}
+
+async function choosePhotoAction(event) {
+  const action = event.target.value;
+  const selected = photoMotions.get(action);
+  if (!selected) {
+    return;
+  }
+  const generation = ++state.generation;
+  try {
+    const data = await fetchData('/zenith/pose/' + selected.token + '/' + selected.frame + '/' + selected.method);
+    if (generation === state.generation) {
+      motionAccepted(data);
+    }
+  } catch (error) {
+    photoMotions.delete(action);
+    updatePhotoActions();
+    byId('photo-action-report').value = error.message;
   }
 }
 
@@ -685,6 +787,10 @@ function daylightControls() {
 
 function controls() {
   daylightControls();
+  byId('photo-action').addEventListener('change', choosePhotoAction);
+  for (const light of ['photo-key', 'photo-rim', 'photo-catch']) {
+    byId(light).addEventListener('input', () => painter?.draw());
+  }
   shadows = bindShadow();
   byId('shutter-take').addEventListener('click', takeShutter);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
@@ -698,6 +804,7 @@ function controls() {
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
   const controls = ['outline', 'meshlet', 'rotation', 'tilt', 'roll',
+    'studio-camera', 'studio-focal', 'studio-x', 'studio-y', 'studio-z',
     'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3'];
   for (const key of controls) {
     byId(key).addEventListener('input', () => painter?.draw());
@@ -730,7 +837,7 @@ async function start() {
     painter = new GeometryViewport(byId('mesh-canvas'));
     readOpticsSources().then(sources => {
       painter.opticSources = sources;
-      byId('optic-profile').disabled = false;
+      byId('optic-profile').disabled = byId('studio-camera').checked;
     }).catch(error => {
       byId('optic-report').value = error.message;
     });
@@ -740,6 +847,8 @@ async function start() {
   try {
     const data = await fetchData('/zenith/sample');
     const access = await fetchData('/zenith/recovery-status');
+    photoEntries = (await fetchData('/zenith/expressions')).entries;
+    updatePhotoActions();
     byId('recover-motion').hidden = !access.enabled;
     byId('temporal-photo-controls').hidden = !access.temporalPhoto;
     if (state.generation === 0 && state.scene === 'mesh') {

@@ -14,6 +14,7 @@ import time
 
 from zenith.mesh.dqs import deform
 from zenith.mesh.rig import posed
+from zenith.optics.studio_camera import StudioCamera
 from zenith.optics.tiled_photo import export, original_scene
 from zenith_motion_view import shutter_frame
 
@@ -24,7 +25,7 @@ MAX_REPLY = 16 * 1024 * 1024
 LIFETIME = 300
 
 
-def raster(selection):
+def raster(selection, camera):
     reference = None
     if selection is None:
         geometry = original_scene(False)
@@ -37,7 +38,7 @@ def raster(selection):
         geometry = (surface.positions, rendered.positions, rendered.faces)
     with tempfile.TemporaryDirectory(prefix="zenith-shutter-") as folder:
         path = Path(folder) / "diagnostic.png"
-        export(path, geometry, 512, 96, reference=reference)
+        export(path, geometry, 512, 96, reference=reference, camera=camera)
         with path.open("rb") as source:
             data = source.read(MAX_REPLY + 1)
     if len(data) > MAX_REPLY:
@@ -61,12 +62,12 @@ class Shutter:
                 self.current = None
         return self.current
 
-    def start(self, selection):
+    def start(self, selection, camera=None):
         current = self.job()
         if current is not None and not current[1].done():
             return None
         token = secrets.token_hex(16)
-        self.current = (token, self.worker.submit(raster, selection), time.monotonic() + LIFETIME)
+        self.current = (token, self.worker.submit(raster, selection, camera), time.monotonic() + LIFETIME)
         return token
 
 
@@ -103,8 +104,14 @@ def post(handler):
         body = handler.rfile.read(size)
         if len(body) != size:
             raise ValueError("截断的快门请求")
-        selection = decode(json.loads(body))
-        token = handler.server.shutter.start(selection)
+        shot = json.loads(body)
+        if not isinstance(shot, dict):
+            raise ValueError("Expected studio options")
+        camera = None
+        if "camera" in shot:
+            camera = StudioCamera.parse(shot.pop("camera"))
+        selection = decode(shot)
+        token = handler.server.shutter.start(selection, camera)
         if token is None:
             relay(handler, 409, error="已有诊断照正在生成")
         else:

@@ -124,23 +124,34 @@ export function daylight(minute) {
     skyY: fraction * skyRaw[0], chromaticity: skyRaw.slice(1), height};
 }
 
-export const DAYLIGHT_UNIFORMS = ['useDaylight', 'skyColor', 'sunColor', 'sunDirection', 'lampColor'];
+export const DAYLIGHT_UNIFORMS = [
+  'useDaylight', 'skyColor', 'sunColor', 'sunDirection', 'lampColor', 'photoLights'
+];
 export const DAYLIGHT_SHADER = `
 uniform bool useDaylight;
 uniform vec3 skyColor;
 uniform vec3 sunColor;
 uniform vec3 sunDirection;
 uniform vec3 lampColor;
+uniform vec3 photoLights;
+vec3 studioLight(vec3 normal) {
+  float key = .22 + .78 * max(0., dot(normal, normalize(vec3(-.54,.66,.51))));
+  float rim = pow(max(0., dot(normal, normalize(vec3(.73,.44,-.53)))),2.);
+  float catchLight = pow(max(0., dot(normal, normalize(vec3(.12,.18,.97)))),4.);
+  return photoLights.x * key * vec3(.7,.59,.48) + photoLights.y * rim * vec3(.45,.62,.86)
+    + photoLights.z * catchLight * vec3(.52,.59,.65);
+}
 vec3 daylightLight(vec3 original) {
   return useDaylight ? sunDirection : original;
 }
 vec3 daylightSurface(vec3 surface, vec3 normal) {
+  vec3 extras = studioLight(normal);
   if (!useDaylight) {
-    return surface;
+    return surface * (vec3(1.) + extras);
   }
   float skyFacing = .62 + .38 * max(0.0, normal.y);
   float sunFacing = max(0.0, dot(normal, sunDirection));
   float lampFacing = .18 + .82 * max(0.0, dot(normal, normalize(vec3(.41,-.19,.89))));
-  return surface * (skyColor * skyFacing + sunColor * sunFacing + lampColor * lampFacing);
+  return surface * (skyColor * skyFacing + sunColor * sunFacing + lampColor * lampFacing + extras);
 }
 `;

@@ -66,6 +66,8 @@ uniform highp sampler2D depths;
 uniform vec2 resolution;
 uniform vec2 lens;
 uniform float focus;
+uniform bool hdr;
+uniform float exposure;
 out vec4 pixel;
 float radiusPixels(float distance) {
   // D24 plus binary32 rounding cannot distinguish smaller focus offsets.
@@ -126,6 +128,32 @@ void accumulate(vec2 coord, vec2 slope, float center, inout vec3 sum, inout floa
     }
   }
 }
+vec3 displayRadiance(vec3 rgb) {
+  vec3 exposed = rgb * exposure;
+  return pow(exposed / (vec3(1.0) + exposed), vec3(1.0 / 2.2));
+}
+vec3 diskGather(ivec2 origin, ivec2 limit, float radius, float center, vec2 slope) {
+  vec3 sum = vec3(0.0);
+  float mass = 0.0;
+  int span = int(ceil(radius));
+  for (int y = -span; y <= span; ++y) {
+    for (int x = -span; x <= span; ++x) {
+      vec2 travel = vec2(x,y);
+      float cover = 1.0 - smoothstep(max(0.0, radius - 1.0), radius + 0.5, length(travel));
+      if (cover > 0.0) {
+        ivec2 at = clamp(origin + ivec2(x,y), ivec2(0), limit);
+        float depth = depthAt(at, limit);
+        float error = 0.00000012 * (2.0 + abs(travel.x) + abs(travel.y));
+        if (depth <= max(center, center + dot(slope, travel)) + error) {
+          float weight = cover * (1.0 - smoothstep(.04, .18, abs(depth - center)));
+          sum += texelFetch(colors, at, 0).rgb * weight;
+          mass += weight;
+        }
+      }
+    }
+  }
+  return sum / max(mass, 0.000001);
+}
 void main() {
   ivec2 origin = ivec2(gl_FragCoord.xy);
   float center = texelFetch(depths, origin, 0).r;
@@ -133,12 +161,19 @@ void main() {
   float distance = 950.0 + center * 500.0;
   float radius = radiusPixels(distance);
   if (radius == 0.0) {
+    if (hdr) {
+      base = displayRadiance(base);
+    }
     pixel = vec4(base, 1.0);
     return;
   }
   ivec2 limit = ivec2(resolution) - 1;
   vec2 slope = vec2(localSlope(origin, ivec2(1,0), limit, center),
                     localSlope(origin, ivec2(0,1), limit, center));
+  if (hdr) {
+    pixel = vec4(displayRadiance(diskGather(origin, limit, radius, center, slope)), 1.0);
+    return;
+  }
   const vec2 offsets[8] = vec2[8](
     vec2(.95,0),vec2(0,.95),vec2(-.95,0),vec2(0,-.95),
     vec2(.52,.52),vec2(-.52,.52),vec2(.52,-.52),vec2(-.52,-.52));
@@ -196,12 +231,17 @@ function makeTexture(gl, dimensions, format, filter) {
 }
 
 export class ThinLens {
-  constructor(gl, width, height) {
+  constructor(gl, width, height, options = {}) {
     this.gl = gl;
+    this.hdr = options.hdr === true;
+    if (this.hdr && !gl.getExtension('EXT_color_buffer_float')) {
+      throw Error('HDR 景深需要 WebGL 浮点色彩缓冲');
+    }
     this.dimensions = [width, height];
     this.pass = compileProgram(gl, FULLSCREEN_VERTEX, CIRCLE_FRAGMENT);
     this.buffer = gl.createFramebuffer();
-    this.color = makeTexture(gl, this.dimensions, gl.RGBA8, gl.LINEAR);
+    const format = this.hdr ? gl.RGBA16F : gl.RGBA8;
+    this.color = makeTexture(gl, this.dimensions, format, gl.LINEAR);
     this.depth = makeTexture(gl, this.dimensions, gl.DEPTH_COMPONENT24, gl.NEAREST);
     this.use(true);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.color, 0);
@@ -211,7 +251,7 @@ export class ThinLens {
     }
     this.use(false);
     this.uniforms = {};
-    for (const name of ['focus', 'lens', 'colors', 'depths', 'resolution']) {
+    for (const name of ['focus', 'lens', 'colors', 'depths', 'resolution', 'hdr', 'exposure']) {
       this.uniforms[name] = gl.getUniformLocation(this.pass, name);
     }
   }
@@ -220,7 +260,11 @@ export class ThinLens {
     this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, enabled ? this.buffer : null);
   }
 
-  render(focus) {
+  render(focus, aperture = 2.8, exposure = 1) {
+    if (!Number.isFinite(focus) || focus <= 50 || !Number.isFinite(aperture) ||
+        aperture < 1.4 || aperture > 16 || !Number.isFinite(exposure) || exposure <= 0) {
+      throw new RangeError('Invalid thin lens optics');
+    }
     const gl = this.gl;
     this.use(false);
     gl.disable(gl.DEPTH_TEST);
@@ -231,7 +275,9 @@ export class ThinLens {
     gl.bindTexture(gl.TEXTURE_2D, this.depth);
     gl.uniform1i(this.uniforms.colors, 0);
     gl.uniform1i(this.uniforms.depths, 1);
-    gl.uniform2f(this.uniforms.lens, 50, 2.8);
+    gl.uniform2f(this.uniforms.lens, 50, aperture);
+    gl.uniform1i(this.uniforms.hdr, Number(this.hdr));
+    gl.uniform1f(this.uniforms.exposure, exposure);
     gl.uniform2f(this.uniforms.resolution, ...this.dimensions);
     gl.uniform1f(this.uniforms.focus, focus);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -106,10 +106,11 @@ class WorkshopServer(HTTPServer):
             super().server_close()
 
 
-def server(port=0, recovery=None):
+def server(port=0, recovery=None, expressions=None):
     app = WorkshopServer(("127.0.0.1", port), Handler)
     app.shutter = zenith_shutter.Shutter()
     app.zenith_recovery = recovery
+    app.zenith_expressions = expressions
     return app
 
 
@@ -123,6 +124,8 @@ def main():
     parser.add_argument("--motion-clip")
     parser.add_argument("--face-capture", type=Path)
     parser.add_argument("--temporal-photo", action="store_true")
+    parser.add_argument("--expressions", type=Path)
+    parser.add_argument("--expression-bindings", type=Path)
     parser.add_argument("--photo8k", type=Path, help="Offline diagnostic PNG, no HTTP server")
     parser.add_argument("--photo-frame", type=int, default=0)
     parser.add_argument("--photo-tile", type=int, default=512)
@@ -155,7 +158,12 @@ def main():
         return
     if args.photo_calibration:
         parser.error("--photo-calibration requires --photo8k")
-    with server(args.port, recovery) as app:
+    from zenith_expressions import configure
+    try:
+        expressions = configure(args.expressions, args.expression_bindings)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(str(error))
+    with server(args.port, recovery, expressions) as app:
         app.zenith_temporal_photo = args.temporal_photo
         print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
         app.serve_forever()

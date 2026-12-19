@@ -15,6 +15,7 @@ import numpy as np
 
 from zenith.mesh.analytic import sphere
 from .dense_motion import BACKGROUND, coverage, diagnostic_color, project_points
+from .studio_camera import project as studio_projection
 
 
 RESOLUTION = (7680, 4320)
@@ -53,7 +54,7 @@ def subject(recovery, frame, calibration):
     return motion.source.positions, surface.positions, surface.faces
 
 
-def fitted(base, vertices, faces, width, height, *, reference=None):
+def fitted(base, vertices, faces, width, height, *, reference=None, camera=None):
     if (len(base) == 0 or vertices.shape != base.shape or base.shape[1:] != (3,)
             or not np.isfinite(base).all() or not np.isfinite(vertices).all() or np.ptp(base).max() == 0):
         raise ValueError("Unfit photograph geometry")
@@ -65,10 +66,16 @@ def fitted(base, vertices, faces, width, height, *, reference=None):
                 or not np.isfinite(reference).all() or np.ptp(reference).max() == 0):
             raise ValueError("Invalid photograph framing reference")
         framing = reference
-    points = project_points(framing, vertices, (width, height), np.zeros(2))
-    if not np.isfinite(points).all() or np.max(np.abs(points[:, :2])) > 20 * max(width, height):
-        raise ValueError("Photograph projection outside supported bounds")
-    triangles = points[faces]
+    if camera is None:
+        points = project_points(framing, vertices, (width, height), np.zeros(2))
+        if not np.isfinite(points).all() or np.max(np.abs(points[:, :2])) > 20 * max(width, height):
+            raise ValueError("Photograph projection outside supported bounds")
+        return bounded(points[faces], width, height)
+    triangles, labels = studio_projection(camera, framing, vertices, faces, width, height)
+    return (*bounded(triangles, width, height), labels)
+
+
+def bounded(triangles, width, height):
     low = np.maximum(np.floor(triangles[:, :, :2].min(axis=1)).astype(np.int64), 0)
     high = np.minimum(np.ceil(triangles[:, :, :2].max(axis=1)).astype(np.int64), [width, height])
     areas = np.prod(np.maximum(high - low, 0), axis=1)
@@ -94,7 +101,11 @@ def draw_triangle(color, depth, points, index, box):
 
 
 def tile(scene, x, y, width, height):
-    triangles, low, high = scene
+    triangles, low, high = scene[:3]
+    if len(scene) == 4:
+        labels = scene[3]
+    else:
+        labels = np.arange(len(triangles))
     x, y, sw, sh = (v * SAMPLES for v in (x, y, width, height))
     right, top = x + sw, y + sh
     color = np.empty((sh, sw, 3), dtype=np.float32)
@@ -102,7 +113,7 @@ def tile(scene, x, y, width, height):
     depth = np.ones((sh, sw), dtype=np.float32)
     overlap = (low[:, 0] < right) & (low[:, 1] < top) & (high[:, 0] > x) & (high[:, 1] > y)
     for index in np.flatnonzero(overlap):
-        draw_triangle(color, depth, triangles[index], index, (x, y, right, top))
+        draw_triangle(color, depth, triangles[index], labels[index], (x, y, right, top))
     # Each tile begins and ends on output-pixel boundaries; each 2x2 kernel belongs to
     # one output pixel, so no truncated kernels or cross-stripe edge renormalization.
     a, b, c, d = color[::2, ::2], color[::2, 1::2], color[1::2, ::2], color[1::2, 1::2]
@@ -147,13 +158,13 @@ def png(out, width, height, stripes):
     return digest.hexdigest()
 
 
-def export(target, geometry, tile_width, band_height, *, reference=None):
+def export(target, geometry, tile_width, band_height, *, reference=None, camera=None):
     if not 32 <= tile_width <= 1024 or not 16 <= band_height <= 128:
         raise ValueError("Photograph tiles outside bounded layout")
     if target.suffix.casefold() != ".png" or target.exists() or target.is_symlink():
         raise ValueError("Choose a new .png file in an existing local directory")
     width, height = RESOLUTION
-    scene = fitted(*geometry, width * SAMPLES, height * SAMPLES, reference=reference)
+    scene = fitted(*geometry, width * SAMPLES, height * SAMPLES, reference=reference, camera=camera)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         temporary = Path(folder) / "still.png"
         with temporary.open("xb") as out:

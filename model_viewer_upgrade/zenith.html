@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/zenith-ui.css">
 </head>
 <body>
+<p><a href="/zenith/night">夜景 HDR 散景工坊</a></p>
 <p><a href="/zenith/life">原创双骨急停惯性预览</a></p>
 <main>
 <header><div><small>ZHENITH / LOCAL MESH STUDIO</small><h1>穹极 · 网格观察室</h1></div>
@@ -52,11 +53,20 @@
 <option value="cone">仅正面，保守跳过背面簇</option></select></label>
 <label>预览滚转 <input id="roll" type="range" min="-180" max="180" value="0"></label>
 <p>使用鼠标拖动改变视角。仅展示几何，不改写原始文件。</p>
+<details><summary>三维摄影构图试镜</summary>
+<label>启用透视构图 <input id="studio-camera" type="checkbox"></label>
+<label>镜头焦距（毫米） <input id="studio-focal" type="range" min="16" max="135" step="1" value="50"></label>
+<label>机位横移 <input id="studio-x" type="range" min="-0.7" max="0.7" step=".01" value="0"></label>
+<label>机位升降 <input id="studio-y" type="range" min="-0.7" max="0.7" step=".01" value="0"></label>
+<label>机位推进 <input id="studio-z" type="range" min="-0.5" max="0.8" step=".01" value="0"></label>
+<p>沿用上方水平转角、俯仰和滚转。按 36 mm 画幅计算焦距。
+此模式仅用于现有网格和已选姿态；诊断照可保存当前构图，不模拟原作全房间定格。</p>
+<output id="studio-report" role="status">关闭（原正交预览）</output></details>
 <details open><summary>8K 诊断快门</summary>
 <button type="button" id="shutter-take">导出 8K 诊断照</button>
 <a id="shutter-download" hidden download>下载 8K PNG</a>
 <output id="shutter-report" role="status" aria-live="polite">未加载授权动作时仅导出自有示范几何。</output>
-<p>纯离屏几何诊断色，不复刻预览相机、游戏贴图或原生游戏画面。</p>
+<p>纯离屏几何诊断色。启用透视构图时保存此视角；不复制游戏贴图、预览灯光或原生游戏画面。</p>
 </details>
 <details><summary>离线镜头与染色</summary>
 <label>薄透镜景深 <input id="dof" type="checkbox"></label>
@@ -70,6 +80,13 @@
 <label>目标色 2<input id="target2" type="color" value="#28e7c4"></label>
 <label>目标色 3<input id="target3" type="color" value="#4c82ed"></label></div>
 <p>染色依据几何的 UV 预览带，并非原角色材质。景深使用预览镜头与物距。</p></details>
+<details><summary>摄影棚动作与三点灯</summary>
+<label>表情/动作 <select id="photo-action" disabled><option value="">没有已绑定的动作</option></select></label>
+<output id="photo-action-report">需要本机动作目录和同代已验证剪辑。</output>
+<label>主柔光 Key <input id="photo-key" type="range" min="0" max="100" value="0"></label>
+<label>轮廓光 Rim <input id="photo-rim" type="range" min="0" max="100" value="0"></label>
+<label>眼神补光 Catch <input id="photo-catch" type="range" min="0" max="100" value="0"></label>
+<p>摄影灯与离线日照共用当前已定格网格。没有剪辑绑定时不会从动作名猜帧。</p></details>
 <details><summary>离线日照与夜灯</summary>
 <label>启用日照 <input id="daylight" type="checkbox"></label>
 <label>时刻 <input id="day-minute" type="range" min="0" max="1439" value="720" disabled></label>

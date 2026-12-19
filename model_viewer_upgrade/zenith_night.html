@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- 【模块职责】显示原创 HDR 夜景与可调真实光圈。 -->
+<!-- 【上游入口与下游输出】同源工坊链接，可操作 WebGL 取景窗。 -->
+<!-- 【线程模型与不变量】仅本地渲染，不读取安装目录。 -->
+<!-- 【安全修改指南】保持原创光源，不作为 Windows 原生证据。 -->
+<html lang="zh-CN"><meta charset="utf-8"><title>夜景 HDR 散景工坊</title>
+<style>
+body{background:#13212b;color:#edfbff;font:17px system-ui;max-width:800px;margin:2rem auto;padding:0 1rem}
+canvas{width:100%;height:auto;border:1px solid #618497} label{margin-right:1rem}
+</style>
+<h1>夜景 HDR 散景工坊</h1>
+<p>原创夜景。调节光圈、对焦距离与曝光，查看线性 HDR 光源经过镜头后的效果。</p>
+<canvas id="night" width="768" height="360"></canvas>
+<p><label>光圈 <select id="aperture"><option>1.4</option><option>2.8</option><option>5.6</option></select></label>
+<label>对焦 <input id="focus-distance" type="range" min="950" max="1450" value="950"></label>
+<label>曝光 <input id="exposure" type="range" min="20" max="200" value="100"></label></p>
+<output id="night-report"></output><p><a href="/zenith">返回工坊</a></p>
+<script type="module" src="/zenith-night.js"></script></html>

@@ -20,9 +20,12 @@ from zenith.mesh.native import Surface, read_surface
 from zenith.mesh.oct import outline
 from zenith.mesh.refine import refine
 import zenith_motion_view as motion_view
+from zenith_expressions import identify
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = {"/zenith": ("zenith.html", "text/html; charset=utf-8"),
+ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
+          "/zenith-night.js": ("zenith_night.js", "application/javascript"),
+          "/zenith": ("zenith.html", "text/html; charset=utf-8"),
           "/zenith/life": ("life.html", "text/html; charset=utf-8"),
           "/zenith-life.js": ("life.js", "application/javascript"),
           "/zenith/scene-strike": ("zenith_scene.html", "text/html; charset=utf-8"),
@@ -121,6 +124,10 @@ def get(handler):
         files = {"math": "optics_math.hlsl", "spatial": "spatial_math.hlsl", "cel": "cel_math.hlsl"}
         reply(handler, {key: (OPTICS_ROOT / file).read_text(encoding="utf-8") for key, file in files.items()})
         return True
+    if path == "/zenith/expressions":
+        config = handler.server.zenith_expressions
+        reply(handler, config[0] if config is not None else {"entries": []})
+        return True
     if path == "/zenith/sample":
         reply(handler, sample())
         return True
@@ -145,6 +152,14 @@ def get(handler):
     return False
 
 
+def send_motion(handler, data, token):
+    motion = motion_view.SESSIONS[token][1]
+    action = identify(handler.server.zenith_expressions, motion)
+    if action is not None:
+        data["motion"]["photoAction"] = action
+    return reply(handler, data)
+
+
 def recovered(handler):
     proof = getattr(handler.server, "zenith_recovery", None)
     if proof is None:
@@ -156,7 +171,7 @@ def recovered(handler):
         data = motion_view.preview(token, 0, packed, reference_frame)
         data["calibration"] = calibration
         data["sourceSha256"] = original.report["sourceSha256"]
-        reply(handler, data)
+        send_motion(handler, data, token)
     except (ValueError, ArithmeticError, np.linalg.LinAlgError):
         reply(handler, {"error": "已授权的归档动作未通过本机几何约束"}, 422)
 
@@ -169,7 +184,7 @@ def fetch_pose(handler, path):
     try:
         token, index, mode = match.groups()
         data = motion_view.preview(token, int(index), packed, reference_frame, mode or "lbs")
-        reply(handler, data)
+        send_motion(handler, data, token)
     except (ValueError, ArithmeticError):
         reply(handler, {"error": "动作未加载、过期或帧超界"}, 422)
 
@@ -203,7 +218,8 @@ def load_motion(handler):
             raise ValueError("Incomplete local ZIP")
         index = motion_view.ATTACHMENTS.index(route)
         token = motion_view.model(data, index)
-        reply(handler, motion_view.preview(token, 0, packed, reference_frame))
+        data = motion_view.preview(token, 0, packed, reference_frame)
+        send_motion(handler, data, token)
     except (ValueError, KeyError, TypeError, ArithmeticError, zipfile.BadZipFile, NativeLayoutError):
         reply(handler, {"error": "动作描述、网格或骨骼校验不通过"}, 422)
     return True
