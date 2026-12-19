@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- 【模块职责】显示本地物理 CLI 的记录，不运行游戏。
+【上游入口与下游输出】用户选取本机 JSON；输出真实末帧碎片和关节姿态方向。
+【线程模型与不变量】仅页内读取，不上传或覆盖文件。
+【安全修改指南】不打开远端 URL，不执行记录内的值。 -->
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>穹极 · 本地物理记录</title><link rel="stylesheet" href="/zenith-ui.css"></head>
+<body><main><header><h1>本地物理记录</h1><a href="/zenith">返回网格观察室</a></header>
+<section class="workspace"><aside>
+<label>打开 scene-strike 的 JSON 结果<input type="file" id="scene-file" accept=".json"></label>
+<label>查看帧<input id="scene-frame" type="range" min="1" max="1" value="1" disabled></label>
+<output id="scene-report" role="status">请选择本机记录</output>
+<p>只绘制记录中的末帧碎片与命中帧关节方向。不补画未记录的原柱和中间碎片位姿，不代表原版游戏。</p>
+</aside><div class="viewport"><canvas id="scene-view" width="1000" height="640"
+aria-label="碎片网格与关节轴"></canvas></div></section></main>
+<script type="module" src="/zenith-scene.js"></script></body></html>

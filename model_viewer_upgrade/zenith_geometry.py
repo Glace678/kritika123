@@ -23,6 +23,8 @@ import zenith_motion_view as motion_view
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {"/zenith": ("zenith.html", "text/html; charset=utf-8"),
+          "/zenith/scene-strike": ("zenith_scene.html", "text/html; charset=utf-8"),
+          "/zenith-scene.js": ("zenith_scene.js", "application/javascript"),
           "/zenith.js": ("zenith_view.js", "application/javascript"),
           "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
