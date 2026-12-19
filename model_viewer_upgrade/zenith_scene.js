@@ -49,11 +49,17 @@ function validate(doc) {
   check(doc?.operator === 'scene-strike' && doc.scope === 'authored local scene');
   check(Array.isArray(doc.frames) && doc.frames.length >= 1 && doc.frames.length <= 240);
   check(Array.isArray(doc.shards) && doc.shards.length <= 20);
+  const timed = Object.hasOwn(doc.frames[0], 'shard_poses');
+  check(!timed || doc.frames.length <= 120);
   let count = 0;
   for (const [i, frame] of doc.frames.entries()) {
     check(frame.tick === i + 1 && Number.isInteger(frame.kind) && frame.kind >= 0 && frame.kind <= 3);
     check(frame.pieces === count || (frame.pieces === 20 && frame.kind === 1));
     count = frame.pieces;
+    check(Object.hasOwn(frame, 'shard_poses') === timed);
+    if (timed) {
+      poses(frame.shard_poses, count);
+    }
     if (frame.kind === 2) {
       check(Number.isInteger(frame.joint) && frame.joint >= 1 && frame.joint <= 11);
       vector(frame.anchor, 3, 32);
@@ -62,7 +68,21 @@ function validate(doc) {
   }
   check(count === doc.shards.length);
   doc.shards.forEach(shard);
+  if (timed) {
+    const last = doc.frames.at(-1).shard_poses;
+    doc.shards.forEach((piece, n) => {
+      check([...piece.position, ...piece.rotation].every((value, i) => value === last[n][i]));
+    });
+  }
   return doc;
+}
+
+function poses(rows, count) {
+  check(Array.isArray(rows) && rows.length === count);
+  for (const pose of rows) {
+    vector(pose, 7, 32);
+    rotation(pose.slice(3));
+  }
 }
 
 function sum(a, b) {
@@ -107,11 +127,12 @@ function draw(vertices, mode, center, zoom) {
   gl.drawArrays(mode, 0, vertices.length);
 }
 
-function showShards(shards) {
+function showShards(shards, captured) {
   const points = [];
   const center = [0, 0, 0];
   shards.forEach((piece, n) => {
-    const world = piece.positions.map(v => sum(piece.position, apply(piece.rotation, v)));
+    const pose = captured?.[n] ?? [...piece.position, ...piece.rotation];
+    const world = piece.positions.map(v => sum(pose.slice(0, 3), apply(pose.slice(3), v)));
     piece.position.forEach((v, i) => {
       center[i] += v / shards.length;
     });
@@ -146,8 +167,12 @@ function update() {
   const frame = data.frames[Number(slider.value) - 1];
   const caption = '第 ' + frame.tick + ' 帧 · ' + names[frame.kind] + ' · 碎片 ' + frame.pieces;
   report.textContent = caption;
-  if (frame.tick === data.frames.length && frame.pieces) {
-    showShards(data.shards);
+  const captured = frame.shard_poses;
+  if (frame.pieces && (captured || frame.tick === data.frames.length)) {
+    showShards(data.shards, captured);
+    if (captured) {
+      report.textContent += ' · 实拍碎片位姿';
+    }
   }
   if (frame.kind === 2) {
     showJoint(frame);

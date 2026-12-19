@@ -29,7 +29,7 @@ def configure(native):
     signature(native, "shard", ct.c_int, Handle, Word, ct.POINTER(Piece), Word)
 
 
-def capture(native, room, count, moves):
+def capture(native, room, count, moves, record):
     events = []
     for entry in moves:
         if entry is not None:
@@ -45,27 +45,38 @@ def capture(native, room, count, moves):
         arrays = ("point", "impulse", "anchor", "angular_impulse", "omega", "rotation")
         events.append({**{name: getattr(frame, name) for name in scalars},
                        **{name: getattr(frame, name)[:] for name in arrays}})
+        if record:
+            events[-1]["shard_poses"] = [item.position[:] + item.quaternion[:]
+                                          for item in shard_views(native, room, frame.pieces)]
     if not native.kpu_valid(room) or len(events) != count:
         raise RuntimeError("invalid local scene")
     return events
 
 
-def pieces(native, room, count):
-    data = []
+def shard_views(native, room, count):
+    integer(count, 0, 20)
     for index in range(count):
         item = Piece()
         if not native.kpu_shard(room, index, ct.byref(item), ct.sizeof(item)):
             raise RuntimeError("local geometry not available")
-        data.append(dict(geometry(item), position=item.position[:], rotation=item.quaternion[:],
-                         residual=item.residual[:], volume=item.volume, neighbors=item.neighbors))
-    return data
+        yield item
+
+
+def pieces(native, room, count):
+    return [dict(geometry(item), position=item.position[:], rotation=item.quaternion[:],
+                 residual=item.residual[:], volume=item.volume, neighbors=item.neighbors)
+            for item in shard_views(native, room, count)]
 
 
 def strike_scene(api, data):
     moves = data["frames"]
     if not isinstance(moves, list):
         raise ValueError("scheduled local animation frames required")
-    count = integer(len(moves), 1, 240)
+    record = data.get("record_shards", False)
+    if type(record) is not bool:
+        raise ValueError("record_shards must be true or false")
+    limit = 120 if record else 240
+    count = integer(len(moves), 1, limit)
     native = api.library
     configure(native)
     room = native.kpu_create(integer(data["seed"], 0, 2**32 - 1))
@@ -75,7 +86,7 @@ def strike_scene(api, data):
         pillar = data["pillar"]
         if not native.kpu_room_bind_pillar(room, vector(pillar["center"], 3), vector(pillar["half"], 3)):
             raise ValueError("invalid authored pillar bounds")
-        frames = capture(native, room, count, moves)
+        frames = capture(native, room, count, moves, record)
         return dict(scope="authored local scene", frames=frames, shards=pieces(native, room, frames[-1]["pieces"]))
     finally:
         native.kpu_release(room)
