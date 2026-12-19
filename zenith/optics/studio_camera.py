@@ -47,6 +47,30 @@ class StudioCamera:
         return rotated_view(points, self.yaw, self.pitch, self.roll)
 
 
+@dataclass(frozen=True)
+class StudioAperture:
+    focus: float
+    radius: float
+
+    @classmethod
+    def parse(cls, raw):
+        if not isinstance(raw, dict) or raw.keys() != {"focus", "radius"}:
+            raise ValueError("Invalid thin-lens controls")
+        focus, radius = raw["focus"], raw["radius"]
+        if type(focus) not in (int, float) or not .2 <= focus <= 8.:
+            raise ValueError("Studio focus outside normalized working distance")
+        if type(radius) not in (int, float) or not .001 <= radius <= .048:
+            raise ValueError("Studio aperture radius outside normalized bounds")
+        return cls(focus, radius)
+
+
+def aperture_view(view, offset, focus):
+    # 横向移动孔径并倾斜投影轨迹：焦平面 z=focus 的投影仍保持同一位置。
+    result = view.copy()
+    result[:, :2] += (result[:, 2:3] / focus - 1.) * offset
+    return result
+
+
 def rotated_view(points, yaw, pitch, roll):
     yaw, pitch, roll = np.deg2rad([yaw, pitch, roll])
     turn, tilt, bank = np.cos([yaw, pitch, roll])
@@ -78,7 +102,7 @@ def cut_polygon(poly, plane):
     return np.asarray(out)
 
 
-def triangulate(view, faces, planes):
+def triangulate(view, faces, planes, allow_empty=False):
     values = view @ planes[:, :3].T + planes[:, 3]
     result, order = [], []
     for tag, ids in enumerate(faces):
@@ -93,6 +117,8 @@ def triangulate(view, faces, planes):
         for i in range(1, len(poly) - 1):
             result.append((poly[0], poly[i], poly[i + 1]))
             order.append(tag)
+    if not result and allow_empty:
+        return np.empty((0, 3, 3)), np.empty(0, dtype=int)
     if not result:
         raise ValueError("The studio camera does not see this mesh")
     return np.asarray(result), np.asarray(order)
@@ -113,5 +139,22 @@ def pixels(triangles, width, height, scale):
 def project(camera, framing, vertices, faces, width, height):
     scale = camera.focal / HALF_SENSOR
     view = camera.view(framing, vertices)
-    triangles, order = triangulate(view, faces, frustum(scale, width / height))
+    return project_view(view, faces, width, height, scale)
+
+
+def project_view(view, faces, width, height, scale, allow_empty=False):
+    triangles, order = triangulate(view, faces, frustum(scale, width / height), allow_empty)
+    if not len(order):
+        return triangles, order
     return pixels(triangles, width, height, scale), order
+
+
+def project_aperture(camera, aperture, framing, vertices, faces, width, height):
+    view = camera.view(framing, vertices)
+    scale = camera.focal / HALF_SENSOR
+    points = np.asarray([[1., 0.], [0., 1.], [-1., 0.], [0., -1.]]) * aperture.radius
+    views = tuple(project_view(aperture_view(view, offset, aperture.focus), faces, width, height, scale, True)
+                  for offset in points)
+    if not any(len(order) for _, order in views):
+        raise ValueError("The aperture does not see this mesh")
+    return views

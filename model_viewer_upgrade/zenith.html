@@ -74,6 +74,10 @@
 此模式仅用于现有网格和已选姿态；诊断照可保存当前构图，不模拟原作全房间定格。</p>
 <output id="studio-report" role="status">关闭（原正交预览）</output></details>
 <details open><summary>8K 诊断快门</summary>
+<label>实际 8K 薄透镜（需透视构图） <input id="shutter-aperture" type="checkbox"></label>
+<label>光轴对焦距离 <input id="shutter-focus" type="number" min=".2" max="8" step=".01" value="1.60"></label>
+<label>孔径半径 <input id="shutter-radius" type="number" min=".001" max=".048" step=".001" value=".027"></label>
+<p>距离和孔径单位为归一化工作台场景，不是原版米或实拍光圈。</p>
 <button type="button" id="shutter-take">导出 8K 诊断照</button>
 <a id="shutter-download" hidden download>下载 8K PNG</a>
 <output id="shutter-report" role="status" aria-live="polite">未加载授权动作时仅导出自有示范几何。</output>

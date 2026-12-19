@@ -14,7 +14,7 @@ import time
 
 from zenith.mesh.dqs import deform
 from zenith.mesh.rig import posed
-from zenith.optics.studio_camera import StudioCamera
+from zenith.optics.studio_camera import StudioAperture, StudioCamera
 from zenith.optics.tiled_photo import export, original_scene
 from zenith_motion_view import shutter_frame
 
@@ -25,7 +25,7 @@ MAX_REPLY = 16 * 1024 * 1024
 LIFETIME = 300
 
 
-def raster(selection, camera):
+def raster(selection, camera, aperture=None):
     reference = None
     if selection is None:
         geometry = original_scene(False)
@@ -38,7 +38,7 @@ def raster(selection, camera):
         geometry = (surface.positions, rendered.positions, rendered.faces)
     with tempfile.TemporaryDirectory(prefix="zenith-shutter-") as folder:
         path = Path(folder) / "diagnostic.png"
-        export(path, geometry, 512, 96, reference=reference, camera=camera)
+        export(path, geometry, 512, 96, reference=reference, camera=camera, aperture=aperture)
         with path.open("rb") as source:
             data = source.read(MAX_REPLY + 1)
     if len(data) > MAX_REPLY:
@@ -62,12 +62,13 @@ class Shutter:
                 self.current = None
         return self.current
 
-    def start(self, selection, camera=None):
+    def start(self, selection, camera=None, aperture=None):
         current = self.job()
         if current is not None and not current[1].done():
             return None
         token = secrets.token_hex(16)
-        self.current = (token, self.worker.submit(raster, selection, camera), time.monotonic() + LIFETIME)
+        future = self.worker.submit(raster, selection, camera, aperture)
+        self.current = (token, future, time.monotonic() + LIFETIME)
         return token
 
 
@@ -110,8 +111,13 @@ def post(handler):
         camera = None
         if "camera" in shot:
             camera = StudioCamera.parse(shot.pop("camera"))
+        aperture = None
+        if "aperture" in shot:
+            if camera is None:
+                raise ValueError("Aperture requires a studio camera")
+            aperture = StudioAperture.parse(shot.pop("aperture"))
         selection = decode(shot)
-        token = handler.server.shutter.start(selection, camera)
+        token = handler.server.shutter.start(selection, camera, aperture)
         if token is None:
             relay(handler, 409, error="已有诊断照正在生成")
         else:

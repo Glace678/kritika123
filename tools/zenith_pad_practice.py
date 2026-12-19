@@ -164,7 +164,7 @@ class FeedbackTrack:
         return dict(confirmed=kinds, requested_motors=effect._asdict())
 
 
-def play(native, handle, seat, sources, feedback):
+def play(native, handle, seat, sources, feedback, rumble=None):
     previous, _ = snapshot(native, handle, 0)
     observations = []
     frames = []
@@ -179,6 +179,12 @@ def play(native, handle, seat, sources, feedback):
         report["tick"] = tick
         if feedback:
             report["feedback"] = feedback.observe(previous, current)
+        if rumble is not None:
+            if any(event[0] == "focus" and not event[1] for event in batch) or not seat.pad.enabled:
+                feedback.history.clear()
+                rumble.frame(None)
+            else:
+                rumble.frame(report["feedback"]["requested_motors"])
         observations.append(report)
         digests.append(digest)
         frames.append([word, other])
@@ -188,13 +194,15 @@ def play(native, handle, seat, sources, feedback):
     return dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
 
 
-def practice(api, seats, skills, sources, config=None):
+def practice(api, seats, skills, sources, config=None, rumble=None):
     participant = Seat(skills)
     feedback = None
     if config:
         feedback = FeedbackTrack(config)
+    if rumble is not None and feedback is None:
+        raise ValueError("live rumble requires a feedback configuration")
     with room(api.library, seats) as handle:
-        data = play(api.library, handle, participant, sources, feedback)
+        data = play(api.library, handle, participant, sources, feedback, rumble)
     pad = participant.pad
     ending = [asdict(e) for e in pad.focus(False)]
     pending = [e.serial for e in participant.queue]

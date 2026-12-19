@@ -4,6 +4,7 @@
 # 【安全修改指南】修改后核对三种网格和整图像素；Linux CPU 导出不等同 Windows 真机游戏摄影。
 """Export a bounded 8K diagnostic still from the offline geometry workbench, without a display."""
 
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from struct import pack
@@ -16,6 +17,7 @@ import numpy as np
 from zenith.mesh.analytic import sphere
 from .dense_motion import BACKGROUND, coverage, diagnostic_color, project_points
 from .studio_camera import project as studio_projection
+from .studio_camera import project_aperture
 
 
 RESOLUTION = (7680, 4320)
@@ -54,7 +56,7 @@ def subject(recovery, frame, calibration):
     return motion.source.positions, surface.positions, surface.faces
 
 
-def fitted(base, vertices, faces, width, height, *, reference=None, camera=None):
+def fitted(base, vertices, faces, width, height, *, reference=None, camera=None, aperture=None):
     if (len(base) == 0 or vertices.shape != base.shape or base.shape[1:] != (3,)
             or not np.isfinite(base).all() or not np.isfinite(vertices).all() or np.ptp(base).max() == 0):
         raise ValueError("Unfit photograph geometry")
@@ -66,6 +68,11 @@ def fitted(base, vertices, faces, width, height, *, reference=None, camera=None)
                 or not np.isfinite(reference).all() or np.ptp(reference).max() == 0):
             raise ValueError("Invalid photograph framing reference")
         framing = reference
+    if aperture is not None:
+        if camera is None:
+            raise ValueError("Thin-lens capture requires perspective studio controls")
+        return checked_aperture(project_aperture(camera, aperture, framing, vertices, faces, width, height),
+                                width, height)
     if camera is None:
         points = project_points(framing, vertices, (width, height), np.zeros(2))
         if not np.isfinite(points).all() or np.max(np.abs(points[:, :2])) > 20 * max(width, height):
@@ -73,6 +80,20 @@ def fitted(base, vertices, faces, width, height, *, reference=None, camera=None)
         return bounded(points[faces], width, height)
     triangles, labels = studio_projection(camera, framing, vertices, faces, width, height)
     return (*bounded(triangles, width, height), labels)
+
+
+@dataclass(frozen=True)
+class ApertureScenes:
+    views: tuple
+
+
+def checked_aperture(projected, width, height):
+    scenes = tuple((*bounded(triangles, width, height), labels) for triangles, labels in projected)
+    # 总预算覆盖全部孔径；每样本仍提供自己的深度缓冲，不能用一次遮挡结果代替。
+    total = sum(int(np.prod(np.maximum(scene[2] - scene[1], 0), axis=1).sum()) for scene in scenes)
+    if total > 12 * width * height:
+        raise ValueError("Aperture sample set exceeds software raster budget")
+    return ApertureScenes(scenes)
 
 
 def bounded(triangles, width, height):
@@ -100,7 +121,7 @@ def draw_triangle(color, depth, points, index, box):
     color[ly, lx] = diagnostic_color(index, mass[wins])
 
 
-def tile(scene, x, y, width, height):
+def tile_linear(scene, x, y, width, height):
     triangles, low, high = scene[:3]
     if len(scene) == 4:
         labels = scene[3]
@@ -117,7 +138,18 @@ def tile(scene, x, y, width, height):
     # Each tile begins and ends on output-pixel boundaries; each 2x2 kernel belongs to
     # one output pixel, so no truncated kernels or cross-stripe edge renormalization.
     a, b, c, d = color[::2, ::2], color[::2, 1::2], color[1::2, ::2], color[1::2, 1::2]
-    return np.rint(np.clip((a + b + c + d) * .25, 0, 1) * 255).astype(np.uint8)
+    return (a + b + c + d) * .25
+
+
+def tile(scene, x, y, width, height):
+    if isinstance(scene, ApertureScenes):
+        linear = np.zeros((height, width, 3), dtype=np.float32)
+        for sample in scene.views:
+            linear += tile_linear(sample, x, y, width, height)
+        linear *= 1. / len(scene.views)
+    else:
+        linear = tile_linear(scene, x, y, width, height)
+    return np.rint(np.clip(linear, 0, 1) * 255).astype(np.uint8)
 
 
 def bands(scene, width, height, tile_width, band_height):
@@ -158,13 +190,14 @@ def png(out, width, height, stripes):
     return digest.hexdigest()
 
 
-def export(target, geometry, tile_width, band_height, *, reference=None, camera=None):
+def export(target, geometry, tile_width, band_height, *, reference=None, camera=None, aperture=None):
     if not 32 <= tile_width <= 1024 or not 16 <= band_height <= 128:
         raise ValueError("Photograph tiles outside bounded layout")
     if target.suffix.casefold() != ".png" or target.exists() or target.is_symlink():
         raise ValueError("Choose a new .png file in an existing local directory")
     width, height = RESOLUTION
-    scene = fitted(*geometry, width * SAMPLES, height * SAMPLES, reference=reference, camera=camera)
+    scene = fitted(*geometry, width * SAMPLES, height * SAMPLES, reference=reference,
+                   camera=camera, aperture=aperture)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         temporary = Path(folder) / "still.png"
         with temporary.open("xb") as out:
@@ -172,6 +205,7 @@ def export(target, geometry, tile_width, band_height, *, reference=None, camera=
             out.flush()
             os.fsync(out.fileno())
         os.link(temporary, target)
-    return {"width": width, "height": height, "subpixelGrid": [SAMPLES, SAMPLES],
+    samples = len(scene.views) if isinstance(scene, ApertureScenes) else 1
+    return {"width": width, "height": height, "subpixelGrid": [SAMPLES, SAMPLES], "apertureSamples": samples,
             "tileWidth": tile_width, "bandHeight": band_height, "rgbSha256": rendered,
-            "scope": "offline diagnostic colors, not game materials or temporal/lens effects"}
+            "scope": "offline diagnostic colors, not game materials or temporal effects"}

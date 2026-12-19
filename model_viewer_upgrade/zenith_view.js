@@ -1083,12 +1083,22 @@ async function takeShutter() {
     if (camera) {
       selection.camera = camera;
     }
+    if (byId('shutter-aperture').checked) {
+      if (!camera) {
+        throw Error('薄透镜取景必须启用透视构图。');
+      }
+      selection.aperture = {focus: Number(byId('shutter-focus').value),
+        radius: Number(byId('shutter-radius').value)};
+    }
     let label = '自有示范几何';
     if (!selection.demo) {
       label = '授权帧 ' + (selection.frame + 1) + ' · ' + selection.method.toUpperCase();
     }
     if (camera) {
       label += ' · 定格透视 ' + camera.focal + ' mm';
+    }
+    if (selection.aperture) {
+      label += ' · 4 点薄透镜';
     }
     report.value = '正在后台生成：' + label;
     const request = {method: 'POST', headers: {'Content-Type': 'application/json'},

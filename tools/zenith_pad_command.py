@@ -3,7 +3,7 @@
 # 【线程模型与不变量】独立进程单线程，每个事件按序投递。热拔出、错误设备、超限或失步时退出，不猜下一席。
 # 【安全修改指南（供人类与轻量 AI 阅读）】不要注入系统按键。记录动作不代表游戏授权，练习反馈不控制硬件。
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
 from zenith_pad_practice import practice
+from zenith_pad_rumble import rumble_output
 from zenith_pad_sdl import open_device, runtime
 from zenith_pad_window import capture, screen
 from zenith_physics import bind, integer
@@ -84,17 +85,24 @@ def live(device, ticks, window, descriptor):
 
 
 @contextmanager
-def select(args):
+def select(args, feedback=None):
+    wants_rumble = getattr(args, "rumble", False)
+    if wants_rumble and (args.input is not None or feedback is None):
+        raise ValueError("--rumble requires --device and an explicit feedback configuration")
     if args.input is not None:
         if args.ticks is not None:
             raise ValueError("--ticks applies only to --device")
         digest = getattr(args, "input_sha256", None)
-        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}
+        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None
         return
     ticks = integer(args.ticks, 1, 3600)
     with runtime() as (lib, version), screen(lib) as window, open_device(lib, args.device) as device:
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
-        yield live(device, ticks, window, descriptor), descriptor
+        target = rumble_output(device, window) if wants_rumble else nullcontext(None)
+        with target as rumble:
+            yield live(device, ticks, window, descriptor), descriptor, rumble
+        if rumble is not None:
+            descriptor["rumble"] = rumble.report()
 
 
 def load_profile(args):
@@ -129,8 +137,8 @@ def convert(args):
     people, skills, info = load_profile(args)
     config = settings(args)
     table = bind(args.library)
-    with select(args) as (events, descriptor):
-        result = practice(table, people, skills, events, config)
+    with select(args, config) as (events, descriptor, rumble):
+        result = practice(table, people, skills, events, config, rumble)
     result["source"] = descriptor
     result["page"] = info
     return result
@@ -167,4 +175,5 @@ def register(subparsers):
     source.add_argument("--input", type=Path)
     source.add_argument("--device", type=int)
     parser.add_argument("--ticks", type=int)
+    parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
     parser.set_defaults(handler=run)
