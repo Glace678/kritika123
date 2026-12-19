@@ -195,16 +195,16 @@ double error(const KpuRibbonSample &frame, unsigned position, V t, V n)
     const auto center = load(frame.center);
     const auto mid = scale(add(left, right), .5);
     const auto chord = add(right, scale(left, -1));
-    const double chordLength = norm(chord);
-    if (!(chordLength > 0.))
+    const double across = dot(chord, n);
+    const double localScale = std::max({1., norm(left), norm(right)});
+    const double roundoff = 32 * std::numeric_limits<double>::epsilon() * localScale;
+    // 使用世界坐标的舍入预算核对边向量；不能在收尖处除以极短宽度。
+    if (!(across > 0.) || !(norm(add(chord, scale(n, -across))) <= roundoff))
     {
-        throw std::runtime_error("collapsed left/right ribbon edge");
+        throw std::runtime_error("invalid or nonaligned left/right ribbon edge");
     }
-    const auto lateral = scale(chord, 1 / chordLength);
     return std::max({std::abs(norm(t) - 1.), std::abs(norm(n) - 1.), std::abs(dot(t, n)),
-                     std::abs(frame.time - double(position) / rate),
-                     norm(add(mid, scale(center, -1))),
-                     norm(add(lateral, scale(n, -1)))});
+                     std::abs(frame.time - double(position) / rate), norm(add(mid, scale(center, -1)))});
 }
 
 double angle(V a, V b)

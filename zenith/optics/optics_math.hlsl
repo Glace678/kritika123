@@ -37,9 +37,11 @@ float4 tangentFrame(float3 j) {
     if (spectralGap <= 0.00000001 * max(trace, 1.0)) {
         return float4(1.0, 0.0, 0.0, largest);
     }
-    float2 candidateX = float2(largest - j.z, j.y);
-    float2 candidateY = float2(j.y, largest - j.x);
-    float2 selected = dot(candidateX, candidateX) >= dot(candidateY, candidateY) ? candidateX : candidateY;
+    // 直接用谱隙与对角差求特征方向，避免近平谱时以两个大数相减。
+    float2 selected = float2(2.0 * j.y, spectralGap - orientation);
+    if (orientation >= 0.0) {
+        selected = float2(spectralGap + orientation, 2.0 * j.y);
+    }
     float2 normal = normalize(selected);
     float2 tangent = float2(-normal.y, normal.x);
     if (tangent.x < 0.0 || (tangent.x == 0.0 && tangent.y < 0.0)) {
