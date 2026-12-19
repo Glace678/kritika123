@@ -3,6 +3,7 @@
  * 【线程模型与不变量】单个播放器响应；锁定选帧和状态来自清洗后的本机数据。
  * 【安全修改指南】不把报告文本当代码；不写原始动作、数值或命中状态。 */
 import {compileProgram} from '/zenith-optics.js';
+import {createTrailSurface, trackStamps} from '/zenith-trail-surface.js';
 import {buildTrack, rotated, visual, yawRotate} from '/zenith-life-pose.js';
 
 const get = key => document.getElementById('life-' + key);
@@ -14,6 +15,7 @@ const GRID = [.27, .38, .50];
 const LIMIT = 384 * 1024;
 let data;
 let track;
+let stamps;
 let epoch = 0;
 let raf = null;
 let draw;
@@ -70,14 +72,17 @@ function boneRig(lines, actor) {
   }
 }
 
-function geometry(actors) {
-  const lines = [];
+function cameraFrame(actors) {
   const first = actors[0].position;
   const second = actors[1].position;
   const x = (first[0] + second[0]) * .5;
   const z = (first[2] + second[2]) * .5;
   const radius = Math.max(2.6, Math.hypot(first[0] - second[0], first[2] - second[2]) * .8);
-  const scale = .64 / radius;
+  return {x, z, radius, scale: .64 / radius};
+}
+
+function geometry(actors, {x, z, radius, scale}) {
+  const lines = [];
   for (let i = -4; i <= 4; ++i) {
     const at = i * radius / 4;
     part(lines, [x + at, 0, z - radius], [x + at, 0, z + radius], GRID);
@@ -115,15 +120,27 @@ function painter(canvas) {
     gl.enableVertexAttribArray(slot);
     gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, 12 * i);
   });
-  return actors => {
+  let terrain;
+  return (actors, trail, tick) => {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.067, .10, .16, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (actors) {
-      const buffer = geometry(actors);
+      const camera = cameraFrame(actors);
+      let count = 0;
+      if (trail) {
+        terrain ??= createTrailSurface(gl);
+        count = terrain(camera, trail, tick);
+      }
+      gl.useProgram(program);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
+      const buffer = geometry(actors, camera);
       gl.bufferData(gl.ARRAY_BUFFER, buffer, gl.STREAM_DRAW);
       gl.drawArrays(gl.LINES, 0, buffer.length / 6);
+      return count;
     }
+    return 0;
   };
 }
 
@@ -143,7 +160,9 @@ function render(index) {
   const frame = data.frames[index];
   const enabled = get('on').checked;
   const actors = frame.actors.map((actor, i) => visual(actor, track[index][i], enabled));
-  draw(actors);
+  const trail = get('trails');
+  const count = draw(actors, trail.checked && stamps, index);
+  get('trail-status').value = trail.checked ? '截至此帧路径压痕：' + count : '';
   get('frame').value = String(index);
   const details = actors.map((actor, i) =>
     '席 ' + (i + 1) + ' Δ' + (actor.breath * 1000).toFixed(1) + ' mm／' +
@@ -156,10 +175,12 @@ function current() {
 }
 
 function freezeControls(frozen) {
-  for (const key of ['on', 'frame', 'play']) {
+  for (const key of ['on', 'trails', 'frame', 'play']) {
     get(key).disabled = frozen;
   }
   get('on').checked = false;
+  get('trails').checked = false;
+  get('trail-status').value = '';
 }
 
 async function load(file) {
@@ -167,6 +188,7 @@ async function load(file) {
   stop();
   data = null;
   track = null;
+  stamps = null;
   draw(null);
   freezeControls(true);
   get('source').value = '';
@@ -178,6 +200,7 @@ async function load(file) {
     }
     data = record;
     track = buildTrack(data.frames);
+    stamps = trackStamps(data.frames);
     get('frame').max = String(data.frames.length - 1);
     freezeControls(false);
     get('source').value = '真实练习时钟 60 Hz · DLR1 SHA-256 ' + data.clipSha256;
@@ -222,6 +245,7 @@ try {
     current();
   });
   get('on').addEventListener('change', current);
+  get('trails').addEventListener('change', current);
   get('play').addEventListener('click', play);
   window.addEventListener('pagehide', stop);
 } catch (error) {

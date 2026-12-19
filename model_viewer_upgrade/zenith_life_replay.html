@@ -13,10 +13,13 @@ input[type=range]{width:min(90vw,800px)}
 <label>只在非战斗添加呼吸、视线 <input id="life-on" type="checkbox" disabled></label>
 <label>60 Hz 原始 Tick <input id="life-frame" type="range" min="0" max="0" value="0" disabled></label>
 <button id="life-play" disabled>播放</button>
+<label>在原创平地显示路径压痕 <input id="life-trails" type="checkbox" disabled></label>
+<output id="life-trail-status" role="status"></output>
 <output id="life-report" role="status">等待本机文件；叠加默认关闭。</output>
 <output id="life-source"></output>
 <p>红色胸骨是技法演示，不是命中部位。回放模型的心率不是传感器数据。
-战斗、停顿、闪避或招架时叠加权重为零；从不回写动作或判定。</p>
+战斗、停顿、闪避或招架时叠加权重为零；从不回写动作或判定。
+可选雪面仅从原创回放贴地位移计算，不含脚骨或重剑判定。</p>
 <canvas id="life-canvas" width="800" height="530"></canvas>
 <script type="module" src="/zenith-life-replay.js"></script>
 </html>

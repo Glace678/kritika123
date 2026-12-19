@@ -75,18 +75,27 @@ def render(args, source, native):
     ensure(args.sound is None or args.mode == "impact", "--sound requires impact mode")
     timeline = schedule(args.events, frames)
     events = Events(native, args.sound, args.tier)
-    with new_wave(args.output) as sink:
+    playback = None
+    if getattr(args, "device", None) is not None:
+        from zenith_audio_alsa import Playback
+        playback = Playback(args.device)
+    stream = playback.stream() if playback is not None else new_wave(args.output)
+    with stream as sink:
         feed(source, sink, timeline, events)
         ensure(native.kz_read(3) == 0, "invalid PCM")
         ensure(native.kz_read(2) == 0, "native impact slots exhausted")
-    return dict(mode=args.mode, frames=frames, sample_rate=RATE, controls=len(timeline),
+    report = dict(mode=args.mode, frames=frames, sample_rate=RATE, controls=len(timeline),
                 routed=events.accepted, throttled=events.skipped, bpm=native.kz_read(0),
                 voices_still_active=int(native.kz_read(4)))
+    if playback is not None:
+        report.update(device=playback.device, device_frames=playback.frames, device_drained=True)
+    return report
 
 
 def run(args):
     try:
-        ensure(not os.path.lexists(args.output), "output already exists")
+        if args.output is not None:
+            ensure(not os.path.lexists(args.output), "output already exists")
         native = bind(args.library)
         ensure(native.kz_start(MODES.index(args.mode), RATE), "mixer unavailable")
         try:
@@ -104,8 +113,11 @@ def run(args):
 def register(subparsers):
     cli = subparsers.add_parser("audio", help="render a local 48 kHz PCM16 WAV and ordered JSON controls")
     cli.add_argument("mode", choices=MODES)
-    for name in ("library", "input", "output"):
+    for name in ("library", "input"):
         cli.add_argument("--" + name, type=Path, required=True)
+    destination = cli.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--output", type=Path, help="new stereo WAV")
+    destination.add_argument("--device", choices=("default", "null"), help="explicit Linux ALSA playback")
     cli.add_argument("--events", type=Path, help="UTF-8 JSON event list, frame indices start at zero")
     cli.add_argument("--sound", type=Path, help="P9 SoundInfo.xml, only needed for route events")
     cli.add_argument("--tier", choices=("intel-eco", "gpu-max"), default="intel-eco")

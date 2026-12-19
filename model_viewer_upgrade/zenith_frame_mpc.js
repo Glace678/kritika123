@@ -2,6 +2,8 @@
  * 【上游入口与下游输出】尺寸和计时来自已启用的渲染循环；控制量只传当前工坊。
  * 【线程模型与不变量】GPU 异步查询有界，不把 rAF、解码或 CPU 伪报为 GPU。
  * 【安全修改指南】默认关、截图不参与；保持原输出画布/UI 大小和低分辨率手动档。 */
+import {ParticleTiles, fillSparks} from '/zenith-particle-tiles.js';
+
 const WINDOW = 30;
 const HORIZON = 8;
 const ACTUATE_EVERY = 4;
@@ -234,22 +236,29 @@ export class PreviewSparks {
     this.vbo = gl.createBuffer();
     this.seconds = gl.getUniformLocation(this.program, 'seconds');
     this.pixels = gl.getUniformLocation(this.program, 'pixels');
+    this.positions = authoredSparks();
+    this.visible = new Float32Array(this.positions.length);
+    this.tiles = new ParticleTiles();
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, authoredSparks(), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, this.visible.byteLength, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
   }
 
-  draw(seconds, scale, density) {
+  draw(seconds, scale, density, width, height) {
     const gl = this.gl;
-    const far = Math.round(FAR * clamp(density, .6, 1));
+    const plannedFar = Math.round(FAR * clamp(density, .6, 1));
+    const accepted = fillSparks(this.tiles, this.positions, this.visible, CLOSE, plannedFar, seconds,
+      scale, width, height);
     gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.visible, 0, 3 * accepted.count);
     gl.useProgram(this.program);
     gl.uniform1f(this.seconds, seconds);
     gl.uniform1f(this.pixels, scale);
-    gl.drawArrays(gl.POINTS, 0, CLOSE + far);
-    return {near: CLOSE, far};
+    gl.drawArrays(gl.POINTS, 0, accepted.count);
+    return {near: CLOSE, far: accepted.count - CLOSE, plannedFar, estimatedTileLayers: accepted.layers};
   }
 }
 

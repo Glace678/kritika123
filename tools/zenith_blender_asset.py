@@ -136,7 +136,7 @@ def object_mesh(name, source, batch, mat):
     return obj
 
 
-def bind_object(obj, batch, rest):
+def bind_object(obj, batch, rest, preserve_volume=False):
     if not len(batch.palette):
         return
     rig = bpy.data.armatures.new(obj.name + "_rig")
@@ -151,6 +151,7 @@ def bind_object(obj, batch, rest):
     obj.parent = carrier
     modifier = obj.modifiers.new("Verified owned bind", "ARMATURE")
     modifier.object = carrier
+    modifier.use_deform_preserve_volume = preserve_volume
     groups = [obj.vertex_groups.new(name=joint(identity)) for identity in batch.palette]
     for index, (slots, weights) in enumerate(zip(batch.slots, batch.weights, strict=True)):
         for slot, weight in zip(slots, weights, strict=True):
@@ -252,6 +253,8 @@ def export(opts):
     require(bpy.app.background and bpy.app.version == (4, 3, 2), "requires headless Blender 4.3.2")
     source = mesh_payload(data_file(opts.mesh, opts.mesh_sha256))
     faces, weights, bones = (source[key] for key in ("indices", "skinWeights", "boneIds"))
+    preserve_volume = opts.preserve_volume
+    require(not preserve_volume or len(bones) > 0, "volume preservation requires a bound mesh")
     rest = rest_payload(opts, bones)
     packed = list(batches(faces, weights, bones))
     proof = audit(packed, faces, weights, bones)
@@ -262,7 +265,7 @@ def export(opts):
     models = {}
     for index, part in enumerate(packed):
         model = object_mesh(f"zenith_part_{index:03}", source, part, mat)
-        bind_object(model, part, rest)
+        bind_object(model, part, rest, preserve_volume)
         models[model.name] = signatures(model)
     blend, exchange = output / "asset.blend", output / "asset.glb"
     require("FINISHED" in bpy.ops.wm.save_as_mainfile(filepath=str(blend)), "Blender save failed")
@@ -272,6 +275,8 @@ def export(opts):
     imported = inspect_reimport(exchange, models, len(faces))
     return dict(scope="owned geometry with explicit flat bind; not native D3D9",
                 version=bpy.app.version_string, sourceSha256=opts.mesh_sha256, partition=proof,
+                blendSkinning="preserve_volume" if preserve_volume else "linear",
+                glbSkinning="standard glTF skin; Blender modifier is not exported",
                 glb=wire, importedTriangles=imported, glbSha256=sha256(data_file(exchange)).hexdigest(),
                 blendSha256=sha256(data_file(blend)).hexdigest())
 
@@ -279,6 +284,8 @@ def export(opts):
 def main():
     args = ArgumentParser(description=__doc__)
     args.add_argument("--output", type=Path, required=True)
+    args.add_argument("--preserve-volume", action="store_true",
+                      help="Enable dual-quaternion volume preservation in .blend only (rigged assets).")
     for key in ("mesh", "bind", "texture"):
         args.add_argument("--" + key, type=Path, required=key == "mesh")
         args.add_argument("--" + key + "-sha256", required=key == "mesh")

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent
 ASSETS = {
     "/zenith/life-replay": ("zenith_life_replay.html", "text/html; charset=utf-8"),
     "/zenith-life-replay.js": ("zenith_life_replay.js", "application/javascript"),
+    "/zenith-trail-surface.js": ("zenith_trail_surface.js", "application/javascript"),
     "/zenith-life-pose.js": ("zenith_life_pose.js", "application/javascript"),
 }
 

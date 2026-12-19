@@ -203,4 +203,32 @@ async function load() {
     }
 }
 
+async function settlementSource() {
+    const output = document.querySelector('#settlement-source');
+    try {
+        const response = await fetch('/zenith/settlement-source-data',
+            {credentials: 'same-origin', cache: 'no-store'});
+        if (response.status === 404) {
+            output.textContent = '未配置本地结算查询。';
+            return;
+        }
+        if (!response.ok) {
+            throw new Error('settlement source request failed');
+        }
+        const document = await response.json();
+        const row = document.entries[0];
+        if (!row) {
+            output.textContent = document.itemId + '：此查询没有直接结算候选。';
+            return;
+        }
+        output.textContent = document.itemId + ' · ' + row.stageId + '（推荐 Lv.' + row.stageLevel
+            + '）· ' + row.difficulty + '/' + row.clearRank + ' · ' + row.ruleId
+            + ' · 原表权重 ' + row.weight + ' · 数量 ' + row.quantityMin + '–' + row.quantityMax
+            + ' · 来源 ' + row.source;
+    } catch {
+        output.textContent = '无法读取授权的结算查询。';
+    }
+}
+
 load();
+settlementSource();

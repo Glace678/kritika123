@@ -61,6 +61,15 @@ python3 -m kritika_client_toolkit audio source --library scratch-zenith/libp14mi
 声部预算和增益路由。它触发这里的合成器，不读取声音资源，也不把风格预设当原游戏事件 ID。
 事件以零起点样本帧递增，允许同一帧多条指令，控制队列最多 64 条。
 
+## Linux 本机实时试听
+
+要直接试听同一个原生混音，把 `--output headphones.wav` 换成 `--device default`。
+确认系统输出音量后手动执行；这会出声，不会生成文件。`--device null` 通过真实 ALSA PCM 检查
+写入和结束时排空，不会出声。播放需要系统已有 `libasound.so.2`。只接受这两个设备名，也不
+自动打开设备。后续输入出错会丢弃尚未提交的队列；已经播放的片段无法撤回。如需先验证完整
+素材再试听，先用原 `--output` 渲染。此工具只将原生三阶球谐／模态 DSP 的立体声结果交给声卡，
+不是原版音频事件、FMOD 回调注册或 Win11 播放证明。
+
 ## 对接边界与测量解释
 
 由宿主独占启停，先停流，再调用 `kz_start(mode,48000)`（编号顺序 0 pass、1 source、2 impact、

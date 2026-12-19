@@ -1,8 +1,9 @@
-"""【模块职责】校验并发布一个显式授权的配方图鉴静态导出。
+"""【模块职责】校验并发布显式授权的配方和直接结算候选导出。
 【上游入口与下游输出】工坊启动参数指定 JSON 和 SHA-256，只提供固定回环 GET。
 【线程模型与不变量】启动读入后保存不变字节，不提供路径、上传或账号入口。
-【安全修改指南】保持大小和字段边界，原始缺项如实显示，不添加掉率或可制作承诺。
+【安全修改指南】结算权重只作原文，原始缺项照实显示，不添加掉率或可制作承诺。
 """
+from decimal import Decimal
 from hashlib import sha256
 import json
 import os
@@ -15,6 +16,10 @@ MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 4096
 SCHEMA = "zenith.recipe-codex.v1"
 SCOPE = "approved-cn-crafting-only"
+SETTLEMENT_CATALOG_SHA = "04f0ef161236594c40bcc4410fcf35910f220a478a6304be4518b97da8bb7e8c"
+SETTLEMENT_FIELDS = {"schema", "scope", "catalogSha256", "itemId", "entries"}
+SETTLEMENT_ROW = {"stageId", "stageLevel", "difficulty", "clearRank", "ruleId", "source",
+                  "weight", "quantityMin", "quantityMax"}
 HEX = re.compile(r"[0-9a-f]{64}")
 TOP = {"schema", "scope", "sources", "staticCatalogSha256", "inventoryTabMapAvailable",
        "dropSourcesVerified", "recipeCount", "recipes"}
@@ -141,14 +146,14 @@ def invalid_constant(value):
     raise ValueError("Invalid numeric constant in recipe export: " + value)
 
 
-def read_local(path):
+def read_local(path, size_limit=MAX_BYTES):
     public = path.absolute()
     require(public == public.resolve(strict=True) and not public.is_symlink(), "choose a regular recipe JSON file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(public, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_BYTES, "invalid recipe export size")
-        raw = stream.read(MAX_BYTES + 1)
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= size_limit, "invalid guide export size")
+        raw = stream.read(size_limit + 1)
     require(len(raw) == info.st_size, "recipe export size changed")
     return raw
 
@@ -164,17 +169,54 @@ def configure(path, pinned):
     return raw
 
 
+def validate_settlement(doc):
+    typed_fields(doc, SETTLEMENT_FIELDS)
+    require(doc["schema"] == "zenith.settlement-drop-source.v1", "invalid settlement schema")
+    require(doc["scope"] == "static-direct-base-settlement-only", "not a direct base settlement source")
+    require(doc["catalogSha256"] == SETTLEMENT_CATALOG_SHA, "settlement catalogue version differs")
+    key(doc["itemId"])
+    entries = doc["entries"]
+    require(isinstance(entries, list) and len(entries) <= 1, "expected one exact query")
+    for row in entries:
+        typed_fields(row, SETTLEMENT_ROW)
+        for field in ("stageId", "difficulty", "clearRank", "ruleId"):
+            key(row[field])
+        positive(row["stageLevel"], 1, 150)
+        positive(row["quantityMin"], 1, 2147483647)
+        positive(row["quantityMax"], row["quantityMin"], 2147483647)
+        source = row["source"]
+        require(isinstance(source, str) and re.fullmatch(r"Item/DropRules/[A-Za-z0-9_]+\.xml", source),
+                "expected a relative drop rule source")
+        weight = row["weight"]
+        require(isinstance(weight, str) and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,32})?", weight),
+                "expected a finite decimal source weight")
+        require(Decimal(weight) > 0, "weight is not a direct candidate")
+
+
+def configure_settlement(path, pinned):
+    if path is None and pinned is None:
+        return None
+    require(path is not None and valid_sha(pinned), "provide settlement export and its SHA-256 together")
+    raw = read_local(path, 16 * 1024)
+    require(sha256(raw).hexdigest() == pinned, "settlement export digest differs")
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+    validate_settlement(doc)
+    return raw
+
+
 def get(handler):
     path = handler.path
     if path in ASSETS:
         name, mime = ASSETS[path]
         handler.reply((ROOT / name).read_bytes(), mime)
         return True
-    if path != "/zenith/recipes-data":
+    exports = {"/zenith/recipes-data": handler.server.zenith_recipes,
+               "/zenith/settlement-source-data": handler.server.zenith_settlement}
+    if path not in exports:
         return False
-    raw = handler.server.zenith_recipes
+    raw = exports[path]
     if raw is None:
-        handler.reply(b'{"error":"no approved recipe catalogue"}', "application/json; charset=utf-8", 404)
+        handler.reply(b'{"error":"no approved guide export"}', "application/json; charset=utf-8", 404)
     else:
         handler.reply(raw, "application/json; charset=utf-8")
     return True

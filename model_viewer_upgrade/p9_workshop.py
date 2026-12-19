@@ -122,7 +122,7 @@ class WorkshopServer(HTTPServer):
                 super().server_close()
 
 
-def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None):
+def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None):
     try:
         app = WorkshopServer(("127.0.0.1", port), Handler)
     except BaseException:
@@ -139,6 +139,7 @@ def server(port=0, recovery=None, expressions=None, face_material=None, recipes=
     app.zenith_expressions = expressions
     app.zenith_face_material = face_material
     app.zenith_recipes = recipes
+    app.zenith_settlement = settlement
     return app
 
 
@@ -162,6 +163,8 @@ def argument_parser():
     parser.add_argument("--photo-calibration", action="store_true")
     parser.add_argument("--recipe-catalog", type=Path)
     parser.add_argument("--recipe-catalog-sha256")
+    parser.add_argument("--settlement-source", type=Path)
+    parser.add_argument("--settlement-source-sha256")
     parser.add_argument("--cut-library", type=Path, help="Local opt-in Linux production cut library")
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
@@ -186,7 +189,9 @@ def main():
         recovery = authority(*scope)
     if args.photo8k is not None:
         cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
-        if args.temporal_photo or args.port or args.recipe_catalog or args.recipe_catalog_sha256 or cut_args:
+        source_args = args.settlement_source or args.settlement_source_sha256
+        workshop_args = args.port or args.recipe_catalog or args.recipe_catalog_sha256 or cut_args or source_args
+        if args.temporal_photo or workshop_args:
             parser.error("Offline stills do not use the HTTP or temporal mode")
         from zenith.optics.tiled_photo import export, subject
 
@@ -204,10 +209,11 @@ def main():
         expressions = configure(args.expressions, args.expression_bindings)
         material = configure_material(args.face_material, expressions)
         recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
+        settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
         cut = zenith_cut.configure(args.cut_library, args.cut_library_sha256, args.cut_mesh_sha256)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
         parser.error(str(error))
-    with server(args.port, recovery, expressions, material, recipes, cut) as app:
+    with server(args.port, recovery, expressions, material, recipes, cut, settlement) as app:
         app.zenith_temporal_photo = args.temporal_photo
         print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
         app.serve_forever()

@@ -312,7 +312,7 @@ class GeometryViewport {
     const gl = this.gl;
     try {
       this.sparks ??= new PreviewSparks(gl, compileProgram);
-      return this.sparks.draw(plan.seconds, scale, plan.density);
+      return this.sparks.draw(plan.seconds, scale, plan.density, ...this.optics.size);
     } finally {
       gl.bindVertexArray(this.vao);
     }
