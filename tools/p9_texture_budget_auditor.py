@@ -9,6 +9,7 @@ import argparse, hashlib, json, struct, os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from p6_assets import js, digest, key
+from zenith_dds_streaming import emit, rebuild
 
 
 def ensure(ok, why):
@@ -32,7 +33,7 @@ BC = {
 DXGI = {x: 8 if x in (70, 71, 72, 79, 80, 81) else 16 for x in (*range(70, 85), *range(94, 100))}
 
 
-def inspect(b):
+def inspect_header(b, total_size):
     def u(off):
         return struct.unpack_from("<I", b, off)[0]
 
@@ -64,28 +65,35 @@ def inspect(b):
         row = ((x + 3) // 4) * block if block else x * stride
         size = row * ((y + 3) // 4 if block else y)
         levels.append((x, y, size, size if block else row))
-    ensure(start + sum(l[2] for l in levels) == len(b), "noncanonical or truncated mip chain")
+    ensure(start + sum(l[2] for l in levels) == total_size, "noncanonical or truncated mip chain")
     ensure(u(20) == levels[0][3], "unsupported row padding or size")
     return start, levels
 
 
-def drop(b, n):
-    start, levels = inspect(b)
+def inspect(b):
+    return inspect_header(b[:148], len(b))
+
+
+def reduced_header(raw, start, levels, n):
     ensure(n in (1, 2) and len(levels) > n, "no lower mip")
-    cut = start + sum(v[2] for v in levels[:n])
-    out = bytearray(b[:start])
+    out = bytearray(raw[:start])
     width, height, _, pitch = levels[n]
     struct.pack_into("<III", out, 12, height, width, pitch)
     struct.pack_into("<I", out, 28, len(levels) - n)
     if len(levels) == n + 1:
         struct.pack_into("<I", out, 8, struct.unpack_from("<I", out, 8)[0] & ~0x20000)
         struct.pack_into("<I", out, 108, 0x1000)
-    data = bytes(out) + b[cut:]
+    return bytes(out)
+
+
+def drop(b, n):
+    start, levels = inspect(b)
+    head = reduced_header(b, start, levels, n)
+    cut = start + sum(v[2] for v in levels[:n])
+    result = head + b[cut:]
     if len(levels) > n + 1:
-        ensure(inspect(data)[1] == levels[n:], "output layout")
-    removed = b[:cut]
-    ensure(removed + data[start:] == b, "reversal")
-    return data, removed, start
+        ensure(inspect(result)[1] == levels[n:], "output layout")
+    return result, b[:cut], start
 
 
 def sha_file(path):
@@ -132,36 +140,32 @@ def texture_candidates(root, minimum):
     return candidates, full, total
 
 
+def slice_one(root, out, label, size, levels):
+    ensure(size <= 256 << 20, "oversize")
+    overlay = safe(out / "overlays", label)
+    removed = safe(out / "removed", label)
+    with safe(root, label).open("rb") as native:
+        raw = native.read(148)
+        start, chain = inspect_header(raw, size)
+        head = reduced_header(raw, start, chain, levels)
+        cut = start + sum(layer[2] for layer in chain[:levels])
+        tail_size = size - cut
+        if len(chain) > levels + 1:
+            ensure(inspect_header(head, start + tail_size)[1] == chain[levels:], "output layout")
+        original_hash, output_hash, prefix_hash = emit(native, size, cut, head, overlay, removed)
+    return dict(path=label, headerBytes=start, sha256=original_hash,
+                resultSha256=output_hash, prefixSha256=prefix_hash, before=size - start,
+                after=tail_size, originalTopBytes=chain[0][2], outputTopBytes=chain[levels][2])
+
+
 def write_reduced_textures(root, out, candidates, top, levels):
     docs = []
     skipped = []
     for neg, label in sorted(candidates)[:top]:
         try:
-            ensure(-neg <= 256 * 1024 * 1024, "oversize")
-            raw = safe(root, label).read_bytes()
-            result, prefix, first = drop(raw, levels)
+            docs.append(slice_one(root, out, label, -neg, levels))
         except ValueError as ex:
             skipped.append({"path": label, "reason": str(ex)})
-            continue
-        # Largest individual surface bytes are distinct from the payload of its complete mip chain.
-        # BC tails round up to whole blocks; a 75% reduction of the first surface does not imply
-        # a 75% reduction of the chain or predict the memory traffic on a real GPU.
-        _, chain = inspect(raw)
-        put(out / "overlays", label, result)
-        put(out / "removed", label, prefix)
-        docs.append(
-            dict(
-                path=label,
-                headerBytes=first,
-                sha256=digest(raw),
-                resultSha256=digest(result),
-                prefixSha256=digest(prefix),
-                before=len(raw) - first,
-                after=len(result) - first,
-                originalTopBytes=chain[0][2],
-                outputTopBytes=chain[levels][2],
-            )
-        )
     return docs, skipped
 
 
@@ -207,13 +211,7 @@ def restore(root, out):
         ensure(h in (128, 148), "layout")
         files = [safe(root / f, name) for f in ("overlays", "removed")]
         ensure(all(p.stat().st_size <= 256 << 20 for p in files), "size")
-        lo, removed = (p.read_bytes() for p in files)
-        ensure(
-            digest(lo) == row["resultSha256"] and digest(removed) == row["prefixSha256"], "modified data"
-        )
-        original = removed + lo[h:]
-        ensure(digest(original) == row["sha256"] and inspect(original)[0] == h, "not reversible")
-        put(out, name, original)
+        rebuild(*files, safe(out, name), row, inspect_header)
     return {"restored": len(rows), "SHA256": "PASS"}
 
 

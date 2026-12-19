@@ -7,6 +7,7 @@
 
 import {compileProgram, linearColor, OKLAB_SHADER, previewPalette, ThinLens} from '/zenith-optics.js';
 import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
+import {PreviewFrameLoop, PreviewSparks} from '/zenith-frame-mpc.js';
 
 import {DemoMeshlets} from '/zenith-meshlet.js';
 import {bindShadow} from '/zenith-shadow.js';
@@ -130,6 +131,9 @@ class GeometryViewport {
     this.count = 0;
     this.meshletBuffer = gl.createBuffer();
     this.meshlets = null;
+    this.frameLoop = null;
+    this.sparks = null;
+    this.frameParticles = null;
     gl.bindVertexArray(this.vao);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.037, .073, .105, 1);
@@ -160,6 +164,7 @@ class GeometryViewport {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     this.count = mesh.indices.length;
     this.draw();
+    this.frameLoop?.sync();
   }
 
   legacyProgram(studio) {
@@ -263,14 +268,39 @@ class GeometryViewport {
     const height = this.canvas.height;
     const lighting = profile === 'cel' || profile === 'combined';
     const spatial = profile === 'spatial' || profile === 'combined';
-    const scale = spatial ? Number(byId('optic-scale').value) : 1;
+    let scale = spatial ? Number(byId('optic-scale').value) : 1;
+    const plan = this.adaptivePlan(spatial);
+    if (plan) {
+      scale = Math.min(scale, plan.scale);
+    }
     const dimensions = this.optics.begin(width, height, scale);
     this.drawToBuffer(lighting, width / height);
+    this.frameParticles = null;
+    if (plan) {
+      this.frameParticles = this.drawSparks(plan, scale);
+    }
     this.optics.display(width, height, spatial, lighting);
     byId('dof').disabled = true;
     const text = dimensions.join('×') + ' → ' + width + '×' + height + ' · ' + this.optics.sceneFormat;
     byId('optic-report').value = text;
     this.canvas.dataset.opticsMode = profile;
+  }
+
+  adaptivePlan(spatial) {
+    if (spatial && !this.detached && frameControls(this)) {
+      return this.frameLoop?.plan;
+    }
+    return null;
+  }
+
+  drawSparks(plan, scale) {
+    const gl = this.gl;
+    try {
+      this.sparks ??= new PreviewSparks(gl, compileProgram);
+      return this.sparks.draw(plan.seconds, scale, plan.density);
+    } finally {
+      gl.bindVertexArray(this.vao);
+    }
   }
 
   drawToBuffer(lighting, aspect) {
@@ -671,6 +701,7 @@ async function switchScene(scene) {
   byId('sdf-canvas').hidden = active;
   byId('mesh-tab').setAttribute('aria-pressed', active.toString());
   byId('face-tab').setAttribute('aria-pressed', (!active).toString());
+  painter?.frameLoop?.sync();
   if (active) {
     renderMesh();
     return;
@@ -997,6 +1028,55 @@ function daylightControls() {
   }
 }
 
+function frameControls(view) {
+  const mode = byId('optic-profile').value;
+  const base = Number(byId('optic-scale').value);
+  if (!byId('frame-mpc').checked || document.hidden || state.scene !== 'mesh' || byId('studio-camera').checked) {
+    return null;
+  }
+  if (!view.count || !view.opticSources || (mode !== 'spatial' && mode !== 'combined') || base < .6) {
+    return null;
+  }
+  const ceiling = Math.min(base, Number(byId('frame-thermal-cap').value));
+  return {ceiling, budget: Number(byId('frame-budget').value)};
+}
+
+function frameStatus(value) {
+  const report = byId('frame-mpc-report');
+  if (!value) {
+    report.value = '关闭，或等待可用的空间重建与 ≥60% 手动比例。';
+    return;
+  }
+  const ratio = Math.round(value.scale * 100);
+  const particles = '近 ' + value.particles.near + '／远 ' + value.particles.far;
+  const source = value.source + '（GPU ' + value.gpuCount + ' 帧）';
+  const cpu = 'CPU 提交 ' + value.cpu.toFixed(2) + ' ms';
+  report.value = '3D ' + ratio + '%，' + particles + '，' + cpu + '，时序 ' + value.frames + '/30，' + source;
+}
+
+function installFrameLoop(view) {
+  view.frameLoop = new PreviewFrameLoop(view.gl, {
+    options: () => frameControls(view),
+    draw: () => {
+      view.frameParticles = null;
+      view.draw();
+      return view.frameParticles;
+    },
+    report: frameStatus
+  });
+  const redraw = () => {
+    view.frameLoop.sync();
+    view.draw();
+  };
+  for (const key of ['frame-mpc', 'frame-budget', 'frame-thermal-cap', 'optic-profile', 'optic-scale',
+    'studio-camera']) {
+    byId(key).addEventListener('change', redraw);
+  }
+  document.addEventListener('visibilitychange', () => view.frameLoop.sync());
+  window.addEventListener('pagehide', () => view.frameLoop.stop());
+  view.canvas.addEventListener('webglcontextlost', () => view.frameLoop.stop());
+}
+
 function controls() {
   daylightControls();
   byId('photo-action').addEventListener('change', choosePhotoAction);
@@ -1048,9 +1128,11 @@ async function start() {
   controls();
   try {
     painter = new GeometryViewport(byId('mesh-canvas'));
+    installFrameLoop(painter);
     readOpticsSources().then(sources => {
       painter.opticSources = sources;
       byId('optic-profile').disabled = byId('studio-camera').checked;
+      painter.frameLoop.sync();
     }).catch(error => {
       byId('optic-report').value = error.message;
     });

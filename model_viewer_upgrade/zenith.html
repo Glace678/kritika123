@@ -112,6 +112,13 @@
 <label>3D 内部分辨率 <select id="optic-scale"><option value="0.50">50%</option>
 <option value="0.67">67%</option><option value="0.77">77%</option><option value="1.00">100%</option></select></label>
 <output id="optic-report">关闭</output>
+<label>按帧动态缩放与原创远景火点 <input id="frame-mpc" type="checkbox"></label>
+<label>目标帧时间 <select id="frame-budget"><option value="16.667">16.7 ms</option>
+<option value="8.333">8.3 ms</option><option value="33.333">33.3 ms</option></select></label>
+<label>本机手动热约束上限 <select id="frame-thermal-cap"><option value="1">不附加限制</option>
+<option value=".88">最高 88%</option><option value=".74">最高 74%</option></select></label>
+<output id="frame-mpc-report" role="status">关闭（手动分辨率不变）</output>
+<p>仅空间重建、内部手动比例 ≥60% 时启用。固定输出/UI；不读取温度传感器，不改变游戏进程。</p>
 <div id="temporal-photo-controls" hidden>
 <label>历史帧（-1 表示切镜） <input id="temporal-prior" type="number" min="-1" max="164" value="-1"></label>
 <label>合成历史 <input id="temporal-enabled" type="checkbox" checked></label>
