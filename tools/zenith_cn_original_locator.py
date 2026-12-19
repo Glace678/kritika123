@@ -16,7 +16,8 @@ REFERENCE_DB = "f945c5e7502c987f01f3d60ecde2911667728c14ba41bee1e7014e4b03aaeb3e
 REFERENCE_ITEMS = "3dd0d06dbc592851f21116959601503fb37da21590fdd6524f317763680e7184"
 ITEM_INCLUDE = re.compile(r"/Database/((?:Item|Quest)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.xml)")
 MANIFEST_LIMIT = 2 << 20
-TOTAL_LIMIT = 256 << 20
+# 完整国服 ItemList 的 76 个启用成员约 507 MiB；逐文件流式解析。
+TOTAL_LIMIT = 768 << 20
 READ_BLOCK = 1 << 16
 INCLUDE_LIMIT = 256
 MAX_DEPTH = 64

@@ -12,6 +12,7 @@ from p9_map_water_unlocker import Map
 from p9_sb4 import chunk_name_hash, parse_structured, parse_sb4_node
 from p6_assets import digest, js, key
 from zenith_effect_map import effect_coverage
+from zenith_effect_dependencies import attest_candidates
 
 TYPES = {".exportedmap", ".modelinfo", ".mesh", ".dds", ".materialinfo", ".material"}
 
@@ -287,6 +288,11 @@ def build(root, out, scanner=None, stream=None, plan=False):
     seen = collections.Counter()
     build_dependency_graph(index, scanner, maps, graph, errors, weights, stream, plan)
     resolve_transitive_assets(maps, graph, index, seen)
+    if plan:
+        for item in maps.values():
+            if "environmentPlan" in item:
+                attest_candidates(item["environmentPlan"], graph, index, errors)
+
     hot, paths = select_hot(index, names, maps, seen, weights, stream)
     report = dict(
         version=5,

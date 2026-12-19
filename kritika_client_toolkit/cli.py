@@ -16,6 +16,7 @@ def main():
     import zenith_pad_command
     import zenith_linux_fold
     import zenith_stage_ground
+    import zenith_explore_layout
     import zenith_preload_ahead
     from . import localization_polisher
 
@@ -26,6 +27,7 @@ def main():
     zenith_pad_command.register(commands)
     zenith_linux_fold.register(commands)
     zenith_stage_ground.register(commands)
+    zenith_explore_layout.register(commands)
     zenith_preload_ahead.register(commands)
     localization_polisher.register(commands)
     args = parser.parse_args()
