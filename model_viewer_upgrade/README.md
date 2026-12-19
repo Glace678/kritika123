@@ -196,3 +196,18 @@ python -B tools/test_zenith_daylight.py <候选源码树> <先前源码树> <Chr
 
 「有样式高清快照」用相同的定格姿势与绘制程序生成 1920×1080 PNG，可保留薄透镜景深、Oklab 染色、
 摄影灯和获准脸部材质的角度。在编码时移动滑杆不会改变已冻结的帧。旧 8K 快门仍是独立的纯几何诊断。
+
+### 从真实旧版 KritikaModelViewer 的已选模型进入摄影棚
+
+该入口只支持本机授权快照中的旧查看器版本。新脚本不覆盖、写入或重新扫描原工具，
+也不索引它的商业原包。将已获准的松散网格位于独立本机工作区的 `Resource/` 下，
+准备同一网格/骨骼/动画 ZIP、动作表、绑定及脸部许可，然后显式运行：
+
+```text
+python -B model_viewer_upgrade/zenith_legacy_start.py --viewer-dir <本机旧工具目录> --resource-workspace <工作区> --approved-mesh Resource/<网格.mesh> --motion <已许可动作.zip> --expressions <动作表.xml> --bindings <剪辑绑定.json> --face-material <脸部许可.json>
+```
+
+可重复指定 `--view-mesh Resource/<其它网格.mesh>`，让旧查看器展示这些松散网格，
+但不把其送入摄影棚。打开终端给出的本机地址；在原模型列表选中获准模型后点
+「Offline studio: selected owned model」。程序同时对照实际解析网格、连续顶点/索引
+拓扑和机主许可，然后送入同源已校验动作路径。原查看器的普通模型不会被改成获准对象。
