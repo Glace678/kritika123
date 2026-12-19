@@ -6,6 +6,8 @@
 
 import argparse
 from hashlib import sha256
+from itertools import islice
+from math import isfinite
 import json
 from pathlib import Path
 import re
@@ -13,7 +15,7 @@ import struct
 import sys
 
 from p9_map_water_unlocker import Map
-from zenith_effect_map import effect_coverage
+from zenith_effect_map import VOXEL_METRES, cell, coverage_rows, effect_coverage, emitters
 
 
 # 独立执行 tools 下的入口也使用同一个仓库构建的只读缓存实现。
@@ -22,30 +24,58 @@ from kritika_client_toolkit.fast_streaming.chd_hash import canonical
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
 
 
-def read_layout(cache, key, expected):
+DISPLAY_ROWS = 4096
+DISPLAY_MAP_BYTES = 16 * 1024 ** 2
+
+
+def read_layout(cache, key, expected, *, spatial=False):
     if key != canonical(key) or not key.endswith(".exportedmap"):
         raise ValueError("select a canonical .exportedmap resource key")
     if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
         raise ValueError("provide the trusted original map SHA-256")
     with ResourceCache(cache) as reader:
+        if spatial:
+            _, record = reader.index.locate(key)
+            if not 0 < record.decoded <= DISPLAY_MAP_BYTES:
+                raise ValueError("map too large for the local browser")
         raw = reader.read(key)
     actual = sha256(raw).hexdigest()
     if actual != expected:
         raise ValueError("original map SHA-256 mismatch")
     view = Map(raw)
+    count = DISPLAY_ROWS + 1 if spatial else None
     objects = [
         {"index": index, "resource": resource, "position": position}
-        for index, resource, position, _ in view.objects()
+        for index, resource, position, _ in islice(view.objects(), count)
     ]
-    return {
+    layout = {
         "schema": "zenith-streamed-map-layout-v1",
         "map": key,
         "sourceSha256": actual,
         "sourceBytes": len(raw),
         "objects": objects,
-        "environmentCoverage": effect_coverage(view),
         "installed": False,
     }
+    if not spatial:
+        layout["environmentCoverage"] = effect_coverage(view)
+        return layout
+    return spatial_layout(layout, view)
+
+
+def spatial_layout(layout, view):
+    rows = list(islice(emitters(view), DISPLAY_ROWS + 1))
+    if len(rows) + len(layout["objects"]) > DISPLAY_ROWS:
+        raise ValueError("too many map items for the local browser")
+    environment = []
+    for item in rows:
+        point = item["xyz"]
+        environment.append(dict(index=item["index"], resource=item["path"], position=point, voxel=cell(point)))
+    for group in (layout["objects"], environment):
+        for item in group:
+            if not all(isfinite(value) and abs(value) <= 1.e6 for value in item["position"]):
+                raise ValueError("unsupported display coordinates")
+    return dict(**layout, environmentCoverage=coverage_rows(rows), environment=environment,
+                environmentVoxelMetres=VOXEL_METRES)
 
 
 def main():

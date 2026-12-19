@@ -120,7 +120,10 @@ def entropy(counter):
 
 
 def effect_coverage(view):
-    rows = list(emitters(view))
+    return coverage_rows(list(emitters(view)))
+
+
+def coverage_rows(rows):
     voxels = occupancy(rows)
     names = Counter(row["path"] for row in rows)
     single = sum(1 for count in voxels.values() if entropy(count) == 0.0)

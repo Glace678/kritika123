@@ -723,3 +723,9 @@ if job == "pose-film":
 if job == "hydro-film":
     for frame in film_range():
         water(frame)
+
+
+if job == "bone-ribbon":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from zenith_bone_ribbon import render
+    render(argv[3:], globals())
