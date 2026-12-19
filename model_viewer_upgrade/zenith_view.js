@@ -9,6 +9,7 @@ import {compileProgram, linearColor, OKLAB_SHADER, previewPalette, ThinLens} fro
 import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
 
 import {DemoMeshlets} from '/zenith-meshlet.js';
+import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js';
 
 const byId = id => document.getElementById(id);
 const status = byId('status');
@@ -59,6 +60,7 @@ in vec2 uvPreview;
 uniform float shell;
 out vec4 color;
 ${OKLAB_SHADER}
+${DAYLIGHT_SHADER}
 void main() {
   if (shell > 0.0) {
     color = vec4(0.029, 0.058, 0.078, 1.0);
@@ -68,7 +70,8 @@ void main() {
   if (!gl_FrontFacing) {
     normal = -normal;
   }
-  float diffuse = clamp(dot(normal, normalize(vec3(0.44, 0.69, 0.6))), 0.0, 1.0);
+  vec3 light = daylightLight(normalize(vec3(0.44, 0.69, 0.6)));
+  float diffuse = clamp(dot(normal, light), 0.0, 1.0);
   float stepped = 0.20 + 0.37 * smoothstep(0.23, 0.27, diffuse);
   stepped += 0.33 * smoothstep(0.71, 0.75, diffuse);
   float rim = pow(1.0 - abs(normal.z), 4.0) * 0.12;
@@ -76,7 +79,7 @@ void main() {
   if (applyDye) {
     neutral = dyed(uvPreview.x, .53 + .47 * stepped + rim);
   }
-  color = vec4(neutral, 1.0);
+  color = vec4(daylightSurface(neutral, normal), 1.0);
 }
 `;
 
@@ -92,7 +95,7 @@ class GeometryViewport {
     this.lens = new ThinLens(gl, canvas.width, canvas.height);
     gl.useProgram(this.program);
     this.uniform = {};
-    for (const name of ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]']) {
+    for (const name of ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...DAYLIGHT_UNIFORMS]) {
       this.uniform[name] = gl.getUniformLocation(this.program, name);
     }
     this.vao = gl.createVertexArray();
@@ -145,6 +148,7 @@ class GeometryViewport {
     this.lens.use(depthOn);
     gl.useProgram(this.program);
     this.applyDye();
+    this.applyDaylight(this.uniform);
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(this.uniform.aspect, width / height);
@@ -181,7 +185,7 @@ class GeometryViewport {
     const gl = this.gl;
     this.optics = new OpticsLayer(gl, this.opticSources);
     this.lightProgram = compileProgram(gl, GLSL_VERTEX, geometryLighting(this.opticSources));
-    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]'];
+    const names = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', ...DAYLIGHT_UNIFORMS];
     this.lightUniform = Object.fromEntries(names.map(name =>
       [name, gl.getUniformLocation(this.lightProgram, name)]));
   }
@@ -208,6 +212,7 @@ class GeometryViewport {
     const uniform = lighting ? this.lightUniform : this.uniform;
     gl.useProgram(lighting ? this.lightProgram : this.program);
     this.applyDye(uniform);
+    this.applyDaylight(uniform);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uniform.aspect, aspect);
     this.applyRotation(uniform);
@@ -253,6 +258,29 @@ class GeometryViewport {
     const radians = Math.PI / 180;
     this.gl.uniform3f(uniform.rotation, Number(byId('rotation').value) * radians,
       Number(byId('tilt').value) * radians, Number(byId('roll').value) * radians);
+  }
+
+  applyDaylight(uniform) {
+    const gl = this.gl;
+    const report = byId('daylight-report');
+    const enabled = byId('daylight').checked;
+    gl.uniform1i(uniform.useDaylight, Number(enabled));
+    if (!enabled) {
+      gl.clearColor(.037, .073, .105, 1);
+      report.value = '关闭（原预览）';
+      return;
+    }
+    const minute = Number(byId('day-minute').value);
+    const frame = daylight(minute);
+    gl.uniform3fv(uniform.skyColor, frame.sky);
+    gl.uniform3fv(uniform.sunDirection, frame.direction);
+    gl.uniform3fv(uniform.sunColor, frame.sun);
+    gl.uniform3fv(uniform.lampColor, frame.lamp);
+    gl.clearColor(...frame.fog, 1);
+    const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+    const mm = String(minute % 60).padStart(2, '0');
+    report.value = hh + ':' + mm + ' · 天顶 ' + frame.skyY.toFixed(2) + ' kcd/m² · 暖灯 ' +
+      Math.round(100 * frame.lampWeight) + '%（' + frame.lampKelvin + ' K）';
   }
 
   applyDye(uniform = this.uniform) {
@@ -625,7 +653,35 @@ async function takeShutter() {
   }
 }
 
+function daylightControls() {
+  let timer;
+  const setting = byId('daylight');
+  const minute = byId('day-minute');
+  const cycle = byId('day-cycle');
+  const restart = () => {
+    clearInterval(timer);
+    minute.disabled = !setting.checked;
+    cycle.disabled = !setting.checked;
+    if (setting.checked && cycle.checked) {
+      const start = performance.now();
+      const first = Number(minute.value);
+      timer = setInterval(() => {
+        // Derive from elapsed time instead of losing minutes when the tab is suspended.
+        minute.value = String((first + Math.floor((performance.now() - start) / 2000)) % 1440);
+        if (state.scene === 'mesh') {
+          painter?.draw();
+        }
+      }, 2000);
+    }
+    painter?.draw();
+  };
+  for (const node of [setting, minute, cycle]) {
+    node.addEventListener('input', restart);
+  }
+}
+
 function controls() {
+  daylightControls();
   byId('shutter-take').addEventListener('click', takeShutter);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
   byId('mesh-file').addEventListener('change', selectFile);

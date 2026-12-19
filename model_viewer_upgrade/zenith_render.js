@@ -6,6 +6,7 @@
 'use strict';
 
 import {compileProgram, OKLAB_SHADER} from '/zenith-optics.js';
+import {DAYLIGHT_SHADER} from '/zenith-daylight.js';
 
 const FULLSCREEN = `#version 300 es
 void main() {
@@ -89,7 +90,7 @@ in vec3 normalView;
 in vec2 uvPreview;
 uniform float shell;
 out vec4 color;
-` + OKLAB_SHADER + sources.cel + `
+` + OKLAB_SHADER + DAYLIGHT_SHADER + sources.cel + `
 void main() {
   if (shell > 0.0) {
     color = vec4(.024,.042,.065,1.0);
@@ -99,7 +100,7 @@ void main() {
   if (!gl_FrontFacing) {
     n = -n;
   }
-  vec3 light = normalize(vec3(.44,.69,.6));
+  vec3 light = daylightLight(normalize(vec3(.44,.69,.6)));
   vec3 halfway;
   float valid = safeShading(light, vec3(0.0,0.0,1.0), halfway);
   float angle = dot(n, light);
@@ -117,7 +118,7 @@ void main() {
   if (applyDye) {
     lit = dyed(uvPreview.x, .54 + .44 * halfLambert);
   }
-  color = vec4(lit + highlight, 1.0);
+  color = vec4(daylightSurface(lit + highlight, n), 1.0);
 }
 `;
 }

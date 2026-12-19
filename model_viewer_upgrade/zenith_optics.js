@@ -13,11 +13,17 @@ vec3 toOklab(vec3 c) {
     0.4122214708,0.2119034982,0.0883024619,
     0.5363325363,0.6806995451,0.2817188376,
     0.0514459929,0.1073969566,0.6299787005) * c;
-  cone = sign(cone) * pow(abs(cone), vec3(1.0/3.0));
-  return mat3(
-    0.2104542553,1.9779984951,0.0259040371,
-    0.7936177850,-2.4285922050,0.7827717662,
-   -0.0040720468,0.4505937099,-0.8086757660) * cone;
+  // One Newton step corrects the driver's approximate cube root without dividing by zero.
+  vec3 magnitude = abs(cone);
+  vec3 estimate = pow(magnitude, vec3(1.0 / 3.0));
+  vec3 nonzero = mix(estimate, vec3(1.0), equal(estimate, vec3(0.0)));
+  vec3 correction = (magnitude / (nonzero * nonzero) - estimate) / 3.0;
+  cone = sign(cone) * (estimate + correction);
+  // Recenter the same Oklab matrix at the middle cone; these are its exact row sums.
+  vec2 relative = cone.xz - cone.yy;
+  return cone.y * vec3(0.9999999935, 0.0, 0.0000000373)
+       + relative.x * vec3(0.2104542553, 1.9779984951, 0.0259040371)
+       + relative.y * vec3(-0.0040720468, 0.4505937099, -0.8086757660);
 }
 vec3 fromOklab(vec3 v) {
   vec3 cube = mat3(

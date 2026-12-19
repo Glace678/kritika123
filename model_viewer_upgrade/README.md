@@ -149,3 +149,15 @@ TMPDIR="$WORK" OPENBLAS_NUM_THREADS=1 python -B tools/test_zenith_workshop_brows
 此选项每拍直接读取本机物理碎片的 XYZ 和四元数，最多 120 拍、每拍 20 块；
 网格仍只写一次。下载后在记录页拖动时间滑块查看具体帧。关闭选项保持旧输出格式。
 没有记录时不插值或虚构碎片，回到未命中的帧不会留下上一次的画面。
+
+### 本地日照和夜灯预览
+观察室的「离线日照与夜灯」可手动选一天中任一分钟，也可按现实 48 分钟一昼夜运行；后台挂起不累积计时漂移。开关关闭时精确回到原预览，诊断快门仍输出中性几何色而非原版游戏材质。
+日间使用 [Preetham 等人 1999，第 3 节和附录 A.2](https://www.graphicon.ru/oldgr/library/siggraph/99/papers/preetham/preetham.pdf) 的 Perez 归一化天空亮度和色度。方向按一条固定纬度的示意太阳轨道计算。显示曝光、下地平线过渡和夜间预览灯是观察室配置，不是原游戏主城照度校准。不会覆盖游戏资产，也未实现实服同步、主城窗户/街灯、原版天气音频。
+
+可在隔离 Linux 工作区用带 WebGL2 的 Chromium 和 Python Playwright 重放。候选与原快照须使用同一浏览器：
+
+```bash
+python -B tools/test_zenith_daylight.py <候选源码树> <先前源码树> <Chromium绝对路径> baseline
+python -B tools/test_zenith_daylight.py <候选源码树> <先前源码树> <Chromium绝对路径>
+```
+首条输出关闭时的原版预览 PNG 哈希；第二条输出 1,440 分钟原始观测和三条真实 WebGL 路径的像素哈希。

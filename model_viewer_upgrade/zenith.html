@@ -61,6 +61,12 @@
 <label>目标色 2<input id="target2" type="color" value="#28e7c4"></label>
 <label>目标色 3<input id="target3" type="color" value="#4c82ed"></label></div>
 <p>染色依据几何的 UV 预览带，并非原角色材质。景深使用预览镜头与物距。</p></details>
+<details><summary>离线日照与夜灯</summary>
+<label>启用日照 <input id="daylight" type="checkbox"></label>
+<label>时刻 <input id="day-minute" type="range" min="0" max="1439" value="720" disabled></label>
+<label>48 分钟循环 <input id="day-cycle" type="checkbox" disabled></label>
+<output id="daylight-report">关闭（原预览）</output>
+<p>观察室光照，不驱动原版主城。8K 几何诊断照不采用这里的预览色。</p></details>
 <details><summary>实际渲染链 · 实验</summary>
 <label>预览效果 <select id="optic-profile" disabled><option value="legacy">原预览</option>
 <option value="spatial">结构张量空间重建</option><option value="cel">赛璐璐与深度边缘光</option>
