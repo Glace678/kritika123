@@ -9,6 +9,7 @@ import {compileProgram, linearColor, OKLAB_SHADER, previewPalette, ThinLens} fro
 import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
 
 import {DemoMeshlets} from '/zenith-meshlet.js';
+import {bindShadow} from '/zenith-shadow.js';
 import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js';
 
 const byId = id => document.getElementById(id);
@@ -18,6 +19,7 @@ const scope = byId('scope');
 const state = {file: null, view: null, atlas: null, motion: null, generation: 0, scene: 'mesh'};
 let painter;
 let demoMesh;
+let shadows;
 
 const GLSL_VERTEX = `#version 300 es
 layout(location=0) in vec3 point;
@@ -319,6 +321,7 @@ function renderMesh() {
   if (painter) {
     painter.upload(mesh);
   }
+  shadows?.mesh(mesh);
   metrics.value = mesh.name + ' · ' + mesh.vertices + ' 顶点 / ' + mesh.triangles + ' 面 · ' +
     mesh.outline.duplicates + ' 重合描边位置';
   scope.value = mesh.sourceSha256 ? 'FE126 · 仅本机几何' : '原创几何样例';
@@ -682,6 +685,7 @@ function daylightControls() {
 
 function controls() {
   daylightControls();
+  shadows = bindShadow();
   byId('shutter-take').addEventListener('click', takeShutter);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
   byId('mesh-file').addEventListener('change', selectFile);

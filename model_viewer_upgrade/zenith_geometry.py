@@ -30,7 +30,8 @@ ASSETS = {"/zenith": ("zenith.html", "text/html; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
           "/zenith-render.js": ("zenith_render.js", "application/javascript"),
           "/zenith-daylight.js": ("zenith_daylight.js", "application/javascript"),
-          "/zenith-meshlet.js": ("zenith_meshlet.js", "application/javascript")}
+          "/zenith-meshlet.js": ("zenith_meshlet.js", "application/javascript"),
+          "/zenith-shadow.js": ("zenith_shadow.js", "application/javascript")}
 OPTICS_ROOT = ROOT.parent / "zenith" / "optics"
 BODY_LIMIT = 4_194_304
 VERTEX_LIMIT = 12_000
@@ -108,6 +109,11 @@ def get(handler):
     if path in ASSETS:
         filename, kind = ASSETS[path]
         handler.reply((ROOT / filename).read_bytes(), kind)
+        return True
+    if path == "/zenith/shadow-source":
+        sources = {name: (OPTICS_ROOT / leaf).read_text(encoding="utf-8")
+                   for name, leaf in (("math", "optics_math.hlsl"), ("shadow", "shadow_math.hlsl"))}
+        reply(handler, sources)
         return True
     if path == "/zenith/lighting-source":
         files = {"math": "optics_math.hlsl", "spatial": "spatial_math.hlsl", "cel": "cel_math.hlsl"}

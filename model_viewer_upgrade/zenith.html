@@ -22,6 +22,14 @@
 <button type="button" id="face-tab" aria-pressed="false">方向距离场</button>
 </nav>
 <div id="mesh-tools">
+<details><summary>双级联地面阴影预览</summary>
+<label>显示真实网格阴影 <input id="shadow-open" type="checkbox"></label>
+<label>吸附光空间纹素 <input id="shadow-snap" type="checkbox" checked></label>
+<label>相机横移 <input id="shadow-x" type="range" min="-0.15" max=".15" step=".000001" value="0"></label>
+<label>相机纵移 <input id="shadow-y" type="range" min="-0.15" max=".15" step=".000001" value="0"></label>
+<label>固定光斜率 <input id="shadow-slope" type="range" min="0.10" max=".65" step=".001" value=".38"></label>
+<output id="shadow-report" role="status">关闭（不改主画面）</output>
+<p>左近级、右远级。地面检查点固定在世界坐标；移动相机改变两级深度图中心。</p></details>
 <label class="file">打开本机 FE126 网格 <input id="mesh-file" type="file" accept=".Mesh,.mesh" hidden></label>
 <button type="button" id="subdivide" disabled>执行曲率细分</button>
 <details><summary>原件动作定格</summary>
@@ -93,6 +101,7 @@
 </aside>
 <div class="viewport">
 <canvas id="mesh-canvas" width="1000" height="640" aria-label="本地三角网预览"></canvas>
+<canvas id="shadow-canvas" width="128" height="64" aria-label="实际网格的双级联地面阴影" hidden></canvas>
 <canvas id="sdf-canvas" width="1000" height="640" aria-label="方向 SDF 预览" hidden></canvas>
 <div class="readout"><output id="metrics" aria-live="polite"></output><output id="scope"></output></div>
 </div>
