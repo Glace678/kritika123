@@ -171,20 +171,45 @@ def camera_source(args):
     if any(value is not None for value in (index, digest, name, sector)):
         if identity is not None or not all((index, digest, name, folder)) or args.map:
             raise ValueError("stage requires only a ground cache, stage index and pinned digest")
-        if args.operator not in ("camera", "shot", "duel"):
+        if args.operator not in ("camera", "shot", "duel", "awakening-preview"):
             raise ValueError("stage camera does not apply to this operator")
         from zenith_stage_ground import stage_key
 
         identity = stage_key(index, digest, name, sector)
     if folder is None and identity is None:
         return args.map
-    if args.operator not in ("camera", "shot", "duel") or args.map:
+    if args.operator not in ("camera", "shot", "duel", "awakening-preview") or args.map:
         raise ValueError("ground cache replaces --map only for camera, shot or duel")
     if folder is None or not identity:
         raise ValueError("provide --ground-cache and --ground-key together")
     from zenith_preload_ground import GroundKey
 
     return GroundKey(folder, identity)
+
+
+def preview_with_caption(api, data, source, args):
+    from zenith_awakening_preview import preview
+
+    report = preview(api, data, source, args.awakening_skill_xml, args.awakening_skill_sha256)
+    caption_options = (
+        getattr(args, "caption_frame_dir", None),
+        getattr(args, "caption_dxc", None),
+        getattr(args, "caption_spirv_cross", None),
+    )
+    if any(caption_options):
+        if not all(caption_options):
+            raise ValueError("caption export requires the directory and both explicit compiler paths")
+        from zenith_awakening_captions import render_caption
+
+        report["caption_render"] = render_caption(api.library, report["native_hud"], *caption_options)
+    return report
+
+
+def reject_nonpreview_options(args):
+    if any(getattr(args, key, None) for key in ("caption_frame_dir", "caption_dxc", "caption_spirv_cross")):
+        raise ValueError("caption export is available only in awakening-preview")
+    if getattr(args, "awakening_skill_xml", None) is not None or getattr(args, "awakening_skill_sha256", None):
+        raise ValueError("awakening skill source options require awakening-preview")
 
 
 def dispatch(api, data, args):
@@ -202,6 +227,9 @@ def dispatch(api, data, args):
         raise ValueError("--maps only applies to water-refresh")
     if args.operator != "water-zones" and (args.sources or args.emit_cells or args.inventory):
         raise ValueError("catalog options require water-zones")
+    if args.operator == "awakening-preview":
+        return preview_with_caption(api, data, source, args)
+    reject_nonpreview_options(args)
     if args.operator == "shot":
         from zenith_physics_camera import camera_take
 
@@ -287,7 +315,7 @@ def run(args):
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
     additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera", "shot", "labels", "cloth")
-    parser.add_argument("operator", choices=modes + additional + ("replay", "scene-strike"))
+    parser.add_argument("operator", choices=modes + additional + ("replay", "scene-strike", "awakening-preview"))
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")
     parser.add_argument("--output", type=Path, help="new UTF-8 JSON; default: standard output")
@@ -298,6 +326,11 @@ def options(parser):
     parser.add_argument("--stage-index-sha256", help="pin from the trusted local build")
     parser.add_argument("--stage", help="exact StageList name")
     parser.add_argument("--sector", help="exact sector; omit to use the authoritative start")
+    parser.add_argument("--caption-frame-dir", type=Path, help="new explicit directory for two HD RGBA frames")
+    parser.add_argument("--caption-dxc", type=Path, help="trusted local DXC executable")
+    parser.add_argument("--caption-spirv-cross", type=Path, help="trusted local SPIRV-Cross executable")
+    parser.add_argument("--awakening-skill-xml", type=Path, help="explicit original skill XML")
+    parser.add_argument("--awakening-skill-sha256", help="SHA-256 pin of the local skill XML")
     parser.add_argument("--maps", type=Path, help="directory with original, flat FE126 map files")
     parser.add_argument("--inventory", type=Path, help="require exact map hashes and successful roundtrip")
     parser.add_argument("--sources", type=Path, help="initial water momentum or timed sole paths in JSON")
