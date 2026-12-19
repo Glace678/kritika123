@@ -1,12 +1,13 @@
 // 【模块职责】把已完整验证的地图摆件和 8 米环境体素画成本机双视图。
 // 【上游入口与下游输出】仅固定回环 JSON；输出实际位置标记与覆盖区域，不发起模型或粒子资源加载。
-// 【线程模型与不变量】浏览器持有一次快照，坐标为真实 x/y/z；视图切换不重读磁盘或替换原件。
+// 【线程模型与不变量】浏览器只持有当前快照；换图先清屏，过时响应不能恢复旧布局。
 // 【安全修改指南】禁止路径表单、HTML 注入与地图几何授权；标记本身不代表资产可运行。
 "use strict";
 
 const canvas = document.querySelector("#stream-canvas");
 const ctx = canvas.getContext("2d");
 const view = document.querySelector("#stream-view");
+const mapSelect = document.querySelector("#stream-map");
 const item = document.querySelector("#stream-item");
 const status = document.querySelector("#stream-status");
 const position = document.querySelector("#stream-position");
@@ -143,8 +144,24 @@ function draw(marks, regions, area) {
     }
 }
 
-function show(doc) {
-    if (doc.schema !== "zenith-streamed-map-layout-v1" || doc.installed !== false) {
+let redraw = null;
+let generation = 0;
+let catalogue = [];
+
+function clearView() {
+    redraw = null;
+    item.replaceChildren(new Option("全部", ""));
+    item.disabled = true;
+    view.disabled = true;
+    position.textContent = "";
+    delete status.dataset.sourceSha256;
+    ctx.fillStyle = "#101824";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function show(doc, [key, expected]) {
+    if (doc.schema !== "zenith-streamed-map-layout-v1" || doc.installed !== false ||
+            doc.map !== key || doc.sourceSha256 !== expected) {
         throw new Error("map layout schema");
     }
     const marks = pointsOf(doc);
@@ -159,23 +176,55 @@ function show(doc) {
     }
     item.disabled = marks.length === 0;
     view.disabled = false;
-    const redraw = () => draw(marks, regions, area);
-    view.addEventListener("change", redraw);
-    item.addEventListener("change", redraw);
+    redraw = () => draw(marks, regions, area);
     redraw();
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
         ` · 环境 ${doc.environment.length} · 覆盖 ${regions.length}`;
     status.dataset.sourceSha256 = doc.sourceSha256;
 }
 
-fetch("/zenith/stream-map/layout")
-    .then((response) => {
-        if (!response.ok) {
-            throw new Error("no pinned layout");
+async function readJson(path) {
+    const response = await fetch(path, { cache: "no-store" });
+    if (!response.ok) {
+        throw new Error("no pinned layout");
+    }
+    return response.json();
+}
+
+async function selectMap() {
+    const slot = Number(mapSelect.value);
+    const selected = catalogue[slot];
+    const current = ++generation;
+    clearView();
+    status.textContent = "正在从本机缓存读取";
+    try {
+        const doc = await readJson(`/zenith/stream-map/layout/${slot}`);
+        if (current === generation) {
+            show(doc, selected);
         }
-        return response.json();
-    })
-    .then(show)
-    .catch(() => {
+    } catch {
+        if (current === generation) {
+            clearView();
+            status.textContent = "此地图不可用：缓存缺失或校验失败";
+        }
+    }
+}
+
+async function start() {
+    try {
+        catalogue = await readJson("/zenith/stream-map/maps");
+        for (const [slot, [key]] of catalogue.entries()) {
+            mapSelect.add(new Option(key, slot));
+        }
+        mapSelect.disabled = catalogue.length < 2;
+        await selectMap();
+    } catch {
         status.textContent = "没有可显示的已验证缓存布局";
-    });
+    }
+}
+
+mapSelect.addEventListener("change", selectMap);
+for (const control of [view, item]) {
+    control.addEventListener("change", () => redraw?.());
+}
+start();
