@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+import zenith_recipes
 from zenith_face_material import configure_material
 from zenith_motion_view import authority, face_authority
 import zenith_shutter
@@ -51,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if zenith_shutter.get(self) or zenith_geometry.get(self):
+        if zenith_recipes.get(self) or zenith_shutter.get(self) or zenith_geometry.get(self):
             return
         if self.path == "/":
             return self.reply((ROOT / "p9.html").read_bytes(), "text/html; charset=utf-8")
@@ -107,12 +108,13 @@ class WorkshopServer(HTTPServer):
             super().server_close()
 
 
-def server(port=0, recovery=None, expressions=None, face_material=None):
+def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None):
     app = WorkshopServer(("127.0.0.1", port), Handler)
     app.shutter = zenith_shutter.Shutter()
     app.zenith_recovery = recovery
     app.zenith_expressions = expressions
     app.zenith_face_material = face_material
+    app.zenith_recipes = recipes
     return app
 
 
@@ -134,6 +136,8 @@ def main():
     parser.add_argument("--photo-tile", type=int, default=512)
     parser.add_argument("--photo-band", type=int, default=96)
     parser.add_argument("--photo-calibration", action="store_true")
+    parser.add_argument("--recipe-catalog", type=Path)
+    parser.add_argument("--recipe-catalog-sha256")
     args = parser.parse_args()
     if args.temporal_photo and args.face_capture is None:
         parser.error("--temporal-photo requires --face-capture")
@@ -148,7 +152,7 @@ def main():
             parser.error("Provide a verified selection, rig reference and all three explicit raw source names")
         recovery = authority(*scope)
     if args.photo8k is not None:
-        if args.temporal_photo or args.port:
+        if args.temporal_photo or args.port or args.recipe_catalog or args.recipe_catalog_sha256:
             parser.error("Offline stills do not use the HTTP or temporal mode")
         from zenith.optics.tiled_photo import export, subject
 
@@ -165,9 +169,10 @@ def main():
     try:
         expressions = configure(args.expressions, args.expression_bindings)
         material = configure_material(args.face_material, expressions)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         parser.error(str(error))
-    with server(args.port, recovery, expressions, material) as app:
+    with server(args.port, recovery, expressions, material, recipes) as app:
         app.zenith_temporal_photo = args.temporal_photo
         print("Open http://127.0.0.1:" + str(app.server_port) + "/", flush=True)
         app.serve_forever()

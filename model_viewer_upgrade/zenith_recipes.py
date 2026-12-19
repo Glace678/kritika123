@@ -1,0 +1,180 @@
+"""【模块职责】校验并发布一个显式授权的配方图鉴静态导出。
+【上游入口与下游输出】工坊启动参数指定 JSON 和 SHA-256，只提供固定回环 GET。
+【线程模型与不变量】启动读入后保存不变字节，不提供路径、上传或账号入口。
+【安全修改指南】保持大小和字段边界，原始缺项如实显示，不添加掉率或可制作承诺。
+"""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+ROOT = Path(__file__).resolve().parent
+MAX_BYTES = 4 * 1024 * 1024
+MAX_ROWS = 4096
+SCHEMA = "zenith.recipe-codex.v1"
+SCOPE = "approved-cn-crafting-only"
+HEX = re.compile(r"[0-9a-f]{64}")
+TOP = {"schema", "scope", "sources", "staticCatalogSha256", "inventoryTabMapAvailable",
+       "dropSourcesVerified", "recipeCount", "recipes"}
+ROW = {"product", "productStatus", "shop", "recipeId", "quantity", "gold",
+       "level", "tier", "source", "sourceSha256", "inputs"}
+INPUT = {"code", "qty", "resolved", "status"}
+STATUS = {"CATALOG_NOT_SUPPLIED", "DEFINITION_NOT_FOUND", "TAB_MAP_NOT_AVAILABLE",
+          "TAB_NOT_MAPPED", "MULTIPLE_DEFINITIONS", "CATALOG_MAPPED"}
+ASSETS = {
+    "/zenith/recipes": ("zenith_recipes.html", "text/html; charset=utf-8"),
+    "/zenith-recipes.js": ("zenith_recipes.js", "application/javascript; charset=utf-8"),
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def typed_fields(doc, expected):
+    require(type(doc) is dict and set(doc) == expected, "unexpected or missing recipe fields")
+
+
+def key(value):
+    require(type(value) is str and 0 < len(value) <= 192, "invalid source identifier")
+    require(value == value.strip() and value.isprintable(), "invalid source identifier")
+
+
+def positive(value, low, high):
+    require(type(value) is int and low <= value <= high, "recipe quantity/range outside supported bounds")
+
+
+def valid_sha(value):
+    return type(value) is str and HEX.fullmatch(value) is not None
+
+
+def source_map(sources):
+    require(type(sources) is dict and 0 < len(sources) <= 64, "invalid source map")
+    for path, digest in sources.items():
+        require(type(path) is str and 0 < len(path) <= 384 and path.endswith(".xml"), "invalid source name")
+        require(path.isprintable() and chr(92) not in path and ":" not in path, "invalid source name")
+        require(all(part not in ("", ".", "..") for part in path.split("/")), "invalid source name")
+        require(valid_sha(digest), "invalid source digest")
+
+
+def increasing(bounds):
+    require(type(bounds) is list and len(bounds) == 2, "invalid recipe range")
+    for value in bounds:
+        positive(value, 0, 2147483647)
+    require(bounds[0] <= bounds[1], "descending recipe range")
+
+
+def status(value, has_catalog, has_tabs):
+    require(type(value) is str and value in STATUS, "unknown recipe status")
+    if not has_catalog:
+        require(value == "CATALOG_NOT_SUPPLIED", "unbound static resolution")
+    else:
+        require(value != "CATALOG_NOT_SUPPLIED", "status does not match source")
+    if value in ("CATALOG_MAPPED", "TAB_NOT_MAPPED"):
+        require(has_tabs, "required tab map not available")
+    if value == "TAB_MAP_NOT_AVAILABLE":
+        require(not has_tabs, "unexpected missing tab-map status")
+
+
+def validate_row(row, sources, has_catalog, has_tabs):
+    typed_fields(row, ROW)
+    key(row["product"])
+    key(row["shop"])
+    status(row["productStatus"], has_catalog, has_tabs)
+    positive(row["recipeId"], 1, 2147483647)
+    positive(row["quantity"], 1, 2147483647)
+    positive(row["gold"], 0, 2147483647)
+    increasing(row["level"])
+    increasing(row["tier"])
+    origin = row["source"]
+    require(type(origin) is str and origin in sources, "recipe source not pinned")
+    require(row["sourceSha256"] == sources[origin], "recipe source digest mismatch")
+    inputs = row["inputs"]
+    require(type(inputs) is list and 0 < len(inputs) <= 32, "invalid ingredients")
+    seen = set()
+    for ingredient in inputs:
+        typed_fields(ingredient, INPUT)
+        item = ingredient["code"]
+        key(item)
+        require(item not in seen, "ambiguous ingredient count")
+        seen.add(item)
+        positive(ingredient["qty"], 1, 2147483647)
+        reason = ingredient["status"]
+        status(reason, has_catalog, has_tabs)
+        require(ingredient["resolved"] is (reason == "CATALOG_MAPPED"), "invalid ingredient resolution")
+
+
+def validate(doc):
+    typed_fields(doc, TOP)
+    require(doc["schema"] == SCHEMA and doc["scope"] == SCOPE, "not a flat approved recipe export")
+    require(doc["dropSourcesVerified"] is False, "workshop has no verified drop sources")
+    count = doc["recipeCount"]
+    positive(count, 1, MAX_ROWS)
+    rows = doc["recipes"]
+    require(type(rows) is list and count == len(rows), "wrong recipe count")
+    fingerprint = doc["staticCatalogSha256"]
+    require(fingerprint is None or valid_sha(fingerprint), "invalid static catalogue digest")
+    tabs = doc["inventoryTabMapAvailable"]
+    require(type(tabs) is bool and (not tabs or fingerprint is not None), "invalid static tab-map status")
+    sources = doc["sources"]
+    source_map(sources)
+    identities = set()
+    for row in rows:
+        validate_row(row, sources, fingerprint is not None, tabs)
+        identity = row["shop"], row["recipeId"]
+        require(identity not in identities, "duplicate shop recipe")
+        identities.add(identity)
+
+
+def unique_fields(entries):
+    result = {}
+    for name, value in entries:
+        require(name not in result, "duplicate JSON field")
+        result[name] = value
+    return result
+
+
+def invalid_constant(value):
+    raise ValueError("Invalid numeric constant in recipe export: " + value)
+
+
+def read_local(path):
+    public = path.absolute()
+    require(public == public.resolve(strict=True) and not public.is_symlink(), "choose a regular recipe JSON file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(public, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_BYTES, "invalid recipe export size")
+        raw = stream.read(MAX_BYTES + 1)
+    require(len(raw) == info.st_size, "recipe export size changed")
+    return raw
+
+
+def configure(path, pinned):
+    if path is None and pinned is None:
+        return None
+    require(path is not None and valid_sha(pinned), "provide a JSON file and its exact SHA-256 together")
+    raw = read_local(path)
+    require(sha256(raw).hexdigest() == pinned, "recipe export does not match the supplied digest")
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+    validate(doc)
+    return raw
+
+
+def get(handler):
+    path = handler.path
+    if path in ASSETS:
+        name, mime = ASSETS[path]
+        handler.reply((ROOT / name).read_bytes(), mime)
+        return True
+    if path != "/zenith/recipes-data":
+        return False
+    raw = handler.server.zenith_recipes
+    if raw is None:
+        handler.reply(b'{"error":"no approved recipe catalogue"}', "application/json; charset=utf-8", 404)
+    else:
+        handler.reply(raw, "application/json; charset=utf-8")
+    return True

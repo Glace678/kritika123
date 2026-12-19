@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- 【模块职责】展示原表配方和依赖，不展示未经证明的掉率。
+【上游入口与下游输出】既有回环工坊加载本地授权导出，派生物品查询和依赖树。
+【线程模型与不变量】不访问账号、游戏数据库或网络资源，不写库。
+【安全修改指南】所有导出数据用文本节点；保留未解析、循环和限深说明。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>穹极 · 本地配方图鉴</title>
+<link rel="stylesheet" href="/zenith-ui.css">
+</head>
+<body>
+<main>
+<header>
+<div><small>ZHENITH / LOCAL RECIPE CODEX</small><h1>本地配方图鉴</h1></div>
+<a href="/zenith">返回网格观察室 ↗</a>
+</header>
+<p>只展示导出中已有的配方。不代表当前角色可制作，也不包含掉率或购买指令。</p>
+<p id="recipe-source" role="status" aria-live="polite">正在读取本地授权导出……</p>
+<form id="recipe-search">
+  <label for="recipe-mode">查询方式</label>
+  <select id="recipe-mode">
+    <option value="product">按产物查配方</option>
+    <option value="ingredient">按材料查用途</option>
+  </select>
+  <label for="recipe-query">物品 ID、店铺或配方编号</label>
+  <input id="recipe-query" type="search" maxlength="128" autocomplete="off" required>
+  <button id="recipe-submit" type="submit" disabled>查询</button>
+</form>
+<p id="recipe-match" role="status" aria-live="polite"></p>
+<nav id="recipe-page-controls" aria-label="配方结果分页" hidden>
+  <button id="recipe-prev" type="button" disabled>上一页</button>
+  <span id="recipe-page-label" role="status" aria-live="polite"></span>
+  <button id="recipe-next" type="button" disabled>下一页</button>
+</nav>
+<ol id="recipe-results" aria-label="查询结果"></ol>
+</main>
+<script type="module" src="/zenith-recipes.js"></script>
+</body>
+</html>
