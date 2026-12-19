@@ -47,3 +47,4 @@ EXPORTS
     kpu_rig_create
     kpu_rig_step
     kpu_rig_release
+    kpu_camera_step_ground_domain

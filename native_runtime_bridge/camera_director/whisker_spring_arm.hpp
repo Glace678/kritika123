@@ -71,6 +71,7 @@ struct Navigator
     const Tree &tree;
     const Framing layout;
     KpuCameraFrame &out;
+    bool boundedGround;
 
     Hit probe(Vector start, Vector delta, double radius) const
     {
@@ -104,13 +105,15 @@ struct Navigator
 
     double limit(View view, double length) const
     {
-        const Hit hit = probe(layout.pivot, view.forward * -length, lensRadius);
-        if (hit.face == none)
+        const Vector delta = view.forward * -length;
+        const Hit hit = probe(layout.pivot, delta, lensRadius);
+        const double edge = boundedGround ? tree.groundTravel(layout.pivot, delta, lensRadius) : 1.;
+        if (hit.face == none && edge == 1.)
         {
             return length;
         }
         out.flags |= 1;
-        return hit.t * length - .003;
+        return std::min(edge, hit.t) * length - .003;
     }
 
     bool feasible(const KpuCameraPose &from, double yaw, double pitch, Arm arm, KpuCameraPose &next) const
@@ -123,7 +126,8 @@ struct Navigator
         const Vector delta = direction * -arm.length;
         const Vector eye = layout.pivot + delta;
         const auto radial = probe(layout.pivot, delta, lensRadius);
-        if (radial.face != none || !valid(eye) || !tree.aboveGround(eye))
+        if (radial.face != none || !valid(eye) || !tree.aboveGround(eye)
+            || (boundedGround && !tree.groundSupports(eye, lensRadius)))
         {
             return false;
         }
@@ -251,6 +255,15 @@ struct Navigator
     int step(const KpuCameraControl &input, const KpuCameraPose &from, KpuCameraPose &next) const
     {
         if (!tree.aboveGround(layout.pivot) || (from.live && !tree.aboveGround(read(from.eye))))
+        {
+            return -4;
+        }
+        // 两端在闭合凸矩形域的半径内缩范围，即能保证其间的镜头球不越过网格边界。
+        if (boundedGround && !tree.groundSupports(layout.pivot, lensRadius))
+        {
+            return -4;
+        }
+        if (boundedGround && from.live && !tree.groundSupports(read(from.eye), lensRadius))
         {
             return -4;
         }

@@ -60,6 +60,10 @@ def configure(native):
     native.kpu_camera_cast.restype = ct.c_int
     native.kpu_camera_step.argtypes = [handle, ct.POINTER(Control), ct.POINTER(Pose), ct.POINTER(Frame)]
     native.kpu_camera_step.restype = ct.c_int
+    bounded = getattr(native, "kpu_camera_step_ground_domain", None)
+    if bounded is not None:
+        bounded.argtypes = native.kpu_camera_step.argtypes
+        bounded.restype = ct.c_int
     native.kpu_camera_release.argtypes = [handle]
     native.kpu_camera_release.restype = None
     native.kpu_camera_noise.argtypes = [ct.POINTER(ct.c_uint8), Word]
@@ -152,6 +156,14 @@ def camera(api, data, path):
     native = api.library
     configure(native)
     world = geometry(data, ground)
+    closed_ground = data.get("closed_ground_domain", False)
+    if type(closed_ground) is not bool:
+        raise ValueError("closed_ground_domain must be an explicit Boolean")
+    step = native.kpu_camera_step
+    if closed_ground:
+        step = getattr(native, "kpu_camera_step_ground_domain", None)
+        if ground is None or step is None:
+            raise ValueError("closed ground mode requires an explicit height grid and native support")
     target = fade_target(data)
     commands = data["frames"]
     integer(len(commands), 1, 108000)
@@ -163,7 +175,7 @@ def camera(api, data, path):
     try:
         for tick, item in enumerate(commands, 1):
             result = Frame()
-            status = native.kpu_camera_step(room, parameters(item), pose, result)
+            status = step(room, parameters(item), pose, result)
             if status != 1:
                 raise ValueError(f"camera step {tick} rejected with status {status}")
             image = fields(result)

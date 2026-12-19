@@ -200,6 +200,9 @@ int kpu_camera_cast(const KpuCameraScene *scene, const double *start, const doub
 // step: 1 成功；-1 非法输入，-2 锚点被包围，-3 连续区间无安全过渡，-4 锚点或旧镜位在地表下。失败不提交姿态。
 int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraControl *control,
                     KpuCameraPose *pose, KpuCameraFrame *frame);
+// 宿主明确确认地面网格是完整闭合有效域时才选此入口。缺网格、锚点/旧镜位越界均返回 -4。
+int kpu_camera_step_ground_domain(const KpuCameraScene *scene, const KpuCameraControl *control,
+                                  KpuCameraPose *pose, KpuCameraFrame *frame);
 void kpu_camera_release(KpuCameraScene *scene);
 // 返回 64 个 8×8 像素测试阈值，以行优先存放 0..63 秩。
 int kpu_camera_noise(uint8_t *ranks, uint32_t bytes);

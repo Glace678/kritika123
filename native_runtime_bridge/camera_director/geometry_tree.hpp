@@ -97,6 +97,33 @@ struct Ground
     double dx = 0;
     double dz = 0;
 
+    // 只有宿主明确宣告整幅网格是闭合地面域时，才使用其 X/Z 外边界。
+    bool supports(Vector origin, double radius) const
+    {
+        return !height.empty() && origin.x >= radius && origin.z >= radius
+            && origin.x <= (width - 1) * dx - radius && origin.z <= (rows - 1) * dz - radius;
+    }
+
+    static double edge(double at, double movement, double extent, double inset)
+    {
+        if (movement > 0.)
+        {
+            return (extent - inset - at) / movement;
+        }
+        if (movement < 0.)
+        {
+            return (inset - at) / movement;
+        }
+        return 1.;
+    }
+
+    double travel(Vector origin, Vector movement, double radius) const
+    {
+        const double x = edge(origin.x, movement.x, (width - 1) * dx, radius);
+        const double z = edge(origin.z, movement.z, (rows - 1) * dz, radius);
+        return std::clamp(std::min(x, z), 0., 1.);
+    }
+
     Vector point(Index x, Index z) const
     {
         return {double(x) * dx, height[x + z * width], double(z) * dz};
@@ -337,6 +364,16 @@ class Tree
     bool aboveGround(Vector origin) const
     {
         return ground.above(origin);
+    }
+
+    bool groundSupports(Vector origin, double radius) const
+    {
+        return ground.supports(origin, radius);
+    }
+
+    double groundTravel(Vector origin, Vector movement, double radius) const
+    {
+        return ground.travel(origin, movement, radius);
     }
 
     Hit cast(const Lens &lens) const

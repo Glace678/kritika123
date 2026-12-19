@@ -57,8 +57,8 @@ extern "C" int kpu_camera_cast(const KpuCameraScene *scene, const double *start,
     return hit.face == none ? 0 : 1;
 }
 
-extern "C" int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraControl *control,
-                               KpuCameraPose *pose, KpuCameraFrame *frame)
+static int stepCamera(const KpuCameraScene *scene, const KpuCameraControl *control,
+                      KpuCameraPose *pose, KpuCameraFrame *frame, bool boundedGround)
 {
     using namespace zenith::cinema;
     if (!scene || !control || !pose || !frame || !admissible(*control, *pose))
@@ -67,7 +67,7 @@ extern "C" int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraContr
     }
     KpuCameraPose next{};
     KpuCameraFrame output{};
-    const Navigator camera{scene->tree, Framing::from(*control), output};
+    const Navigator camera{scene->tree, Framing::from(*control), output, boundedGround};
     const int status = camera.step(*control, *pose, next);
     if (status == 1)
     {
@@ -75,6 +75,18 @@ extern "C" int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraContr
         *frame = output;
     }
     return status;
+}
+
+extern "C" int kpu_camera_step(const KpuCameraScene *scene, const KpuCameraControl *control,
+                               KpuCameraPose *pose, KpuCameraFrame *frame)
+{
+    return stepCamera(scene, control, pose, frame, false);
+}
+
+extern "C" int kpu_camera_step_ground_domain(const KpuCameraScene *scene, const KpuCameraControl *control,
+                                             KpuCameraPose *pose, KpuCameraFrame *frame)
+{
+    return stepCamera(scene, control, pose, frame, true);
 }
 
 extern "C" void kpu_camera_release(KpuCameraScene *scene)
