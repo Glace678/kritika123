@@ -1,0 +1,191 @@
+"""【模块职责】冷编 Vulkan 片元原件，与 GLES 和独立 CPU 按纹素核对。
+【上游入口与下游输出】显式源码、Vulkan SDK/ICD、DXC 和新输出目录；生成三轮证词及反例。
+【线程模型与不变量】每轮独立进程、CPU 软件设备、三个小合成场景；不可覆盖既有输出。
+【安全修改指南】保留五纹理绑定，Mac/DirectX 未运行不签 EO‑08；不引入游戏资源。
+"""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+import numpy as np
+
+NAMES = ("currentColor", "oldColor", "velocity", "currentDepth", "oldDepth")
+PIXEL_LIMIT = 3e-6
+ANGLE_LIMIT = .05
+CHROMA_FLOOR = 1e-4
+
+
+def sha(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def exact_replace(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError("Cannot construct old unstable-variance control on this source")
+    return text.replace(old, new, 1)
+
+
+def old_fragment(source, output):
+    text = source.read_text()
+    text = exact_replace(text, "    float3 origin = toYCoCg(frameColor(pixel));\n", "")
+    text = exact_replace(text, "))) - origin;", ")));")
+    text = exact_replace(text, "    average += origin;\n", "")
+    output.write_text(text, encoding="utf-8")
+
+
+def invoke(args, directory):
+    result = subprocess.run(args, cwd=directory, check=True, capture_output=True,
+                            text=True, timeout=60)
+    return result.stdout + result.stderr
+
+
+def build(opts, work):
+    src = opts.source / "zenith/optics"
+    tool = Path(__file__).resolve().parent
+    invoke([opts.cxx, "-std=c++17", "-O2", "-I", opts.sdk, tool / "draw.cpp",
+            "-Wl,-l:libvulkan.so.1", "-o", work / "draw"], work)
+    flags = [opts.dxc, "-spirv", "-fspv-target-env=vulkan1.0", "-I", src]
+    compile_shader = lambda kind, entry, source, output: invoke(
+        [*flags, "-T", kind, "-E", entry, source, "-Fo", work / output], work)
+    fragment = src / "temporal_pixels.hlsl"
+    compile_shader("vs_6_0", "Fullscreen", tool / "fullscreen.hlsl", "fullscreen.spv")
+    compile_shader("ps_6_0", "TemporalMain", fragment, "temporal.spv")
+    old = work / "negative.hlsl"
+    old_fragment(fragment, old)
+    compile_shader("ps_6_0", "TemporalMain", old, "negative.spv")
+
+
+def faint(color):
+    y, x = np.indices((24, 32))
+    noise = np.stack([np.sin(x * 3.1 + y), np.cos(x - y * 1.2), np.sin(y * 2.7 + x)], 2)
+    present = (np.asarray(color) + noise * 9e-5).astype("f4")
+    old = (np.roll(present, -1, axis=1) + np.array([.04, -.02, .02])).astype("f4")
+    depth = np.full(x.shape, .58, dtype="f4")
+    motion = np.zeros((*x.shape, 4), dtype="f4")
+    motion[:, :, 3] = 1
+    motion[8:16, 2:12, 0] = 1
+    motion[16:24, 2:12, 0] = 8
+    return old, present, motion, depth, depth, None
+
+
+def angle(actual, expected, transform):
+    chroma_a = transform(actual[:, :, :3])[:, :, 1:]
+    chroma_b = transform(expected[:, :, :3])[:, :, 1:]
+    left = np.linalg.norm(chroma_a, axis=-1)
+    right = np.linalg.norm(chroma_b, axis=-1)
+    valid = (left >= CHROMA_FLOOR) & (right >= CHROMA_FLOOR)
+    cross = chroma_a[..., 0] * chroma_b[..., 1] - chroma_a[..., 1] * chroma_b[..., 0]
+    dot = np.sum(chroma_a * chroma_b, axis=-1)
+    degrees = np.abs(np.degrees(np.arctan2(cross[valid], dot[valid])))
+    return {"maxDegrees": float(degrees.max(initial=0)), "tested": int(valid.sum()),
+            "excluded": int((~valid).sum())}
+
+
+def read_vulkan(work, case, shape, pixel_shader):
+    h, w, _ = shape
+    output = case.with_suffix("." + pixel_shader + ".pixels")
+    log = invoke([work / "draw", str(w), str(h), work / "fullscreen.spv",
+                  work / (pixel_shader + ".spv"), case, output], work)
+    return np.frombuffer(output.read_bytes(), dtype="<f4").reshape(shape), log.strip(), sha(output)
+
+
+def exact_error(actual, expected):
+    if not np.all(np.isfinite(actual)):
+        raise ValueError("Non-finite shader output")
+    return float(np.max(np.abs(actual - expected)))
+
+
+def measure(ctx, api, scene, name, root, work):
+    expected = api["cpu"](scene)
+    h, w, _ = expected.shape
+    textures = api["inputs"](scene)
+    samples, _ = ctx.draw(api["vertex"], api["shader"](), textures, w, h, 1, 3)
+    gles = samples[:, :, 0, :]
+    source = root / (name + ".input")
+    frame = struct.pack("<5fI8x", w, h, 8, .03, .9, 0)
+    source.write_bytes(b"".join(textures[key].tobytes() for key in NAMES) + frame)
+    actual, device, digest = read_vulkan(work, source, expected.shape, "temporal")
+    result = {"pixels": h * w, "input": sha(source), "rgba": digest, "vulkan": device,
+              "vulkanGles": exact_error(actual, gles), "vulkanCpu": exact_error(actual, expected),
+              "angle": angle(actual, expected, api["transform"])}
+    if max(result["vulkanGles"], result["vulkanCpu"]) >= PIXEL_LIMIT:
+        raise ValueError("Texture backends disagree")
+    if result["angle"]["maxDegrees"] >= ANGLE_LIMIT or not result["angle"]["tested"]:
+        raise ValueError("Texture chroma comparison failed")
+    if name == "faint":
+        negative, _, _ = read_vulkan(work, source, expected.shape, "negative")
+        result["negativeVulkanGles"] = exact_error(negative, gles)
+        if result["negativeVulkanGles"] <= PIXEL_LIMIT:
+            raise ValueError("Unstable variance negative unexpectedly passed")
+    return result
+
+
+def worker(source, root, work):
+    sys.path.insert(0, str(source))
+    from zenith.optics import contracts, egl32, temporal_reference
+    for module in (contracts, egl32, temporal_reference):
+        if not Path(module.__file__).resolve().is_relative_to(source):
+            raise ValueError("Module was not imported from the frozen source tree")
+    api = {"cpu": temporal_reference.cpu, "inputs": temporal_reference.inputs,
+           "shader": temporal_reference.shader, "transform": temporal_reference.to_space,
+           "vertex": contracts.VERTEX_ES}
+    scenes = {"faint": faint([.86, .859, .86]), "saturated": faint([.91, .22, .38]),
+              "motion": temporal_reference.moving_plate()}
+    with egl32.Context() as ctx:
+        report = {name: measure(ctx, api, case, name, root, work) for name, case in scenes.items()}
+        report["glesDevice"] = ctx.renderer
+    report["pid"] = os.getpid()
+    (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def launch(opts):
+    source = opts.source.resolve(strict=True)
+    destination = opts.output.resolve()
+    if destination.is_relative_to(source):
+        raise ValueError("Output must not be inside frozen source")
+    opts.sdk = opts.sdk.resolve(strict=True)
+    opts.dxc = opts.dxc.resolve(strict=True)
+    opts.icd = opts.icd.resolve(strict=True)
+    opts.source = source
+    destination.mkdir()
+    build(opts, destination)
+    os.environ.update(LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="1", MESA_SHADER_CACHE_DISABLE="true",
+                      VK_DRIVER_FILES=str(opts.icd), PYTHONDONTWRITEBYTECODE="1")
+    reports = []
+    for index in range(3):
+        root = destination / str(index + 1)
+        root.mkdir()
+        invoke([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
+                "--worker", str(source), str(root), str(destination)], destination)
+        reports.append(json.loads((root / "report.json").read_text()))
+    names = ("faint", "saturated", "motion")
+    for name in names:
+        if len({(r[name]["input"], r[name]["rgba"]) for r in reports}) != 1:
+            raise ValueError("Independent runs disagreed on exact inputs or outputs")
+    bindings = source / "zenith/optics"
+    hashes = {name: sha(bindings / name) for name in
+              ("temporal_pixels.hlsl", "temporal_math.hlsl", "optics_math.hlsl", "temporal_reference.py")}
+    (destination / "summary.json").write_text(json.dumps({"runs": reports, "source": hashes,
+        "vulkanFragment": sha(destination / "temporal.spv"), "metalRuntime": False,
+        "directXRuntime": False}, indent=2) + "\n")
+
+
+def main():
+    if sys.argv[1:2] == ["--worker"]:
+        worker(*map(Path, sys.argv[2:]))
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("source", "sdk", "dxc", "icd", "output"):
+        parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--cxx", default="g++")
+    launch(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()
