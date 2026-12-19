@@ -15,7 +15,8 @@ import json
 import math
 from hashlib import sha256
 
-data_root, out = map(Path, sys.argv[sys.argv.index("--") + 1 :][:2])
+options = sys.argv[sys.argv.index("--") + 1 :]
+data_root, out = map(Path, options[:2])
 out.mkdir(exist_ok=True, parents=True)
 receipts = []
 
@@ -257,10 +258,67 @@ def render(group, number, frame, style):
     (out / "P9_CYCLES.json").write_text(json.dumps(receipts, indent=2))
 
 
-for group, frames in [
-    ("water", [6, 14, 25, 42, 60, 77]),
-    ("cloth", [6, 60, 111]),
-    ("weather", [42] * 4),
-]:
-    for i, frame in enumerate(frames):
-        render(group, i, frame, i if group == "weather" else 0)
+def terrace_grid():
+    rows = []
+    for row in range(8):
+        height = .75 * (row >= 3)
+        rows.append([.45 * (column >= 5) + height for column in range(13)])
+    return rows
+
+
+def telegraph_scene():
+    # 原创台地，分格与 GroundParticles 使用同一低/高三角约定。此分支不读取原版文件。
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vfx_engine_next"))
+    from zenith_ground_telegraph import attach, strips, surface
+
+    b.ops.wm.read_factory_settings(use_empty=True)
+    scene = b.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 2
+    scene.cycles.use_denoising = False
+    scene.render.resolution_x = 256
+    scene.render.resolution_y = 160
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.world = b.data.worlds.new("Zenith telegraph sky")
+    scene.world.color = (.28, .28, .28)
+    ground = list(surface(terrace_grid(), .85, .85))
+    points = []
+    for face in ground:
+        points.extend(face)
+    faces = [(i, i + 1, i + 2) for i in range(0, len(points), 3)]
+    mesh("Triangular terraces", points, faces, material("Slate", (.07, .08, .13)), smooth=False)
+    kinds = ("circle", "ring", "sector", "beam", "cross")
+    positions = ((2., 2.), (5., 2.), (8., 2.), (3.7, 4.05), (6.8, 4.05))
+    colors = ((1., .2, .05), (.15, 1., .2), (.2, .4, 1.), (.9, .12, 1.), (1., .8, .1))
+    for index, (kind, center, color) in enumerate(zip(kinds, positions, colors)):
+        vertices, faces = attach(ground, strips(kind, center, index * .28))
+        if not faces:
+            raise ArithmeticError("empty rendered telegraph")
+        mesh(kind, vertices, faces, material(kind, color, glow=2.), smooth=False)
+    b.ops.object.camera_add(location=(5.1, -4.6, 12.2))
+    camera = b.context.object
+    scene.camera = camera
+    camera.data.type = "ORTHO"
+    camera.data.ortho_scale = 11.9
+    look(camera, (5.1, 2.8, .2))
+    softbox((5, 1, 9), (1, 1, 1), 1100, 8)
+    picture = out / "zenith_ground_telegraph.png"
+    if picture.exists() or picture.is_symlink():
+        raise FileExistsError(picture)
+    scene.render.filepath = str(picture)
+    b.ops.render.render(write_still=True)
+
+
+if options[2:] == ["--zenith-telegraph"]:
+    telegraph_scene()
+elif options[2:]:
+    raise ValueError("Unsupported optional scene")
+else:
+    for group, frames in [
+        ("water", [6, 14, 25, 42, 60, 77]),
+        ("cloth", [6, 60, 111]),
+        ("weather", [42] * 4),
+    ]:
+        for i, frame in enumerate(frames):
+            render(group, i, frame, i if group == "weather" else 0)

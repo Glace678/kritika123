@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>原创道场：逐帧记录</title>
+<style>
+body {font:16px system-ui; margin:2rem; color:#edf4ff; background:#171f30}
+canvas {width:100%; max-width:800px; background:#101826}
+label, output {display:block; margin:.5rem 0} input[type=range] {width:min(90vw,800px)}
+</style>
+<h1>原创道场：逐帧记录</h1>
+<p><a href="/zenith">返回原工坊</a>。离线原生回放，不是原版角色或实时游戏。</p>
+<label>打开本机诊断 JSON <input type="file" id="dojo-file" accept=".json"></label>
+<label>显示调试线框 <input type="checkbox" id="dojo-overlay" disabled></label>
+<label>真实 60 Hz Tick 时间轴 <input type="range" id="dojo-tick" min="0" max="0" value="0" disabled></label>
+<button id="dojo-play" disabled>播放</button>
+<output id="dojo-report" role="status">尚无记录，线框默认关闭。</output>
+<output id="dojo-source"></output>
+<p>绿：实际水平身体间距轮廓（不是原版受击胶囊）；金：道场 Dash 防护状态，Guard 单列。
+未获原版逐帧攻击 OBB 或受击胶囊，本记录不画相似物替代。</p>
+<canvas width="800" height="540" id="dojo-canvas" aria-label="只读道场三维线框"></canvas>
+<script type="module" src="/zenith-dojo.js"></script>

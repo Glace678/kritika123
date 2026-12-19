@@ -212,11 +212,29 @@ def reject_nonpreview_options(args):
         raise ValueError("awakening skill source options require awakening-preview")
 
 
+def practice_requested(args):
+    seasons = ("judge_jar", "prior_tape", "save_tape", "watch_tape")
+    active = any(getattr(args, name, None) for name in seasons)
+    if active and args.operator != "duel":
+        raise ValueError("practice tapes require duel")
+    if getattr(args, "style_director", False) and (args.operator != "duel" or not active):
+        raise ValueError("--style-director requires a judged local duel")
+    return active
+
+
+def dispatch_duel(api, data, source, args, season):
+    if season:
+        from zenith_practice_ladder import ranked
+
+        return ranked(api, data, source, args)
+    from zenith_physics_duel import duel
+
+    return duel(api, data, source)
+
+
 def dispatch(api, data, args):
     source = camera_source(args)
-    season = any(getattr(args, name, None) for name in ("judge_jar", "prior_tape", "save_tape", "watch_tape"))
-    if season and args.operator != "duel":
-        raise ValueError("practice tapes require duel")
+    season = practice_requested(args)
     if args.operator == "water-refresh":
         from zenith_physics_rebuild import refresh
 
@@ -273,13 +291,7 @@ def dispatch(api, data, args):
 
         return sweep(api, data)
     if args.operator == "duel":
-        if season:
-            from zenith_practice_ladder import ranked
-
-            return ranked(api, data, source, args)
-        from zenith_physics_duel import duel
-
-        return duel(api, data, source)
+        return dispatch_duel(api, data, source, args, season)
     if args.operator == "map-water":
         return map_water(api, data, args.map)
     handlers = {"contact": contact, "rotate": rotate, "water": water}
@@ -338,6 +350,8 @@ def options(parser):
     parser.add_argument("--seconds", type=float, default=1 / 120, help="water-zones step in seconds")
     parser.add_argument("--emit-cells", action="store_true", help="include each active water-zones state")
     parser.add_argument("--judge-jar", type=Path, help="your trusted local Java 21 practice server JAR")
+    parser.add_argument("--style-director", action="store_true",
+                        help="display optional style cues from the local dual-run practice judge")
     parser.add_argument("--prior-tape", type=Path, action="append", default=[], help="prior .zdl, in order")
     parser.add_argument("--save-tape", type=Path, help="new .zdl for a complete 90-second practice match")
     parser.add_argument("--watch-tape", type=Path, help="replay a .zdl; optional camera and backend in --input")

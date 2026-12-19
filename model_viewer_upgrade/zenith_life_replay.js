@@ -1,0 +1,229 @@
+/* 【模块职责】真实本机 60Hz 片段与原创躯干、头骨、视线的只读 WebGL 消费。
+ * 【上游入口与下游输出】用户显式文件；独立画布输出原姿势或叠加，不改其他视图。
+ * 【线程模型与不变量】单个播放器响应；锁定选帧和状态来自清洗后的本机数据。
+ * 【安全修改指南】不把报告文本当代码；不写原始动作、数值或命中状态。 */
+import {compileProgram} from '/zenith-optics.js';
+import {buildTrack, rotated, visual, yawRotate} from '/zenith-life-pose.js';
+
+const get = key => document.getElementById('life-' + key);
+const SHA = /^[0-9a-f]{64}$/;
+const BLUE = [.30, .70, .98];
+const RED = [.95, .34, .27];
+const GOLD = [1., .75, .18];
+const GRID = [.27, .38, .50];
+const LIMIT = 384 * 1024;
+let data;
+let track;
+let epoch = 0;
+let raf = null;
+let draw;
+
+function requireView(condition) {
+  if (!condition) {
+    throw Error('本机动作记录格式或容量错误。');
+  }
+}
+
+function vector(value, limit) {
+  return Array.isArray(value) && value.length === 3 &&
+    value.every(component => Number.isFinite(component) && Math.abs(component) <= limit);
+}
+
+function verify(data) {
+  requireView(data.schema === 'kritika-life-replay-v1' && data.origin === 'DLR1-to-DUL1-native' && data.hz === 60);
+  const digests = [data.clipSha256, data.nativeSha256, data.framesSha256];
+  requireView(digests.every(value => typeof value === 'string' && SHA.test(value)));
+  requireView(Array.isArray(data.frames) && data.frames.length >= 1 && data.frames.length <= 600);
+  data.frames.forEach((frame, index) => {
+    requireView(Number.isSafeInteger(frame.tick) && frame.tick >= 0 && frame.tick <= 5184000);
+    requireView(frame.tick === data.frames[0].tick + index);
+    requireView(typeof frame.sha256 === 'string' && SHA.test(frame.sha256));
+    requireView(Array.isArray(frame.actors) && frame.actors.length === 2);
+    for (const actor of frame.actors) {
+      requireView(vector(actor.position, 32) && vector(actor.velocity, 64) && typeof actor.combat === 'boolean');
+    }
+  });
+  return data;
+}
+
+function add(a, b) {
+  return a.map((n, i) => n + b[i]);
+}
+
+function part(lines, a, b, rgb) {
+  lines.push([a, rgb], [b, rgb]);
+}
+
+function boneRig(lines, actor) {
+  const root = actor.position;
+  const at = (x, y, z) => add(root, yawRotate(actor.heading, [x, y, z]));
+  const chest = at(0, 1.04 + actor.breath, .02);
+  const head = at(0, 1.42 + actor.breath, .02);
+  const gaze = yawRotate(actor.heading, rotated(actor.q, [0, 0, .48]));
+  part(lines, at(0, .56, 0), chest, RED);
+  part(lines, chest, head, BLUE);
+  part(lines, head, add(head, gaze), GOLD);
+  part(lines, at(-.27, .98 + actor.breath, .02), at(.27, .98 + actor.breath, .02), BLUE);
+  for (const side of [-1, 1]) {
+    part(lines, at(side * .14, 0, 0), at(0, .56, 0), BLUE);
+    part(lines, at(side * .27, .98 + actor.breath, .02), at(side * .36, .62, .02), BLUE);
+  }
+}
+
+function geometry(actors) {
+  const lines = [];
+  const first = actors[0].position;
+  const second = actors[1].position;
+  const x = (first[0] + second[0]) * .5;
+  const z = (first[2] + second[2]) * .5;
+  const radius = Math.max(2.6, Math.hypot(first[0] - second[0], first[2] - second[2]) * .8);
+  const scale = .64 / radius;
+  for (let i = -4; i <= 4; ++i) {
+    const at = i * radius / 4;
+    part(lines, [x + at, 0, z - radius], [x + at, 0, z + radius], GRID);
+    part(lines, [x - radius, 0, z + at], [x + radius, 0, z + at], GRID);
+  }
+  for (const actor of actors) {
+    boneRig(lines, actor);
+  }
+  const output = [];
+  for (const [[px, y, pz], rgb] of lines) {
+    const u = px - x;
+    const v = pz - z;
+    output.push((.90 * u + .43 * v) * scale, (y - .58 + .42 * (.43 * u - .90 * v)) * scale,
+      (.43 * u - .90 * v) * scale * .24, ...rgb);
+  }
+  return new Float32Array(output);
+}
+
+const VS = '#version 300 es\nin vec3 point;in vec3 tint;out vec3 rgb;' +
+  'void main(){gl_Position=vec4(point,1.);rgb=tint;}';
+const FS = '#version 300 es\nprecision highp float;in vec3 rgb;out vec4 color;' +
+  'void main(){color=vec4(rgb,1.);}';
+
+function painter(canvas) {
+  const gl = canvas.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true});
+  requireView(gl);
+  const program = compileProgram(gl, VS, FS);
+  const vertices = gl.createBuffer();
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
+  ['point', 'tint'].forEach((name, i) => {
+    const slot = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, 12 * i);
+  });
+  return actors => {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(.067, .10, .16, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (actors) {
+      const buffer = geometry(actors);
+      gl.bufferData(gl.ARRAY_BUFFER, buffer, gl.STREAM_DRAW);
+      gl.drawArrays(gl.LINES, 0, buffer.length / 6);
+    }
+  };
+}
+
+function stop() {
+  if (raf !== null) {
+    cancelAnimationFrame(raf);
+  }
+  raf = null;
+  get('play').textContent = '播放';
+}
+
+function render(index) {
+  if (!data) {
+    draw(null);
+    return;
+  }
+  const frame = data.frames[index];
+  const enabled = get('on').checked;
+  const actors = frame.actors.map((actor, i) => visual(actor, track[index][i], enabled));
+  draw(actors);
+  get('frame').value = String(index);
+  const details = actors.map((actor, i) =>
+    '席 ' + (i + 1) + ' Δ' + (actor.breath * 1000).toFixed(1) + ' mm／' +
+    '模拟心率 ' + Math.round(actor.heart) + '／权重 ' + actor.weight);
+  get('report').value = 'Tick ' + frame.tick + ' · ' + details.join(' · ');
+}
+
+function current() {
+  render(Number(get('frame').value));
+}
+
+function freezeControls(frozen) {
+  for (const key of ['on', 'frame', 'play']) {
+    get(key).disabled = frozen;
+  }
+  get('on').checked = false;
+}
+
+async function load(file) {
+  const version = ++epoch;
+  stop();
+  data = null;
+  track = null;
+  draw(null);
+  freezeControls(true);
+  get('source').value = '';
+  try {
+    requireView(file && file.size >= 1 && file.size <= LIMIT);
+    const record = verify(JSON.parse(await file.text()));
+    if (version !== epoch) {
+      return;
+    }
+    data = record;
+    track = buildTrack(data.frames);
+    get('frame').max = String(data.frames.length - 1);
+    freezeControls(false);
+    get('source').value = '真实练习时钟 60 Hz · DLR1 SHA-256 ' + data.clipSha256;
+    render(0);
+  } catch {
+    if (version === epoch) {
+      get('report').value = '本机记录无效，已清空。';
+    }
+  }
+}
+
+function play() {
+  if (raf !== null || !data) {
+    stop();
+    return;
+  }
+  const maximum = data.frames.length - 1;
+  let first = Number(get('frame').value);
+  if (first >= maximum) {
+    first = 0;
+  }
+  const start = performance.now();
+  get('play').textContent = '暂停';
+  const advance = now => {
+    const tick = Math.min(maximum, first + Math.floor(Math.max(0, now - start) * .06));
+    render(tick);
+    if (tick >= maximum) {
+      stop();
+    } else {
+      raf = requestAnimationFrame(advance);
+    }
+  };
+  raf = requestAnimationFrame(advance);
+}
+
+try {
+  draw = painter(get('canvas'));
+  draw(null);
+  get('file').addEventListener('change', event => load(event.target.files[0]));
+  get('frame').addEventListener('input', () => {
+    stop();
+    current();
+  });
+  get('on').addEventListener('change', current);
+  get('play').addEventListener('click', play);
+  window.addEventListener('pagehide', stop);
+} catch (error) {
+  get('report').value = error.message;
+}

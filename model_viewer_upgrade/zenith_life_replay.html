@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>本机逐帧微姿态</title>
+<style>
+body{background:#101722;color:#e7f0fc;font:16px system-ui;margin:2rem}
+canvas{background:#101824;width:100%;max-width:800px}
+label,output{display:block;margin:.55rem 0}
+input[type=range]{width:min(90vw,800px)}
+</style>
+<h1>本机逐帧微姿态</h1>
+<p><a href="/zenith/life">返回原惯性预览</a>。视觉胸骨、头骨与视线为自写骨架，
+原生只提供实际局部练习速度和动作标记。不开启时保留原姿态。</p>
+<label>选择本机导出 JSON <input id="life-file" type="file" accept=".json"></label>
+<label>只在非战斗添加呼吸、视线 <input id="life-on" type="checkbox" disabled></label>
+<label>60 Hz 原始 Tick <input id="life-frame" type="range" min="0" max="0" value="0" disabled></label>
+<button id="life-play" disabled>播放</button>
+<output id="life-report" role="status">等待本机文件；叠加默认关闭。</output>
+<output id="life-source"></output>
+<p>红色胸骨是技法演示，不是命中部位。回放模型的心率不是传感器数据。
+战斗、停顿、闪避或招架时叠加权重为零；从不回写动作或判定。</p>
+<canvas id="life-canvas" width="800" height="530"></canvas>
+<script type="module" src="/zenith-life-replay.js"></script>
+</html>

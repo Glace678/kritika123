@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+import zenith_dojo
+import zenith_life_replay_routes as life_replay_page
 import zenith_recipes
 from zenith_face_material import configure_material
 from zenith_motion_view import authority, face_authority
@@ -54,6 +56,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send_error(403)
         if zenith_cut.get(self):
+            return
+        if life_replay_page.get(self):
+            return
+        if zenith_dojo.get(self):
             return
         if zenith_recipes.get(self) or zenith_shutter.get(self) or zenith_geometry.get(self):
             return

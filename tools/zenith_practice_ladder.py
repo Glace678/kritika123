@@ -6,6 +6,7 @@ import hashlib
 import math
 import os
 import struct
+import sys
 import subprocess
 import zlib
 
@@ -24,11 +25,13 @@ def read_tape(path):
     return raw, data, digest
 
 
-def invoke(file, stream):
+def invoke(file, stream, style=False):
     path = file.resolve(strict=True)
     require(path.is_file() and path.suffix.lower() == ".jar", "supply one trusted local JAR")
     require(os.pathsep not in str(path), "only one class path is permitted")
     cmd = ["java", "-Xms32m", "-Xmx256m", "-cp", str(path), "org.jfzr.pvp.arena.PracticeSeason"]
+    if style:
+        cmd.append("--style-director")
     try:
         result = subprocess.run(cmd, input=stream, stdout=subprocess.PIPE, timeout=180)
     except subprocess.TimeoutExpired as error:
@@ -45,6 +48,26 @@ def standing(fields, owner):
     return dict(uid=owner, hp=int(hp), points=values[0], deviation=values[1], volatility=values[2])
 
 
+GRADES = ("D", "C", "B", "A")
+STYLE_CUES = {
+    "NONE": "No style cue",
+    "CLEAN_HIT": "Clean hit",
+    "CLEAN_EVADE": "Clean evade",
+    "BURST_ESCAPE": "Burst escape",
+    "MIX_IT_UP": "Mix it up",
+}
+
+
+def style_row(text):
+    peak, current, key, count = text.split(",")
+    require(peak in GRADES and current in GRADES and GRADES.index(current) <= GRADES.index(peak),
+            "invalid practice grade")
+    require(key in STYLE_CUES and count.isascii() and count.isdecimal() and 0 <= int(count) <= 45,
+            "invalid practice cue")
+    require((key == "NONE") == (count == "0"), "inconsistent practice cue")
+    return dict(peak=peak, current=current, cue=STYLE_CUES[key], announcements=int(count))
+
+
 def judge(args, data, digest):
     history = args.prior_tape
     require(len(history) < 256, "a local season has at most 256 games")
@@ -56,15 +79,22 @@ def judge(args, data, digest):
         schedule.append((previous["uids"], stamp))
     stream.extend(judge_input(data, digest))
     schedule.append((data["uids"], digest))
-    result = invoke(args.judge_jar, stream)
+    style = args.style_director
+    result = invoke(args.judge_jar, stream, style)
     require(len(result) == len(schedule), "incomplete season")
     table = {}
     games = []
     for line, (seats, expected) in zip(result, schedule, strict=True):
         row = line.split("\t")
-        require(len(row) == 11 and row[0] == expected.hex(), "wrong match digest")
+        columns = 11
+        if style:
+            columns = 13
+        require(len(row) == columns and row[0] == expected.hex(), "wrong match digest")
         first = standing(row[1:6], seats[0])
-        second = standing(row[6:], seats[1])
+        second = standing(row[6:11], seats[1])
+        if style:
+            first["style"] = style_row(row[11])
+            second["style"] = style_row(row[12])
         table[seats[0]] = first
         table[seats[1]] = second
         games.append(dict(states_sha256=row[0], players=[first, second]))
@@ -102,6 +132,11 @@ def ranked(api, request, source, args):
         require(actor["uid"] == player["uid"] and actor["fields"]["hp"] == player["hp"], "score drift")
     season["tape"] = dict(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(), under_18_kib=len(raw) < LIMIT)
     result["practice"] = season
+    if args.style_director:
+        for seat, player in enumerate(final, 1):
+            style = player["style"]
+            print("Seat {} style {} (peak {}): {}".format(
+                seat, style["current"], style["peak"], style["cue"]), file=sys.stderr)
     if args.save_tape:
         with args.save_tape.open("xb") as output:
             output.write(raw)
