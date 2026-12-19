@@ -103,10 +103,20 @@ def survey(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Locate exported CN settlement XML; metadata only.")
     parser.add_argument("database_dir", type=Path, help="explicit exported Resource/Common/Database folder")
+    parser.add_argument("--phase14-original-data", action="store_true",
+                        help="also locate the CN category file and three original quest reward IDs")
     args = parser.parse_args()
     try:
         report, code = survey(args.database_dir.resolve(strict=True))
     except (OSError, ValueError, ElementTree.ParseError):
         report, code = dict(status="unreadable_root_or_manifest", semantic_verified=False), 2
+    if args.phase14_original_data:
+        from zenith_cn_original_locator import survey_original
+
+        try:
+            report["phase14_original_data"] = survey_original(
+                args.database_dir.resolve(strict=True), regular, file_report)
+        except OSError:
+            report["phase14_original_data"] = {"status": "unreadable_root", "authenticity_verified": False}
     print(json.dumps(report, indent=2, sort_keys=True))
     raise SystemExit(code)
