@@ -67,6 +67,22 @@ def smooth(positions, adjacency, degree, pinned, rounds=20, strength=.5, passban
     return points
 
 
+def area_taubin(positions, adjacency, degree, mass, pinned, rounds=20):
+    # M^{-1}(D-A) 对薄小三角最敏感。全局时间尺度令每行对角不超过 1，
+    # 保留真实面积配比，同时使显式滤波的谱落在 [0, 2]。
+    scaled_mass = mass * float(np.max(degree / mass))
+    operator = adjacency + sparse.diags(scaled_mass - degree)
+    centered = positions - np.average(positions, weights=mass, axis=0)
+    derivative = centered - (operator @ centered) / scaled_mass[:, None]
+    energy = float(np.sum(scaled_mass[:, None] * centered * derivative))
+    if not energy > 0.0:
+        raise ValueError("No finite cotangent deformation energy")
+    spectral_energy = float(np.sum(scaled_mass[:, None] * derivative * derivative))
+    # 取坐标场的谱矩商，约束低频主体；不把尖峰频率误当成要保留的主体尺度。
+    passband = min(PB, spectral_energy / energy)
+    return smooth(positions, operator, scaled_mass, pinned, rounds=rounds, passband=passband)
+
+
 def simplex(values):
     sorted_rows = np.sort(values, axis=1)[:, ::-1]
     cumulative = np.cumsum(sorted_rows, axis=1)

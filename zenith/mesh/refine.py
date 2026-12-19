@@ -10,7 +10,7 @@ from dataclasses import replace
 import numpy as np
 from p10_assets_topology import HalfEdgeMesh, edge_key, geometric_groups, split_bowties, triangle_normals
 
-from .cotangent import biharmonic, cotangent, smooth, top_four
+from .cotangent import area_taubin, biharmonic, cotangent, top_four
 from .oct import unit
 from .qem8 import crease_edges
 from .volume import fair
@@ -219,9 +219,9 @@ def sync_seam_weights(model, groups, ends, weights, count):
     return pairs, discrepancy
 
 
-def filter_positions(base, pn, adjacency, degree, pins, faces, reference, rounds, conserve_volume):
+def filter_positions(base, pn, adjacency, degree, mass, pins, faces, reference, rounds, conserve_volume):
     if not conserve_volume:
-        smoothed = smooth(pn, adjacency, degree, pins, rounds=rounds)
+        smoothed = area_taubin(pn, adjacency, degree, mass, pins, rounds=rounds)
         positions, smoothing_factor, cosine = constrain_motion(pn, smoothed, faces, reference)
         return positions, smoothing_factor, cosine, None
     positions, report = fair(base, pn, faces, adjacency, degree, pins, rounds)
@@ -250,7 +250,7 @@ def refine(source, fraction=.35, rounds=20, *, conserve_volume=False):
     pins = np.concatenate((np.isin(np.arange(count), sorted(frozen)), fixed))
     adjacency, degree, mass = cotangent(pn, faces)
     positions, smoothing_factor, cosine, volume_report = filter_positions(
-        base, pn, adjacency, degree, pins, faces, reference, rounds, conserve_volume)
+        base, pn, adjacency, degree, mass, pins, faces, reference, rounds, conserve_volume)
     tex = np.concatenate((model.uv, model.uv[ends].mean(axis=1)))
     normal = unit(np.concatenate((model.normals, model.normals[ends].mean(axis=1))))
     normal = normal_field(positions, faces, pins, normal)
