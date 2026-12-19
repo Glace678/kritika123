@@ -5,6 +5,13 @@
 #pragma once
 #include "swept_body.hpp"
 #include "sweep.hpp"
+#if defined(__x86_64__) && defined(__SSE2__) && !defined(ZENITH_FORCE_SCALAR)
+#include <immintrin.h>
+#define ZENITH_FABRIC_SSE2 1
+#endif
+#if defined(ZENITH_FABRIC_SSE2) && defined(__GNUC__) && !defined(__clang__)
+#define ZENITH_ROD_LANES 1
+#endif
 
 namespace zenith::fabric
 {
@@ -29,6 +36,16 @@ inline bool anchor(int index)
 using Nodes = std::array<Vector, points>;
 using Frames = std::array<Rotation, rods>;
 
+// 边长的平方是三个平方和加正的 epsilon；与标量 sqrt 同样舍入，无需 libm 的负输入路径。
+inline double positiveLengthRoot(double square)
+{
+#ifdef ZENITH_FABRIC_SSE2
+    return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(square)));
+#else
+    return std::sqrt(square);
+#endif
+}
+
 struct Edge
 {
     int a;
@@ -40,7 +57,7 @@ struct Edge
     void enforce(Nodes &p, double &lambda) const
     {
         const Vector d = p[b] - p[a];
-        const double length = std::sqrt(d.dot(d) + 1.e-24);
+        const double length = positiveLengthRoot(d.dot(d) + 1.e-24);
         const double correction = (rest - length - alpha * lambda) * inverse;
         const auto change = d * (correction / length);
         lambda += correction;
@@ -205,6 +222,14 @@ inline Vector materialTurn(Rotation relative)
     return logTurn(relative);
 }
 
+} // namespace zenith::fabric
+
+#ifdef ZENITH_ROD_LANES
+#include "fabric_rod_lanes.hpp"
+#endif
+
+namespace zenith::fabric
+{
 struct ConstraintPass
 {
     Nodes &x;
@@ -255,12 +280,17 @@ struct ConstraintPass
         rot[id] = update(current, local);
     }
 
-    void solve(const Pattern &material)
+    void solveEdges(const Pattern &material)
     {
         for (int i = 0; i < material.count; ++i)
         {
             material.edges[i].enforce(x, tension[i]);
         }
+    }
+
+    void solve(const Pattern &material)
+    {
+        solveEdges(material);
         for (int strand = 0; strand < strands; ++strand)
         {
             const int first = strand * pieces;

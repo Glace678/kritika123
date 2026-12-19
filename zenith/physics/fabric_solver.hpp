@@ -105,10 +105,17 @@ struct AxisBins
         }
     }
 
-    unsigned possible(double first, double last) const
+    unsigned mask(double coordinate) const
     {
-        return spans[bin(first)] | spans[bin(last)];
+        return spans[bin(coordinate)];
     }
+};
+
+struct EndpointMasks
+{
+    unsigned x;
+    unsigned y;
+    unsigned z;
 };
 
 struct Envelope
@@ -132,9 +139,15 @@ struct Envelope
         z.close();
     }
 
-    unsigned candidates(Vector a, Vector b) const
+    EndpointMasks endpoint(Vector point) const
     {
-        const auto hits = x.possible(a.x, b.x) & y.possible(a.y, b.y) & z.possible(a.z, b.z);
+        return {x.mask(point.x), y.mask(point.y), z.mask(point.z)};
+    }
+
+    unsigned candidates(EndpointMasks start, Vector end) const
+    {
+        const auto last = endpoint(end);
+        const auto hits = (start.x | last.x) & (start.y | last.y) & (start.z | last.z);
         return hits & (hits >> 16);
     }
 };
@@ -208,13 +221,13 @@ struct CagePass
         return false;
     }
 
-    bool constrain(State &state, const Nodes &from, int i) const
+    bool constrain(State &state, const Nodes &from, EndpointMasks start, int i) const
     {
         const auto preferred = state.x[i];
         for (int pass = 0; pass < 24; ++pass)
         {
             bool adjusted = false;
-            unsigned candidates = broad.candidates(from[i], state.x[i]);
+            unsigned candidates = broad.candidates(start, state.x[i]);
             while (candidates)
             {
                 const auto j = std::countr_zero(candidates);
@@ -223,7 +236,7 @@ struct CagePass
                 {
                     // 接触可将点推入尚未访问的另一包围盒；立即重算并保留原始遍历顺序。
                     adjusted = true;
-                    candidates = broad.candidates(from[i], state.x[i]) & (~0U << (j + 1));
+                    candidates = broad.candidates(start, state.x[i]) & (~0U << (j + 1));
                 }
             }
             if (!adjusted)
@@ -315,6 +328,66 @@ struct Garment
         return settle(cage) && now.valid();
     }
 
+    static bool collide(State &state, const CagePass &cage, const Nodes &from, const Nodes &before,
+                        const std::array<EndpointMasks, points> &starts)
+    {
+        for (int i = 0; i < points; ++i)
+        {
+            state.shift[i] = state.shift[i] + (state.x[i] - before[i]);
+            if (!cage.constrain(state, from, starts[i], i))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+#ifdef ZENITH_ROD_LANES
+    // 窄相只修正位置/位移；同一微步内的标架与 XPBD 乘子留在通道中。
+    __attribute__((target("avx2")))
+    bool lanePasses(State &state, const CagePass &cage, const Nodes &from,
+                    const std::array<EndpointMasks, points> &starts) const
+    {
+        ConstraintPass constraints{state.x, state.frame};
+        lanes::Program solver;
+        solver.prepare(state.frame, material);
+        for (int iteration = 0; iteration < 2; ++iteration)
+        {
+            const Nodes before = state.x;
+            constraints.solveEdges(material);
+            solver.solve(state.x);
+            if (!collide(state, cage, from, before, starts))
+            {
+                return false;
+            }
+        }
+        solver.store(state.frame);
+        return true;
+    }
+#endif
+
+    bool passes(State &state, const CagePass &cage, const Nodes &from,
+                const std::array<EndpointMasks, points> &starts) const
+    {
+#ifdef ZENITH_ROD_LANES
+        if (__builtin_cpu_supports("avx2"))
+        {
+            return lanePasses(state, cage, from, starts);
+        }
+#endif
+        ConstraintPass constraints{state.x, state.frame};
+        for (int iteration = 0; iteration < 2; ++iteration)
+        {
+            const Nodes before = state.x;
+            constraints.solve(material);
+            if (!collide(state, cage, from, before, starts))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     int micro(State &state, const KpuFabricPose &pose) const
     {
         Body next;
@@ -324,20 +397,16 @@ struct Garment
         }
         const Nodes from = state.x;
         const CagePass cage(material, state.body, next);
-        state.inertia(material, next);
-        ConstraintPass constraints{state.x, state.frame};
-        for (int iteration = 0; iteration < 2; ++iteration)
+        // 起点与包围盒在同一微步不变；两次材料迭代与每次接触重试复用其三轴掩码。
+        std::array<EndpointMasks, points> starts;
+        for (int index = 0; index < points; ++index)
         {
-            const Nodes prior = state.x;
-            constraints.solve(material);
-            for (int i = 0; i < points; ++i)
-            {
-                state.shift[i] = state.shift[i] + (state.x[i] - prior[i]);
-                if (!cage.constrain(state, from, i))
-                {
-                    return -2;
-                }
-            }
+            starts[index] = cage.broad.endpoint(from[index]);
+        }
+        state.inertia(material, next);
+        if (!passes(state, cage, from, starts))
+        {
+            return -2;
         }
         state.body = next;
         ++state.steps;
