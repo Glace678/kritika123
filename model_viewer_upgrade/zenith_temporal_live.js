@@ -11,15 +11,79 @@ function fragment(header, source, math) {
 uniform highp sampler2D sourceDepth;
 uniform highp sampler2D historyColor;
 uniform highp sampler2D historyDepth;
+uniform bool dynamicOrbit;
+uniform vec3 anglesCurrent;
+uniform vec3 anglesPrevious;
+uniform float orbitAspect;
 out vec4 pixel;
+
+vec3 yaw(vec3 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(c*p.x+s*p.z, p.y, c*p.z-s*p.x);
+}
+vec3 pitch(vec3 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(p.x, c*p.y-s*p.z, c*p.z+s*p.y);
+}
+vec3 roll(vec3 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(c*p.x-s*p.y, s*p.x+c*p.y, p.z);
+}
+
+vec3 earlierProjection(vec2 pixelCenter, float depth) {
+  vec2 ndc = 2.0 * pixelCenter / vec2(inputSize) - 1.0;
+  vec3 p = vec3(ndc.x * orbitAspect / 2.02, ndc.y / 2.02, 1.0 - 2.0 * depth);
+  p = yaw(pitch(roll(p, -anglesCurrent.z), -anglesCurrent.y), -anglesCurrent.x);
+  p = roll(pitch(yaw(p, anglesPrevious.x), anglesPrevious.y), anglesPrevious.z);
+  vec2 earlier = vec2(p.x * 2.02 / orbitAspect, p.y * 2.02);
+  return vec3((earlier * .5 + .5) * vec2(inputSize), (1.0 - p.z) * .5);
+}
+
+bool continuousPrior(vec3 prior, out vec3 priorColor) {
+  vec2 cell = prior.xy - .5;
+  ivec2 base = ivec2(floor(cell));
+  if (any(lessThan(base, ivec2(0))) || any(greaterThanEqual(base + 1, inputSize))) {
+    return false;
+  }
+  ivec2 right = ivec2(1,0), top = ivec2(0,1);
+  vec4 depths = vec4(texelFetch(historyDepth, base, 0).r, texelFetch(historyDepth, base + right, 0).r,
+                     texelFetch(historyDepth, base + top, 0).r, texelFetch(historyDepth, base + 1, 0).r);
+  float lo = min(min(depths.x, depths.y), min(depths.z, depths.w));
+  float hi = max(max(depths.x, depths.y), max(depths.z, depths.w));
+  if (hi >= 1.0 || hi - lo > .008) {
+    return false;
+  }
+  vec2 f = fract(cell);
+  float interpolated = mix(mix(depths.x, depths.y, f.x), mix(depths.z, depths.w, f.x), f.y);
+  if (!historicalAllowed(prior.xy, vec2(inputSize), prior.z, interpolated, .00008, false)) {
+    return false;
+  }
+  vec3 low = mix(texelFetch(historyColor, base, 0).rgb, texelFetch(historyColor, base + right, 0).rgb, f.x);
+  vec3 high = mix(texelFetch(historyColor, base + top, 0).rgb, texelFetch(historyColor, base + 1, 0).rgb, f.x);
+  priorColor = mix(low, high, f.y);
+  return true;
+}
+
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(sourceDepth, at, 0).x;
-  float oldDepth = texelFetch(historyDepth, at, 0).x;
   vec3 current = scenePixel(at);
-  if (!historicalAllowed(gl_FragCoord.xy, vec2(inputSize), depth, oldDepth, ${DEPTH_LIMIT}, false)) {
-    pixel = vec4(current, 0.0);
-    return;
+  vec2 deltaPixels = vec2(0);
+  vec3 priorColor;
+  if (dynamicOrbit) {
+    vec3 prior = earlierProjection(gl_FragCoord.xy, depth);
+    if (depth >= 1.0 || !continuousPrior(prior, priorColor)) {
+      pixel = vec4(current, 0.0);
+      return;
+    }
+    deltaPixels = gl_FragCoord.xy - prior.xy;
+  } else {
+    float oldDepth = texelFetch(historyDepth, at, 0).x;
+    if (!historicalAllowed(gl_FragCoord.xy, vec2(inputSize), depth, oldDepth, ${DEPTH_LIMIT}, false)) {
+      pixel = vec4(current, 0.0);
+      return;
+    }
+    priorColor = texelFetch(historyColor, at, 0).rgb;
   }
   vec3 origin = toYCoCg(current);
   vec3 mean = vec3(0);
@@ -33,10 +97,14 @@ void main() {
   }
   mean /= 9.0;
   vec3 deviation = sqrt(max(vec3(0), square / 9.0 - mean * mean));
-  pixel = resolveTemporal(current, texelFetch(historyColor, at, 0).rgb,
-     origin + mean, deviation, vec2(0), 1.0, .75, true);
+  pixel = resolveTemporal(current, priorColor, origin + mean, deviation, deltaPixels, 8.0, .75, true);
 }
 `;
+}
+
+function continuousOrbit(prior, current) {
+  return prior && prior.signature === current.signature && prior.aspect === current.aspect &&
+    current.rotation.every((angle, i) => Math.abs(angle - prior.rotation[i]) <= .18);
 }
 
 export class StaticHistory {
@@ -46,12 +114,14 @@ export class StaticHistory {
     const [vertex, header, input] = shaders;
     this.program = compileProgram(gl, vertex, fragment(header, input, sources));
     this.fields = Object.fromEntries(['sourceColor', 'sourceDepth', 'historyColor', 'historyDepth', 'inputSize']
+      .concat(['dynamicOrbit', 'anglesCurrent', 'anglesPrevious', 'orbitAspect'])
       .map(name => [name, gl.getUniformLocation(this.program, name)]));
     this.reset();
   }
 
   reset() {
     this.signature = null;
+    this.orbit = null;
     if (this.size) {
       for (const texture of [this.color, this.depth, this.output]) {
         this.gl.deleteTexture(texture);
@@ -86,22 +156,25 @@ export class StaticHistory {
     }
     this.reserve(width, height);
     const gl = this.gl;
-    const ready = this.signature === renderKey;
+    const orbit = typeof renderKey === 'object' ? renderKey : null;
+    const ready = orbit ? continuousOrbit(this.orbit, orbit) : this.signature === renderKey;
     if (ready) {
-      this.draw(layer);
+      this.draw(layer, orbit);
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.scene);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.prior);
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height,
       gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    this.signature = renderKey;
+    this.signature = orbit ? null : renderKey;
+    this.orbit = orbit;
     if (ready) {
-      return {color: this.output, stage: 'static-depth-check'};
+      const stage = orbit ? 'orbit-depth-check' : 'static-depth-check';
+      return {color: this.output, stage};
     }
     return {color: layer.color, stage: 'first-or-reset'};
   }
 
-  draw(layer) {
+  draw(layer, orbit) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
     gl.viewport(0, 0, ...layer.size);
@@ -111,6 +184,12 @@ export class StaticHistory {
     layer.sampler(this.fields.historyColor, 2, this.color);
     layer.sampler(this.fields.historyDepth, 3, this.depth);
     gl.uniform2i(this.fields.inputSize, ...layer.size);
+    gl.uniform1i(this.fields.dynamicOrbit, Number(Boolean(orbit)));
+    if (orbit) {
+      gl.uniform3fv(this.fields.anglesCurrent, orbit.rotation);
+      gl.uniform3fv(this.fields.anglesPrevious, this.orbit.rotation);
+      gl.uniform1f(this.fields.orbitAspect, orbit.aspect);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

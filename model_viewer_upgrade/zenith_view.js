@@ -300,11 +300,24 @@ class GeometryViewport {
     if (this.detached || !stable || !byId('optic-temporal').checked || byId('frame-mpc').checked) {
       return null;
     }
-    const inputs = ['rotation', 'tilt', 'roll', 'outline', 'meshlet', 'dye', 'dye1', 'dye2', 'dye3',
+    const angles = ['rotation', 'tilt', 'roll'];
+    const inputs = ['outline', 'meshlet', 'dye', 'dye1', 'dye2', 'dye3',
       'dye-transport', 'target1', 'target2', 'target3', 'daylight', 'day-minute',
       'photo-key', 'photo-rim', 'photo-catch'];
-    const signature = inputs.map(id => [byId(id).value, byId(id).checked]);
-    return JSON.stringify([profile, width, height, signature]);
+    const orbit = byId('optic-orbit').checked;
+    if (!orbit) {
+      inputs.unshift(...angles);
+    }
+    const values = inputs.map(id => [byId(id).value, byId(id).checked]);
+    const signature = JSON.stringify([profile, width, height, values]);
+    if (!orbit) {
+      return signature;
+    }
+    if (!this.renderedMesh?.sourceSha256 || this.renderedMesh.skinnedSource || state.motion ||
+        byId('outline').checked) {
+      return null;
+    }
+    return {signature, rotation: this.rotationAngles(), aspect: width / height};
   }
 
   adaptivePlan(spatial) {
@@ -392,10 +405,13 @@ class GeometryViewport {
     report.value = focal + ' mm · 构图模式（暂停预览景深、重建和网格簇剔除，原设置保留）';
   }
 
-  applyRotation(uniform) {
+  rotationAngles() {
     const radians = Math.PI / 180;
-    this.gl.uniform3f(uniform.rotation, Number(byId('rotation').value) * radians,
-      Number(byId('tilt').value) * radians, Number(byId('roll').value) * radians);
+    return ['rotation', 'tilt', 'roll'].map(key => Math.fround(Number(byId(key).value) * radians));
+  }
+
+  applyRotation(uniform) {
+    this.gl.uniform3fv(uniform.rotation, this.rotationAngles());
   }
 
   applyDaylight(uniform) {
@@ -1126,7 +1142,7 @@ function controls() {
   for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
-  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget']) {
+  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget', 'optic-orbit']) {
     byId(key).addEventListener('change', () => painter?.draw());
   }
   for (const key of ['azimuth', 'softness', 'field']) {
