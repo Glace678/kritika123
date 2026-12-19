@@ -225,16 +225,64 @@ struct Navigator
         return true;
     }
 
+    double lookAhead(Vector anchor, View view, double requested, double reserveRadius) const
+    {
+        if (!tree.groundSupports(anchor, lensRadius) || !tree.aboveGround(anchor))
+        {
+            return .002;
+        }
+        const Vector ray = view.forward * -requested;
+        const Hit hit = probe(anchor, ray, reserveRadius);
+        const double edge = tree.groundTravel(anchor, ray, reserveRadius);
+        if (hit.face == none && edge == 1.)
+        {
+            return requested;
+        }
+        return std::max(.002, std::min(edge, hit.t) * requested - .003);
+    }
+
+    double reserved(const KpuCameraPose &from, double yaw, double pitch, double dt) const
+    {
+        const View previous = View::from(from.yaw, from.pitch);
+        const View planned = View::from(yaw, pitch);
+        const Vector oldAnchor = read(from.eye) + previous.forward * from.length;
+        const Vector motion = layout.pivot - oldAnchor;
+        const double speedSquared = motion.dot(motion) / (dt * dt);
+        if (speedSquared < 1.e-12 || speedSquared > 144.)
+        {
+            return out.limit;
+        }
+        // 单向速度来自已接收两帧；沿当前切向提前量覆盖臂长约三个惯性时间窗。
+        const Vector velocity = motion * (1. / dt);
+        const double along = velocity.dot(planned.forward);
+        const double tangentialSquared = std::max(0., speedSquared - along * along);
+        const double tangential = std::min(1., tangentialSquared / speedSquared);
+        const double horizon = (2. + 4. * tangential) / 42.;
+        // 预测半径仅按切向运动增加最多 3 cm；纵向不会因预探半径扩大而过度急停。
+        const double reserveRadius = lensRadius + .03 * tangential;
+        const double length = out.desired;
+        double result = out.limit;
+        for (int index = 1; index <= 4; ++index)
+        {
+            const Vector probeOrigin = layout.pivot + velocity * (horizon * index / 4.);
+            const double future = lookAhead(probeOrigin, planned, length, reserveRadius);
+            result = std::min(result, future);
+        }
+        return result;
+    }
+
     bool position(const KpuCameraPose &from, double yaw, double pitch, double dt, KpuCameraPose &next) const
     {
         if (!from.live)
         {
             return feasible(from, yaw, pitch, {out.limit, 0.}, next);
         }
+        const double target = boundedGround ? reserved(from, yaw, pitch, dt) : out.limit;
         const Arm before{from.length, from.velocity};
-        Arm arm = before.integrate(out.limit, dt);
+        Arm arm = before.integrate(target, dt);
         if (feasible(from, yaw, pitch, arm, next))
         {
+            out.limit = target;
             return true;
         }
         out.limit = transition(from, yaw, pitch);
@@ -246,6 +294,11 @@ struct Navigator
         if (brake(from, yaw, pitch, dt, next))
         {
             return true;
+        }
+        // 权威闭域只发布连续可达解；调用者在突变时可明确重置，不暗中清零臂长速度。
+        if (boundedGround)
+        {
+            return false;
         }
         // 发生突然传送或环境突变时，优先守住两个连续区间；明确标记硬保护，不计入平滑通过。
         out.flags |= 4;
