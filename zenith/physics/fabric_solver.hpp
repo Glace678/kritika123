@@ -41,7 +41,7 @@ struct State
         return true;
     }
 
-    void inertia(const Pattern &pattern, const Body &next)
+    void inertiaNodes(const Pattern &pattern, const Body &next)
     {
         const Vector current = (next.origin - body.origin) * (1. / tick);
         const Vector transport = clampLength((velocity - current) * (1. / tick), 120.);
@@ -60,6 +60,10 @@ struct State
             }
             x[i] = x[i] + shift[i];
         }
+    }
+
+    void inertiaDirectors(const Body &next)
+    {
         const Rotation root = physics::exponential({0., next.roll, 0.});
         for (int i = 0; i < rods; ++i)
         {
@@ -346,11 +350,12 @@ struct Garment
     // 窄相只修正位置/位移；同一微步内的标架与 XPBD 乘子留在通道中。
     __attribute__((target("avx2")))
     bool lanePasses(State &state, const CagePass &cage, const Nodes &from,
-                    const std::array<EndpointMasks, points> &starts) const
+                    const std::array<EndpointMasks, points> &starts, const Body &next) const
     {
         ConstraintPass constraints{state.x, state.frame};
         lanes::Program solver;
-        solver.prepare(state.frame, material);
+        const Rotation root = physics::exponential({0., next.roll, 0.});
+        solver.prepareInertia(state.frame, state.previous, material, root);
         for (int iteration = 0; iteration < 2; ++iteration)
         {
             const Nodes before = state.x;
@@ -367,14 +372,15 @@ struct Garment
 #endif
 
     bool passes(State &state, const CagePass &cage, const Nodes &from,
-                const std::array<EndpointMasks, points> &starts) const
+                const std::array<EndpointMasks, points> &starts, const Body &next) const
     {
 #ifdef ZENITH_ROD_LANES
         if (__builtin_cpu_supports("avx2"))
         {
-            return lanePasses(state, cage, from, starts);
+            return lanePasses(state, cage, from, starts, next);
         }
 #endif
+        state.inertiaDirectors(next);
         ConstraintPass constraints{state.x, state.frame};
         for (int iteration = 0; iteration < 2; ++iteration)
         {
@@ -403,8 +409,8 @@ struct Garment
         {
             starts[index] = cage.broad.endpoint(from[index]);
         }
-        state.inertia(material, next);
-        if (!passes(state, cage, from, starts))
+        state.inertiaNodes(material, next);
+        if (!passes(state, cage, from, starts, next))
         {
             return -2;
         }

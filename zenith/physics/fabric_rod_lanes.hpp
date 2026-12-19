@@ -128,6 +128,19 @@ inline Triple turn(Orient q)
     return out;
 }
 
+inline Triple clampInertia(Triple delta)
+{
+    constexpr double limit = .3;
+    const Pack square = delta.dot(delta);
+    const Pack active = _mm256_cmp_pd(square, fill(limit * limit), _CMP_GT_OQ);
+    // 非活跃道不用真实分母，避免在零向量上做除零；最终原位选回未改的二进制值。
+    const Pack denom = _mm256_blendv_pd(fill(1.), square, active);
+    const auto scaled = delta * (fill(limit) / root(denom));
+    return {_mm256_blendv_pd(delta.x, scaled.x, active),
+            _mm256_blendv_pd(delta.y, scaled.y, active),
+            _mm256_blendv_pd(delta.z, scaled.z, active)};
+}
+
 struct Batch
 {
     std::array<Triple, knots> x;
@@ -191,16 +204,37 @@ struct Program
                           source[offset + step * ids[2] + k], source[offset + step * ids[3] + k]};
     }
 
-    void prepare(const Frames &q, const Pattern &p)
+    static Orient startDirector(const std::array<Rotation, 4> &current,
+                                const std::array<Rotation, 4> &previous)
     {
+        const auto old = Orient::read(current);
+        const auto prior = Orient::read(previous);
+        const auto delta = turn(prior.inverse() * old) * fill(.93);
+        return old.update(clampInertia(delta));
+    }
+
+    void prepareInertia(const Frames &q, Frames &previous, const Pattern &p, Rotation root)
+    {
+        const auto fixed = Orient::read({root, root, root, root});
         for (unsigned group = 0; group < batch.size(); ++group)
         {
             auto &lane = batch[group];
             const auto &ids = strands[group];
+            const unsigned count = group == 0 ? 4 : 2;
             lane.length = Pack{p.segment[ids[0]], p.segment[ids[1]], p.segment[ids[2]], p.segment[ids[3]]};
             for (int k = 0; k < pieces; ++k)
             {
-                lane.q[k] = Orient::read(load(q, ids, 0, pieces, k));
+                const auto current = load(q, ids, 0, pieces, k);
+                lane.q[k] = fixed;
+                if (k != 0)
+                {
+                    lane.q[k] = startDirector(current, load(previous, ids, 0, pieces, k));
+                }
+                // 每束每段只消费同一位置的旧标架，额外复制道不写回。
+                for (unsigned i = 0; i < count; ++i)
+                {
+                    previous[ids[i] * pieces + k] = current[i];
+                }
                 lane.shearImpulse[k] = Triple{fill(0.), fill(0.), fill(0.)};
                 lane.bendImpulse[k] = Triple{fill(0.), fill(0.), fill(0.)};
             }
