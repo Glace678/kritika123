@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import ctypes as ct
 import struct
 
+from zenith_duel_axes import world_xyz
 from zenith_pad_sdl import bind, Disconnected, on_main
 
 VIDEO = 0x20
@@ -86,13 +87,14 @@ def video_api(lib):
 
 
 @contextmanager
-def screen(lib):
+def screen(lib, arena=False):
     on_main()
     video_api(lib)
     if lib.SDL_InitSubSystem(VIDEO) != 0:
         raise RuntimeError("SDL display unavailable; use --input for offline replay")
     try:
-        handle = lib.SDL_CreateWindow(b"Local controller practice", CENTERED, CENTERED, 600, 100, SHOWN)
+        width, height = (ARENA_WIDTH, ARENA_HEIGHT) if arena else (600, 100)
+        handle = lib.SDL_CreateWindow(b"Local controller practice", CENTERED, CENTERED, width, height, SHOWN)
         if not handle:
             raise RuntimeError("cannot create the local practice window")
         try:
@@ -101,3 +103,107 @@ def screen(lib):
             lib.SDL_DestroyWindow(handle)
     finally:
         lib.SDL_QuitSubSystem(VIDEO)
+
+class Rect(ct.Structure):
+    _fields_ = [(name, ct.c_int) for name in ("x", "y", "w", "h")]
+
+
+ARENA_WIDTH = 800
+ARENA_HEIGHT = 450
+
+
+def arena_api(lib):
+    pointer, integer = ct.c_void_p, ct.c_int
+    bind(lib, "CreateRenderer", pointer, pointer, integer, ct.c_uint32)
+    bind(lib, "DestroyRenderer", None, pointer)
+    bind(lib, "SetRenderDrawColor", integer, pointer, *(ct.c_uint8,) * 4)
+    bind(lib, "RenderClear", integer, pointer)
+    bind(lib, "RenderFillRect", integer, pointer, ct.POINTER(Rect))
+    bind(lib, "RenderDrawLine", integer, pointer, *(integer,) * 4)
+    bind(lib, "RenderPresent", None, pointer)
+
+
+class ArenaView:
+    """Display one immutable post-step snapshot; never advance or modify the practice world."""
+
+    def __init__(self, window, renderer):
+        self.window = window
+        self.api = window.lib
+        self.renderer = renderer
+        self.label = None
+
+    def color(self, rgb):
+        self.check(self.api.SDL_SetRenderDrawColor(self.renderer, *rgb, 255))
+
+    @staticmethod
+    def check(result):
+        if result != 0:
+            raise RuntimeError("SDL2 could not render the local arena")
+
+    def box(self, x, y, width, height, rgb):
+        if width > 0 and height > 0:
+            self.color(rgb)
+            self.check(self.api.SDL_RenderFillRect(self.renderer, ct.byref(Rect(x, y, width, height))))
+
+    def line(self, start, end):
+        self.check(self.api.SDL_RenderDrawLine(self.renderer, *start, *end))
+
+    @staticmethod
+    def project(position):
+        x, y, z = world_xyz(position)
+        return round(400 + x * 43 - z * 19), round(305 + z * 12 - y * 40)
+
+    def floor(self):
+        self.color((67, 84, 100))
+        for i in range(-5, 6):
+            self.line(self.project((i, -4, 0)), self.project((i, 4, 0)))
+        for j in range(-4, 5):
+            self.line(self.project((-5, j, 0)), self.project((5, j, 0)))
+
+    def figure(self, actor, color):
+        x, y = self.project(actor["position"])
+        self.box(x - 8, y - 31, 16, 22, color)
+        self.box(x - 6, y - 42, 12, 11, color)
+        self.box(x - 8, y - 9, 5, 9, color)
+        self.box(x + 3, y - 9, 5, 9, color)
+        if actor["fields"]["event"] & 8:
+            self.box(x - 4, y - 49, 8, 5, (255, 226, 127))
+
+    def draw(self, snapshot):
+        on_main()
+        if self.window.closed:
+            return
+        colors = ((78, 204, 236), (251, 121, 104))
+        actors = snapshot["actors"]
+        hp = tuple(actor["fields"]["hp"] for actor in actors)
+        # Native local Arena maxHp is 10000; never invent a second damage calculation.
+        scores = snapshot["counts"]["scores"]
+        self.color((17, 26, 39))
+        self.check(self.api.SDL_RenderClear(self.renderer))
+        self.floor()
+        for seat, actor in enumerate(actors):
+            color = colors[seat]
+            self.figure(actor, color)
+            x = (32, 488)[seat]
+            self.box(x, 24, 280, 12, (40, 51, 64))
+            self.box(x, 24, max(0, min(280, hp[seat] * 280 // 10000)), 12, color)
+        status = (hp, scores, self.window.focused())
+        if status != self.label:
+            self.label = status
+            note = "" if status[2] else " | Focus to play"
+            title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{note}"
+            self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
+        self.api.SDL_RenderPresent(self.renderer)
+
+
+@contextmanager
+def arena_output(window):
+    on_main()
+    arena_api(window.lib)
+    renderer = window.lib.SDL_CreateRenderer(window.handle, -1, 1)  # SDL_RENDERER_SOFTWARE
+    if not renderer:
+        raise RuntimeError("SDL2 software arena rendering unavailable")
+    try:
+        yield ArenaView(window, renderer)
+    finally:
+        window.lib.SDL_DestroyRenderer(renderer)

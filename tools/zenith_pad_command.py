@@ -17,7 +17,7 @@ from zenith_pad_page import select_page
 from zenith_pad_practice import practice
 from zenith_pad_rumble import rumble_output
 from zenith_pad_sdl import open_device, runtime
-from zenith_pad_window import capture, screen
+from zenith_pad_window import arena_output, capture, screen
 from zenith_physics import bind, integer
 from zenith_physics_duel import owners
 
@@ -61,7 +61,7 @@ def rows(data):
         yield batch, integer(row["second"], 0, 2**32 - 1)
 
 
-def live(device, ticks, window, descriptor):
+def live(device, ticks, window, descriptor, arena=False):
     initial = device.initial(window)
     total = 0
     start = time.perf_counter_ns()
@@ -73,7 +73,7 @@ def live(device, ticks, window, descriptor):
         if time.perf_counter_ns() - scheduled > 250_000_000:
             raise RuntimeError("practice clock overrun")
         batch = initial + capture(window, device, descriptor)
-        if index % 15 == 0:
+        if not arena and index % 15 == 0:
             window.tick(index + 1, ticks)
         initial = []
         total += len(batch)
@@ -87,20 +87,27 @@ def live(device, ticks, window, descriptor):
 @contextmanager
 def select(args, feedback=None):
     wants_rumble = getattr(args, "rumble", False)
+    wants_arena = getattr(args, "arena", False)
     if wants_rumble and (args.input is not None or feedback is None):
         raise ValueError("--rumble requires --device and an explicit feedback configuration")
     if args.input is not None:
+        if wants_arena:
+            raise ValueError("--arena requires --device")
         if args.ticks is not None:
             raise ValueError("--ticks applies only to --device")
         digest = getattr(args, "input_sha256", None)
-        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None
+        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None, None
         return
     ticks = integer(args.ticks, 1, 3600)
-    with runtime() as (lib, version), screen(lib) as window, open_device(lib, args.device) as device:
+    with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
         target = rumble_output(device, window) if wants_rumble else nullcontext(None)
-        with target as rumble:
-            yield live(device, ticks, window, descriptor), descriptor, rumble
+        display = arena_output(window) if wants_arena else nullcontext(None)
+        with target as rumble, display as view:
+            observer = view.draw if view is not None else None
+            yield live(device, ticks, window, descriptor, wants_arena), descriptor, rumble, observer
+        if wants_arena:
+            descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
             descriptor["rumble"] = rumble.report()
 
@@ -137,8 +144,8 @@ def convert(args):
     people, skills, info = load_profile(args)
     config = settings(args)
     table = bind(args.library)
-    with select(args, config) as (events, descriptor, rumble):
-        result = practice(table, people, skills, events, config, rumble)
+    with select(args, config) as (events, descriptor, rumble, observer):
+        result = practice(table, people, skills, events, config, rumble, observer)
     result["source"] = descriptor
     result["page"] = info
     return result
@@ -176,4 +183,6 @@ def register(subparsers):
     source.add_argument("--device", type=int)
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
+    parser.add_argument("--arena", action="store_true",
+                        help="show the actual local practice in a software SDL2 window")
     parser.set_defaults(handler=run)

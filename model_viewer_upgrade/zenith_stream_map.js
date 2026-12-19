@@ -11,6 +11,8 @@ const mapSelect = document.querySelector("#stream-map");
 const item = document.querySelector("#stream-item");
 const status = document.querySelector("#stream-status");
 const position = document.querySelector("#stream-position");
+const fxSwitch = document.querySelector("#stream-fx");
+const fxStatus = document.querySelector("#stream-fx-status");
 
 function pointsOf(doc) {
     const marks = [];
@@ -119,7 +121,52 @@ function marker({ point, x, y, id }) {
     }
 }
 
-function draw(marks, regions, area) {
+function emitLight(entry, project, seconds) {
+    const [x, y, depth] = project(entry.position);
+    if (view.value === "perspective" && depth <= .01) {
+        return;
+    }
+    const offset = [entry.position[0] + entry.radius, entry.position[1], entry.position[2]];
+    const radius = Math.min(96, Math.max(4, Math.hypot(...delta(project(offset).slice(0, 2), [x, y]))));
+    const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    const intensity = entry.strength * (.75 + .25 * Math.sin(seconds * 4));
+    light.addColorStop(0, "rgba(255,219,76," + intensity + ")");
+    light.addColorStop(1, "rgba(255,164,22,0)");
+    ctx.fillStyle = light;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function emitWater(entry, project, seconds) {
+    const count = 20;
+    for (let i = 0; i < count; i++) {
+        const age = (seconds * .9 + i / count) % 1;
+        const angle = i * 2.3999632;
+        const distance = age * entry.radius;
+        const [x, y, z] = entry.position;
+        const world = [x + Math.cos(angle) * distance, y + 2.8 * entry.radius * age * (1 - age),
+                       z + Math.sin(angle) * distance];
+        const [a, b, depth] = project(world);
+        if (view.value === "perspective" && depth <= .01) {
+            continue;
+        }
+        ctx.fillStyle = "rgba(44,222,255," + ((1 - age) * entry.strength) + ")";
+        ctx.beginPath();
+        ctx.arc(a, b, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+function drawEffects(effects, project, seconds) {
+    for (const entry of effects) {
+        if (entry.kind === "warm-light") {
+            emitLight(entry, project, seconds);
+        } else {
+            emitWater(entry, project, seconds);
+        }
+    }
+}
+
+function draw(marks, regions, area, effects, seconds) {
     const project = projection(area);
     ctx.fillStyle = "#101824";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -136,6 +183,7 @@ function draw(marks, regions, area) {
     for (const placed of projected) {
         marker(placed);
     }
+    drawEffects(effects, project, seconds);
     const chosen = item.value === "" ? null : marks[Number(item.value)];
     position.textContent = "";
     if (chosen) {
@@ -145,11 +193,41 @@ function draw(marks, regions, area) {
 }
 
 let redraw = null;
+let fxFrame = 0;
+let fxStart = 0;
+
+function stopEffects() {
+    cancelAnimationFrame(fxFrame);
+    fxFrame = 0;
+    fxStart = 0;
+}
+
+function animateEffects(now) {
+    if (!redraw || !fxSwitch.checked) {
+        stopEffects();
+        return;
+    }
+    fxStart ||= now;
+    redraw((now - fxStart) * .001);
+    fxFrame = requestAnimationFrame(animateEffects);
+}
+
+function toggleEffects() {
+    stopEffects();
+    redraw?.();
+    if (redraw && fxSwitch.checked) {
+        fxFrame = requestAnimationFrame(animateEffects);
+    }
+}
 let generation = 0;
 let catalogue = [];
 
 function clearView() {
+    stopEffects();
     redraw = null;
+    fxSwitch.checked = false;
+    fxSwitch.disabled = true;
+    fxStatus.textContent = "";
     item.replaceChildren(new Option("全部", ""));
     item.disabled = true;
     view.disabled = true;
@@ -176,7 +254,19 @@ function show(doc, [key, expected]) {
     }
     item.disabled = marks.length === 0;
     view.disabled = false;
-    redraw = () => draw(marks, regions, area);
+    const effects = doc.authoredEffects ?? [];
+    const known = new Map(doc.environment.map(entry => [entry.index, entry]));
+    if (!Array.isArray(effects) || effects.length > 16 || effects.some(entry => {
+        const original = known.get(entry.index);
+        return !original || original.resource !== entry.resource ||
+            original.position.some((value, axis) => value !== entry.position[axis]) ||
+            !["warm-light", "water-splash"].includes(entry.kind);
+    })) {
+        throw new Error("invalid author effects");
+    }
+    fxSwitch.disabled = !effects.length;
+    fxStatus.textContent = effects.length + " 个作者特效绑定";
+    redraw = (seconds = 0) => draw(marks, regions, area, fxSwitch.checked ? effects : [], seconds);
     redraw();
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
         ` · 环境 ${doc.environment.length} · 覆盖 ${regions.length}`;
@@ -224,6 +314,7 @@ async function start() {
 }
 
 mapSelect.addEventListener("change", selectMap);
+fxSwitch.addEventListener("change", toggleEffects);
 for (const control of [view, item]) {
     control.addEventListener("change", () => redraw?.());
 }

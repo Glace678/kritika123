@@ -30,10 +30,14 @@ LOAD_ERRORS = (ValueError, OSError, LookupError, RuntimeError, OverflowError, st
 class Selection:
     cache: Path
     maps: tuple
+    effects: tuple = ()
 
     def load(self, slot):
         key, expected = self.maps[slot]
         result = read_layout(self.cache, key, expected, spatial=True)
+        compiled = bind_effects(result, self.effects)
+        if compiled:
+            result["authoredEffects"] = compiled
         encoded = json_bytes(result)
         if len(encoded) > 4 * 1024 ** 2:
             raise ValueError("layout too large for the local browser")
@@ -44,16 +48,86 @@ def json_bytes(value):
     return json.dumps(value, allow_nan=False, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
+def bind_effects(result, profiles):
+    records = {row["index"]: row for row in result["environment"]}
+    compiled = []
+    for map_id, index, resource, kind, radius, strength in profiles:
+        if map_id != (result["map"], result["sourceSha256"]):
+            continue
+        record = records.get(index)
+        if record is None or record["resource"] != resource:
+            raise ValueError("author effect does not match the verified emitter index and resource")
+        compiled.append(dict(index=index, resource=resource, position=record["position"],
+                             kind=kind, radius=radius, strength=strength))
+    return compiled
+
+
+def unique_fields(items):
+    value = dict(items)
+    if len(value) != len(items):
+        raise ValueError("repeated author effect key")
+    return value
+
+
+def effects_manifest(source, maps):
+    if source is None:
+        return ()
+    if not source.is_file() or source.is_symlink():
+        raise ValueError("provide a local plain author effect JSON")
+    with source.open("rb") as stream:
+        data = stream.read(16385)
+    if not 0 < len(data) <= 16384:
+        raise ValueError("author effect JSON size")
+    document = json.loads(data, object_pairs_hook=unique_fields)
+    if not isinstance(document, dict) or document.keys() != {"format", "emitters"}:
+        raise ValueError("author effect schema")
+    entries = document["emitters"]
+    if (document["format"] != "zenith-author-map-fx-v1" or not isinstance(entries, list)
+            or not 1 <= len(entries) <= 16):
+        raise ValueError("author effect count or version")
+    result, seen = [], set()
+    for row in entries:
+        profile = effect_entry(row, maps)
+        selection = profile[:2]
+        if selection in seen:
+            raise ValueError("ambiguous author emitter assignment")
+        seen.add(selection)
+        result.append(profile)
+    return tuple(result)
+
+
+def effect_entry(row, maps):
+    fields = {"map", "sha256", "index", "resource", "kind", "radius", "strength"}
+    if not isinstance(row, dict) or row.keys() != fields:
+        raise ValueError("unknown author effect field")
+    map_id = (row["map"], row["sha256"])
+    index, resource, kind = row["index"], row["resource"], row["kind"]
+    radius, strength = row["radius"], row["strength"]
+    if map_id not in maps or type(index) is not int or not 0 <= index < 4096:
+        raise ValueError("author effect needs a pinned map and emitter")
+    if not isinstance(resource, str) or resource != canonical(resource) or not resource.endswith(".effectinfo"):
+        raise ValueError("invalid author effect resource key")
+    if kind not in ("warm-light", "water-splash"):
+        raise ValueError("unrecognized author effect kind")
+    if type(radius) not in (int, float) or not .1 <= radius <= 12:
+        raise ValueError("author effect radius outside preview bounds")
+    if type(strength) not in (int, float) or not .05 <= strength <= .8:
+        raise ValueError("author effect strength outside preview bounds")
+    return map_id, index, resource, kind, radius, strength
+
+
 def arguments(parser):
     parser.add_argument("--stream-map-cache", type=Path, help="private local CHD cache")
     parser.add_argument("--stream-map-key", help="explicit canonical .exportedmap resource key")
     parser.add_argument("--stream-map-sha256", help="trusted original map SHA-256")
     parser.add_argument("--stream-map-extra", nargs=2, metavar=("KEY", "SHA256"),
                         help="optional second fixed map from the same cache")
+    parser.add_argument("--stream-map-fx", type=Path, help="optional author effect JSON for exact local emitters")
 
 
 def options(args):
-    return args.stream_map_cache, args.stream_map_key, args.stream_map_sha256, args.stream_map_extra
+    return (args.stream_map_cache, args.stream_map_key, args.stream_map_sha256,
+            args.stream_map_extra, args.stream_map_fx)
 
 
 def validate_map(key, expected):
@@ -64,9 +138,9 @@ def validate_map(key, expected):
     return key, expected
 
 
-def configure(cache, key, expected, extra=None):
+def configure(cache, key, expected, extra=None, effects=None):
     parts = cache, key, expected
-    if not any(parts) and extra is None:
+    if not any(parts) and extra is None and effects is None:
         return None
     if not all(parts):
         raise ValueError("provide all three --stream-map-* options")
@@ -76,7 +150,7 @@ def configure(cache, key, expected, extra=None):
         if second[0] == key:
             raise ValueError("the second map must have a distinct resource key")
         maps += (second,)
-    return Selection(cache, maps)
+    return Selection(cache, maps, effects_manifest(effects, maps))
 
 
 def reply_map(handler, selection, slot):
