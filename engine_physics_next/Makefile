@@ -58,3 +58,5 @@ projection_check: $(PROJECTION_TEST) water_projection.hpp $(HDR)
 	"$(OUT)/water_projection"
 	$(CXX) $(CXXFLAGS) $(STRICT) -frounding-math -DZENITH_FORCE_SCALAR $< -o "$(OUT)/water_scalar"
 	"$(OUT)/water_scalar"
+
+include authored_scene.mk
