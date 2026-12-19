@@ -21,6 +21,16 @@
   <h2 id="settlement-title">副本结算来源（仅直接候选）</h2>
   <p id="settlement-source" role="status">正在读取本地结算查询……</p>
   <p>原表相对权重不是获得概率；没有直接候选也不代表不能掉落。</p>
+  <section id="settlement-browse" hidden>
+    <label for="settlement-filter">按副本 ID 缩小范围</label>
+    <input id="settlement-filter" type="search" maxlength="128" autocomplete="off">
+    <nav aria-label="结算来源分页">
+      <button id="settlement-prev" type="button">上一页</button>
+      <span id="settlement-page" role="status"></span>
+      <button id="settlement-next" type="button">下一页</button>
+    </nav>
+    <ol id="settlement-rows"></ol>
+  </section>
 </section>
 <p id="recipe-source" role="status" aria-live="polite">正在读取本地授权导出……</p>
 <form id="recipe-search">

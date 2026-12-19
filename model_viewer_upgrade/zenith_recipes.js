@@ -203,6 +203,51 @@ async function load() {
     }
 }
 
+function settlementRow(row) {
+    return row.stageId + '（推荐 Lv.' + row.stageLevel + '）· ' + row.difficulty + '/' + row.clearRank
+        + ' · ' + row.ruleId + ' · 原表权重 ' + row.weight + ' · 数量 ' + row.quantityMin
+        + '–' + row.quantityMax + ' · 来源 ' + row.source;
+}
+
+function browseSettlement(catalog, output) {
+    const by = key => document.querySelector('#settlement-' + key);
+    const filter = by('filter');
+    const list = by('rows');
+    const previous = by('prev');
+    const next = by('next');
+    const pageSize = 20;
+    let current = 0;
+    function display() {
+        const needle = filter.value.trim().toLowerCase();
+        const rows = catalog.entries.filter(row => row.stageId.toLowerCase().includes(needle));
+        const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+        const start = current * pageSize;
+        previous.disabled = current === 0;
+        next.disabled = current + 1 >= pages;
+        by('page').textContent = '匹配 ' + rows.length + ' 条 · ' + (current + 1) + ' / ' + pages;
+        list.replaceChildren(...rows.slice(start, start + pageSize).map(row => element('li', settlementRow(row))));
+    }
+    filter.addEventListener('input', () => {
+        current = 0;
+        display();
+    });
+    previous.addEventListener('click', () => {
+        current -= 1;
+        display();
+    });
+    next.addEventListener('click', () => {
+        current += 1;
+        display();
+    });
+    output.textContent = catalog.itemId + ' · ' + catalog.difficulty + '/' + catalog.clearRank
+        + ' · 原表直接候选 ' + catalog.stageCount + ' 个副本';
+    if (catalog.unratedExcluded) {
+        output.textContent += '；另有 ' + catalog.unratedExcluded + ' 个副本未核实推荐等级，未纳入。';
+    }
+    by('browse').hidden = false;
+    display();
+}
+
 async function settlementSource() {
     const output = document.querySelector('#settlement-source');
     try {
@@ -215,16 +260,14 @@ async function settlementSource() {
         if (!response.ok) {
             throw new Error('settlement source request failed');
         }
-        const document = await response.json();
-        const row = document.entries[0];
-        if (!row) {
-            output.textContent = document.itemId + '：此查询没有直接结算候选。';
-            return;
+        const data = await response.json();
+        if (data.schema === 'zenith.settlement-drop-search.v2') {
+            browseSettlement(data, output);
+        } else if (data.entries.length) {
+            output.textContent = data.itemId + ' · ' + settlementRow(data.entries[0]);
+        } else {
+            output.textContent = data.itemId + '：此查询没有直接结算候选。';
         }
-        output.textContent = document.itemId + ' · ' + row.stageId + '（推荐 Lv.' + row.stageLevel
-            + '）· ' + row.difficulty + '/' + row.clearRank + ' · ' + row.ruleId
-            + ' · 原表权重 ' + row.weight + ' · 数量 ' + row.quantityMin + '–' + row.quantityMax
-            + ' · 来源 ' + row.source;
     } catch {
         output.textContent = '无法读取授权的结算查询。';
     }

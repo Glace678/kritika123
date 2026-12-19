@@ -18,6 +18,7 @@ SCHEMA = "zenith.recipe-codex.v1"
 SCOPE = "approved-cn-crafting-only"
 SETTLEMENT_CATALOG_SHA = "04f0ef161236594c40bcc4410fcf35910f220a478a6304be4518b97da8bb7e8c"
 SETTLEMENT_FIELDS = {"schema", "scope", "catalogSha256", "itemId", "entries"}
+SETTLEMENT_BROWSE = SETTLEMENT_FIELDS | {"difficulty", "clearRank", "stageCount", "unratedExcluded"}
 SETTLEMENT_ROW = {"stageId", "stageLevel", "difficulty", "clearRank", "ruleId", "source",
                   "weight", "quantityMin", "quantityMax"}
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -170,34 +171,55 @@ def configure(path, pinned):
 
 
 def validate_settlement(doc):
-    typed_fields(doc, SETTLEMENT_FIELDS)
-    require(doc["schema"] == "zenith.settlement-drop-source.v1", "invalid settlement schema")
+    browse = isinstance(doc, dict) and doc.get("schema") == "zenith.settlement-drop-search.v2"
+    if browse:
+        typed_fields(doc, SETTLEMENT_BROWSE)
+        key(doc["difficulty"])
+        key(doc["clearRank"])
+        positive(doc["stageCount"], 0, 1024)
+        positive(doc["unratedExcluded"], 0, 1024 - doc["stageCount"])
+    else:
+        typed_fields(doc, SETTLEMENT_FIELDS)
+        require(doc["schema"] == "zenith.settlement-drop-source.v1", "invalid settlement schema")
     require(doc["scope"] == "static-direct-base-settlement-only", "not a direct base settlement source")
     require(doc["catalogSha256"] == SETTLEMENT_CATALOG_SHA, "settlement catalogue version differs")
     key(doc["itemId"])
     entries = doc["entries"]
-    require(isinstance(entries, list) and len(entries) <= 1, "expected one exact query")
+    maximum = doc["stageCount"] if browse else 1
+    require(isinstance(entries, list) and len(entries) <= maximum, "invalid query size")
+    if browse:
+        require(len(entries) == maximum, "incorrect browse result count")
+    names = set()
     for row in entries:
-        typed_fields(row, SETTLEMENT_ROW)
-        for field in ("stageId", "difficulty", "clearRank", "ruleId"):
-            key(row[field])
-        positive(row["stageLevel"], 1, 150)
-        positive(row["quantityMin"], 1, 2147483647)
-        positive(row["quantityMax"], row["quantityMin"], 2147483647)
-        source = row["source"]
-        require(isinstance(source, str) and re.fullmatch(r"Item/DropRules/[A-Za-z0-9_]+\.xml", source),
-                "expected a relative drop rule source")
-        weight = row["weight"]
-        require(isinstance(weight, str) and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,32})?", weight),
-                "expected a finite decimal source weight")
-        require(Decimal(weight) > 0, "weight is not a direct candidate")
+        validate_settlement_row(row)
+        if browse:
+            pair = row["difficulty"], row["clearRank"]
+            require(pair == (doc["difficulty"], doc["clearRank"]), "different source mode")
+            require(row["stageId"] not in names, "ambiguous stage result")
+            names.add(row["stageId"])
+
+
+def validate_settlement_row(row):
+    typed_fields(row, SETTLEMENT_ROW)
+    for field in ("stageId", "difficulty", "clearRank", "ruleId"):
+        key(row[field])
+    positive(row["stageLevel"], 1, 150)
+    positive(row["quantityMin"], 1, 2147483647)
+    positive(row["quantityMax"], row["quantityMin"], 2147483647)
+    source = row["source"]
+    require(isinstance(source, str) and re.fullmatch(r"Item/DropRules/[A-Za-z0-9_]+\.xml", source),
+            "expected a relative drop rule source")
+    weight = row["weight"]
+    require(isinstance(weight, str) and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,32})?", weight),
+            "expected a finite decimal source weight")
+    require(Decimal(weight) > 0, "weight is not a direct candidate")
 
 
 def configure_settlement(path, pinned):
     if path is None and pinned is None:
         return None
     require(path is not None and valid_sha(pinned), "provide settlement export and its SHA-256 together")
-    raw = read_local(path, 16 * 1024)
+    raw = read_local(path, 256 * 1024)
     require(sha256(raw).hexdigest() == pinned, "settlement export digest differs")
     doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
     validate_settlement(doc)
