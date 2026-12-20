@@ -28,10 +28,25 @@ def glyph(view, sprite):
 
 
 class LiveCamera:
-    def __init__(self, view, camera):
+    def __init__(self, view, native, scene, ticks):
         self.view = view
-        self.camera = camera
+        self.native = native
+        self.scene = scene
+        self.ticks = ticks
+        self.camera = None
         self.hits = {}
+        self.restart()
+
+    def close(self):
+        if self.camera is not None:
+            self.camera.close()
+            self.camera = None
+
+    def restart(self):
+        # 在同一已校验几何上重建时间轴，不保留旧镜位、布局或命中缓存。
+        self.close()
+        self.hits.clear()
+        self.camera = DuelCamera(self.native, self.scene, None, self.ticks)
 
     def frame(self, previous, current):
         tick = current["tick"]
@@ -51,8 +66,8 @@ def live_camera(view, api, options, ticks):
     scene = load_scene(*options)
     scene["viewport"] = list(view.size())
     scene["aspect"] = scene["viewport"][0] / scene["viewport"][1]
-    camera = DuelCamera(api.library, scene, None, ticks)
+    camera = LiveCamera(view, api.library, scene, ticks)
     try:
-        yield LiveCamera(view, camera)
+        yield camera
     finally:
         camera.close()

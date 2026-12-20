@@ -247,11 +247,9 @@ def camera_config(args):
     return scene, digest
 
 
-def check_restart(args, opponent, complete, audio_options):
+def check_restart(args, opponent, complete):
     if opponent is None or complete or args.input is not None or not args.arena:
         raise ValueError("Start reset requires ordinary dual-controller --arena without a local ranking tape")
-    if audio_options is not None or getattr(args, "camera_scene", None) or getattr(args, "rumble", False):
-        raise ValueError("Start reset is unavailable with live audio, camera scene or rumble")
 
 
 def convert(args):
@@ -262,7 +260,7 @@ def convert(args):
     restart = getattr(args, "restart_on_start", False)
     audio_options = audio_config(args)
     if restart:
-        check_restart(args, second, complete, audio_options)
+        check_restart(args, second, complete)
     config = settings(args)
     table = bind(args.library)
     with select(args, config, audio_options, table) as (events, descriptor, rumble, observer, sound, camera):

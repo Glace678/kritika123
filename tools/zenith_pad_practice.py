@@ -237,10 +237,16 @@ def practice(
                                     opponent=opponent, sound=sound, complete=complete, camera=camera)
         if not restarting:
             break
-        if not restart or complete or sound is not None or camera is not None or rumble is not None:
+        if not restart or complete:
             raise ValueError("unexpected restart in this room mode")
         rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
                            sha256=data["sha256_by_tick"][-1]))
+        if sound is not None:
+            sound.reset()
+        if rumble is not None:
+            rumble.stop()
+        if camera is not None:
+            camera.restart()
     if restart:
         data["discardedRounds"] = rounds
     if opponent is not None:
