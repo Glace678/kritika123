@@ -11,6 +11,7 @@ import secrets
 import time
 import zipfile
 
+import numpy as np
 from numpy import array_equal
 
 from zenith.mesh.dqs import deform
@@ -22,7 +23,7 @@ from zenith.mesh.rig import load, mesh_at, require
 
 SESSIONS = OrderedDict()
 MAX_ZIP = 8 * 1024 * 1024
-ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})(?:/(lbs|dqs))?$")
+ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})(?:/(lbs|dqs|dqs-life))?$")
 LIFETIME = 1200
 ATTACHMENTS = ("/zenith/motion/0", "/zenith/motion/1", "/zenith/motion/author-flat")
 
@@ -77,6 +78,29 @@ def open_session(motion):
     return token
 
 
+def life_skin(motion, frame, mode):
+    transforms = motion.skin[frame]
+    if mode != "dqs-life":
+        return transforms, 0
+    require("authorLife" in motion.report, "No authorized author life track")
+    pivot, poses = motion.report["authorLife"]
+    combat, breath, gaze = poses[frame]
+    if combat:
+        return transforms, 0
+    w, x, y, z = gaze
+    rotation = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+    changes = np.repeat(np.eye(4)[None], 2, axis=0)
+    lift = np.array([0, breath, 0])
+    changes[0, :3, 3] = lift
+    changes[1, :3, :3] = rotation
+    changes[1, :3, 3] = pivot - rotation @ pivot + lift
+    return transforms @ changes, 1
+
+
 def preview(token, frame, geometry, reference_frame, mode="lbs"):
     clear_old()
     if token not in SESSIONS:
@@ -84,12 +108,14 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
     _, motion, refined, audit = SESSIONS[token]
     reference = reference_frame(motion.source.positions)
     face_only = "faceDependencyBones" in motion.report
+    life_weight = 0
     if mode == "lbs":
         body = mesh_at(motion, frame)
         transformed = mesh_at(motion, frame, refined)
-    elif mode == "dqs" and not face_only and 0 <= frame < len(motion.skin):
-        body, _ = deform(motion.source, motion.skin[frame])
-        transformed, _ = deform(refined, motion.skin[frame])
+    elif mode in ("dqs", "dqs-life") and not face_only and 0 <= frame < len(motion.skin):
+        skin, life_weight = life_skin(motion, frame, mode)
+        body, _ = deform(motion.source, skin)
+        transformed, _ = deform(refined, skin)
     else:
         raise ValueError("Motion mode or frame unsupported")
     if motion.report.get("authorFlat"):
@@ -105,7 +131,8 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
             "scope": scope, "audit": audit,
             "motion": {"token": token, "fps": motion.fps, "frame": frame,
                        "frames": motion.report["frames"], "method": mode, "faceOnly": face_only,
-                       "authorDyeSource": dye_source}}
+                       "authorDyeSource": dye_source, "authorLife": "authorLife" in motion.report,
+                       "authorLifeWeight": life_weight}}
 
 
 

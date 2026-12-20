@@ -23,13 +23,15 @@ from zenith.mesh.rig import Motion, require
 
 
 MEMBERS = {"author-flat.json": 8192, "body.mesh": 262144, "rotations.f32le": 65536}
+LIFE = "author-life.json"
+LIFE_BYTES = 32768
 
 
 def read(archive, name):
     info = archive.getinfo(name)
-    require(0 < info.file_size <= MEMBERS[name], "Author member size")
+    require(0 < info.file_size <= (LIFE_BYTES if name == LIFE else MEMBERS[name]), "Author member size")
     with archive.open(info) as stream:
-        return stream.read(MEMBERS[name] + 1)
+        return stream.read(info.file_size + 1)
 
 
 def matrices(doc, raw):
@@ -56,11 +58,43 @@ def matrices(doc, raw):
     return tuple(names), motions @ np.linalg.inv(bind)
 
 
+def life_track(archive, manifest, names):
+    if LIFE not in archive.namelist():
+        return None
+    raw = read(archive, LIFE)
+    require(sha256(raw).hexdigest() == manifest["lifeSha256"], "Author life digest mismatch")
+    value = json.loads(raw)
+    require(isinstance(value, dict) and value.get("schema") == "zenith-author-life-v1"
+            and value.get("meshSha256") == manifest["meshSha256"]
+            and value.get("motionSha256") == manifest["motionSha256"], "Author life binding mismatch")
+    bones = manifest["bones"]
+    require(names == ("chest", "head") and bones[1][1] == 0, "Explicit author chest/head hierarchy required")
+    tracks = value.get("poses")
+    require(isinstance(tracks, list) and len(tracks) == manifest["frames"], "Author life frame count")
+    return (np.asarray(bones[0][2]) + np.asarray(bones[1][2]), tuple(life_pose(x) for x in tracks))
+
+
+def life_pose(value):
+    require(isinstance(value, list) and len(value) == 3, "Author life pose shape")
+    combat, breath, q = value
+    require(type(combat) is bool and type(breath) in (float, int) and abs(breath) <= .037,
+            "Author life breath bound")
+    require(isinstance(q, list) and len(q) == 4 and all(type(n) in (int, float) and abs(n) <= 1 for n in q),
+            "Author life gaze shape")
+    require(np.isfinite(q).all() and abs(np.linalg.norm(q) - 1) <= 1e-8
+            and abs(q[0]) >= np.cos(np.deg2rad(7)) - 1e-8, "Author life gaze bound")
+    return combat, breath, q
+
+
 def load(archive):
-    require(len(archive.namelist()) == 3 and set(archive.namelist()) == set(MEMBERS), "Author ZIP members")
+    files = archive.namelist()
+    allowed = set(MEMBERS) | ({LIFE} if LIFE in files else set())
+    require(len(files) == len(allowed) and set(files) == allowed, "Author ZIP members")
     manifest = read(archive, "author-flat.json")
     doc = json.loads(manifest)
     required = {"format", "meshSha256", "motionSha256", "bones", "frames", "fps"}
+    if LIFE in files:
+        required.add("lifeSha256")
     require(isinstance(doc, dict) and doc.keys() == required and doc["format"] == "zenith-author-flat-v1",
             "Author flat format")
     mesh, motion = read(archive, "body.mesh"), read(archive, "rotations.f32le")
@@ -74,6 +108,10 @@ def load(archive):
             "Author mesh weights do not match declared bones")
     report = dict(authorFlat=True, sourceSha256={"mesh": doc["meshSha256"], "anim": doc["motionSha256"]},
                   descriptorSha256=sha256(manifest).hexdigest(), frames=len(skin), fps=fps)
+    life = life_track(archive, doc, names)
+    if life is not None:
+        require(set(surface.bones) == {0, 1}, "Both author life bones must carry skin")
+        report["authorLife"] = life
     return Motion(surface, skin, names, float(fps), report)
 
 

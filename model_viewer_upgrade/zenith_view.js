@@ -942,6 +942,7 @@ function motionAccepted(data) {
   const mode = byId('motion-method');
   mode.value = current.method;
   mode.disabled = current.faceOnly;
+  byId('motion-life-mode').disabled = !current.authorLife;
   byId('motion-clock').value = (current.frame + 1) + ' / ' + current.frames + ' 帧 · ' +
     (current.frame / current.fps).toFixed(3) + ' 秒 · ' + current.method.toUpperCase() +
     (current.faceOnly ? ' · 仅原脸，不代表全身' : '');
