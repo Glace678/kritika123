@@ -6,8 +6,11 @@
 
 from contextlib import contextmanager
 
+from math import hypot
+
 from zenith_duel_caption_view import health, load_scene, score_changes, verified_digits
 from zenith_physics_camera import DuelCamera
+from zenith_pad_projection import Perspective, dot, matches
 
 STROKES = ("abcdef", "bc", "abdeg", "abcdg", "bcfg",
            "acdfg", "acdefg", "abc", "abcdefg", "abcdfg")
@@ -48,6 +51,28 @@ class LiveCamera:
         self.hits.clear()
         self.camera = DuelCamera(self.native, self.scene, None, self.ticks)
 
+    def listener(self, current, target):
+        tick = current["tick"]
+        if not self.window_ready() or not 1 <= tick <= len(self.camera.frames):
+            return None
+        frame = self.camera.frames[tick - 1]
+        if frame is None or frame["tick"] != tick or frame["status"] != 1 or self.camera.presenter is not None:
+            return None
+        projector = Perspective(frame, self.camera.options["aspect"])
+        if not matches(projector, self.camera, frame, current["actors"]):
+            return None
+        point = self.camera.locate(current["actors"][target])
+        offset = tuple(a - b for a, b in zip(point, projector.eye, strict=True))
+        # The legacy mixer takes listener front / left / up, not camera right / up / depth.
+        direction = [dot(offset, projector.forward), -dot(offset, projector.right), dot(offset, projector.up)]
+        distance = hypot(*direction)
+        if not .25 <= distance <= 90:
+            return None
+        return dict(frame=0, op="scene", direction=direction, meters=distance, speed=0.0)
+
+    def window_ready(self):
+        return self.camera is not None and self.view.window.focused()
+
     def frame(self, previous, current):
         tick = current["tick"]
         if tick == 1:
@@ -58,6 +83,7 @@ class LiveCamera:
         self.camera.submit(tick, current)
         frame = self.camera.frames[tick - 1]
         verified_digits(frame["sprites"], self.hits)
+        self.view.warning_camera = self.camera
         self.view.draw(current, frame)
 
 

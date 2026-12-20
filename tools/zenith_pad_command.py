@@ -196,15 +196,14 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
 
 
 def attach_warning_bounds(api, view, descriptor, mounted):
-    if mounted is not None:
-        return
+    projection = "isometric" if mounted is None else "checked-native-perspective"
     try:
         limits = relative_cast_bounds(api.library)
     except ValueError:
         return
     if limits is not None:
         view.warning_bounds = limits
-        descriptor["warningBounds"] = dict(radius=limits[0], halfHeight=limits[1], projection="isometric")
+        descriptor["warningBounds"] = dict(radius=limits[0], halfHeight=limits[1], projection=projection)
 
 
 def load_profile(args):

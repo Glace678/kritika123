@@ -5,11 +5,11 @@
 
 from contextlib import contextmanager
 import ctypes as ct
-from math import cos, sin, tau
 import struct
 
 from zenith_duel_axes import world_xyz
 from zenith_pad_camera import glyph
+from zenith_pad_projection import edges, visible_edges
 from zenith_pad_sdl import bind, Disconnected, on_main, poll_devices
 
 VIDEO = 0x20
@@ -148,6 +148,7 @@ class ArenaView:
         self.style = ()
         self.bot = None
         self.warning_bounds = None
+        self.warning_camera = None
         self.mount = None
 
     def color(self, rgb):
@@ -201,25 +202,27 @@ class ArenaView:
             return None
         return round(x * ARENA_WIDTH), round(y * ARENA_HEIGHT)
 
-    def draw_relative_volume(self, position):
-        x, z, y = position
-        radius, half = self.warning_bounds
-        rings = []
-        for h in (y - half, y + half):
-            ring = [self.project((x + radius * cos(n * tau / 32), z + radius * sin(n * tau / 32), h))
-                    for n in range(32)]
-            rings.append(ring)
-            self.color((235, 111, 53))
-            for index, point in enumerate(ring):
-                self.line(point, ring[(index + 1) % len(ring)])
-        for index in (0, 8, 16, 24):
-            self.line(rings[0][index], rings[1][index])
+    def project_iso(self, point):
+        x, y, z = point
+        return self.project((x, z, y))
+
+    def draw_relative_volume(self, snapshot, frame):
+        if frame is None:
+            center = world_xyz(snapshot["actors"][1]["position"])
+            segments = [(self.project_iso(a), self.project_iso(b)) for a, b in edges(center, self.warning_bounds)]
+        elif self.warning_camera is not None:
+            segments = visible_edges(self.warning_camera, frame, snapshot, self.warning_bounds, self.size())
+        else:
+            return
+        self.color((235, 111, 53))
+        for start, end in segments:
+            self.line(start, end)
 
     def draw_bot_warning(self, snapshot, frame):
         if self.bot is None or self.bot.pending is None or not self.window.focused():
             return False
-        if self.warning_bounds is not None and frame is None:
-            self.draw_relative_volume(snapshot["actors"][1]["position"])
+        if self.warning_bounds is not None:
+            self.draw_relative_volume(snapshot, frame)
         self.box(388, 23, 24, 20, (222, 96, 39))
         self.box(398, 26, 4, 8, (255, 243, 189))
         self.box(398, 36, 4, 3, (255, 243, 189))

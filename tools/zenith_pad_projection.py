@@ -1,0 +1,80 @@
+"""【模块职责】按同一原生双焦点成功帧绘制可证的相对攻击范围。
+【上游入口与下游输出】DuelCamera 已发布镜位与投影点；输出通过视口和碰撞检查的线段。
+【线程模型与不变量】SDL 同线程，屏幕锚先复核，不查询未来坐标；整组失败保持徽章。
+【安全修改指南】不往未知裁剪、场景或失败相机补帧；勿把相对范围当完整攻击轨迹。
+"""
+from math import cos, dist, hypot, sin, tan, tau
+
+from zenith_physics_camera import Probe, Triplet
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+class Perspective:
+    def __init__(self, frame, aspect):
+        yaw, pitch = frame["yaw"], frame["pitch"]
+        # Native dual_focus_framing.hpp View::from and Framing::project.
+        x, z, y, flat = sin(yaw), cos(yaw), sin(pitch), cos(pitch)
+        self.eye = tuple(frame["eye"])
+        self.forward = (x * flat, y, z * flat)
+        self.right = (z, 0., -x)
+        self.up = (-x * y, flat, -z * y)
+        self.tx = tan(frame["fov_x"] * .5)
+        self.ty = self.tx / aspect
+
+    def project(self, point):
+        local = tuple(a - b for a, b in zip(point, self.eye, strict=True))
+        depth = dot(local, self.forward)
+        if depth <= .01:
+            return None
+        return (.5 + .5 * dot(local, self.right) / (depth * self.tx),
+                .5 - .5 * dot(local, self.up) / (depth * self.ty))
+
+
+def edges(center, limits):
+    x, y, z = center
+    radius, half = limits
+    rings = []
+    for height in (y - half, y + half):
+        rings.append([(x + radius * cos(n * tau / 32), height, z + radius * sin(n * tau / 32))
+                      for n in range(32)])
+    result = []
+    for ring in rings:
+        result.extend(zip(ring, ring[1:] + ring[:1], strict=True))
+    result.extend((rings[0][i], rings[1][i]) for i in (0, 8, 16, 24))
+    return result
+
+
+def matches(projector, camera, frame, actors):
+    for label, actor in zip(("primary", "secondary"), actors, strict=True):
+        actual = projector.project(camera.locate(actor))
+        if actual is None or dist(actual, frame[label]) > 1.e-9:
+            return False
+    return True
+
+
+def unobstructed(camera, projector, a, b):
+    center = Triplet(*((x + y) * .5 for x, y in zip(a, b, strict=True)))
+    # The eye-to-midpoint swept sphere encloses every eye-to-line ray, not just sampled rays.
+    displacement = tuple(x - y for x, y in zip(a, b, strict=True))
+    radius = .5 * hypot(*displacement)
+    return camera.native.kpu_camera_cast(camera.scene, Triplet(*projector.eye), center, radius, Probe()) == 0
+
+
+def visible_edges(camera, frame, snapshot, limits, size):
+    if frame["status"] != 1 or camera.presenter is not None or frame["tick"] != snapshot["tick"]:
+        return ()
+    projector = Perspective(frame, camera.options["aspect"])
+    if not matches(projector, camera, frame, snapshot["actors"]):
+        return ()
+    result = []
+    for a, b in edges(camera.locate(snapshot["actors"][1]), limits):
+        pair = projector.project(a), projector.project(b)
+        if any(item is None or not all(0 <= v <= 1 for v in item) for item in pair):
+            return ()
+        if not unobstructed(camera, projector, a, b):
+            return ()
+        result.append(tuple(tuple(round(v * s) for v, s in zip(item, size, strict=True)) for item in pair))
+    return result

@@ -96,7 +96,7 @@ class LiveAudio:
             self.lib.SDL_CloseAudioDevice(self.device)
             self.device = 0
 
-    def hit(self, previous, current):
+    def hit(self, previous, current, camera=None):
         changes = score_changes(previous, current)
         if len(changes) > 1:
             self.report["sharedBusSimultaneousTicks"] += 1
@@ -104,19 +104,26 @@ class LiveAudio:
             return False
         target, damage = changes[0]
         actor = current["actors"][target]
-        self.events.apply(scene_event(actor, 0))
+        listener = camera.listener(current, target) if camera is not None else None
+        if listener is not None:
+            self.events.apply(listener)
+            self.report.setdefault("cameraHitTicks", []).append(current["tick"])
+        else:
+            self.events.apply(scene_event(actor, 0))
         self.events.apply(dict(frame=0, op="strike", surface="body", impulse=damage / 300,
                                combo=actor["fields"]["combo"], breaking=False))
         return True
 
-    def submit(self, previous, current, warning=False):
+    def submit(self, previous, current, warning=False, camera=None):
         if not self.started:
             ensure(self.mixer.kz_start(MODES.index("impact"), RATE), "native mixer unavailable")
             self.started = True
         ensure(self.lib.SDL_GetAudioDeviceStatus(self.device) == 1, "SDL device stopped")
-        hit = self.hit(previous, current)
+        hit = self.hit(previous, current, camera)
         pcm = encode(self.mixer, WARNING if warning else SILENT, SAMPLES_PER_TICK, 2)
         ensure(self.mixer.kz_read(2) == self.mixer.kz_read(3) == 0, "native mixer refused live feedback")
+        # The native spatial delay can defer audible PCM, but the hit entered the mixer this tick.
+        self.report["hitTicks"] += int(hit)
         # Tick the DSP through silence, but do not let empty PCM delay the next real strike.
         if pcm == SILENT:
             return
@@ -125,18 +132,17 @@ class LiveAudio:
         ensure(self.lib.SDL_QueueAudio(self.device, pcm, len(pcm)) == 0, "SDL live audio transfer failed")
         self.report["queuedFrames"] += SAMPLES_PER_TICK
         self.report["maxQueuedBytesBound"] = max(self.report["maxQueuedBytesBound"], queued + len(pcm))
-        self.report["hitTicks"] += int(hit)
         if warning:
             self.report.setdefault("warningTicks", []).append(current["tick"])
 
-    def frame(self, previous, current, enabled, warning=False):
+    def frame(self, previous, current, enabled, warning=False, camera=None):
         if not self.device:
             return
         if not enabled:
             self.reset()
             return
         try:
-            self.submit(previous, current, warning)
+            self.submit(previous, current, warning, camera)
         except ERRORS as error:
             self.report["disabledReason"] = str(error)
             self.close()

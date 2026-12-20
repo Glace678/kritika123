@@ -209,7 +209,7 @@ def play(
         if sound is not None:
             enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
             blurred = any(event[0] == "focus" and not event[1] for event in batch)
-            if bot is None:
+            if bot is None and camera is None:
                 sound.frame(previous, current, enabled and not blurred)
         if style is not None:
             style.frame(previous, current)
@@ -217,9 +217,9 @@ def play(
             camera.frame(previous, current)
         if observer is not None:
             observer(current)
-        if sound is not None and bot is not None:
-            warning = bot.visible_tick == tick
-            sound.frame(previous, current, enabled and not blurred, warning=warning)
+        if sound is not None and (bot is not None or camera is not None):
+            warning = bot is not None and bot.visible_tick == tick
+            sound.frame(previous, current, enabled and not blurred, warning=warning, camera=camera)
         observations.append(report)
         digests.append(digest)
         frames.append([word, other_word])
