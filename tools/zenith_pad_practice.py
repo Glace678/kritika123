@@ -193,7 +193,7 @@ def play(
         if bot is None:
             other_word = take_opponent(opponent, previous["actors"], other, report)
         else:
-            other_word = bot.choose(tick, previous)
+            other_word = bot.choose(tick, previous, seat.pad.enabled or tick == 1)
         if not native.kpu_duel_step(handle, word, other_word):
             raise ValueError(f"practice rejected frame {tick}")
         current, digest = snapshot(native, handle, tick)
@@ -263,6 +263,7 @@ def practice(
     if restart:
         data["discardedRounds"] = rounds
     if bot is not None:
+        bot.cancel()
         data["opponentPolicy"] = bot.report()
     if opponent is not None:
         data["opponent_bindings"] = opponent.pad.skills

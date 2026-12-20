@@ -145,6 +145,7 @@ class ArenaView:
         self.renderer = renderer
         self.label = None
         self.style = ()
+        self.bot = None
         self.mount = None
 
     def color(self, rgb):
@@ -198,6 +199,14 @@ class ArenaView:
             return None
         return round(x * ARENA_WIDTH), round(y * ARENA_HEIGHT)
 
+    def draw_bot_warning(self):
+        if self.bot is None or self.bot.pending is None or not self.window.focused():
+            return False
+        self.box(388, 23, 24, 20, (222, 96, 39))
+        self.box(398, 26, 4, 8, (255, 243, 189))
+        self.box(398, 36, 4, 3, (255, 243, 189))
+        return True
+
     def draw(self, snapshot, frame=None):
         on_main()
         if self.window.closed:
@@ -235,7 +244,10 @@ class ArenaView:
                 style = " | Style " + style
             title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{note}"
             self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
+        warned = self.draw_bot_warning()
         self.api.SDL_RenderPresent(self.renderer)
+        if warned:
+            self.bot.mark_visible(snapshot["tick"])
 
 
 @contextmanager

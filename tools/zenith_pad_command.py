@@ -184,6 +184,8 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                     observer = None
                 style_view = view if getattr(args, "live_style", False) else None
                 bot = PracticeBot(window) if getattr(args, "practice_bot", False) else None
+                if bot is not None:
+                    view.bot = bot
                 yield events, descriptor, rumble, observer, sound, mounted, style_view, bot
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"

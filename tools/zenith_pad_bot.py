@@ -14,6 +14,7 @@ PRESS_LIMIT = 3
 WINDOW = 60
 MIN_PRESS_GAP = 12
 ATTACK_DISTANCE = .95
+WARNING_TICKS = 22
 
 
 def visible(actor):
@@ -35,6 +36,10 @@ class PracticeBot:
         self.events = []
         self.move = (0, 0)
         self.enabled = True
+        self.pending = None
+        self.visible_tick = None
+        self.signals = []
+        self.canceled_warnings = 0
 
     def observe(self, previous):
         actors = previous["actors"]
@@ -51,22 +56,47 @@ class PracticeBot:
         self.events.append(dict(tick=tick, observedTick=observed, action=action))
         return True
 
-    def choose(self, tick, previous):
-        if self.window.focus_lost or not self.window.focused():
+    def mark_visible(self, tick):
+        if self.pending is not None and self.visible_tick is None:
+            self.visible_tick = tick
+            self.signals.append(tick)
+
+    def cancel(self):
+        if self.pending is not None:
+            self.canceled_warnings += 1
+        self.pending, self.visible_tick = None, None
+
+    def choose(self, tick, previous, active=True):
+        if not active or self.window.focus_lost or not self.window.focused():
             self.enabled = False
+            self.cancel()
         if not self.enabled:
             return 0
         self.observe(previous)
         observed, human, bot = self.frames[0]
-        if tick - observed < DELAY or not human[2] or not bot[2]:
+        if tick - observed < DELAY:
             return 0
+        if not human[2] or not bot[2]:
+            self.cancel()
+            return 0
+        if self.pending is not None:
+            return self.fire(tick)
         return self.react(tick, observed, human[0] - bot[0], human[1] - bot[1])
+
+    def fire(self, tick):
+        heard = self.visible_tick
+        if heard is None or tick - heard < WARNING_TICKS:
+            return 0
+        if not self.press(tick, self.pending, "attack"):
+            return 0
+        self.events[-1]["warningTick"] = heard
+        self.pending, self.visible_tick = None, None
+        return controls(0, 0, 1, 0, 0)
 
     def react(self, tick, observed, dx, dz):
         if hypot(dx, dz) <= ATTACK_DISTANCE:
             self.move = (0, 0)
-            if self.press(tick, observed, "attack"):
-                return controls(0, 0, 1, 0, 0)
+            self.pending = observed
             return 0
         wanted = direction(dx, dz)
         if wanted != self.move:
@@ -78,4 +108,6 @@ class PracticeBot:
 
     def report(self):
         return dict(kind="local delayed rule opponent", delayTicks=DELAY, pressLimit=PRESS_LIMIT,
-                    windowTicks=WINDOW, acceptedSchedule=self.events, focusStopped=not self.enabled)
+                    windowTicks=WINDOW, acceptedSchedule=self.events, focusStopped=not self.enabled,
+                    minimumWarningTicks=WARNING_TICKS, visibleWarnings=self.signals,
+                    canceledWarnings=self.canceled_warnings)

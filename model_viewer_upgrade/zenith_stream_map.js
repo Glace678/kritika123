@@ -18,6 +18,7 @@ const warningSwitch = document.querySelector("#stream-warning");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
 let meshSurface = null;
+const liveTextures = new Map();
 
 function shader(gl, kind, source) {
     const item = gl.createShader(kind);
@@ -88,6 +89,10 @@ function clearMeshes() {
     meshCanvas.hidden = true;
     if (meshSurface) {
         const {gl} = meshSurface;
+        for (const image of liveTextures.values()) {
+            gl.deleteTexture(image);
+        }
+        liveTextures.clear();
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
 }
@@ -131,14 +136,23 @@ function drawMeshes(meshes, project, marksMeshIndex) {
         gl.uniform3fv(color, meshColors[index % meshColors.length]);
         gl.uniform1i(warning, Number(warningSwitch.checked && item.value !== "" &&
             marksMeshIndex === entry.index));
-        const image = entry.texture ? uploadAuthorTexture(gl, entry.texture) : null;
+        const image = materialTexture(gl, entry.texture);
+        gl.bindTexture(gl.TEXTURE_2D, image);
         gl.uniform1i(textured, Number(image !== null));
         gl.drawArrays(gl.TRIANGLES, 0, points.length / 10);
-        if (image) {
-            gl.deleteTexture(image);
-        }
     }
     meshCanvas.hidden = false;
+}
+
+// Only the current verified layout owns GPU textures; camera redraws reuse its objects.
+function materialTexture(gl, texture) {
+    if (!texture) {
+        return null;
+    }
+    if (!liveTextures.has(texture)) {
+        liveTextures.set(texture, uploadAuthorTexture(gl, texture));
+    }
+    return liveTextures.get(texture);
 }
 
 function uploadAuthorTexture(gl, texture) {
