@@ -6,6 +6,9 @@ const DT = 1 / 60;
 const TAU = 2 * Math.PI;
 const MAX_GAZE = 14 * Math.PI / 180;
 const MAX_BREATH = .037;
+const MAX_PITCH = Math.PI / 20;
+const STOP_FREQUENCY = 11;
+const STOP_DECAY = Math.exp(-DT * STOP_FREQUENCY);
 const Q0 = [1, 0, 0, 0];
 
 function bound(x, floor, cap) {
@@ -82,23 +85,52 @@ function advance(actor, target, prior) {
   return {heart, pulse, respiration, effort, heading, q};
 }
 
+function stopState() {
+  return {pitch: 0, rate: 0, speed: null};
+}
+
+function braking(actor, prior) {
+  if (actor.combat) {
+    return stopState();
+  }
+  const speed = Math.hypot(actor.velocity[0], actor.velocity[2]);
+  const excess = prior.speed === null ? 0 : Math.max(0, prior.speed - speed);
+  const goal = bound(excess / DT / 30, 0, 1) * MAX_PITCH;
+  // Exact critically damped step for a target held during this accepted 60 Hz interval.
+  const error = prior.pitch - goal;
+  const drift = prior.rate + STOP_FREQUENCY * error;
+  const pitch = bound(goal + STOP_DECAY * (error + DT * drift), 0, MAX_PITCH);
+  const rate = STOP_DECAY * (prior.rate - STOP_FREQUENCY * DT * drift);
+  return {pitch, rate, speed};
+}
+
+export function pitchRotate(angle, point) {
+  const [x, y, z] = point;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [x, c * y - s * z, s * y + c * z];
+}
+
 export function buildTrack(frames) {
   let memory = [state(), state()];
+  let stops = [stopState(), stopState()];
   return frames.map(frame => {
     memory = frame.actors.map((actor, i) => advance(actor, frame.actors[1 - i], memory[i]));
+    stops = frame.actors.map((actor, i) => braking(actor, stops[i]));
     return memory.map((item, i) => {
       const swell = .022 + .010 * item.effort;
       const pulse = .004 * Math.sin(item.pulse);
       const breath = bound(swell * Math.sin(item.respiration) + pulse, -MAX_BREATH, MAX_BREATH);
-      return {heading: item.heading, heart: item.heart, breath, q: item.q, combat: frame.actors[i].combat};
+      return {heading: item.heading, heart: item.heart, breath, q: item.q, stopPitch: stops[i].pitch,
+        combat: frame.actors[i].combat};
     });
   });
 }
 
-export function visual(actor, frame, enabled) {
+export function visual(actor, frame, enabled, brakingOn = false) {
   const weight = enabled && !actor.combat ? 1 : 0;
   return {position: actor.position, heading: frame.heading, weight, heart: frame.heart,
-    breath: weight ? frame.breath : 0, q: weight ? frame.q : Q0};
+    breath: weight ? frame.breath : 0, q: weight ? frame.q : Q0,
+    stopPitch: brakingOn && !actor.combat ? frame.stopPitch : 0};
 }
 
 export function rotated(q, vector) {

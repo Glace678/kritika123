@@ -4,7 +4,7 @@
  * 【安全修改指南】不把报告文本当代码；不写原始动作、数值或命中状态。 */
 import {compileProgram} from '/zenith-optics.js';
 import {createTrailSurface, trackStamps} from '/zenith-trail-surface.js';
-import {buildTrack, rotated, visual, yawRotate} from '/zenith-life-pose.js';
+import {buildTrack, pitchRotate, rotated, visual, yawRotate} from '/zenith-life-pose.js';
 
 const get = key => document.getElementById('life-' + key);
 const SHA = /^[0-9a-f]{64}$/;
@@ -80,16 +80,23 @@ function part(lines, a, b, rgb) {
 function boneRig(lines, actor) {
   const root = actor.position;
   const at = (x, y, z) => add(root, yawRotate(actor.heading, [x, y, z]));
-  const chest = at(0, 1.04 + actor.breath, .02);
-  const head = at(0, 1.42 + actor.breath, .02);
-  const gaze = yawRotate(actor.heading, rotated(actor.q, [0, 0, .48]));
+  const aboveChest = (x, y, z) => {
+    if (!actor.stopPitch) {
+      return at(x, y, z);
+    }
+    const lean = pitchRotate(actor.stopPitch, [x, y - .56, z]);
+    return at(lean[0], lean[1] + .56, lean[2]);
+  };
+  const chest = aboveChest(0, 1.04 + actor.breath, .02);
+  const head = aboveChest(0, 1.42 + actor.breath, .02);
+  const gaze = yawRotate(actor.heading, pitchRotate(actor.stopPitch, rotated(actor.q, [0, 0, .48])));
   part(lines, at(0, .56, 0), chest, RED);
   part(lines, chest, head, BLUE);
   part(lines, head, add(head, gaze), GOLD);
-  part(lines, at(-.27, .98 + actor.breath, .02), at(.27, .98 + actor.breath, .02), BLUE);
+  part(lines, aboveChest(-.27, .98 + actor.breath, .02), aboveChest(.27, .98 + actor.breath, .02), BLUE);
   for (const side of [-1, 1]) {
     part(lines, at(side * .14, 0, 0), at(0, .56, 0), BLUE);
-    part(lines, at(side * .27, .98 + actor.breath, .02), at(side * .36, .62, .02), BLUE);
+    part(lines, aboveChest(side * .27, .98 + actor.breath, .02), aboveChest(side * .36, .62, .02), BLUE);
   }
 }
 
@@ -180,7 +187,8 @@ function render(index) {
   }
   const frame = data.frames[index];
   const enabled = get('on').checked;
-  const actors = frame.actors.map((actor, i) => visual(actor, track[index][i], enabled));
+  const brakingOn = get('braking').checked;
+  const actors = frame.actors.map((actor, i) => visual(actor, track[index][i], enabled, brakingOn));
   const trail = get('trails');
   const count = draw(actors, trail.checked && stamps, index);
   get('trail-status').value = trail.checked ? '截至此帧路径压痕：' + count : '';
@@ -190,7 +198,11 @@ function render(index) {
     '模拟心率 ' + Math.round(actor.heart) + '／权重 ' + actor.weight);
   const health = rounds ? 'HP ' + frame.actors.map(actor => actor.hp).join(' / ') +
     ' · 事件 ' + frame.actors.map(actor => actor.event).join(' / ') + ' · ' : '';
-  get('report').value = 'Tick ' + frame.tick + ' · ' + health + details.join(' · ');
+  let brake = '';
+  if (brakingOn) {
+    brake = ' · 视觉减速前倾 ' + actors.map(actor => (actor.stopPitch * 180 / Math.PI).toFixed(2)).join(' / ') + '°';
+  }
+  get('report').value = 'Tick ' + frame.tick + ' · ' + health + details.join(' · ') + brake;
 }
 
 function current() {
@@ -198,11 +210,12 @@ function current() {
 }
 
 function freezeControls(frozen) {
-  for (const key of ['on', 'trails', 'frame', 'play', 'export']) {
+  for (const key of ['on', 'braking', 'trails', 'frame', 'play', 'export']) {
     get(key).disabled = frozen;
   }
   get('export-status').value = '';
   get('on').checked = false;
+  get('braking').checked = false;
   get('trails').checked = false;
   get('trail-status').value = '';
 }
@@ -265,13 +278,19 @@ function exportAuthorSelection() {
     return;
   }
   const poses = [];
+  const brakingOn = get('braking').checked;
   for (let i = 0; i < count; ++i) {
     const at = start + i * 2;
     const actor = data.frames[at].actors[seat];
-    const result = visual(actor, track[at][seat], true);
-    poses.push([actor.combat, result.breath, result.q]);
+    const result = visual(actor, track[at][seat], true, brakingOn);
+    const pose = [actor.combat, result.breath, result.q];
+    if (brakingOn) {
+      pose.push(result.stopPitch);
+    }
+    poses.push(pose);
   }
-  const payload = JSON.stringify({schema: 'zenith-author-life-selection-v1', fps: 30, poses});
+  const version = brakingOn ? 'v2' : 'v1';
+  const payload = JSON.stringify({schema: 'zenith-author-life-selection-' + version, fps: 30, poses});
   const url = URL.createObjectURL(new Blob([payload], {type: 'application/json'}));
   const link = document.createElement('a');
   link.href = url;
@@ -315,6 +334,7 @@ try {
   });
   get('round').addEventListener('change', () => setFrames(rounds[Number(get('round').value)]));
   get('on').addEventListener('change', current);
+  get('braking').addEventListener('change', current);
   get('trails').addEventListener('change', current);
   get('play').addEventListener('click', play);
   get('export').addEventListener('click', exportAuthorSelection);

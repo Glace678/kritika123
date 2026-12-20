@@ -132,13 +132,25 @@ def open_session(motion, cache=DEFAULT):
     return cache.retain(motion, refined, audit)
 
 
+def chest_pitch(pivot, angle):
+    c, s = np.cos(angle), np.sin(angle)
+    transform = np.eye(4)
+    rotation = np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    transform[:3, :3] = rotation
+    transform[:3, 3] = pivot - rotation @ pivot
+    return transform
+
+
 def life_skin(motion, frame, mode):
     transforms = motion.skin[frame]
     if mode != "dqs-life":
         return transforms, 0
     require("authorLife" in motion.report, "No authorized author life track")
-    pivot, poses = motion.report["authorLife"]
-    combat, breath, gaze = poses[frame]
+    pivots, poses = motion.report["authorLife"]
+    pose = poses[frame]
+    combat, breath, gaze = pose[:3]
+    has_pitch = len(pose) == 4
+    pivot = pivots[1] if has_pitch else pivots
     if combat:
         return transforms, 0
     w, x, y, z = gaze
@@ -152,6 +164,8 @@ def life_skin(motion, frame, mode):
     changes[0, :3, 3] = lift
     changes[1, :3, :3] = rotation
     changes[1, :3, 3] = pivot - rotation @ pivot + lift
+    if has_pitch and pose[3]:
+        changes = chest_pitch(pivots[0], pose[3]) @ changes
     return transforms @ changes, 1
 
 

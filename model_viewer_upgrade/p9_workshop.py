@@ -40,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; "
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
             "frame-ancestors 'none'; base-uri 'none'; connect-src 'self'",
         )
         self.send_header("Cache-Control", "no-store")

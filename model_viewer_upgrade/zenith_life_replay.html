@@ -13,6 +13,7 @@ input[type=range]{width:min(90vw,800px)}
 <label>选择本机导出 JSON <input id="life-file" type="file" accept=".json"></label>
 <label id="life-round-picker" hidden>本机练习局 <select id="life-round"></select></label>
 <label>只在非战斗添加呼吸、视线 <input id="life-on" type="checkbox" disabled></label>
+<label>仅在非战斗添加原创减速前倾 <input id="life-braking" type="checkbox" disabled></label>
 <label>60 Hz 原始 Tick <input id="life-frame" type="range" min="0" max="0" value="0" disabled></label>
 <button id="life-play" disabled>播放</button>
 <label>在原创平地显示路径压痕 <input id="life-trails" type="checkbox" disabled></label>
@@ -24,7 +25,7 @@ input[type=range]{width:min(90vw,800px)}
 <label>从当前 Tick 导出的 30 Hz 帧数 <input id="life-export-count" type="number" min="3" max="120" value="3"></label>
 <button id="life-export" disabled>导出作者微姿势</button>
 <output id="life-export-status" role="status"></output>
-<p>仅下载呼吸、视线与战斗关闭标记，不上传，不包含账号、坐标、原始事件或回放摘要。
+<p>仅下载呼吸、视线、可选减速前倾与战斗关闭标记，不上传，不包含账号、坐标、原始事件或回放摘要。
 请自行选择同样帧数的 30 Hz 原创动画，并声明原创胸骨 chest、头骨 head；不认证游戏回放。</p>
 <p>红色胸骨是技法演示，不是命中部位。回放模型的心率不是传感器数据。
 战斗、停顿、闪避或招架时叠加权重为零；从不回写动作或判定。

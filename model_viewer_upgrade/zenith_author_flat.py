@@ -25,6 +25,8 @@ from zenith.mesh.rig import Motion, require
 MEMBERS = {"author-flat.json": 8192, "body.mesh": 262144, "rotations.f32le": 65536}
 LIFE = "author-life.json"
 LIFE_BYTES = 32768
+LIFE_SCHEMAS = ("zenith-author-life-v1", "zenith-author-life-v2")
+SELECTION_SCHEMAS = ("zenith-author-life-selection-v1", "zenith-author-life-selection-v2")
 
 
 def read(archive, name):
@@ -64,25 +66,35 @@ def life_track(archive, manifest, names):
     raw = read(archive, LIFE)
     require(sha256(raw).hexdigest() == manifest["lifeSha256"], "Author life digest mismatch")
     value = json.loads(raw)
-    require(isinstance(value, dict) and value.get("schema") == "zenith-author-life-v1"
+    require(isinstance(value, dict) and value.get("schema") in LIFE_SCHEMAS
             and value.get("meshSha256") == manifest["meshSha256"]
             and value.get("motionSha256") == manifest["motionSha256"], "Author life binding mismatch")
     bones = manifest["bones"]
     require(names == ("chest", "head") and bones[1][1] == 0, "Explicit author chest/head hierarchy required")
     tracks = value.get("poses")
     require(isinstance(tracks, list) and len(tracks) == manifest["frames"], "Author life frame count")
-    return (np.asarray(bones[0][2]) + np.asarray(bones[1][2]), tuple(life_pose(x) for x in tracks))
+    pitch = value["schema"] == LIFE_SCHEMAS[1]
+    if pitch:
+        require(manifest["fps"] == 30, "Author braking requires 30 Hz poses")
+    chest = np.asarray(bones[0][2])
+    head = chest + np.asarray(bones[1][2])
+    return (np.asarray([chest, head]) if pitch else head, tuple(life_pose(x, pitch) for x in tracks))
 
 
-def life_pose(value):
-    require(isinstance(value, list) and len(value) == 3, "Author life pose shape")
-    combat, breath, q = value
+def life_pose(value, pitch=False):
+    require(isinstance(value, list) and len(value) == 3 + int(pitch), "Author life pose shape")
+    combat, breath, q = value[:3]
     require(type(combat) is bool and type(breath) in (float, int) and abs(breath) <= .037,
             "Author life breath bound")
     require(isinstance(q, list) and len(q) == 4 and all(type(n) in (int, float) and abs(n) <= 1 for n in q),
             "Author life gaze shape")
     require(np.isfinite(q).all() and abs(np.linalg.norm(q) - 1) <= 1e-8
             and abs(q[0]) >= np.cos(np.deg2rad(7)) - 1e-8, "Author life gaze bound")
+    if pitch:
+        angle = value[3]
+        require(type(angle) in (int, float) and 0 <= angle <= np.pi / 20 and (not combat or angle == 0),
+                "Author braking pitch bound or combat weight")
+        return combat, breath, q, angle
     return combat, breath, q
 
 
@@ -126,10 +138,11 @@ def file_bytes(path, limit):
 def bind_life(doc, raw):
     selection = json.loads(raw)
     require(isinstance(selection, dict) and selection.keys() == {"schema", "fps", "poses"}
-            and selection["schema"] == "zenith-author-life-selection-v1", "Author life selection format")
+            and selection["schema"] in SELECTION_SCHEMAS, "Author life selection format")
     require(selection["fps"] == doc["fps"] == 30 and isinstance(selection["poses"], list)
             and len(selection["poses"]) == doc["frames"], "Author life selection requires matching 30 Hz frames")
-    life = dict(schema="zenith-author-life-v1", meshSha256=doc["meshSha256"],
+    index = SELECTION_SCHEMAS.index(selection["schema"])
+    life = dict(schema=LIFE_SCHEMAS[index], meshSha256=doc["meshSha256"],
                 motionSha256=doc["motionSha256"], poses=selection["poses"])
     raw = json.dumps(life, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     doc["lifeSha256"] = sha256(raw).hexdigest()
