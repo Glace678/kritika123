@@ -128,7 +128,7 @@ class WorkshopServer(HTTPServer):
 
 
 def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None,
-           stream_map=None, author_walk=None, jewel=None, motion_kib=None):
+           stream_map=None, author_walk=None, jewel=None, motion_kib=None, boss_source=None):
     if motion_kib is not None and not 1 <= motion_kib <= 65536:
         raise ValueError("Motion budget must be 1–65536 KiB")
     try:
@@ -151,6 +151,7 @@ def server(port=0, recovery=None, expressions=None, face_material=None, recipes=
     app.zenith_recipes = recipes
     app.zenith_jewel = jewel
     app.zenith_settlement = settlement
+    app.zenith_boss_source = boss_source
     app.zenith_stream_map = stream_map
     app.zenith_author_walk = author_walk
     return app
@@ -182,6 +183,7 @@ def argument_parser():
     parser.add_argument("--recipe-catalog-sha256")
     parser.add_argument("--settlement-source", type=Path)
     parser.add_argument("--settlement-source-sha256")
+    parser.add_argument("--boss-source", nargs=3, metavar=("REPORT", "SHA256", "ITEM"))
     zenith_stream_map.arguments(parser)
     zenith_author_walk.arguments(parser)
     parser.add_argument("--cut-library", type=Path, help="Local opt-in Linux production cut library")
@@ -208,7 +210,7 @@ def main():
         recovery = authority(*scope)
     if args.photo8k is not None:
         cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
-        source_args = args.settlement_source or args.settlement_source_sha256
+        source_args = args.settlement_source or args.settlement_source_sha256 or args.boss_source
         workshop_args = args.port or args.recipe_catalog or args.recipe_catalog_sha256 or cut_args or source_args
         author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
         if args.temporal_photo or workshop_args or author_walk_args or any(zenith_stream_map.options(args)):
@@ -231,6 +233,7 @@ def main():
         jewel = zenith_jewel_preview.configure(args.jewel_source, args.jewel_static)
         recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
         settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
+        boss_source = zenith_recipes.configure_boss_source(args.boss_source)
         stream_map = zenith_stream_map.configure(*zenith_stream_map.options(args))
         author_walk = zenith_author_walk.configure(args)
         cut = zenith_cut.configure(args.cut_library, args.cut_library_sha256, args.cut_mesh_sha256)
@@ -239,7 +242,8 @@ def main():
     if args.motion_cache_kib is not None and not 1 <= args.motion_cache_kib <= 65536:
         parser.error("--motion-cache-kib must be 1–65536 KiB")
     app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
-                 stream_map=stream_map, author_walk=author_walk, jewel=jewel, motion_kib=args.motion_cache_kib)
+                 stream_map=stream_map, author_walk=author_walk, jewel=jewel,
+                 motion_kib=args.motion_cache_kib, boss_source=boss_source)
     with app:
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)

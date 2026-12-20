@@ -226,6 +226,35 @@ def configure_settlement(path, pinned):
     return raw
 
 
+BOSS_FIELDS = {"schema", "scope", "catalogSha256", "stageId", "difficulty", "rank", "npcId",
+               "itemId", "dropSource", "itemSource", "probabilityVerified", "pickupVerified"}
+BOSS_CATALOG_SHA = "8190daa3c526925b9b60be9544ca0968419a3b236e8b2c8e43464814108ef56e"
+
+
+def configure_boss_source(options):
+    if options is None:
+        return None
+    path, pinned, target = options
+    require(valid_sha(pinned), "expected owner-pinned boss report SHA-256")
+    key(target)
+    raw = read_local(Path(path), 4096)
+    require(sha256(raw).hexdigest() == pinned, "boss source export digest differs")
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+    typed_fields(doc, BOSS_FIELDS)
+    require(doc["schema"] == "zenith.boss-drop-source.v1"
+            and doc["scope"] == "static-explicit-NPC-item-list-only", "invalid boss source schema")
+    require(doc["catalogSha256"] == BOSS_CATALOG_SHA and doc["itemId"] == target and doc["rank"] == "BOSS",
+            "different boss source target, catalogue or rank")
+    for value in ("stageId", "difficulty", "npcId"):
+        key(doc[value])
+    for field in ("dropSource", "itemSource"):
+        require(isinstance(doc[field], str) and re.fullmatch(r"Item/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+[.]xml",
+                                                           doc[field]), "invalid local boss source label")
+    require(doc["dropSource"].endswith("_CN.xml") and doc["probabilityVerified"] is False
+            and doc["pickupVerified"] is False, "unsupported probability or authority claim")
+    return raw
+
+
 def get(handler):
     path = handler.path
     if path in ASSETS:
@@ -234,6 +263,7 @@ def get(handler):
         return True
     exports = {"/zenith/recipes-data": handler.server.zenith_recipes,
                "/zenith/settlement-source-data": handler.server.zenith_settlement,
+               "/zenith/boss-source-data": getattr(handler.server, "zenith_boss_source", None),
                "/zenith/jewel-preview-data": getattr(handler.server, "zenith_jewel", None)}
     if path not in exports:
         return False
