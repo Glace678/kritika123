@@ -11,6 +11,7 @@ import sys
 import time
 
 from zenith_pad import bindings
+from zenith_pad_audio import live_audio
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
@@ -94,7 +95,7 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
 
 
 @contextmanager
-def select(args, feedback=None):
+def select(args, feedback=None, audio_options=None):
     wants_rumble = getattr(args, "rumble", False)
     wants_arena = getattr(args, "arena", False)
     if wants_rumble and (args.input is not None or feedback is None):
@@ -105,7 +106,7 @@ def select(args, feedback=None):
         if args.ticks is not None:
             raise ValueError("--ticks applies only to --device")
         digest = getattr(args, "input_sha256", None)
-        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None, None
+        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None, None, None
         return
     ticks = integer(args.ticks, 1, 3600)
     with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
@@ -116,12 +117,13 @@ def select(args, feedback=None):
         second = open_device(lib, opponent_index) if opponent_index is not None else nullcontext(None)
         target = rumble_output(device, window) if wants_rumble else nullcontext(None)
         display = arena_output(window) if wants_arena else nullcontext(None)
-        with second as opponent, target as rumble, display as view:
+        audio = live_audio(lib, audio_options, descriptor) if audio_options else nullcontext(None)
+        with second as opponent, target as rumble, display as view, audio as sound:
             observer = view.draw if view is not None else None
             if opponent is not None:
                 descriptor["local_controller_seats"] = 2
             events = live(device, ticks, window, descriptor, wants_arena, opponent=opponent)
-            yield events, descriptor, rumble, observer
+            yield events, descriptor, rumble, observer, sound
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
@@ -166,13 +168,23 @@ def opponent_profile(args):
     return bindings(read(path, 4096))
 
 
+def audio_config(args):
+    options = tuple(getattr(args, name, None) for name in ("audio_mixer", "audio_mixer_sha256", "audio_device"))
+    if all(option is None for option in options):
+        return None
+    if args.input is not None or any(option is None for option in options):
+        raise ValueError("live audio requires --device, --audio-device, --audio-mixer and --audio-mixer-sha256")
+    return options
+
+
 def convert(args):
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     config = settings(args)
     table = bind(args.library)
-    with select(args, config) as (events, descriptor, rumble, observer):
-        result = practice(table, people, skills, events, config, rumble, observer, opponent_skills=second)
+    with select(args, config, audio_config(args)) as (events, descriptor, rumble, observer, sound):
+        result = practice(table, people, skills, events, config, rumble, observer,
+                          opponent_skills=second, sound=sound)
     result["source"] = descriptor
     result["page"] = info
     return result
@@ -210,6 +222,9 @@ def register(subparsers):
     source.add_argument("--device", type=int)
     parser.add_argument("--opponent-device", type=int, help="second local SDL2 controller index")
     parser.add_argument("--opponent-bindings", type=Path, help="second seat JSON array of sixteen local skill IDs")
+    parser.add_argument("--audio-device", help="opt in to one exact named SDL2 playback device")
+    parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
+    parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
     parser.add_argument("--arena", action="store_true",

@@ -172,7 +172,7 @@ def take_opponent(opponent, actors, batch, report):
     return word
 
 
-def play(native, handle, seat, sources, feedback, rumble=None, observer=None, *, opponent=None):
+def play(native, handle, seat, sources, feedback, rumble=None, observer=None, *, opponent=None, sound=None):
     previous, _ = snapshot(native, handle, 0)
     observations = []
     frames = []
@@ -193,6 +193,10 @@ def play(native, handle, seat, sources, feedback, rumble=None, observer=None, *,
                 rumble.frame(None)
             else:
                 rumble.frame(report["feedback"]["requested_motors"])
+        if sound is not None:
+            enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
+            blurred = any(event[0] == "focus" and not event[1] for event in batch)
+            sound.frame(previous, current, enabled and not blurred)
         if observer is not None:
             observer(current)
         observations.append(report)
@@ -205,7 +209,7 @@ def play(native, handle, seat, sources, feedback, rumble=None, observer=None, *,
 
 
 def practice(
-    api, seats, skills, sources, config=None, rumble=None, observer=None, *, opponent_skills=None
+    api, seats, skills, sources, config=None, rumble=None, observer=None, *, opponent_skills=None, sound=None
 ):
     participant = Seat(skills)
     opponent = Seat(opponent_skills) if opponent_skills is not None else None
@@ -215,7 +219,8 @@ def practice(
     if rumble is not None and feedback is None:
         raise ValueError("live rumble requires a feedback configuration")
     with room(api.library, seats) as handle:
-        data = play(api.library, handle, participant, sources, feedback, rumble, observer, opponent=opponent)
+        data = play(api.library, handle, participant, sources, feedback, rumble, observer,
+                    opponent=opponent, sound=sound)
     if opponent is not None:
         data["opponent_bindings"] = opponent.pad.skills
         data["opponent_cancelled_at_end"] = [asdict(e) for e in opponent.pad.focus(False)]

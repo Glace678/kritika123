@@ -1,0 +1,153 @@
+"""【模块职责】把本地练习已确认命中交给显式选定的 SDL 音频设备。
+【上游入口与下游输出】pad 活动窗口和已验证本地 DSP；输出 48 kHz PCM16。
+【线程模型与不变量】主线单写；SDL 至多排队 100ms，失败只停声。
+【安全修改指南】不接游戏 FMOD、全局输入或网络；虚拟设备不证明物理播放。
+"""
+
+from contextlib import contextmanager
+import ctypes as ct
+
+from zenith_audio_native import Events, MODES, RATE, bind as bind_mixer, encode, ensure
+from zenith_duel_caption_view import pinned, score_changes
+from zenith_duel_sound import LIBRARY_LIMIT, SAMPLES_PER_TICK, scene_event
+from zenith_pad_sdl import bind
+
+AUDIO = 0x10
+S16LE = 0x8010
+SILENT = bytes(SAMPLES_PER_TICK * 4)
+LIMIT = RATE * 4 // 10
+ERRORS = (OSError, RuntimeError, ValueError, AttributeError, OverflowError)
+
+
+class Spec(ct.Structure):
+    _fields_ = [("freq", ct.c_int), ("format", ct.c_uint16), ("channels", ct.c_uint8),
+                ("silence", ct.c_uint8), ("samples", ct.c_uint16), ("padding", ct.c_uint16),
+                ("size", ct.c_uint32), ("callback", ct.c_void_p), ("userdata", ct.c_void_p)]
+
+
+def audio_api(lib):
+    u32, integer, ptr, string = ct.c_uint32, ct.c_int, ct.c_void_p, ct.c_char_p
+    signature = ct.POINTER(Spec)
+    bind(lib, "GetNumAudioDevices", integer, integer)
+    bind(lib, "GetAudioDeviceName", string, integer, integer)
+    bind(lib, "GetCurrentAudioDriver", string)
+    bind(lib, "OpenAudioDevice", u32, string, integer, signature, signature, integer)
+    bind(lib, "PauseAudioDevice", None, u32, integer)
+    bind(lib, "CloseAudioDevice", None, u32)
+    bind(lib, "GetQueuedAudioSize", u32, u32)
+    bind(lib, "GetAudioDeviceStatus", integer, u32)
+    bind(lib, "ClearQueuedAudio", None, u32)
+    bind(lib, "QueueAudio", integer, u32, ptr, u32)
+
+
+def open_device(lib, name):
+    encoded = name.encode("utf-8")
+    count = lib.SDL_GetNumAudioDevices(0)
+    ensure(1 <= count <= 256 and 1 <= len(encoded) <= 512 and b"\0" not in encoded,
+           "select a named SDL playback device")
+    matches = sum(lib.SDL_GetAudioDeviceName(index, 0) == encoded for index in range(count))
+    ensure(matches == 1, "selected SDL playback device is unavailable or ambiguous")
+    wanted = Spec(freq=RATE, format=S16LE, channels=2, samples=512)
+    actual = Spec()
+    device = lib.SDL_OpenAudioDevice(encoded, 0, ct.byref(wanted), ct.byref(actual), 0)
+    ensure(device, "SDL could not open the selected device")
+    if (actual.freq, actual.format, actual.channels) != (RATE, S16LE, 2):
+        lib.SDL_CloseAudioDevice(device)
+        raise ValueError("SDL refused 48 kHz stereo PCM16")
+    return device
+
+
+class LiveAudio:
+    def __init__(self, lib, mixer, report):
+        self.lib = lib
+        self.mixer = mixer
+        self.report = report
+        self.device = 0
+        self.started = False
+        self.events = Events(mixer, None, "intel-eco")
+
+    def reset(self):
+        if self.device:
+            self.lib.SDL_ClearQueuedAudio(self.device)
+        if self.started:
+            self.mixer.kz_stop()
+            self.started = False
+
+    def close(self):
+        self.reset()
+        if self.device:
+            self.lib.SDL_CloseAudioDevice(self.device)
+            self.device = 0
+
+    def hit(self, previous, current):
+        changes = score_changes(previous, current)
+        if len(changes) > 1:
+            self.report["sharedBusSimultaneousTicks"] += 1
+        if len(changes) != 1:
+            return False
+        target, damage = changes[0]
+        actor = current["actors"][target]
+        self.events.apply(scene_event(actor, 0))
+        self.events.apply(dict(frame=0, op="strike", surface="body", impulse=damage / 300,
+                               combo=actor["fields"]["combo"], breaking=False))
+        return True
+
+    def submit(self, previous, current):
+        if not self.started:
+            ensure(self.mixer.kz_start(MODES.index("impact"), RATE), "native mixer unavailable")
+            self.started = True
+        ensure(self.lib.SDL_GetAudioDeviceStatus(self.device) == 1, "SDL device stopped")
+        hit = self.hit(previous, current)
+        pcm = encode(self.mixer, SILENT, SAMPLES_PER_TICK, 2)
+        ensure(self.mixer.kz_read(2) == self.mixer.kz_read(3) == 0, "native mixer refused live feedback")
+        # Tick the DSP through silence, but do not let empty PCM delay the next real strike.
+        if pcm == SILENT:
+            return
+        queued = self.lib.SDL_GetQueuedAudioSize(self.device)
+        ensure(queued + len(pcm) <= LIMIT, "live audio queue exceeded 100ms")
+        ensure(self.lib.SDL_QueueAudio(self.device, pcm, len(pcm)) == 0, "SDL live audio transfer failed")
+        self.report["queuedFrames"] += SAMPLES_PER_TICK
+        self.report["maxQueuedBytesBound"] = max(self.report["maxQueuedBytesBound"], queued + len(pcm))
+        self.report["hitTicks"] += int(hit)
+
+    def frame(self, previous, current, enabled):
+        if not self.device:
+            return
+        if not enabled:
+            self.reset()
+            return
+        try:
+            self.submit(previous, current)
+        except ERRORS as error:
+            self.report["disabledReason"] = str(error)
+            self.close()
+
+
+@contextmanager
+def live_audio(lib, options, descriptor):
+    path, digest, name = options
+    report = dict(device=name, queuedFrames=0, hitTicks=0, sharedBusSimultaneousTicks=0, maxQueuedBytesBound=0)
+    descriptor["liveAudio"] = report
+    initialized = False
+    audio = None
+    try:
+        pinned(path, LIBRARY_LIMIT, digest)
+        mixer = bind_mixer(path)
+        audio_api(lib)
+        ensure(lib.SDL_InitSubSystem(AUDIO) == 0, "SDL audio initialization failed")
+        initialized = True
+        audio = LiveAudio(lib, mixer, report)
+        audio.device = open_device(lib, name)
+        report["driver"] = lib.SDL_GetCurrentAudioDriver().decode("ascii", errors="replace")
+        lib.SDL_PauseAudioDevice(audio.device, 0)
+    except ERRORS as error:
+        report["disabledReason"] = str(error)
+        if audio is not None:
+            audio.close()
+    try:
+        yield audio
+    finally:
+        if audio is not None:
+            audio.close()
+        if initialized:
+            lib.SDL_QuitSubSystem(AUDIO)
