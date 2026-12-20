@@ -71,8 +71,11 @@ class PracticeBot:
             self.canceled_warnings += 1
         self.pending, self.visible_tick = None, None
 
+    def can_continue(self, active):
+        return active and not self.window.focus_lost and self.window.focused()
+
     def choose(self, tick, previous, active=True):
-        if not active or self.window.focus_lost or not self.window.focused():
+        if not self.can_continue(active):
             self.enabled = False
             self.cancel()
         if not self.enabled:
@@ -165,6 +168,27 @@ class DefenseCourse(PracticeBot):
     def clear_round(self):
         super().clear_round()
         self.results = []
+        self.armed_epoch = None
+
+    def can_continue(self, active):
+        return active and self.window.focused() and self.armed_epoch == self.window.focus_epoch
+
+    def choose_frame(self, tick, previous, pad, report, word, sampled_epoch):
+        if not self.enabled:
+            return 0
+        if self.armed_epoch is None:
+            if word or report["events"] or report["pending"] or report["projected_request"] is not None:
+                self.enabled = False
+                return 0
+            if sampled_epoch is None or not self.can_arm(pad, sampled_epoch):
+                return 0
+            # SDL 的累计失焦只在课程尚未观察任何帧时不作本轮取消依据。
+            self.armed_epoch = sampled_epoch
+        return self.choose(tick, previous, pad.enabled)
+
+    def can_arm(self, pad, sampled_epoch):
+        return (pad.enabled and pad.armed and pad.neutral() and self.window.focused()
+                and sampled_epoch == self.window.focus_epoch)
 
     def accepted(self, before, after):
         if not self.events:

@@ -33,6 +33,7 @@ class Window:
         self.closed = False
         self.focus_lost = False
         self.focus_epoch = 0
+        self.last_focus_gained_epoch = 0
         self.enabled = self.focused()
 
     def focused(self):
@@ -52,6 +53,7 @@ class Window:
                 self.focus_epoch += 1
                 return "focus", False
             if change == GAINED and not self.closed:
+                self.last_focus_gained_epoch = self.focus_epoch
                 return "focus", True
         return None
 

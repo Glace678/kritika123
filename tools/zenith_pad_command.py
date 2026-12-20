@@ -23,7 +23,7 @@ from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
 from zenith_pad_practice import RESTART, practice
 from zenith_pad_rumble import rumble_output
-from zenith_pad_sdl import open_device, poll_devices, runtime
+from zenith_pad_sdl import START, Disconnected, open_device, poll_devices, runtime
 from zenith_pad_strike_probe import StrikeProbe
 from zenith_pad_window import arena_output, capture_seats, screen
 from zenith_physics import bind, integer
@@ -101,6 +101,23 @@ class StartEdges:
         return tuple(cleaned), fresh
 
 
+def course_neutral_epoch(device, window, descriptor):
+    epoch = window.focus_epoch
+    if "stopped" in descriptor or not window.focused() or window.last_focus_gained_epoch != epoch:
+        return None
+    try:
+        state = device.state(window)
+    except Disconnected:
+        descriptor["stopped"] = "controller-disconnected-or-remapped"
+        return None
+    if state[-1] == ("focus", True) and not any(event[-1] for event in state[1:-1]):
+        # Start 没启用绑定时仍检查实际按住；不能将新课误判为闲置。
+        start = device.lib.SDL_GameControllerGetButton(device.handle, START)
+        if not start and window.focused():
+            return epoch
+    return None
+
+
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
     mount_switch = getattr(window, "mount_switch", None)
@@ -144,7 +161,12 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
                 if mount_switch is not None:
                     mount_switch.toggle_button(False, False)
                 yield RESTART, 0
-        yield batches[0], batches[1] if opponent is not None else 0
+        other = batches[1] if opponent is not None else 0
+        if descriptor.get("defenseCourse"):
+            other = course_neutral_epoch(device, window, descriptor)
+            if "stopped" in descriptor:
+                batches = ([("focus", False)],)
+        yield batches[0], other
         if "stopped" in descriptor:
             break
 
@@ -163,6 +185,12 @@ def set_overlays(args, view, window, descriptor):
         descriptor["frameData"] = dict(hz=60, rollingDamageSeconds=60, skill="native local skill")
 
 
+def ground_cue_scope(slopes):
+    if slopes:
+        return "authored floor or one slope up to 25 degrees; warning timing, not attack range"
+    return "authored floor warning timing, not attack range"
+
+
 def attach_practice_bot(args, window, view, native, descriptor, mounted):
     if getattr(args, "defense_course", False):
         bot = DefenseCourse(window)
@@ -175,7 +203,8 @@ def attach_practice_bot(args, window, view, native, descriptor, mounted):
     view.bot = bot
     if getattr(args, "defense_ground", False):
         view.ground_cue = True
-        descriptor["defenseGround"] = "authored floor warning timing, not attack range"
+        view.ground_cue_slopes = getattr(args, "defense_ground_slopes", False)
+        descriptor["defenseGround"] = ground_cue_scope(view.ground_cue_slopes)
     attach_warning_bounds(native, view, descriptor, mounted)
     return bot
 
@@ -188,6 +217,19 @@ def camera_metadata(descriptor, camera, wire, hit_spring):
         descriptor["cameraSceneWire"] = "authored x-ray reference; native actor-anchor occlusion"
     if camera[2]:
         descriptor["cameraHudSafeArea"] = True
+
+
+def live_descriptor(args, version, complete):
+    descriptor = {"source": "sdl2", "version": version, "controller_only": True}
+    if getattr(args, "parry_shoulder", False) or getattr(args, "defense_course", False):
+        descriptor["parryShoulder"] = True
+    if getattr(args, "defense_course", False):
+        descriptor["defenseCourse"] = True
+    if complete:
+        descriptor["complete_local_match"] = True
+    if getattr(args, "restart_on_start", False):
+        descriptor["restartOnStart"] = True
+    return descriptor
 
 
 @contextmanager
@@ -208,13 +250,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     complete = getattr(args, "save_tape", None) is not None
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
     with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
-        descriptor = {"source": "sdl2", "version": version, "controller_only": True}
-        if getattr(args, "parry_shoulder", False) or getattr(args, "defense_course", False):
-            descriptor["parryShoulder"] = True
-        if complete:
-            descriptor["complete_local_match"] = True
-        if getattr(args, "restart_on_start", False):
-            descriptor["restartOnStart"] = True
+        descriptor = live_descriptor(args, version, complete)
         opponent_index = getattr(args, "opponent_device", None)
         if opponent_index == args.device:
             raise ValueError("choose two different SDL controller indices")
@@ -378,10 +414,17 @@ def check_bot(args, opponent, complete, ghost):
         raise ValueError("practice bot does not support Start reset")
 
 
+def validate_ground_cue(args, camera):
+    ground = getattr(args, "defense_ground", False)
+    if getattr(args, "defense_ground_slopes", False) and not ground:
+        raise ValueError("slope warning requires explicit --defense-ground")
+    if ground and (camera is None or not getattr(args, "defense_course", False)):
+        raise ValueError("floor warning requires --defense-course and a pinned --camera-scene")
+
+
 def convert(args):
     camera = camera_config(args)
-    if getattr(args, "defense_ground", False) and (camera is None or not getattr(args, "defense_course", False)):
-        raise ValueError("floor warning requires --defense-course and a pinned --camera-scene")
+    validate_ground_cue(args, camera)
     ghost_source = ghost_options(args)
     if getattr(args, "frame_data", False) and (args.input is not None or not args.arena):
         raise ValueError("frame data requires live local --arena")
@@ -503,6 +546,8 @@ def register(subparsers):
                         help="show first-party leaning sled in the arena")
     parser.add_argument("--defense-ground", action="store_true",
                         help="show the defense warning time on a verified authored floor, not its attack range")
+    parser.add_argument("--defense-ground-slopes", action="store_true",
+                        help="allow one verified authored slope up to 25 degrees for --defense-ground")
     parser.add_argument("--defense-course", action="store_true",
                         help="local real timed-defense drill; right shoulder parries the warned strike")
     parser.add_argument("--practice-tactics", action="store_true",

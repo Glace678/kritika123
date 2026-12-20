@@ -216,6 +216,14 @@ def live_rumble(rumble, feedback, seat, batch, report):
         rumble.frame(report["feedback"]["requested_motors"])
 
 
+def practice_opponent(bot, opponent, previous, pad, tick, word, other, report):
+    if bot is None:
+        return take_opponent(opponent, previous["actors"], other, report)
+    if isinstance(bot, DefenseCourse):
+        return bot.choose_frame(tick, previous, pad, report, word, other)
+    return bot.choose(tick, previous, pad.enabled or tick == 1)
+
+
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
     opponent=None, sound=None, complete=False, camera=None, style=None, bot=None, probe=None
@@ -232,10 +240,7 @@ def play(
             break
         integer(tick, 1, TICKS if complete else 3600)
         word, report = seat.take(point_at(previous["actors"]), batch)
-        if bot is None:
-            other_word = take_opponent(opponent, previous["actors"], other, report)
-        else:
-            other_word = bot.choose(tick, previous, seat.pad.enabled or tick == 1)
+        other_word = practice_opponent(bot, opponent, previous, seat.pad, tick, word, other, report)
         if not native.kpu_duel_step(handle, word, other_word):
             raise ValueError(f"practice rejected frame {tick}")
         current, digest = snapshot(native, handle, tick)
