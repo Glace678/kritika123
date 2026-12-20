@@ -14,6 +14,7 @@ from zenith_physics import integer
 
 CONTROLLERS = 0x2000
 AXIS, DOWN, UP, ADDED, REMOVED, REMAPPED = range(0x650, 0x656)
+START = 6  # SDL_CONTROLLER_BUTTON_START
 KEYS = {0: "a", 1: "b", 2: "x", 3: "y", 8: "r3", 11: "up", 12: "down", 13: "left", 14: "right"}
 
 
@@ -53,7 +54,7 @@ def api():
     return lib, tuple(version)
 
 
-def translate(raw, identity):
+def translate(raw, identity, restart=False):
     if not isinstance(raw, bytes) or len(raw) < 20:
         raise ValueError("incomplete SDL2 event")
     kind, _, owner = struct.unpack_from("=IIi", raw)
@@ -64,6 +65,10 @@ def translate(raw, identity):
     key = raw[12]
     if kind == AXIS and key < len(AXES):
         return "axis", AXES[key], struct.unpack_from("=h", raw, 16)[0]
+    if restart and kind in (DOWN, UP) and key == START:
+        if raw[13] != int(kind == DOWN):
+            raise ValueError("SDL2 Start event state mismatch")
+        return "restart", kind == DOWN
     if kind in (DOWN, UP) and key in KEYS:
         if raw[13] != int(kind == DOWN):
             raise ValueError("SDL2 event state mismatch")
@@ -101,6 +106,7 @@ class Device:
         self.lib = lib
         self.handle = handle
         self.buffer = (ct.c_uint64 * 8)()
+        self.restart_enabled = False
 
     def require_live(self):
         on_main()
@@ -120,6 +126,8 @@ class Device:
         for index, key in KEYS.items():
             state = self.lib.SDL_GameControllerGetButton(self.handle, index)
             samples.append(("button", key, bool(state)))
+        if self.restart_enabled:
+            samples.append(("restart", bool(self.lib.SDL_GameControllerGetButton(self.handle, START))))
         self.require_live()
         return samples + [("focus", surface is None or surface.focused())]
 
@@ -131,6 +139,7 @@ def poll_devices(devices, surface=None):
     lib = devices[0].lib
     buffer = devices[0].buffer
     by_identity = {device.identity: [] for device in devices}
+    restart = {device.identity for device in devices if device.restart_enabled}
     if len(by_identity) != len(devices):
         raise ValueError("choose two different SDL controller instances")
     for device in devices:
@@ -144,7 +153,7 @@ def poll_devices(devices, surface=None):
         raw = bytes(buffer)
         owner = struct.unpack_from("=i", raw, 8)[0]
         if owner in by_identity:
-            event = translate(raw, owner)
+            event = translate(raw, owner, owner in restart)
             if event is not None:
                 by_identity[owner].append(event)
                 continue

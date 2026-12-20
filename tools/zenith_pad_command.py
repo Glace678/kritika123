@@ -16,7 +16,7 @@ from zenith_pad_camera import live_camera
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
-from zenith_pad_practice import practice
+from zenith_pad_practice import RESTART, practice
 from zenith_pad_rumble import rumble_output
 from zenith_pad_sdl import open_device, poll_devices, runtime
 from zenith_pad_window import arena_output, capture_seats, screen
@@ -70,8 +70,34 @@ def start_seats(devices, window):
     return tuple(device.state(window) for device in devices)
 
 
+class StartEdges:
+    def __init__(self, devices):
+        self.held = [True] * len(devices)
+        for device in devices:
+            device.restart_enabled = True
+
+    def filter(self, batches):
+        fresh = False
+        cleaned = []
+        for seat, batch in enumerate(batches):
+            reset = any(event == ("focus", False) for event in batch)
+            if reset:
+                self.held[seat] = True
+            commands = []
+            for event in batch:
+                if event[0] == "restart":
+                    down = event[1]
+                    fresh |= down and not self.held[seat] and not reset
+                    self.held[seat] = down
+                else:
+                    commands.append(event)
+            cleaned.append(commands)
+        return tuple(cleaned), fresh
+
+
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
+    restart = StartEdges(devices) if descriptor.get("restartOnStart") else None
     initial = start_seats(devices, window)
     complete = descriptor.get("complete_local_match", False)
     total = 0
@@ -95,6 +121,11 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
         total += sum(map(len, batches))
         if total > 50000 or any(len(batch) > 4096 for batch in batches):
             raise ValueError("live recording limit reached")
+        if restart is not None:
+            batches, fresh = restart.filter(batches)
+            if fresh and index and window.focused() and "stopped" not in descriptor:
+                batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
+                yield RESTART, 0
         yield batches[0], batches[1] if opponent is not None else 0
         if "stopped" in descriptor:
             break
@@ -121,6 +152,8 @@ def select(args, feedback=None, audio_options=None, native=None):
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
         if complete:
             descriptor["complete_local_match"] = True
+        if getattr(args, "restart_on_start", False):
+            descriptor["restartOnStart"] = True
         opponent_index = getattr(args, "opponent_device", None)
         if opponent_index == args.device:
             raise ValueError("choose two different SDL controller indices")
@@ -214,16 +247,27 @@ def camera_config(args):
     return scene, digest
 
 
+def check_restart(args, opponent, complete, audio_options):
+    if opponent is None or complete or args.input is not None or not args.arena:
+        raise ValueError("Start reset requires ordinary dual-controller --arena without a local ranking tape")
+    if audio_options is not None or getattr(args, "camera_scene", None) or getattr(args, "rumble", False):
+        raise ValueError("Start reset is unavailable with live audio, camera scene or rumble")
+
+
 def convert(args):
     camera_config(args)
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
+    restart = getattr(args, "restart_on_start", False)
+    audio_options = audio_config(args)
+    if restart:
+        check_restart(args, second, complete, audio_options)
     config = settings(args)
     table = bind(args.library)
-    with select(args, config, audio_config(args), table) as (events, descriptor, rumble, observer, sound, camera):
+    with select(args, config, audio_options, table) as (events, descriptor, rumble, observer, sound, camera):
         result = practice(table, people, skills, events, config, rumble, observer,
-                          opponent_skills=second, sound=sound, complete=complete, camera=camera)
+                          opponent_skills=second, sound=sound, complete=complete, camera=camera, restart=restart)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -274,4 +318,5 @@ def register(subparsers):
                         help="show the actual local practice in a software SDL2 window")
     parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
+    parser.add_argument("--restart-on-start", action="store_true", help="restart ordinary dual-controller arena")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

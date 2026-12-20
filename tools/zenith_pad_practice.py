@@ -20,6 +20,7 @@ SKILL = 1
 DODGE = 2
 REQUESTS = {"dodge": DODGE, "attack": SKILL, "lift": SKILL, "skill": SKILL}
 CAPACITY = 64
+RESTART = object()
 
 
 def point_at(actors):
@@ -181,7 +182,11 @@ def play(
     observations = []
     frames = []
     digests = []
+    restarting = False
     for tick, (batch, other) in enumerate(sources, 1):
+        if batch is RESTART:
+            restarting = True
+            break
         integer(tick, 1, TICKS if complete else 3600)
         word, report = seat.take(point_at(previous["actors"]), batch)
         other_word = take_opponent(opponent, previous["actors"], other, report)
@@ -211,23 +216,33 @@ def play(
         previous = current
     if not frames:
         raise ValueError("empty practice stream")
-    return dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
+    result = dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
+    return result, restarting
 
 
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
-    opponent_skills=None, sound=None, complete=False, camera=None
+    opponent_skills=None, sound=None, complete=False, camera=None, restart=False
 ):
-    participant = Seat(skills)
-    opponent = Seat(opponent_skills) if opponent_skills is not None else None
-    feedback = None
-    if config:
-        feedback = FeedbackTrack(config)
-    if rumble is not None and feedback is None:
-        raise ValueError("live rumble requires a feedback configuration")
-    with room(api.library, seats) as handle:
-        data = play(api.library, handle, participant, sources, feedback, rumble, observer,
-                    opponent=opponent, sound=sound, complete=complete, camera=camera)
+    rounds = []
+    source = iter(sources)
+    while True:
+        participant = Seat(skills)
+        opponent = Seat(opponent_skills) if opponent_skills is not None else None
+        feedback = FeedbackTrack(config) if config else None
+        if rumble is not None and feedback is None:
+            raise ValueError("live rumble requires a feedback configuration")
+        with room(api.library, seats) as handle:
+            data, restarting = play(api.library, handle, participant, source, feedback, rumble, observer,
+                                    opponent=opponent, sound=sound, complete=complete, camera=camera)
+        if not restarting:
+            break
+        if not restart or complete or sound is not None or camera is not None or rumble is not None:
+            raise ValueError("unexpected restart in this room mode")
+        rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
+                           sha256=data["sha256_by_tick"][-1]))
+    if restart:
+        data["discardedRounds"] = rounds
     if opponent is not None:
         data["opponent_bindings"] = opponent.pad.skills
         data["opponent_cancelled_at_end"] = [asdict(e) for e in opponent.pad.focus(False)]
