@@ -1,5 +1,5 @@
 # 【模块职责】将标准手柄事件送入现有双人练习入口，每帧保留原始请求、消费序号和与普通 duel 互通的输入。
-# 【上游入口与下游输出】pad 子命令，显式选择本地输入回放或一台 SDL2 设备。只新建用户指定结果文件。
+# 【上游入口与下游输出】pad 子命令，显式选择本地回放或一至两台 SDL2 设备。只新建用户指定结果文件。
 # 【线程模型与不变量】独立进程单线程，每个事件按序投递。热拔出、错误设备、超限或失步时退出，不猜下一席。
 # 【安全修改指南（供人类与轻量 AI 阅读）】不要注入系统按键。记录动作不代表游戏授权，练习反馈不控制硬件。
 
@@ -16,8 +16,8 @@ from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
 from zenith_pad_practice import practice
 from zenith_pad_rumble import rumble_output
-from zenith_pad_sdl import open_device, runtime
-from zenith_pad_window import arena_output, capture, screen
+from zenith_pad_sdl import open_device, poll_devices, runtime
+from zenith_pad_window import arena_output, capture_seats, screen
 from zenith_physics import bind, integer
 from zenith_physics_duel import owners
 
@@ -61,8 +61,14 @@ def rows(data):
         yield batch, integer(row["second"], 0, 2**32 - 1)
 
 
-def live(device, ticks, window, descriptor, arena=False):
-    initial = device.initial(window)
+def start_seats(devices, window):
+    poll_devices(devices, window)
+    return tuple(device.state(window) for device in devices)
+
+
+def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
+    devices = (device, opponent) if opponent is not None else (device,)
+    initial = start_seats(devices, window)
     total = 0
     start = time.perf_counter_ns()
     for index in range(ticks):
@@ -72,14 +78,17 @@ def live(device, ticks, window, descriptor, arena=False):
             time.sleep(remaining / 1e9)
         if time.perf_counter_ns() - scheduled > 250_000_000:
             raise RuntimeError("practice clock overrun")
-        batch = initial + capture(window, device, descriptor)
+        changes = capture_seats(window, devices, descriptor)
+        batches = tuple(fresh + change for fresh, change in zip(initial, changes, strict=True))
+        if "stopped" in descriptor:
+            batches = changes
         if not arena and index % 15 == 0:
             window.tick(index + 1, ticks)
-        initial = []
-        total += len(batch)
-        if total > 50000 or len(batch) > 4096:
+        initial = tuple([] for _ in devices)
+        total += sum(map(len, batches))
+        if total > 50000 or any(len(batch) > 4096 for batch in batches):
             raise ValueError("live recording limit reached")
-        yield batch, 0
+        yield batches[0], batches[1] if opponent is not None else 0
         if "stopped" in descriptor:
             break
 
@@ -101,11 +110,18 @@ def select(args, feedback=None):
     ticks = integer(args.ticks, 1, 3600)
     with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
+        opponent_index = getattr(args, "opponent_device", None)
+        if opponent_index == args.device:
+            raise ValueError("choose two different SDL controller indices")
+        second = open_device(lib, opponent_index) if opponent_index is not None else nullcontext(None)
         target = rumble_output(device, window) if wants_rumble else nullcontext(None)
         display = arena_output(window) if wants_arena else nullcontext(None)
-        with target as rumble, display as view:
+        with second as opponent, target as rumble, display as view:
             observer = view.draw if view is not None else None
-            yield live(device, ticks, window, descriptor, wants_arena), descriptor, rumble, observer
+            if opponent is not None:
+                descriptor["local_controller_seats"] = 2
+            events = live(device, ticks, window, descriptor, wants_arena, opponent=opponent)
+            yield events, descriptor, rumble, observer
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
@@ -140,12 +156,23 @@ def settings(args):
     return None
 
 
+def opponent_profile(args):
+    index = getattr(args, "opponent_device", None)
+    path = getattr(args, "opponent_bindings", None)
+    if index is None and path is None:
+        return None
+    if args.input is not None or index is None or path is None:
+        raise ValueError("two local controllers require --device, --opponent-device and --opponent-bindings")
+    return bindings(read(path, 4096))
+
+
 def convert(args):
     people, skills, info = load_profile(args)
+    second = opponent_profile(args)
     config = settings(args)
     table = bind(args.library)
     with select(args, config) as (events, descriptor, rumble, observer):
-        result = practice(table, people, skills, events, config, rumble, observer)
+        result = practice(table, people, skills, events, config, rumble, observer, opponent_skills=second)
     result["source"] = descriptor
     result["page"] = info
     return result
@@ -169,7 +196,7 @@ def run(args):
 
 
 def register(subparsers):
-    parser = subparsers.add_parser("pad", help="single-controller local practice, no global keyboard events")
+    parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
     parser.add_argument("--profile", required=True, type=Path)
     parser.add_argument("--catalog", type=Path, help="optional static practice catalog")
     parser.add_argument("--catalog-sha256", help="pinned lowercase SHA-256 of --catalog")
@@ -181,6 +208,8 @@ def register(subparsers):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", type=Path)
     source.add_argument("--device", type=int)
+    parser.add_argument("--opponent-device", type=int, help="second local SDL2 controller index")
+    parser.add_argument("--opponent-bindings", type=Path, help="second seat JSON array of sixteen local skill IDs")
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
     parser.add_argument("--arena", action="store_true",

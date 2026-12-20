@@ -124,20 +124,36 @@ class Device:
         return samples + [("focus", surface is None or surface.focused())]
 
     def events(self, surface=None):
-        self.require_live()
-        found = []
-        self.lib.SDL_PumpEvents()
-        for _ in range(4096):
-            if not self.lib.SDL_PollEvent(ct.byref(self.buffer)):
-                self.require_live()
-                return found
-            raw = bytes(self.buffer)
-            event = translate(raw, self.identity)
-            if surface is not None and event is None:
-                event = surface.translate(raw)
+        return poll_devices((self,), surface)[0]
+
+
+def poll_devices(devices, surface=None):
+    lib = devices[0].lib
+    buffer = devices[0].buffer
+    by_identity = {device.identity: [] for device in devices}
+    if len(by_identity) != len(devices):
+        raise ValueError("choose two different SDL controller instances")
+    for device in devices:
+        device.require_live()
+    lib.SDL_PumpEvents()
+    for _ in range(4096):
+        if not lib.SDL_PollEvent(ct.byref(buffer)):
+            for device in devices:
+                device.require_live()
+            return tuple(by_identity[device.identity] for device in devices)
+        raw = bytes(buffer)
+        owner = struct.unpack_from("=i", raw, 8)[0]
+        if owner in by_identity:
+            event = translate(raw, owner)
             if event is not None:
-                found.append(event)
-        raise RuntimeError("controller queue overflow; stop rather than skip input")
+                by_identity[owner].append(event)
+                continue
+        if surface is not None:
+            event = surface.translate(raw)
+            if event is not None:
+                for batch in by_identity.values():
+                    batch.append(event)
+    raise RuntimeError("controller queue overflow; stop rather than skip input")
 
 
 @contextmanager

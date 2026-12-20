@@ -8,11 +8,12 @@ import ctypes as ct
 import struct
 
 from zenith_duel_axes import world_xyz
-from zenith_pad_sdl import bind, Disconnected, on_main
+from zenith_pad_sdl import bind, Disconnected, on_main, poll_devices
 
 VIDEO = 0x20
 SHOWN = 0x04
 INPUT_FOCUS = 0x200
+NOT_VISIBLE = 0x08 | 0x40  # SDL_WINDOW_HIDDEN and SDL_WINDOW_MINIMIZED
 QUIT, WINDOW = 0x100, 0x200
 HIDDEN, MINIMIZED, GAINED, LOST, CLOSE = 2, 7, 12, 13, 14
 CENTERED = 0x2FFF0000
@@ -29,7 +30,8 @@ class Window:
         self.enabled = self.focused()
 
     def focused(self):
-        return bool(self.lib.SDL_GetWindowFlags(self.handle) & INPUT_FOCUS) and not self.closed
+        flags = self.lib.SDL_GetWindowFlags(self.handle)
+        return bool(flags & INPUT_FOCUS and not flags & NOT_VISIBLE) and not self.closed
 
     def translate(self, raw):
         if len(raw) < 13:
@@ -53,28 +55,36 @@ class Window:
         self.lib.SDL_SetWindowTitle(self.handle, label.encode("utf-8"))
 
     def collect(self, device):
-        changes = device.events(self)
-        if self.closed:
-            return [("focus", False)]
-        actual = self.focused()
-        if not actual:
+        return self.collect_seats((device,))[0]
+
+    def collect_seats(self, devices):
+        changes = poll_devices(devices, self)
+        if not self.focused():
             self.enabled = False
-            return [("focus", False)]
-        if not self.enabled or any(c[0] == "focus" for c in changes):
+            return neutral_seats(devices)
+        if not self.enabled or any(change[0] == "focus" for change in changes[0]):
             self.enabled = True
-            return device.state(self)
+            return tuple(device.state(self) for device in devices)
         return changes
 
 
-def capture(window, device, result):
+def neutral_seats(devices):
+    return tuple([("focus", False)] for device in devices)
+
+
+def capture_seats(window, devices, result):
     try:
-        events = window.collect(device)
+        changes = window.collect_seats(devices)
         if window.closed:
             result["stopped"] = "window-closed"
-        return events
+        return changes
     except Disconnected:
         result["stopped"] = "controller-disconnected-or-remapped"
-        return [("focus", False)]
+        return neutral_seats(devices)
+
+
+def capture(window, device, result):
+    return capture_seats(window, (device,), result)[0]
 
 
 def video_api(lib):

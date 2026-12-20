@@ -1,6 +1,6 @@
 # 【模块职责】将手柄授权表中的 16 个独立动作请求投影到既有双人练习核；只在观察到生命值下降时产生反馈。
 # 【上游入口与下游输出】每步接受一批有序事件和本地第二席输入，交还原始请求、模拟量、实际帧散列和回放字。
-# 【线程模型与不变量】60 Hz，首席单写者。多动作按序消费。焦点丢失时撤销缓存请求，不重放上一设备动作。
+# 【线程模型与不变量】60 Hz，单步双席、同一写线程。多动作按序消费。焦点丢失时撤销缓存请求，不重放上一设备动作。
 # 【安全修改指南（供人类与轻量 AI 阅读）】不把练习室通用技能位当作原版技能已获准，不向外发包、不读写玩家状态。
 
 from collections import deque
@@ -164,7 +164,15 @@ class FeedbackTrack:
         return dict(confirmed=kinds, requested_motors=effect._asdict())
 
 
-def play(native, handle, seat, sources, feedback, rumble=None, observer=None):
+def take_opponent(opponent, actors, batch, report):
+    if opponent is None:
+        return integer(batch, 0, 2**32 - 1)
+    word, other_report = opponent.take(point_at(actors[::-1]), batch)
+    report["opponent"] = other_report
+    return word
+
+
+def play(native, handle, seat, sources, feedback, rumble=None, observer=None, *, opponent=None):
     previous, _ = snapshot(native, handle, 0)
     observations = []
     frames = []
@@ -172,8 +180,8 @@ def play(native, handle, seat, sources, feedback, rumble=None, observer=None):
     for tick, (batch, other) in enumerate(sources, 1):
         integer(tick, 1, 3600)
         word, report = seat.take(point_at(previous["actors"]), batch)
-        integer(other, 0, 2**32 - 1)
-        if not native.kpu_duel_step(handle, word, other):
+        other_word = take_opponent(opponent, previous["actors"], other, report)
+        if not native.kpu_duel_step(handle, word, other_word):
             raise ValueError(f"practice rejected frame {tick}")
         current, digest = snapshot(native, handle, tick)
         report["tick"] = tick
@@ -189,22 +197,29 @@ def play(native, handle, seat, sources, feedback, rumble=None, observer=None):
             observer(current)
         observations.append(report)
         digests.append(digest)
-        frames.append([word, other])
+        frames.append([word, other_word])
         previous = current
     if not frames:
         raise ValueError("empty practice stream")
     return dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
 
 
-def practice(api, seats, skills, sources, config=None, rumble=None, observer=None):
+def practice(
+    api, seats, skills, sources, config=None, rumble=None, observer=None, *, opponent_skills=None
+):
     participant = Seat(skills)
+    opponent = Seat(opponent_skills) if opponent_skills is not None else None
     feedback = None
     if config:
         feedback = FeedbackTrack(config)
     if rumble is not None and feedback is None:
         raise ValueError("live rumble requires a feedback configuration")
     with room(api.library, seats) as handle:
-        data = play(api.library, handle, participant, sources, feedback, rumble, observer)
+        data = play(api.library, handle, participant, sources, feedback, rumble, observer, opponent=opponent)
+    if opponent is not None:
+        data["opponent_bindings"] = opponent.pad.skills
+        data["opponent_cancelled_at_end"] = [asdict(e) for e in opponent.pad.focus(False)]
+        data["opponent_unprojected_at_end"] = [e.serial for e in opponent.queue]
     pad = participant.pad
     ending = [asdict(e) for e in pad.focus(False)]
     pending = [e.serial for e in participant.queue]
