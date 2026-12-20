@@ -19,7 +19,9 @@ canvas{width:100%;height:auto;border:1px solid #618497} label{margin-right:1rem}
 <label><input id="street-panes" type="checkbox" disabled>暖灯窗格（可选原创场景）</label>
 <label>横移 <input id="night-pan" type="range" min="-60" max="60" value="0" disabled></label></p>
 <p><label><input id="street-live" type="checkbox" disabled>运行昼夜时钟</label>
-<label>降雨与湿路 <input id="street-rain" type="range" min="0" max="100" value="0" disabled></label></p>
+<label>降雨与湿路 <input id="street-rain" type="range" min="0" max="100" value="0" disabled></label>
+<label><input id="street-weather" type="checkbox" disabled>自动天气（作者循环，推动昼夜时钟）</label>
+<output id="street-weather-report"></output></p>
 <p>街景使用工坊日照模型随时刻开关暖灯。可调雨雾与湿路反光只影响这幅原创街景。
 关闭街景返回固定镜头校准；后台标签页暂停更新。</p>
 <output id="night-report"></output>

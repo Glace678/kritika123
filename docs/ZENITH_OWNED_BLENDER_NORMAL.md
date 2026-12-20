@@ -18,3 +18,22 @@ Principled 的 Normal 插口。GLB 检查各图元使用了内嵌的法线贴图
 法线贴图信号与 UV 核验、以及重新打开含打包节点的 .blend 均通过。
 烘焙是此次输入准备，不是生产入口自动烘焙；此次是静态网格，
 不替代骨骼、商业原模型、渲染驱动或 Win11 真机验收。
+
+## 批次导出
+
+对 1 至 16 份首方资产可传 `--batch <清单路径>` 和 `--output <不存在的目录>`，
+不要同传单资产选项。使用 Blender 的 `--python-exit-code 2` 令脚本异常反映到进程退出码。
+
+```sh
+blender --background --factory-startup --python-exit-code 2 \
+  --python tools/zenith_blender_asset.py -- --batch "$MANIFEST" --output "$FRESH_DIR"
+```
+
+清单顶层为 JSON 数组。每项含唯一的英文数字 ID、必选 `mesh`、可选 `bind`、
+`texture`、`normal`，各输入含相对清单的 `path` 与完整小写 `sha256`；
+`preserve_volume` 可显式选 bool。保留独立导出及每资产回执，所有项成功后才出现
+`batch-receipt.json`；没有总回执的目录可能不完整，不要投入使用。
+
+在同一 Blender 4.3.2 进程实际批出并重导两份作者资产：66 根骨、66 面的资产
+按 58/8 骨簇分批；另外一份 2 面静态资产带 1 张已烘法线图。
+这不是商用模型批次，不是 Win11 或 D3D9 运行时验收。

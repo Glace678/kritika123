@@ -29,7 +29,7 @@ function mistColor(color, light, rain, distance) {
 }
 
 function wetStreet(gl, width, ground, street, light) {
-  const wetness = street.rain;
+  const wetness = street.wetness;
   const widthScale = width * .0002;
   const bands = 16;
   for (let row = 0; row < bands; row += 1) {
@@ -79,16 +79,16 @@ function rainStreaks(gl, width, height, street, light) {
 function neighborhood(gl, width, height, street) {
   const light = daylight(street.minute);
   const ground = Math.floor(height * .30);
-  paint(gl, [0, 0, width, height], mistColor([...light.sky, 1], light, street.rain, 30), 1);
+  paint(gl, [0, 0, width, height], mistColor([...light.sky, 1], light, street.mist, 30), 1);
   paint(gl, [0, 0, width, ground], wallColor(light, .38), .72);
-  if (street.rain) {
+  if (street.wetness) {
     wetStreet(gl, width, ground, street, light);
   }
   for (const [index, roof] of [.84, .74, .88, .79].entries()) {
     const x = Math.floor(width * (.07 + .23 * index)) + street.pan;
     const front = Math.floor(width * .225);
     const top = Math.floor(height * roof);
-    const facade = mistColor(wallColor(light, .31 + index * .03), light, street.rain, 14 + 7 * index);
+    const facade = mistColor(wallColor(light, .31 + index * .03), light, street.mist, 14 + 7 * index);
     paint(gl, [x, ground, front, top - ground], facade, 1);
     paint(gl, [x, top - 2, front, 2], wallColor(light, .14), 1);
   }
@@ -174,13 +174,33 @@ function describeLighting(minute) {
     + ' · 窗灯 ' + reading.lampKelvin + ' K';
 }
 
+// 作者循环：与昼夜共用可见页时钟。雨滴先停，墙雾接着消散，湿路最后复干。
+function weatherRamp(seconds, from, until) {
+  const t = Math.max(0, Math.min(1, (seconds - from) / (until - from)));
+  return t * t * (3 - 2 * t);
+}
+
+function percent(value) {
+  return Math.round(value * 100) + '%';
+}
+
+function authoredWeather(elapsed) {
+  const seconds = elapsed % 12;
+  return {
+    rain: .85 * weatherRamp(seconds, 1, 3) * (1 - weatherRamp(seconds, 5, 6.5)),
+    mist: .75 * weatherRamp(seconds, 1.4, 4) * (1 - weatherRamp(seconds, 6, 8)),
+    wetness: .95 * weatherRamp(seconds, 1.7, 4.5) * (1 - weatherRamp(seconds, 6, 11)),
+  };
+}
+
 function liveStreetControls(fields, draw) {
   let frame = null;
   let last = null;
   let elapsed = 0;
   let minute = Number(fields.clock.value);
+  let automatic = false;
   const enabled = () => fields.street.checked && !document.hidden
-    && (fields.live.checked || Number(fields.rain.value) > 0);
+    && (automatic || fields.live.checked || Number(fields.rain.value) > 0);
 
   function next(stamp) {
     frame = null;
@@ -199,7 +219,7 @@ function liveStreetControls(fields, draw) {
 
   function advance(seconds) {
     elapsed += seconds;
-    if (fields.live.checked) {
+    if (automatic || fields.live.checked) {
       minute = (minute + seconds * 30) % 1440;
       fields.clock.value = String(Math.floor(minute));
       describeClock(fields.clock);
@@ -209,9 +229,11 @@ function liveStreetControls(fields, draw) {
   function sync() {
     stop();
     minute = Number(fields.clock.value);
-    if (!fields.street.checked || Number(fields.rain.value) === 0) {
+    const selected = fields.street.checked && fields.weather.checked;
+    if (automatic !== selected || !fields.street.checked || (!selected && Number(fields.rain.value) === 0)) {
       elapsed = 0;
     }
+    automatic = selected;
     draw(elapsed);
     resume();
   }
@@ -233,6 +255,8 @@ function liveStreetControls(fields, draw) {
     stop();
     resume();
   });
+  document.addEventListener('freeze', stop);
+  document.addEventListener('resume', resume);
   window.addEventListener('pagehide', stop);
   window.addEventListener('pageshow', resume);
   return sync;
@@ -264,6 +288,8 @@ function start() {
     const pan = document.querySelector('#night-pan');
     const live = document.querySelector('#street-live');
     const rain = document.querySelector('#street-rain');
+    const weather = document.querySelector('#street-weather');
+    const weatherReport = document.querySelector('#street-weather-report');
     const lens = new ThinLens(gl, canvas.width, canvas.height, {hdr: true});
     const draw = elapsed => {
       const [focus, aperture, exposure] = fields.map(element => Number(element.value));
@@ -272,17 +298,30 @@ function start() {
       pan.disabled = !enabled;
       panes.disabled = !enabled;
       live.disabled = !enabled;
-      rain.disabled = !enabled;
+      const automatic = enabled && weather.checked;
+      weather.disabled = !enabled;
+      rain.disabled = !enabled || automatic;
+      const manual = Number(rain.value) / 100;
+      let cloud = {rain: manual, mist: manual, wetness: manual};
+      if (automatic) {
+        cloud = authoredWeather(elapsed);
+      }
+      weatherReport.value = '';
+      if (automatic) {
+        weatherReport.value = '降雨 ' + percent(cloud.rain) + ' · 墙雾 ' + percent(cloud.mist)
+          + ' · 路面湿度 ' + percent(cloud.wetness);
+      }
       const minute = Number(clock.value);
       const scene = enabled
-        ? {minute, pan: Number(pan.value), panes: panes.checked, rain: Number(rain.value) / 100, elapsed}
+        ? {minute, pan: Number(pan.value), panes: panes.checked, ...cloud, elapsed}
         : null;
       nightScene(lens, gl, focus, aperture, exposure / 100, scene);
       report.value = 'RGBA16F · f/' + aperture + ' · 对焦 ' + focus + ' mm';
       displayPhotometry(lighting, minute, scene?.panes === true);
     };
-    const sync = liveStreetControls({street, clock, live, rain}, draw);
-    [street, clock, panes, pan, live, rain, ...fields].forEach(field => field.addEventListener('input', sync));
+    const sync = liveStreetControls({street, clock, live, rain, weather}, draw);
+    [street, clock, panes, pan, live, rain, weather, ...fields]
+      .forEach(field => field.addEventListener('input', sync));
     clock.addEventListener('input', () => describeClock(clock));
     sync();
   } catch (error) {

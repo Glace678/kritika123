@@ -40,6 +40,9 @@
 <label>开启局部染色 <input id="slot-dye-active" type="checkbox" disabled></label>
 <label>目标材质槽 <select id="slot-dye-target"></select></label>
 <label>目标颜色 <input id="slot-dye-color" type="color" value="#ff00a0"></label>
+<button id="slot-preset-save" type="button" disabled>下载作者外观预设</button>
+<button id="slot-preset-reset" type="button" disabled>重置作者颜色</button>
+<label>导入同源作者预设 <input id="slot-preset-file" type="file" accept=".json" disabled></label>
 <output id="slot-dye-report" role="status">未绑定作者材质槽</output>
 <p>JSON 提供 format="zenith-author-slots-v1"、meshSha256、slots 名称和 spans 三角面区间，
 每段包含 start、count、slot（从零起）；必须按原三角面顺序覆盖整张网格。不是原版槽位。</p>

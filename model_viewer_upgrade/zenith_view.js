@@ -463,10 +463,12 @@ class GeometryViewport {
     if (!uniform.dyeSlot || !uniform.dyeSlotTarget) {
       return false;
     }
-    const slot = Number(byId('slot-dye-target').value);
-    gl.uniform3fv(uniform.dyeSlotTarget, linearColor(byId('slot-dye-color').value));
     for (const span of slots.spans) {
-      gl.uniform1i(uniform.dyeSlot, Number(span.slot === slot));
+      const color = slots.colors[span.slot];
+      gl.uniform1i(uniform.dyeSlot, Number(color !== null));
+      if (color !== null) {
+        gl.uniform3fv(uniform.dyeSlotTarget, linearColor(color));
+      }
       gl.drawElements(gl.TRIANGLES, span.count * 3, gl.UNSIGNED_SHORT, span.start * 6);
     }
     gl.uniform1i(uniform.dyeSlot, 0);
@@ -624,6 +626,10 @@ function renderMesh() {
 function clearSlots() {
   dyeSelection++;
   state.dyeSlots = null;
+  byId('slot-preset-file').value = '';
+  for (const id of ['slot-preset-file', 'slot-preset-save', 'slot-preset-reset']) {
+    byId(id).disabled = true;
+  }
   byId('slot-dye-file').value = '';
   byId('slot-dye-active').checked = false;
   byId('slot-dye-active').disabled = true;
@@ -672,14 +678,20 @@ async function loadSlots(event) {
     if (file.size > 16384) {
       throw Error('材质槽文件过大。');
     }
-    const data = JSON.parse(await file.text());
+    const bytes = await file.arrayBuffer();
+    const data = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const sidecar = Array.from(hash, value => value.toString(16).padStart(2, '0')).join('');
     if (selection !== dyeSelection) {
       return;
     }
     if (mesh !== state.view?.source || state.motion) {
       throw Error('加载期间已切换网格或动作。');
     }
-    state.dyeSlots = checkedSlots(data, mesh);
+    state.dyeSlots = {...checkedSlots(data, mesh), sidecar, colors: data.slots.map(() => null), version: 0};
+    for (const id of ['slot-preset-file', 'slot-preset-save', 'slot-preset-reset']) {
+      byId(id).disabled = false;
+    }
     byId('slot-dye-target').replaceChildren(...data.slots.map((name, index) => new Option(name, index)));
     byId('slot-dye-active').disabled = false;
     byId('slot-dye-report').value = '已绑定 ' + data.slots.length + ' 个作者槽（仅原始网格）';
@@ -691,6 +703,88 @@ async function loadSlots(event) {
   }
   painter?.optics?.resetHistory();
   painter?.draw();
+}
+
+function repaintSlots() {
+  painter?.optics?.resetHistory();
+  painter?.draw();
+}
+
+function showSlotColor(slots) {
+  byId('slot-dye-color').value = slots.colors[Number(byId('slot-dye-target').value)] ?? '#ff00a0';
+}
+
+function changeSlot(id) {
+  const slots = state.dyeSlots;
+  if (!slots) {
+    return;
+  }
+  slots.version++;
+  if (id === 'slot-dye-target') {
+    showSlotColor(slots);
+  } else if (id === 'slot-dye-color' || byId('slot-dye-active').checked) {
+    slots.colors[Number(byId('slot-dye-target').value)] = byId('slot-dye-color').value;
+  }
+  repaintSlots();
+}
+
+function saveSlotPreset() {
+  const slots = state.dyeSlots;
+  if (!slots || painter?.renderedMesh !== slots.mesh || state.motion) {
+    return;
+  }
+  const body = JSON.stringify({schema: 'zenith-author-dye-preset-v1', mesh: slots.mesh.sourceSha256,
+    sidecar: slots.sidecar, colors: slots.colors, active: byId('slot-dye-active').checked});
+  const url = URL.createObjectURL(new Blob([body], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'zenith-author-dye.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function resetSlotPreset() {
+  const slots = state.dyeSlots;
+  if (!slots) {
+    return;
+  }
+  slots.version++;
+  slots.colors.fill(null);
+  byId('slot-dye-active').checked = false;
+  showSlotColor(slots);
+  repaintSlots();
+}
+
+async function importSlotPreset(file) {
+  const slots = state.dyeSlots;
+  if (!file || !slots) {
+    return;
+  }
+  const request = ++slots.version;
+  try {
+    if (!file.size || file.size > 4096) {
+      throw Error('预设大小无效。');
+    }
+    const doc = JSON.parse(await file.text());
+    if (slots !== state.dyeSlots || slots.version !== request) {
+      return;
+    }
+    if (painter?.renderedMesh !== slots.mesh || state.motion || doc.schema !== 'zenith-author-dye-preset-v1' ||
+        doc.mesh !== slots.mesh.sourceSha256 || doc.sidecar !== slots.sidecar || typeof doc.active !== 'boolean' ||
+        !Array.isArray(doc.colors) || doc.colors.length !== slots.colors.length ||
+        doc.colors.some(c => c !== null && (typeof c !== 'string' || !/^#[0-9a-f]{6}$/.test(c)))) {
+      throw Error('预设与当前作者网格或槽文件不匹配。');
+    }
+    slots.colors = doc.colors;
+    byId('slot-dye-active').checked = doc.active;
+    showSlotColor(slots);
+    byId('slot-dye-report').value = '已应用同源外观预设。';
+    repaintSlots();
+  } catch (error) {
+    if (slots === state.dyeSlots && slots.version === request) {
+      byId('slot-dye-report').value = error.message;
+    }
+  }
 }
 
 function accepted(data) {
@@ -1279,11 +1373,15 @@ function controls() {
   byId('mesh-file').addEventListener('change', selectFile);
   byId('slot-dye-file').addEventListener('change', loadSlots);
   for (const id of ['slot-dye-active', 'slot-dye-target', 'slot-dye-color']) {
-    byId(id).addEventListener('input', () => {
-      painter?.optics?.resetHistory();
-      painter?.draw();
-    });
+    byId(id).addEventListener('input', () => changeSlot(id));
   }
+  byId('slot-preset-save').addEventListener('click', saveSlotPreset);
+  byId('slot-preset-reset').addEventListener('click', resetSlotPreset);
+  byId('slot-preset-file').addEventListener('change', event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    importSlotPreset(file);
+  });
   byId('subdivide').addEventListener('click', refineFile);
   byId('motion-file').addEventListener('change', selectMotion);
   byId('motion-frame').addEventListener('change', chooseFrame);

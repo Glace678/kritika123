@@ -8,9 +8,11 @@ from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 import json
+import re
 from pathlib import Path
 import struct
 import sys
+from types import SimpleNamespace
 import zipfile
 
 import bpy
@@ -346,19 +348,84 @@ def export(opts):
                 blendSha256=sha256(data_file(blend)).hexdigest())
 
 
+ASSET_FIELDS = ("mesh", "bind", "texture", "normal")
+
+
+def batch_input(root, row, key):
+    supplied = row.get(key)
+    if supplied is None:
+        require(key != "mesh", "batch entry missing mesh")
+        return None, None
+    require(isinstance(supplied, dict) and set(supplied) == {"path", "sha256"}, "expected pinned asset input")
+    path, digest = supplied["path"], supplied["sha256"]
+    require(isinstance(path, str) and path.strip(), "missing batch source path")
+    require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest), "invalid batch source SHA")
+    return root / path, digest
+
+
+def batch_options(manifest, output):
+    raw = data_file(manifest)
+    require(len(raw) <= 64 * 1024, "batch manifest too large")
+    rows = json.loads(raw)
+    require(isinstance(rows, list) and 1 <= len(rows) <= 16, "batch requires 1..16 entries")
+    seen = set()
+    entries = []
+    for row in rows:
+        require(isinstance(row, dict) and set(row) <= {"id", "preserve_volume", *ASSET_FIELDS},
+                "unknown batch entry field")
+        name = row.get("id")
+        require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name),
+                "invalid batch asset ID")
+        require(name.lower() not in seen, "duplicate batch asset ID")
+        seen.add(name.lower())
+        preserve = row.get("preserve_volume", False)
+        require(type(preserve) is bool, "preserve_volume must be boolean")
+        options = dict(output=output / name, preserve_volume=preserve)
+        for key in ASSET_FIELDS:
+            options[key], options[key + "_sha256"] = batch_input(manifest.parent, row, key)
+        entries.append((name, SimpleNamespace(**options)))
+    return entries
+
+
+def write_receipt(path, report):
+    with path.open("x", encoding="utf-8") as receipt:
+        json.dump(report, receipt, allow_nan=False)
+        receipt.write("\n")
+
+
+def batch_export(opts):
+    output = opts.output.resolve()
+    entries = batch_options(opts.batch, output)
+    output.mkdir(mode=0o700)
+    rows = []
+    for name, entry in entries:
+        report = export(entry)
+        write_receipt(entry.output / "asset-receipt.json", report)
+        rows.append(dict(id=name, glbSha256=report["glbSha256"], blendSha256=report["blendSha256"]))
+    write_receipt(output / "batch-receipt.json", dict(complete=True, assets=rows))
+
+
 def main():
     args = ArgumentParser(description=__doc__)
     args.add_argument("--output", type=Path, required=True)
+    target = args.add_mutually_exclusive_group(required=True)
+    target.add_argument("--batch", type=Path, help="Author manifest with 1..16 explicitly pinned assets.")
+    target.add_argument("--mesh", type=Path)
     args.add_argument("--preserve-volume", action="store_true",
                       help="Enable dual-quaternion volume preservation in .blend only (rigged assets).")
-    for key in ("mesh", "bind", "texture", "normal"):
-        args.add_argument("--" + key, type=Path, required=key == "mesh")
-        args.add_argument("--" + key + "-sha256", required=key == "mesh")
+    for key in ASSET_FIELDS:
+        if key != "mesh":
+            args.add_argument("--" + key, type=Path)
+        args.add_argument("--" + key + "-sha256")
     opts = args.parse_args(sys.argv[sys.argv.index("--") + 1:])
-    report = export(opts)
-    with (opts.output / "asset-receipt.json").open("x", encoding="utf-8") as receipt:
-        json.dump(report, receipt, allow_nan=False)
-        receipt.write("\n")
+    if opts.batch:
+        require(not opts.preserve_volume and not any(getattr(opts, key) for key in ASSET_FIELDS)
+                and not any(getattr(opts, key + "_sha256") for key in ASSET_FIELDS),
+                "put per-asset options in the manifest, not next to --batch")
+        batch_export(opts)
+        return
+    require(opts.mesh_sha256 is not None, "mesh digest is required")
+    write_receipt(opts.output / "asset-receipt.json", export(opts))
 
 
 if __name__ == "__main__":
