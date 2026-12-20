@@ -17,6 +17,7 @@ from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost
 from zenith_pad_mount import MountLean
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
+from zenith_dojo_view import relative_cast_bounds
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
 from zenith_pad_practice import RESTART, practice
@@ -186,11 +187,24 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                 bot = PracticeBot(window) if getattr(args, "practice_bot", False) else None
                 if bot is not None:
                     view.bot = bot
+                    attach_warning_bounds(native, view, descriptor, mounted)
                 yield events, descriptor, rumble, observer, sound, mounted, style_view, bot
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
             descriptor["rumble"] = rumble.report()
+
+
+def attach_warning_bounds(api, view, descriptor, mounted):
+    if mounted is not None:
+        return
+    try:
+        limits = relative_cast_bounds(api.library)
+    except ValueError:
+        return
+    if limits is not None:
+        view.warning_bounds = limits
+        descriptor["warningBounds"] = dict(radius=limits[0], halfHeight=limits[1], projection="isometric")
 
 
 def load_profile(args):

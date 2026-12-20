@@ -5,6 +5,7 @@
 
 from contextlib import contextmanager
 import ctypes as ct
+from math import cos, sin, tau
 import struct
 
 from zenith_duel_axes import world_xyz
@@ -146,6 +147,7 @@ class ArenaView:
         self.label = None
         self.style = ()
         self.bot = None
+        self.warning_bounds = None
         self.mount = None
 
     def color(self, rgb):
@@ -199,9 +201,25 @@ class ArenaView:
             return None
         return round(x * ARENA_WIDTH), round(y * ARENA_HEIGHT)
 
-    def draw_bot_warning(self):
+    def draw_relative_volume(self, position):
+        x, z, y = position
+        radius, half = self.warning_bounds
+        rings = []
+        for h in (y - half, y + half):
+            ring = [self.project((x + radius * cos(n * tau / 32), z + radius * sin(n * tau / 32), h))
+                    for n in range(32)]
+            rings.append(ring)
+            self.color((235, 111, 53))
+            for index, point in enumerate(ring):
+                self.line(point, ring[(index + 1) % len(ring)])
+        for index in (0, 8, 16, 24):
+            self.line(rings[0][index], rings[1][index])
+
+    def draw_bot_warning(self, snapshot, frame):
         if self.bot is None or self.bot.pending is None or not self.window.focused():
             return False
+        if self.warning_bounds is not None and frame is None:
+            self.draw_relative_volume(snapshot["actors"][1]["position"])
         self.box(388, 23, 24, 20, (222, 96, 39))
         self.box(398, 26, 4, 8, (255, 243, 189))
         self.box(398, 36, 4, 3, (255, 243, 189))
@@ -244,7 +262,7 @@ class ArenaView:
                 style = " | Style " + style
             title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{note}"
             self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
-        warned = self.draw_bot_warning()
+        warned = self.draw_bot_warning(snapshot, frame)
         self.api.SDL_RenderPresent(self.renderer)
         if warned:
             self.bot.mark_visible(snapshot["tick"])

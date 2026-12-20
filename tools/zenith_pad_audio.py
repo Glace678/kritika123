@@ -6,6 +6,8 @@
 
 from contextlib import contextmanager
 import ctypes as ct
+from math import pi, sin, tau
+from struct import pack
 
 from zenith_audio_native import Events, MODES, RATE, bind as bind_mixer, encode, ensure
 from zenith_duel_caption_view import pinned, score_changes
@@ -17,6 +19,21 @@ S16LE = 0x8010
 SILENT = bytes(SAMPLES_PER_TICK * 4)
 LIMIT = RATE * 4 // 10
 ERRORS = (OSError, RuntimeError, ValueError, AttributeError, OverflowError)
+
+
+def warning_pcm():
+    # 独立居中提示：两频率短钟只进入已有混音器的背景 PCM，不触发击中或修改空间总线。
+    output = bytearray()
+    for index in range(SAMPLES_PER_TICK):
+        moment = index / RATE
+        envelope = sin(pi * index / (SAMPLES_PER_TICK - 1)) ** 2
+        mixed = sin(tau * 880 * moment) + .35 * sin(tau * 1320 * moment)
+        sample = round(3200 * envelope * mixed)
+        output.extend(pack("<hh", sample, sample))
+    return bytes(output)
+
+
+WARNING = warning_pcm()
 
 
 class Spec(ct.Structure):
@@ -92,13 +109,13 @@ class LiveAudio:
                                combo=actor["fields"]["combo"], breaking=False))
         return True
 
-    def submit(self, previous, current):
+    def submit(self, previous, current, warning=False):
         if not self.started:
             ensure(self.mixer.kz_start(MODES.index("impact"), RATE), "native mixer unavailable")
             self.started = True
         ensure(self.lib.SDL_GetAudioDeviceStatus(self.device) == 1, "SDL device stopped")
         hit = self.hit(previous, current)
-        pcm = encode(self.mixer, SILENT, SAMPLES_PER_TICK, 2)
+        pcm = encode(self.mixer, WARNING if warning else SILENT, SAMPLES_PER_TICK, 2)
         ensure(self.mixer.kz_read(2) == self.mixer.kz_read(3) == 0, "native mixer refused live feedback")
         # Tick the DSP through silence, but do not let empty PCM delay the next real strike.
         if pcm == SILENT:
@@ -109,15 +126,17 @@ class LiveAudio:
         self.report["queuedFrames"] += SAMPLES_PER_TICK
         self.report["maxQueuedBytesBound"] = max(self.report["maxQueuedBytesBound"], queued + len(pcm))
         self.report["hitTicks"] += int(hit)
+        if warning:
+            self.report.setdefault("warningTicks", []).append(current["tick"])
 
-    def frame(self, previous, current, enabled):
+    def frame(self, previous, current, enabled, warning=False):
         if not self.device:
             return
         if not enabled:
             self.reset()
             return
         try:
-            self.submit(previous, current)
+            self.submit(previous, current, warning)
         except ERRORS as error:
             self.report["disabledReason"] = str(error)
             self.close()

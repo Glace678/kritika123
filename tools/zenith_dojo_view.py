@@ -56,6 +56,17 @@ def frame_record(raw):
     return dict(tick=actual["tick"], seats=seats, replaySha256=sha256(raw).hexdigest())
 
 
+def relative_cast_bounds(native):
+    bounds = getattr(native, "kpu_duel_hit_bounds", None)
+    if bounds is None:
+        return None
+    values = (ct.c_double * 2)()
+    bounds.argtypes = (ct.POINTER(ct.c_double), ct.c_uint32)
+    bounds.restype = ct.c_int
+    require(bounds(values, 2) == 1 and all(.1 <= value <= 4 for value in values), "不支持的判定范围")
+    return tuple(values)
+
+
 def read_record(clip, library, expected):
     source = local_input(clip, LIMIT)
     artifact(library, expected)
@@ -68,15 +79,11 @@ def read_record(clip, library, expected):
     result = [frame_record(frames[i:i + SIZE]) for i in range(0, len(frames), SIZE)]
     require([row["tick"] for row in result] == list(range(info["first"], info["last"] + 1)),
             "原生逐帧或回放轴不一致")
-    bounds = getattr(native, "kpu_duel_hit_bounds", None)
+    shape = relative_cast_bounds(native)
     limits = dict(contactRim=COLLISION_RIM, hitObb=False, hurtCapsule=False)
     schema = "kritika-dojo-overlay-v1"
-    if bounds is not None:
-        values = (ct.c_double * 2)()
-        bounds.argtypes = (ct.POINTER(ct.c_double), ct.c_uint32)
-        bounds.restype = ct.c_int
-        require(bounds(values, 2) == 1 and all(.1 <= value <= 4 for value in values), "不支持的判定范围")
-        limits["relativeCast"] = list(values)
+    if shape is not None:
+        limits["relativeCast"] = list(shape)
         schema = "kritika-dojo-overlay-v2"
     return dict(schema=schema, scope="native offline arena playback only",
                 source=dict(clipSha256=info["sha256"], nativeSha256=expected,

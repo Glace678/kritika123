@@ -33,16 +33,40 @@ const fullscreen = [
   '}'
 ].join('\n');
 const sampler = [
-  'uniform highp sampler2D depthMap;',
+  'uniform highp sampler2D depthMap; uniform bool combine; uniform bool traceCascade;',
   'int lane;',
   'float sampleLightDepth(vec2 at) {',
+  '  if (combine && (any(lessThan(at,vec2(0.))) || any(greaterThanEqual(at,vec2(64.))))) return 4.;',
   '  ivec2 ij = clamp(ivec2(floor(at)), ivec2(0), ivec2(63));',
   '  return texelFetch(depthMap, ij + ivec2(0,64*lane), 0).r * 4.;',
   '}'
 ].join('\n');
 const receiverBody = [
   'out vec4 shade;',
+  'float sampleCascade(vec3 ground, int level) {',
+  '  lane = level;',
+  '  float texel = extent(lane) / 32.;',
+  '  vec2 at = vec2(32.) + (lightCoord(ground) - center(lane)) / texel;',
+  '  return contactShadow(at,2.,.36,texel,.001,8.,.356).x;',
+  '}',
+  'float radial(vec3 world, int level) {',
+  '  vec2 delta = abs(lightCoord(world) - center(level));',
+  '  return max(delta.x,delta.y) / extent(level);',
+  '}',
+  'vec3 combineCascades() {',
+  '  vec2 localXZ = (gl_FragCoord.xy - vec2(64.,32.)) * .0375;',
+  '  vec3 world = vec3(localXZ.x,0.,localXZ.y);',
+  '  if (radial(world,1) >= 1.) return vec3(1.);',
+  '  float farWeight = smoothstep(.52,.74,radial(world,0));',
+  '  float visibility = 1.;',
+  '  if (farWeight <= 0.) visibility = sampleCascade(world,0);',
+  '  else if (farWeight >= 1.) visibility = sampleCascade(world,1);',
+  '  else visibility = mix(sampleCascade(world,0),sampleCascade(world,1),farWeight);',
+  '  if (traceCascade) return vec3(1.-farWeight,visibility,farWeight);',
+  '  return vec3(visibility);',
+  '}',
   'void main() {',
+  '  if (combine) { shade = vec4(combineCascades(),1.); return; }',
   '  lane = int(gl_FragCoord.x) / 64;',
   '  vec2 samplePoint = vec2(mod(gl_FragCoord.x,64.),gl_FragCoord.y) - 32.;',
   '  vec3 ground = vec3(samplePoint.x*.018+.00313,0.,samplePoint.y*.018+.00451);',
@@ -81,7 +105,8 @@ function atlas(gl) {
 }
 
 function uniforms(gl, program) {
-  return Object.fromEntries(['cameraShift', 'lightSlope', 'snapMap', 'level', 'depthMap'].map(name =>
+  return Object.fromEntries(['cameraShift', 'lightSlope', 'snapMap', 'level',
+    'depthMap', 'combine', 'traceCascade'].map(name =>
     [name, gl.getUniformLocation(program, name)]));
 }
 
@@ -124,7 +149,7 @@ class ShadowView {
     gl.uniform1i(uniform.snapMap, Number(snapped));
   }
 
-  draw(x, y, slope, snapped) {
+  draw(x, y, slope, snapped, combine, trace) {
     const gl = this.gl;
     gl.bindVertexArray(this.vao);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
@@ -145,6 +170,8 @@ class ShadowView {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.uniform1i(this.groundUniform.depthMap, 0);
+    gl.uniform1i(this.groundUniform.combine, Number(combine));
+    gl.uniform1i(this.groundUniform.traceCascade, Number(trace));
     this.location(this.groundUniform, x, y, slope, snapped);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (gl.getError() !== gl.NO_ERROR) {
@@ -159,6 +186,8 @@ export function bindShadow() {
   const report = byId('shadow-report');
   const fields = ['shadow-x', 'shadow-y', 'shadow-slope'].map(byId);
   const snap = byId('shadow-snap');
+  const combine = byId('shadow-combine');
+  const trace = byId('shadow-trace');
   let mesh;
   let view;
   let loading = false;
@@ -168,7 +197,8 @@ export function bindShadow() {
       return;
     }
     const [x, y, slope] = fields.map(field => Number(field.value));
-    view.draw(x, y, slope, snap.checked);
+    trace.disabled = !combine.checked;
+    view.draw(x, y, slope, snap.checked, combine.checked, trace.checked);
     report.value = '真实三角网格 ' + mesh.triangles + ' 面 · ' + (snap.checked ? '纹素吸附' : '未吸附对照');
     canvas.hidden = false;
   }
@@ -199,7 +229,7 @@ export function bindShadow() {
   }
 
   enabled.addEventListener('change', open);
-  for (const control of [...fields, snap]) {
+  for (const control of [...fields, snap, combine, trace]) {
     control.addEventListener('input', draw);
   }
   return {
