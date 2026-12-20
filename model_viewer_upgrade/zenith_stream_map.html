@@ -33,6 +33,8 @@ a {color: #8ae2ff}
 <p>仅给已验证的作者贴图表面调色，不模拟原版光照、真实反射或体积雾。</p>
 <canvas id="stream-mesh-canvas" width="840" height="500" hidden aria-label="作者静态网格 WebGL"></canvas>
 <p>点击作者网格可读取可见地表坐标与坡度；这不是角色落地、碰撞权限或战斗事件。</p>
+<label>作者地表划痕预演 <input id="stream-scar" type="checkbox" disabled></label>
+<p>启用后点击可见的朝上三角面，划痕贴合该面；没有战斗判定，也不会保存。</p>
 <output id="stream-ground-probe" aria-live="polite"></output>
 <script type="module" src="/zenith-stream-map.js"></script>
 </html>

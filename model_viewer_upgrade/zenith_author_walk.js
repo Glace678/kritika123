@@ -9,6 +9,11 @@ const pixels = canvas.getContext("2d");
 const status = document.querySelector("#status");
 const directions = document.querySelector("#directions");
 const keys = {ArrowUp:"N", ArrowRight:"E", ArrowDown:"S", ArrowLeft:"W"};
+const topologyToggle = document.querySelector("#walk-topology");
+const topologyOptions = document.querySelector("#walk-topology-options");
+const topologySummary = document.querySelector("#walk-topology-summary");
+const colors = {gate:"#a72237", warp:"#833eac", drop:"#1e2731", "interior-visual":"#bb5618"};
+let mode = "";
 let world = null;
 let actor = null;
 let epoch = 0;
@@ -21,6 +26,10 @@ function clear() {
     directions.hidden = true;
     pixels.clearRect(0, 0, canvas.width, canvas.height);
     status.textContent = "";
+    topologyOptions.hidden = true;
+    topologyToggle.checked = false;
+    topologySummary.textContent = "";
+    mode = "";
     delete status.dataset.cell;
     delete status.dataset.layout;
 }
@@ -41,25 +50,61 @@ function tile(id, color) {
         width - 2, height - 2);
 }
 
+function projectedEdge(edge) {
+    const sx = canvas.width / world.width;
+    const sy = canvas.height / world.height;
+    const [left, right] = edge;
+    const x = (left % world.width + .5) * sx;
+    const y = (Math.floor(left / world.width) + .5) * sy;
+    if (right - left === 1) {
+        return [x + sx / 2, y - sy / 2, x + sx / 2, y + sy / 2];
+    }
+    return [x - sx / 2, y + sy / 2, x + sx / 2, y + sy / 2];
+}
+
+function drawTopology() {
+    const walls = world.topology ?? [];
+    for (const wall of walls) {
+        if (wall.opened) {
+            continue;
+        }
+        const [x, y, ex, ey] = projectedEdge(wall.edge);
+        pixels.strokeStyle = colors[wall.role] ?? "#333e4f";
+        pixels.lineWidth = 4;
+        pixels.beginPath();
+        pixels.moveTo(x, y);
+        pixels.lineTo(ex, ey);
+        pixels.stroke();
+    }
+    if (world.topology) {
+        const active = walls.filter(wall => wall.opened).length;
+        topologySummary.textContent = "同源图层：开放 " + active + "／保留 " + (walls.length - active);
+    }
+}
+
 function draw(result) {
     pixels.clearRect(0, 0, canvas.width, canvas.height);
     for (const cell of world.cells) {
         tile(cell, "#c6d5d4");
     }
     tile(actor, "#16a077");
+    drawTopology();
     status.dataset.cell = actor;
     status.dataset.layout = world.layoutSha256;
     status.textContent = world.stage + " · " + world.sector + " · " + result.status
         + " · XYZ mm [" + result.xyzMm.join(", ") + "]";
 }
 
-async function start() {
+async function start(requested = "") {
     clear();
     const ticket = epoch;
     try {
-        const layout = await request("/layout");
+        const layout = await request("/layout" + requested);
         if (ticket === epoch) {
             world = layout;
+            mode = requested;
+            topologyOptions.hidden = !layout.canOpen;
+            topologyToggle.checked = mode === "/open";
             actor = layout.start;
             directions.hidden = false;
             draw({status:"ready", xyzMm:layout.xyzMm});
@@ -78,7 +123,7 @@ async function advance(direction) {
     busy = true;
     const ticket = epoch;
     try {
-        const result = await request("/step/" + actor + "/" + direction);
+        const result = await request("/step" + mode + "/" + actor + "/" + direction);
         if (ticket === epoch) {
             actor = result.cell;
             draw(result);
@@ -95,7 +140,8 @@ async function advance(direction) {
     }
 }
 
-document.querySelector("#start").addEventListener("click", start);
+document.querySelector("#start").addEventListener("click", () => start());
+topologyToggle.addEventListener("change", () => start(topologyToggle.checked ? "/open" : ""));
 document.querySelector("#stop").addEventListener("click", clear);
 directions.querySelectorAll("button").forEach(
     button => button.addEventListener("click", () => advance(button.value)));

@@ -23,6 +23,8 @@ const climateStatus = document.querySelector("#stream-climate-status");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
 const groundProbe = document.querySelector("#stream-ground-probe");
+const scarSwitch = document.querySelector("#stream-scar");
+let groundScar = null;
 let probeCurrent = null;
 let meshSurface = null;
 const liveTextures = new Map();
@@ -58,6 +60,7 @@ uniform sampler2D skin;
 uniform bool textured;
 uniform vec3 c;
 uniform bool warning;
+uniform vec2 scar;
 uniform bool climate;
 uniform vec3 sky;
 uniform vec3 weather;
@@ -72,6 +75,12 @@ void main() {
         float aa = clamp(fwidth(ring), .002, .025);
         float alpha = 1.0-smoothstep(-aa,aa,ring);
         color = mix(albedo,vec3(1.,.08,.14),alpha);
+    }
+    if (surface.y > 0.0) {
+        vec2 local = surface.xz / surface.w - scar;
+        float edge = abs(local.y - .42 * local.x) + .25 * abs(local.x) - .095;
+        float aa = clamp(fwidth(edge), .002, .025);
+        color = mix(color,vec3(.24,.027,.014),1.0-smoothstep(-aa,aa,edge));
     }
     if (climate && textured) {
         vec3 diffuse = color * mix(.34,1.10,illuminance) * (1.0-.29*weather.z);
@@ -102,7 +111,8 @@ void main() {
     const weather = gl.getUniformLocation(program, "weather");
     const illuminance = gl.getUniformLocation(program, "illuminance");
     return {gl, buffer, climate, sky, weather, illuminance, color: gl.getUniformLocation(program, "c"),
-        warning: gl.getUniformLocation(program, "warning"), textured: gl.getUniformLocation(program, "textured")};
+        warning: gl.getUniformLocation(program, "warning"), scar: gl.getUniformLocation(program, "scar"),
+        textured: gl.getUniformLocation(program, "textured")};
 }
 
 function clearMeshes() {
@@ -118,7 +128,7 @@ function clearMeshes() {
     }
 }
 
-function meshTriangles(entry, project) {
+function meshTriangles(entry, project, markedTriangle) {
     const projected = entry.vertices.map(project);
     const data = [];
     for (let index = 0; index < entry.indices.length; index += 3) {
@@ -130,12 +140,13 @@ function meshTriangles(entry, project) {
         if (view.value === "perspective" && points.some(point => point[2] <= .01)) {
             continue;
         }
+        const marked = ground && index === markedTriangle;
         for (const [i, [x, y, depth]] of points.entries()) {
             const weight = view.value === "perspective" ? 1 / depth : 1;
             const local = delta(world[i], entry.position);
             const uv = entry.texture?.uv[ids[i]] ?? [0, 0];
             data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03),
-                local[0] * weight, 0, local[2] * weight, ground ? weight : 0,
+                local[0] * weight, Number(marked) * weight, local[2] * weight, ground ? weight : 0,
                 uv[0] * weight, uv[1] * weight, weight);
         }
     }
@@ -148,12 +159,16 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
         return;
     }
     meshSurface ??= meshSetup();
-    const {gl, buffer, color, warning, textured} = meshSurface;
+    const {gl, buffer, color, warning, scar, textured} = meshSurface;
     bindClimate(meshSurface, atmosphere);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const [index, entry] of meshes.entries()) {
-        const points = meshTriangles(entry, project);
+        const mark = groundScar?.entry === entry ? groundScar : null;
+        const points = meshTriangles(entry, project, mark?.offset);
+        if (mark) {
+            gl.uniform2f(scar, mark.xyz[0] - entry.position[0], mark.xyz[2] - entry.position[2]);
+        }
         gl.bufferData(gl.ARRAY_BUFFER, points, gl.STREAM_DRAW);
         gl.uniform3fv(color, meshColors[index % meshColors.length]);
         gl.uniform1i(warning, Number(warningSwitch.checked && item.value !== "" &&
@@ -596,15 +611,19 @@ function probeVisibleGround(meshes, project, x, y) {
             const triangle = entry.indices.slice(offset, offset + 3).map(index => entry.vertices[index]);
             const candidate = probeTriangle(triangle, project, x, y);
             if (candidate && (!closest || candidate.depth < closest.depth)) {
-                closest = candidate;
+                closest = {...candidate, entry, offset};
             }
         }
     }
-    if (!closest || closest.up <= .8) {
+    return closest?.up > .8 ? closest : null;
+}
+
+function describeGround(contact) {
+    if (!contact) {
         return "未命中朝上的可见作者三角面";
     }
-    const xyz = closest.xyz.map(value => value.toFixed(3)).join(", ");
-    const slope = (Math.acos(Math.min(1, closest.up)) * 180 / Math.PI).toFixed(1);
+    const xyz = contact.xyz.map(value => value.toFixed(3)).join(", ");
+    const slope = (Math.acos(Math.min(1, contact.up)) * 180 / Math.PI).toFixed(1);
     return `作者地表 XYZ [${xyz}] · 坡度 ${slope}°`;
 }
 
@@ -616,11 +635,23 @@ function readGroundAtClick(event) {
     const x = event.offsetX * meshCanvas.width / meshCanvas.clientWidth;
     const y = event.offsetY * meshCanvas.height / meshCanvas.clientHeight;
     if (rect.width > 0 && rect.height > 0) {
-        groundProbe.textContent = probeCurrent(x, y);
+        const contact = probeCurrent(x, y);
+        groundProbe.textContent = describeGround(contact);
+        if (scarSwitch.checked) {
+            groundScar = contact;
+            redrawMeshes?.();
+        }
     }
 }
 
+function resetScar() {
+    groundScar = null;
+    scarSwitch.checked = false;
+    scarSwitch.disabled = true;
+}
+
 function clearView() {
+    resetScar();
     probeCurrent = null;
     groundProbe.textContent = "";
     clearMeshes();
@@ -689,6 +720,10 @@ function show(doc, [key, expected]) {
         if (warningSwitch.disabled) {
             warningSwitch.checked = false;
         }
+        scarSwitch.disabled = !meshSwitch.checked || !meshes.length;
+        if (scarSwitch.disabled) {
+            resetScar();
+        }
         if (meshSwitch.checked && meshes.length) {
             meshSurface ??= meshSetup();
         }
@@ -755,6 +790,12 @@ meshSwitch.addEventListener("change", () => {
     redrawMeshes?.();
 });
 meshCanvas.addEventListener("click", readGroundAtClick);
+scarSwitch.addEventListener("change", () => {
+    if (!scarSwitch.checked) {
+        groundScar = null;
+        redrawMeshes?.();
+    }
+});
 warningSwitch.addEventListener("change", () => redrawMeshes?.());
 item.addEventListener("change", () => redrawMeshes?.());
 view.addEventListener("change", () => {

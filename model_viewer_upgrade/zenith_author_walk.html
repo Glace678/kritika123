@@ -6,6 +6,10 @@
 <button id="start">打开预览</button><button id="stop">关闭并清空</button>
 <div id="directions" hidden><button value="N">北</button><button value="E">东</button>
 <button value="S">南</button><button value="W">西</button></div>
+<div id="walk-topology-options" hidden><label><input type="checkbox" id="walk-topology">
+显示并启用已核验的内部开口（会回起点）</label></div>
+<p>墙线图例：橙色作者隔断、红色门、紫色传送边、深色高差。仅示意已绑定来源。</p>
+<output id="walk-topology-summary"></output>
 <output id="status"></output>
 <canvas id="walk" width="640" height="360" aria-label="当前位置"></canvas>
 <p><a href="/zenith">工坊</a></p>

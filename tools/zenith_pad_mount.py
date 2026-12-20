@@ -8,6 +8,7 @@ from math import atan, atan2, cos, hypot, radians, sin
 
 from zenith_duel_axes import world_xyz
 
+LEFT_STICK = 7  # SDL_CONTROLLER_BUTTON_LEFTSTICK，未绑定给原有技能槽。
 COLOR = (252, 192, 62)
 MAX_LEAN = radians(20)
 GRAVITY = 9.81
@@ -34,10 +35,26 @@ def tilt(before, now):
 
 
 class MountLean:
-    def __init__(self):
+    def __init__(self, toggle=False):
+        self.active = not toggle
+        self.held = True
+        self.clear_motion()
+
+    def clear_motion(self):
         self.last_tick = None
         self.last_velocity = (0., 0.)
         self.angle = 0.
+
+    def toggle_button(self, down, focused):
+        if not focused:
+            self.active = False
+            self.held = True
+            self.clear_motion()
+            return
+        if down and not self.held:
+            self.active = not self.active
+            self.clear_motion()
+        self.held = down
 
     def observe(self, snapshot, focused):
         now = velocity(snapshot["actors"][0])

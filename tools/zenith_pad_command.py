@@ -15,7 +15,7 @@ from zenith_pad_audio import live_audio
 from zenith_pad_bot import PracticeBot
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost, load_round_ghost
-from zenith_pad_mount import MountLean
+from zenith_pad_mount import LEFT_STICK, MountLean
 from zenith_pad_frame_data import FrameData
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_dojo_view import relative_cast_bounds
@@ -102,6 +102,7 @@ class StartEdges:
 
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
+    mount_switch = getattr(window, "mount_switch", None)
     restart = StartEdges(devices) if descriptor.get("restartOnStart") else None
     if descriptor.get("parryShoulder", False):
         for seat in devices:
@@ -129,12 +130,18 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
         total += sum(map(len, batches))
         if total > 50000 or any(len(batch) > 4096 for batch in batches):
             raise ValueError("live recording limit reached")
+        if mount_switch is not None:
+            focused = window.focused() and not window.focus_lost and "stopped" not in descriptor
+            down = focused and bool(device.lib.SDL_GameControllerGetButton(device.handle, LEFT_STICK))
+            mount_switch.toggle_button(down, focused)
         if restart is not None:
             batches, fresh = restart.filter(batches)
             if fresh and index and window.focused() and "stopped" not in descriptor:
                 batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
                 if hasattr(window, "frame_data"):
                     window.frame_data.clear()
+                if mount_switch is not None:
+                    mount_switch.toggle_button(False, False)
                 yield RESTART, 0
         yield batches[0], batches[1] if opponent is not None else 0
         if "stopped" in descriptor:
@@ -145,6 +152,10 @@ def set_overlays(args, view, window, descriptor):
     if getattr(args, "show_mount_lean", False):
         view.mount = MountLean()
         descriptor["mountLean"] = "first-party sled visualization only"
+    if getattr(args, "mount_switch", False):
+        view.mount = MountLean(toggle=True)
+        window.mount_switch = view.mount
+        descriptor["mountLean"] = "first-party sled visualization, toggle with Player 1 left stick"
     if getattr(args, "frame_data", False):
         view.frame_data = FrameData()
         window.frame_data = view.frame_data
@@ -352,6 +363,9 @@ def convert(args):
     shoulder = getattr(args, "parry_shoulder", False)
     if shoulder and (second is None or args.input is not None or not args.arena or complete):
         raise ValueError("right shoulder parry requires ordinary local dual-controller --arena")
+    if getattr(args, "mount_switch", False):
+        if getattr(args, "show_mount_lean", False) or complete or args.input is not None or not args.arena:
+            raise ValueError("mount switch requires ordinary local --arena, without --show-mount-lean")
     if getattr(args, "show_mount_lean", False) and (complete or args.input is not None or not args.arena):
         raise ValueError("mount lean requires ordinary local --arena practice")
     if getattr(args, "live_style", False) and (complete or args.input is not None or not args.arena):
@@ -424,6 +438,8 @@ def register(subparsers):
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
     parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
     parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
+    parser.add_argument("--mount-switch", action="store_true",
+                        help="Player 1 left-stick press enters/exits the authored visual sled")
     parser.add_argument("--show-mount-lean", action="store_true",
                         help="show first-party leaning sled in the arena")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
