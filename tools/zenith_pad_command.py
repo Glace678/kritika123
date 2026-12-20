@@ -295,11 +295,12 @@ def opponent_profile(args):
 
 def audio_config(args):
     options = tuple(getattr(args, name, None) for name in ("audio_mixer", "audio_mixer_sha256", "audio_device"))
-    if all(option is None for option in options):
+    pair = getattr(args, "audio_spatial_pair", False)
+    if not pair and all(option is None for option in options):
         return None
     if args.input is not None or any(option is None for option in options):
         raise ValueError("live audio requires --device, --audio-device, --audio-mixer and --audio-mixer-sha256")
-    return options
+    return (*options, pair)
 
 
 def complete_match(args, opponent):
@@ -448,6 +449,8 @@ def register(subparsers):
     parser.add_argument("--audio-device", help="opt in to one exact named SDL2 playback device")
     parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
     parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")
+    parser.add_argument("--audio-spatial-pair", action="store_true",
+                        help="optional local Linux dual-seat impact spatialization")
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
     parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")

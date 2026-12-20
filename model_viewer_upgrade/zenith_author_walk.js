@@ -12,12 +12,25 @@ const keys = {ArrowUp:"N", ArrowRight:"E", ArrowDown:"S", ArrowLeft:"W"};
 const topologyToggle = document.querySelector("#walk-topology");
 const topologyOptions = document.querySelector("#walk-topology-options");
 const topologySummary = document.querySelector("#walk-topology-summary");
+const basinToggle = document.querySelector("#walk-basin");
+const basinNext = document.querySelector("#walk-basin-next");
+const basinOptions = document.querySelector("#walk-basin-options");
+const basinReport = document.querySelector("#walk-basin-report");
 const colors = {gate:"#a72237", warp:"#833eac", drop:"#1e2731", "interior-visual":"#bb5618"};
 let mode = "";
 let world = null;
 let actor = null;
 let epoch = 0;
 let busy = false;
+let basin = null;
+let basinEpoch = 0;
+
+function clearBasin() {
+    ++basinEpoch;
+    basin = null;
+    basinNext.disabled = true;
+    basinReport.value = "";
+}
 
 function clear() {
     ++epoch;
@@ -30,6 +43,9 @@ function clear() {
     topologyToggle.checked = false;
     topologySummary.textContent = "";
     mode = "";
+    clearBasin();
+    basinOptions.hidden = true;
+    basinToggle.checked = false;
     delete status.dataset.cell;
     delete status.dataset.layout;
 }
@@ -87,12 +103,51 @@ function draw(result) {
     for (const cell of world.cells) {
         tile(cell, "#c6d5d4");
     }
+    if (basin) {
+        for (const cell of basin.route) {
+            tile(cell, "#529ac4");
+        }
+        tile(basin.root, "#3159ad");
+    }
     tile(actor, "#16a077");
     drawTopology();
     status.dataset.cell = actor;
     status.dataset.layout = world.layoutSha256;
     status.textContent = world.stage + " · " + world.sector + " · " + result.status
         + " · XYZ mm [" + result.xyzMm.join(", ") + "]";
+}
+
+async function requestBasin() {
+    clearBasin();
+    if (!world) {
+        return;
+    }
+    repaintBasin();
+    if (!basinToggle.checked) {
+        return;
+    }
+    const ticket = basinEpoch;
+    try {
+        const found = await request("/basin" + mode + "/" + actor);
+        if (ticket !== basinEpoch || !world || found.start !== actor ||
+            found.layoutSha256 !== world.layoutSha256) {
+            return;
+        }
+        basin = found;
+        basinNext.disabled = !found.next || busy;
+        basinReport.value = "临界格 " + found.root + " · " + (found.route.length - 1) + " 步";
+        repaintBasin();
+    } catch {
+        if (ticket === basinEpoch) {
+            basinReport.value = "当前布局没有可用的盆地路线。";
+        }
+    }
+}
+
+function repaintBasin() {
+    const actorLabel = status.textContent;
+    draw({status:"ready", xyzMm:world.xyzMm});
+    status.textContent = actorLabel;
 }
 
 async function start(requested = "") {
@@ -104,6 +159,7 @@ async function start(requested = "") {
             world = layout;
             mode = requested;
             topologyOptions.hidden = !layout.canOpen;
+            basinOptions.hidden = !layout.canBasin;
             topologyToggle.checked = mode === "/open";
             actor = layout.start;
             directions.hidden = false;
@@ -121,12 +177,14 @@ async function advance(direction) {
         return;
     }
     busy = true;
+    clearBasin();
     const ticket = epoch;
     try {
         const result = await request("/step" + mode + "/" + actor + "/" + direction);
         if (ticket === epoch) {
             actor = result.cell;
             draw(result);
+            requestBasin();
         }
     } catch {
         if (ticket === epoch) {
@@ -136,6 +194,7 @@ async function advance(direction) {
     } finally {
         if (ticket === epoch) {
             busy = false;
+            basinNext.disabled = !basin?.next;
         }
     }
 }
@@ -143,6 +202,12 @@ async function advance(direction) {
 document.querySelector("#start").addEventListener("click", () => start());
 topologyToggle.addEventListener("change", () => start(topologyToggle.checked ? "/open" : ""));
 document.querySelector("#stop").addEventListener("click", clear);
+basinToggle.addEventListener("change", requestBasin);
+basinNext.addEventListener("click", () => {
+    if (basin?.next) {
+        advance(basin.next);
+    }
+});
 directions.querySelectorAll("button").forEach(
     button => button.addEventListener("click", () => advance(button.value)));
 window.addEventListener("keydown", event => {

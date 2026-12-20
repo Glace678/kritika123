@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from zenith_floor_topology import MAX_VERTICES, boundary_indices, cubical, morse
 from zenith_explore_layout import (
     center_mm, decode_tabs, encode_tabs, load, projected, stride, verified_graph, wall_map,
 )
@@ -14,6 +15,7 @@ from zenith_explore_layout import (
 PAGE = "/zenith/author-walk"
 JSON = "application/json; charset=utf-8"
 ROOT = Path(__file__).resolve().parent
+BASIN = re.compile(PAGE + r"/basin/(?:(open)/)?([0-9]{1,5})")
 MOVE = re.compile(PAGE + r"/step/(?:(open)/)?([0-9]{1,5})/([NESW])")
 ASSETS = {
     PAGE: ("zenith_author_walk.html", "text/html; charset=utf-8"),
@@ -52,7 +54,7 @@ def selection(data, expected, stage, sector, origin):
     info = dict(stage=stage, sector=sector, layoutSha256=expected, sourceSha256=data["sourceSha256"],
                 start=start, xyzMm=center_mm(floor, start), width=floor.width, height=floor.height,
                 cells=list(floor.floors))
-    return floor, graph, info
+    return floor, graph, info, None
 
 
 def topology_marks(floor, graph, source):
@@ -64,6 +66,46 @@ def topology_marks(floor, graph, source):
             if other in floor.floors and floor.floors[other] != height:
                 marks.append(dict(edge=(cell, other), role="drop", opened=False))
     return marks
+
+
+def basin_forest(floor, graph):
+    if len(floor.floors) > MAX_VERTICES:
+        return None
+    edges = {(cell, target) for cell, others in graph.items() for target in others if cell < target}
+    cells = cubical(floor, edges)
+    pairs, _ = morse(cells, boundary_indices(cells))
+    following = {}
+    for low, high in pairs:
+        vertex, edge = cells[low], cells[high]
+        if vertex.dimension != 0:
+            continue
+        (source,) = vertex.corners
+        dest = edge.corners[0]
+        if dest == source:
+            dest = edge.corners[1]
+        if dest not in graph[source] or (floor.floors[dest], dest) >= (floor.floors[source], source):
+            raise ValueError("Lower-star gradient violated the verified walking graph")
+        following[source] = dest
+    return following
+
+
+def basin(handler, selected, request):
+    floor, _, info, following = selected
+    start = int(request[2])
+    if following is None or start not in floor.floors:
+        return handler.send_error(404)
+    path = [start]
+    while path[-1] in following:
+        path.append(following[path[-1]])
+    direction = None
+    if len(path) > 1:
+        dx = path[1] - start
+        offsets = {1: "E", -1: "W"}
+        if floor.point(path[1])[0] == floor.point(start)[0]:
+            offsets = {floor.width: "S", -floor.width: "N"}
+        direction = offsets[dx]
+    return respond(handler, dict(layoutSha256=info["layoutSha256"], start=start, root=path[-1],
+                                 route=path, next=direction))
 
 
 def paired_selection(data, source_path, source_sha, stage, sector, origin, enable):
@@ -81,10 +123,12 @@ def paired_selection(data, source_path, source_sha, stage, sector, origin, enabl
     for mode, projection in pairs.items():
         encoded = encode_tabs(projection)
         digest = sha256(encoded).hexdigest()
-        floor, graph, info = selection(decode_tabs(encoded), digest, stage, sector, origin)
+        floor, graph, info, _ = selection(decode_tabs(encoded), digest, stage, sector, origin)
         info["topology"] = topology_marks(floor, graph, source)
         info["canOpen"] = "open" in pairs
-        result[mode] = floor, graph, info
+        following = basin_forest(floor, graph)
+        info["canBasin"] = following is not None
+        result[mode] = floor, graph, info, following
     return result
 
 
@@ -95,18 +139,22 @@ def respond(handler, data):
 def get(handler):
     path = handler.path
     move = MOVE.fullmatch(path)
+    route = BASIN.fullmatch(path)
+    request = move or route
     asset = ASSETS.get(path)
-    if asset is None and move is None and path not in {PAGE + "/layout", PAGE + "/layout/open"}:
+    if asset is None and request is None and path not in {PAGE + "/layout", PAGE + "/layout/open"}:
         return False
     modes = handler.server.zenith_author_walk
     mode = "closed"
-    if path.endswith("/layout/open") or (move and move[1] == "open"):
+    if path.endswith("/layout/open") or (request and request[1] == "open"):
         mode = "open"
     selected = modes.get(mode) if modes else None
     if selected is None:
         handler.send_error(404)
     elif move:
         step(handler, selected, move)
+    elif route:
+        basin(handler, selected, route)
     elif asset:
         name, kind = asset
         handler.reply((ROOT / name).read_bytes(), kind)
@@ -116,7 +164,7 @@ def get(handler):
 
 
 def step(handler, selection, move):
-    floor, graph, _ = selection
+    floor, graph, _, _ = selection
     cell = int(move[2])
     if cell not in floor.floors:
         return handler.send_error(404)

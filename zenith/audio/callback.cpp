@@ -5,6 +5,7 @@
 
 #include "bus.hpp"
 #include <optional>
+#include <new>
 
 namespace {
 
@@ -49,7 +50,7 @@ extern "C" int kz_start(unsigned mode, unsigned rate) noexcept {
 }
 
 extern "C" int kz_attach(Registrar registrar) noexcept {
-    if (!bus || attached || !registrar || selected == Mode::source) {
+    if (!bus || attached || !registrar || selected == Mode::source || selected == Mode::impact_pair) {
         return 0;
     }
     attached = registrar;
@@ -89,6 +90,39 @@ extern "C" int kz_strike(unsigned surface, double impulse, unsigned combo, unsig
     }
     return bus->events.push(event);
 }
+
+#if !defined(_WIN32)
+// 只供自有 Linux 本机练习；原宿主的启动编号、导出和回调保持不变。
+extern "C" int kz_start_pair(unsigned rate) noexcept {
+    if (attached || rate != sample_rate) {
+        return 0;
+    }
+    // 两条历史只在显式启动时申请，不能在供样回调内申请。
+    auto space = std::unique_ptr<PairSpace>(new (std::nothrow) PairSpace);
+    if (!space) {
+        return 0;
+    }
+    selected = Mode::impact_pair;
+    bus.emplace(selected, std::move(space));
+    return 1;
+}
+
+extern "C" int kz_strike_at(unsigned lane, double front, double left, double up, double meters,
+                            double speed, unsigned surface, double impulse, unsigned combo,
+                            unsigned breaking) noexcept {
+    if (!bus || selected != Mode::impact_pair || lane >= 2 || breaking > 1) {
+        return 0;
+    }
+    Control event;
+    event.type = Kind::strike_at;
+    event.lane = lane;
+    if (!bus->head.configure(event.spatial, {front, left, up}, meters, speed) ||
+        !event.hit.tune(surface, impulse, combo, breaking == 1)) {
+        return 0;
+    }
+    return bus->events.push(event);
+}
+#endif
 
 extern "C" int kz_accent() noexcept {
     if (!bus || (selected != Mode::music && selected != Mode::impact)) {

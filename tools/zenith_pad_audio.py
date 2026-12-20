@@ -6,10 +6,11 @@
 
 from contextlib import contextmanager
 import ctypes as ct
-from math import pi, sin, tau
+from math import hypot, pi, sin, tau
 from struct import pack
 
 from zenith_audio_native import Events, MODES, RATE, bind as bind_mixer, encode, ensure
+from zenith_duel_axes import world_xyz
 from zenith_duel_caption_view import pinned, score_changes
 from zenith_duel_sound import LIBRARY_LIMIT, SAMPLES_PER_TICK, scene_event
 from zenith_pad_sdl import bind
@@ -74,14 +75,31 @@ def open_device(lib, name):
     return device
 
 
+def paired_api(native):
+    number, integer = ct.c_double, ct.c_uint
+    native.kz_start_pair.argtypes = [integer]
+    native.kz_start_pair.restype = ct.c_int
+    native.kz_strike_at.argtypes = [integer, number, number, number, number, number,
+                                   integer, number, integer, integer]
+    native.kz_strike_at.restype = ct.c_int
+
+
+def local_listener(actor):
+    # 固定作者听者位于 (0,1.6,-3)，面向 +Z，因此左为 -X。
+    x, y, z = world_xyz(actor["position"])
+    direction = [z + 3., -x, y - 1.6]
+    return dict(direction=direction, meters=hypot(*direction), speed=0.)
+
+
 class LiveAudio:
-    def __init__(self, lib, mixer, report):
+    def __init__(self, lib, mixer, report, pair=False):
         self.lib = lib
         self.mixer = mixer
         self.report = report
         self.device = 0
         self.started = False
         self.events = Events(mixer, None, "intel-eco")
+        self.pair = pair
 
     def reset(self):
         if self.device:
@@ -96,8 +114,25 @@ class LiveAudio:
             self.lib.SDL_CloseAudioDevice(self.device)
             self.device = 0
 
+    def paired_hit(self, current, changes, camera):
+        camera_used = False
+        for target, damage in changes:
+            actor = current["actors"][target]
+            listener = camera.listener(current, target) if camera is not None else None
+            camera_used |= listener is not None
+            scene = listener or local_listener(actor)
+            ensure(self.mixer.kz_strike_at(target, *scene["direction"], scene["meters"], scene["speed"],
+                   0, damage / 300, actor["fields"]["combo"], 0), "native paired impact refused")
+        if camera_used:
+            self.report.setdefault("cameraHitTicks", []).append(current["tick"])
+        self.report["pairedStrikes"] += len(changes)
+        self.report["pairedSimultaneousTicks"] += int(len(changes) == 2)
+        return bool(changes)
+
     def hit(self, previous, current, camera=None):
         changes = score_changes(previous, current)
+        if self.pair:
+            return self.paired_hit(current, changes, camera)
         if len(changes) > 1:
             self.report["sharedBusSimultaneousTicks"] += 1
         if len(changes) != 1:
@@ -116,7 +151,10 @@ class LiveAudio:
 
     def submit(self, previous, current, warning=False, camera=None):
         if not self.started:
-            ensure(self.mixer.kz_start(MODES.index("impact"), RATE), "native mixer unavailable")
+            if self.pair:
+                ensure(self.mixer.kz_start_pair(RATE), "native paired mixer unavailable")
+            else:
+                ensure(self.mixer.kz_start(MODES.index("impact"), RATE), "native mixer unavailable")
             self.started = True
         ensure(self.lib.SDL_GetAudioDeviceStatus(self.device) == 1, "SDL device stopped")
         hit = self.hit(previous, current, camera)
@@ -150,18 +188,22 @@ class LiveAudio:
 
 @contextmanager
 def live_audio(lib, options, descriptor):
-    path, digest, name = options
+    path, digest, name, pair = options
     report = dict(device=name, queuedFrames=0, hitTicks=0, sharedBusSimultaneousTicks=0, maxQueuedBytesBound=0)
+    if pair:
+        report.update(pairedStrikes=0, pairedSimultaneousTicks=0)
     descriptor["liveAudio"] = report
     initialized = False
     audio = None
     try:
         pinned(path, LIBRARY_LIMIT, digest)
         mixer = bind_mixer(path)
+        if pair:
+            paired_api(mixer)
         audio_api(lib)
         ensure(lib.SDL_InitSubSystem(AUDIO) == 0, "SDL audio initialization failed")
         initialized = True
-        audio = LiveAudio(lib, mixer, report)
+        audio = LiveAudio(lib, mixer, report, pair)
         audio.device = open_device(lib, name)
         report["driver"] = lib.SDL_GetCurrentAudioDriver().decode("ascii", errors="replace")
         lib.SDL_PauseAudioDevice(audio.device, 0)

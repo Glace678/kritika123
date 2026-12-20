@@ -11,6 +11,12 @@
 <p>墙线图例：橙色作者隔断、红色门、紫色传送边、深色高差。仅示意已绑定来源。</p>
 <output id="walk-topology-summary"></output>
 <output id="status"></output>
+<div id="walk-basin-options" hidden>
+<label><input type="checkbox" id="walk-basin">显示当前离散梯度盆地路线</label>
+<button id="walk-basin-next" type="button" disabled>走一步建议路线</button>
+<output id="walk-basin-report" role="status"></output>
+<p>路线仅沿核验通道到同层临界点。等高格以格号确定方向，不代表下坡，也不会开启门或传送。</p>
+</div>
 <canvas id="walk" width="640" height="360" aria-label="当前位置"></canvas>
 <p><a href="/zenith">工坊</a></p>
 <script src="/zenith-author-walk.js" defer></script></html>

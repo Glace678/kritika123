@@ -7,18 +7,20 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include "music.hpp"
 #include "modal.hpp"
 
 namespace zenith::audio {
 
-enum class Mode : unsigned { pass, source, impact, music };
-enum class Kind : unsigned { scene, strike, beat };
+enum class Mode : unsigned { pass, source, impact, music, impact_pair };
+enum class Kind : unsigned { scene, strike, beat, strike_at };
 
 struct Control {
     Kind type{};
     Spatial spatial{};
     Strike hit{};
+    unsigned lane{};
 };
 
 class Queue {
@@ -61,10 +63,18 @@ inline float limit(double sample) noexcept {
     return static_cast<float>(std::copysign(eased, sample));
 }
 
+inline constexpr unsigned voice_slots = 8;
+
+struct PairSpace {
+    std::array<Binaural, 2> ears{};
+    std::array<unsigned, voice_slots> seat{};
+};
+
 class Mixer {
-    static constexpr unsigned slots = 8;
+    static constexpr unsigned slots = voice_slots;
     Mode mode;
     Binaural ears;
+    std::unique_ptr<PairSpace> seat_space;
     Music music;
     std::array<Voice, slots> voices{};
     unsigned active{};
@@ -79,12 +89,25 @@ class Mixer {
         return amount;
     }
 
+    Stereo pair() noexcept {
+        std::array<double, 2> amounts{};
+        for (unsigned index = 0; index < active; ++index) {
+            amounts[seat_space->seat[index]] += voices[index].next();
+        }
+        const auto left = seat_space->ears[0].push(amounts[0]);
+        const auto right = seat_space->ears[1].push(amounts[1]);
+        return {left.left + right.left, left.right + right.right};
+    }
+
     void compact() noexcept {
         unsigned count = 0;
         for (unsigned index = 0; index < active; ++index) {
             if (voices[index].active()) {
                 if (index != count) {
                     voices[count] = voices[index];
+                    if (seat_space) {
+                        seat_space->seat[count] = seat_space->seat[index];
+                    }
                 }
                 ++count;
             }
@@ -105,6 +128,10 @@ class Mixer {
             ++rejected;
             return;
         }
+        if (item.type == Kind::strike_at) {
+            seat_space->ears[item.lane].set(item.spatial);
+            seat_space->seat[active] = item.lane;
+        }
         voices[active++].trigger(item.hit);
         if (item.hit.accent) {
             music.accent();
@@ -119,7 +146,7 @@ class Mixer {
         if (mode == Mode::music) {
             return track;
         }
-        const auto effects = ears.push(pulse());
+        const auto effects = seat_space ? pair() : ears.push(pulse());
         return {track.left + effects.left, track.right + effects.right};
     }
 
@@ -127,10 +154,16 @@ public:
     Head head;
     Queue events;
 
-    explicit Mixer(Mode selected) noexcept : mode(selected) {
+    explicit Mixer(Mode selected, std::unique_ptr<PairSpace> spatial_pair = nullptr) noexcept
+        : mode(selected), seat_space(std::move(spatial_pair)) {
         Spatial center{};
         head.configure(center, {1.0, 0.0, 0.0}, 1.0, 0.0);
         ears.set(center);
+        if (seat_space) {
+            for (auto& lane : seat_space->ears) {
+                lane.set(center);
+            }
+        }
     }
 
     double read(unsigned index) const noexcept {
