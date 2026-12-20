@@ -520,6 +520,13 @@ def export_lods(opts):
 
         texture = data_file(opts.texture, opts.texture_sha256)
         texture_shape(texture)
+    transforms = None
+    if opts.workshop_lod_pose is not None:
+        from zenith.mesh.lod_pose import authored_transforms
+
+        raw_pose = data_file(opts.workshop_lod_pose, opts.workshop_lod_pose_sha256)
+        require(len(raw_pose) <= 64 * 1024, "Author pose descriptor too large")
+        transforms = authored_transforms(raw_pose, opts.mesh_sha256, opts.bind_sha256, source["boneIds"].tolist())
     levels = list(lod_levels(source, opts.rigged_lod))
     output.mkdir(mode=0o700)
     rows = []
@@ -535,7 +542,13 @@ def export_lods(opts):
                        bindSha256=opts.bind_sha256, levels=rows)
     from zenith.mesh.lod_preview import create
 
-    create(output / "workshop-lod.zip", lod_receipt, levels, opts.rigged_lod, texture)
+    frames = None
+    if transforms is not None:
+        from zenith.mesh.lod_pose import bake_poses
+
+        frames = bake_poses(levels, transforms)
+        lod_receipt["poseSha256"] = opts.workshop_lod_pose_sha256
+    create(output / "workshop-lod.zip", lod_receipt, levels, opts.rigged_lod, texture, frames)
     write_receipt(output / "lod-receipt.json", lod_receipt)
 
 
@@ -624,6 +637,8 @@ def main():
     lod = args.add_mutually_exclusive_group()
     lod.add_argument("--static-lod", action="store_true", help="Build four guarded static textured Blender LODs.")
     lod.add_argument("--rigged-lod", action="store_true", help="Build four textured LODs without mixing weights.")
+    args.add_argument("--workshop-lod-pose", type=Path, help="Exact model-space author pose JSON for rigged LOD.")
+    args.add_argument("--workshop-lod-pose-sha256")
     args.add_argument("--workshop-lod-texture", action="store_true",
                       help="Include verified ≤256x256 RGB(A) base color in the local LOD preview bundle.")
     args.add_argument("--preserve-volume", action="store_true",
@@ -638,6 +653,9 @@ def main():
     args.add_argument("--bake-cage", type=float, help="Positive ray cage extrusion in author mesh units.")
     opts = args.parse_args(sys.argv[sys.argv.index("--") + 1:])
     require(not opts.workshop_lod_texture or lod_mode(opts), "Workshop LOD texture requires an explicit LOD mode")
+    require((opts.workshop_lod_pose is None) == (opts.workshop_lod_pose_sha256 is None),
+            "Provide both the author pose and its digest")
+    require(opts.workshop_lod_pose is None or opts.rigged_lod, "Author pose requires --rigged-lod")
     if opts.batch:
         require(all(getattr(opts, field) is None
                     for field in ("bake_normal_from", "bake_normal_sha256", "bake_size", "bake_cage")),

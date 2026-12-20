@@ -17,6 +17,8 @@ from .native import Surface
 FORMAT = "zenith-author-lod-preview-v1"
 TEXTURED = "zenith-author-lod-preview-v2"
 TEXTURE = "base-color.png"
+ANIMATED = "zenith-author-lod-preview-v3"
+POSES = "derived-poses.json"
 FIELDS = ("positions", "indices", "uv", "normals")
 LEVELS = tuple(f"lod{i}" for i in range(4))
 RATIOS = (1., .55, .28, .12)
@@ -37,7 +39,7 @@ def texture_shape(raw):
     return width, height
 
 
-def create(path, receipt, levels, rigged, texture=None):
+def create(path, receipt, levels, rigged, texture=None, poses=None):
     members = {"receipt.json": encode(receipt)}
     digests = {}
     for name, (_, surface, _) in zip(LEVELS, levels, strict=True):
@@ -50,6 +52,10 @@ def create(path, receipt, levels, rigged, texture=None):
         texture_shape(texture)
         manifest["format"] = TEXTURED
         members[TEXTURE] = texture
+    if poses is not None:
+        members[POSES] = encode(poses)
+        manifest["format"] = ANIMATED
+        manifest["posesSha256"] = sha256(members[POSES]).hexdigest()
     members["preview.json"] = encode(manifest)
     out = BytesIO()
     with ZipFile(out, "w", compression=ZIP_STORED) as archive:
@@ -109,8 +115,7 @@ def load(raw):
         wanted = {"receipt.json", "preview.json", *(name + ".json" for name in LEVELS)}
         members = archive.infolist()
         found = {item.filename for item in members}
-        if TEXTURE in found:
-            wanted.add(TEXTURE)
+        wanted.update(found.intersection((TEXTURE, POSES)))
         if len(members) != len(wanted) or found != wanted:
             raise ValueError("Unexpected LOD bundle members")
         if any(item.compress_type != ZIP_STORED for item in members) or sum(x.file_size for x in members) > BOUND:
@@ -118,19 +123,34 @@ def load(raw):
         manifest = checked_json(archive, "preview.json")
         version = manifest["format"]
         expected = TEXTURED if TEXTURE in found else FORMAT
+        if POSES in found:
+            expected = ANIMATED
         if version != expected or not DIGEST.fullmatch(manifest["receiptSha256"]):
             raise ValueError("Unrecognized LOD bundle")
         doc = checked_json(archive, "receipt.json", manifest["receiptSha256"])
         verify_receipt(doc, manifest)
         levels = verified_levels(archive, doc["levels"], manifest["levels"])
         texture = None
-        if version == TEXTURED:
+        if TEXTURE in found:
             raw_texture = archive.read(TEXTURE)
             size = texture_shape(raw_texture)
             if sha256(raw_texture).hexdigest() != doc["textureSha256"]:
                 raise ValueError("LOD base color differs from Blender receipt")
             texture = (raw_texture, size)
-        return manifest["scope"], levels, texture
+        frames = None
+        if version == ANIMATED:
+            frames = load_poses(archive, doc, manifest, levels)
+        return manifest["scope"], levels, texture, frames
+
+
+def load_poses(archive, receipt, manifest, levels):
+    from .lod_pose import restore_poses
+
+    digest = manifest["posesSha256"]
+    if (manifest["scope"] != "bind-pose" or not DIGEST.fullmatch(digest)
+            or not DIGEST.fullmatch(receipt["poseSha256"])):
+        raise ValueError("Unbound author LOD motion")
+    return restore_poses(levels, checked_json(archive, POSES, digest))
 
 
 def verified_levels(archive, rows, digests):

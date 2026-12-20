@@ -126,6 +126,36 @@ class PracticeBot:
         return report
 
 
+class TacticalBot(PracticeBot):
+    """用延迟的可见施法提示尝试一次守势，不探查真人动作队列或冷却。"""
+
+    CAST_EVENT = 2
+    GUARD_DISTANCE = 1.8
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.public_cast = deque(maxlen=DELAY)
+
+    def observe(self, previous):
+        super().observe(previous)
+        human = previous["actors"][0]["fields"]
+        self.public_cast.append((previous["tick"], bool(human["event"] & self.CAST_EVENT)))
+
+    def react(self, tick, observed, dx, dz):
+        past_tick, cast = self.public_cast[0]
+        # Base choose() resolves an already-visible strike before this optional tactic.
+        if ((past_tick, cast) == (observed, True) and hypot(dx, dz) <= self.GUARD_DISTANCE
+                and self.press(tick, observed, "guard")):
+            self.move = (0, 0)
+            return controls(0, 0, 4, 0, 0)
+        return super().react(tick, observed, dx, dz)
+
+    def report(self):
+        result = super().report()
+        result["kind"] = "local delayed movement, guard and warned strike"
+        return result
+
+
 class DefenseCourse(PracticeBot):
     """同一个可见预警陪练，课后逐次报告原生结果，不判定未出招或未确认命中。"""
 

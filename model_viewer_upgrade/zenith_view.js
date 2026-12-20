@@ -685,7 +685,8 @@ function updateCameraLod() {
     return false;
   }
   const {width, height} = painter.canvas;
-  const pixels = projectedLodPixels(state.view.lodBounds, studioCamera(painter), width, height);
+  const bounds = activeLodPose()?.bounds ?? state.view.lodBounds;
+  const pixels = projectedLodPixels(bounds, studioCamera(painter), width, height);
   const level = lodWithHysteresis(pixels, Number(selection.value));
   report.value = Number.isFinite(pixels) ? Math.round(pixels) + ' px · 最大投影边' : '近裁面 · 保留最高档';
   if (level === Number(selection.value)) {
@@ -702,6 +703,20 @@ function cameraChanged() {
   }
 }
 
+function activeLodPose() {
+  const frame = Number(byId('author-lod-pose').value);
+  return state.view?.lodPoses?.[frame];
+}
+
+function bindLodPoses(frames) {
+  const control = byId('author-lod-pose');
+  control.replaceChildren(new Option('静止绑定姿态', -1));
+  for (let i = 0; i < (frames?.length ?? 0); ++i) {
+    control.add(new Option('作者动作 ' + (i + 1), i));
+  }
+  byId('author-lod-pose-label').hidden = !frames;
+}
+
 function renderMesh() {
   if (!state.view) {
     return;
@@ -709,7 +724,12 @@ function renderMesh() {
   const choice = byId('mesh-version').value;
   let mesh = state.view[choice] || state.view.source;
   if (state.view.lod) {
-    mesh = state.view.lod[Number(byId('author-lod-level').value)];
+    const level = Number(byId('author-lod-level').value);
+    mesh = state.view.lod[level];
+    const pose = activeLodPose();
+    if (pose) {
+      mesh = {...mesh, ...pose.levels[level]};
+    }
   }
   if (painter) {
     painter.upload(mesh);
@@ -720,6 +740,9 @@ function renderMesh() {
   scope.value = mesh.sourceSha256 ? 'FE126 · 仅本机几何' : '原创几何样例';
   if (state.view.lod) {
     scope.value = state.view.lodScope === 'bind-pose' ? '作者 LOD · 静止绑定姿态' : '作者静态 LOD';
+    if (activeLodPose()) {
+      scope.value = '作者 LOD · 自有刚体姿势 DQS';
+    }
   }
 }
 
@@ -924,6 +947,7 @@ async function decodeLodTexture(descriptor) {
 function accepted(data, bitmap = null) {
   painter?.setAuthorTexture(bitmap);
   state.view = data;
+  bindLodPoses(data.lodPoses);
   byId('author-lod-control').hidden = !data.lod;
   byId('author-lod-level').value = '0';
   byId('author-lod-auto').checked = false;
@@ -991,6 +1015,11 @@ function bindMeshFiles() {
     renderMesh();
   });
   byId('author-lod-auto').addEventListener('change', cameraChanged);
+  byId('author-lod-pose').addEventListener('change', () => {
+    if (!updateCameraLod()) {
+      renderMesh();
+    }
+  });
 }
 
 function stopClip() {

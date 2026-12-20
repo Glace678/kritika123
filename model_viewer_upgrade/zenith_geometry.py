@@ -277,17 +277,32 @@ def load_motion(handler):
 def author_lod(raw):
     from zenith.mesh.lod_preview import load
 
-    scope, models, texture = load(raw)
+    scope, models, texture, frames = load(raw)
     frame = reference_frame(models[0].positions)
     levels = [packed(model, frame) for model in models]
     origin, span = frame
     normalized = (models[0].positions - origin) / span
     bounds = [normalized.min(axis=0).tolist(), normalized.max(axis=0).tolist()]
     result = dict(source=levels[0], refined=None, lod=levels, lodScope=scope, lodBounds=bounds)
+    if frames is not None:
+        result["lodPoses"] = [pose_view(levels, models, frame) for models in frames]
     if texture is not None:
         blob, size = texture
         result["lodTexture"] = dict(png=base64.b64encode(blob).decode("ascii"), size=size)
     return result
+
+
+def pose_view(levels, models, frame):
+    origin, span = frame
+    geometry = []
+    for level, model in zip(levels, models, strict=True):
+        points = (model.positions - origin) / span
+        code, _ = outline(model.positions, model.faces, model.normals)
+        geometry.append(dict(positions=points.ravel().tolist(), normals=model.normals.ravel().tolist(),
+                             oct=code.ravel().tolist()))
+    points = (models[0].positions - origin) / span
+    bounds = [points.min(axis=0).tolist(), points.max(axis=0).tolist()]
+    return dict(levels=geometry, bounds=bounds)
 
 
 def post(handler):

@@ -12,7 +12,7 @@ import time
 
 from zenith_pad import bindings
 from zenith_pad_audio import live_audio
-from zenith_pad_bot import DefenseCourse, PracticeBot
+from zenith_pad_bot import DefenseCourse, PracticeBot, TacticalBot
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost, load_round_ghost
 from zenith_pad_mount import LEFT_STICK, MountLean
@@ -165,6 +165,8 @@ def set_overlays(args, view, window, descriptor):
 def attach_practice_bot(args, window, view, native, descriptor, mounted):
     if getattr(args, "defense_course", False):
         bot = DefenseCourse(window)
+    elif getattr(args, "practice_tactics", False):
+        bot = TacticalBot(window)
     elif getattr(args, "practice_bot", False):
         bot = PracticeBot(window, getattr(args, "adaptive_bot", False))
     else:
@@ -381,6 +383,9 @@ def convert(args):
     complete = complete_match(args, second)
     if getattr(args, "adaptive_bot", False) and not getattr(args, "practice_bot", False):
         raise ValueError("adaptive movement requires --practice-bot")
+    if getattr(args, "practice_tactics", False):
+        if not getattr(args, "practice_bot", False) or getattr(args, "adaptive_bot", False):
+            raise ValueError("practice tactics requires --practice-bot without --adaptive-bot")
     course = getattr(args, "defense_course", False)
     if course and getattr(args, "practice_bot", False):
         raise ValueError("choose either --defense-course or --practice-bot")
@@ -481,6 +486,8 @@ def register(subparsers):
                         help="show the defense warning time on a verified authored floor, not its attack range")
     parser.add_argument("--defense-course", action="store_true",
                         help="local real timed-defense drill; right shoulder parries the warned strike")
+    parser.add_argument("--practice-tactics", action="store_true",
+                        help="let the local bot guard in response to past visible casts")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
     parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
     parser.add_argument("--parry-shoulder", action="store_true", help="opt in to right-shoulder local parry")
