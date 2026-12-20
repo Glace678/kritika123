@@ -3,6 +3,7 @@
 <style>
 body{background:#101722;color:#e7f0fc;font:16px system-ui;margin:2rem}
 canvas{background:#101824;width:100%;max-width:800px}
+[hidden]{display:none!important}
 label,output{display:block;margin:.55rem 0}
 input[type=range]{width:min(90vw,800px)}
 </style>
@@ -10,6 +11,7 @@ input[type=range]{width:min(90vw,800px)}
 <p><a href="/zenith/life">返回原惯性预览</a>。视觉胸骨、头骨与视线为自写骨架，
 原生只提供实际局部练习速度和动作标记。不开启时保留原姿态。</p>
 <label>选择本机导出 JSON <input id="life-file" type="file" accept=".json"></label>
+<label id="life-round-picker" hidden>本机练习局 <select id="life-round"></select></label>
 <label>只在非战斗添加呼吸、视线 <input id="life-on" type="checkbox" disabled></label>
 <label>60 Hz 原始 Tick <input id="life-frame" type="range" min="0" max="0" value="0" disabled></label>
 <button id="life-play" disabled>播放</button>

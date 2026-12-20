@@ -353,7 +353,7 @@ class GeometryViewport {
     const values = inputs.map(id => [byId(id).value, byId(id).checked]);
     const slots = state.dyeSlots;
     let dye = null;
-    if (slots && this.renderedMesh === slots.mesh) {
+    if (slotsMatchMesh(slots, this.renderedMesh)) {
       dye = [slots.mesh.sourceSha256, slots.sidecar, byId('slot-dye-active').checked, slots.colors];
     }
     const signature = JSON.stringify([profile, width, height, values, dye]);
@@ -464,7 +464,7 @@ class GeometryViewport {
 
   drawSlotDye(uniform) {
     const slots = state.dyeSlots;
-    if (this.detached || !slots || slots.mesh !== this.renderedMesh || state.motion ||
+    if (this.detached || !slotsMatchMesh(slots, this.renderedMesh) ||
         !byId('slot-dye-active').checked || byId('studio-camera').checked) {
       return false;
     }
@@ -632,6 +632,23 @@ function renderMesh() {
   scope.value = mesh.sourceSha256 ? 'FE126 · 仅本机几何' : '原创几何样例';
 }
 
+function authoredSlotToken(mesh) {
+  const motion = state.motion;
+  return motion && mesh?.sourceSha256 && motion.authorDyeSource === mesh.sourceSha256
+    ? motion.token : null;
+}
+
+function slotsMatchMesh(slots, mesh) {
+  if (!slots || !mesh) {
+    return false;
+  }
+  if (!slots.motionToken) {
+    return !state.motion && slots.mesh === mesh;
+  }
+  return mesh === state.view?.source && authoredSlotToken(mesh) === slots.motionToken &&
+    mesh.sourceSha256 === slots.mesh.sourceSha256 && mesh.triangles === slots.mesh.triangles;
+}
+
 function clearSlots() {
   dyeSelection++;
   state.dyeSlots = null;
@@ -677,6 +694,7 @@ function checkedSlots(data, mesh) {
 async function loadSlots(event) {
   const file = event.target.files[0];
   const mesh = state.view?.source;
+  const motionToken = authoredSlotToken(mesh);
   clearSlots();
   const selection = dyeSelection;
   if (!file) {
@@ -694,10 +712,12 @@ async function loadSlots(event) {
     if (selection !== dyeSelection) {
       return;
     }
-    if (mesh !== state.view?.source || state.motion) {
+    const current = state.view?.source;
+    if (motionToken ? authoredSlotToken(current) !== motionToken : current !== mesh || state.motion) {
       throw Error('加载期间已切换网格或动作。');
     }
-    state.dyeSlots = {...checkedSlots(data, mesh), sidecar, colors: data.slots.map(() => null), version: 0};
+    state.dyeSlots = {...checkedSlots(data, mesh), motionToken, sidecar,
+      colors: data.slots.map(() => null), version: 0};
     for (const id of ['slot-preset-file', 'slot-preset-save', 'slot-preset-reset']) {
       byId(id).disabled = false;
     }
@@ -739,7 +759,7 @@ function changeSlot(id) {
 
 function saveSlotPreset() {
   const slots = state.dyeSlots;
-  if (!slots || painter?.renderedMesh !== slots.mesh || state.motion) {
+  if (!slotsMatchMesh(slots, painter?.renderedMesh)) {
     return;
   }
   const body = JSON.stringify({schema: 'zenith-author-dye-preset-v1', mesh: slots.mesh.sourceSha256,
@@ -778,7 +798,7 @@ async function importSlotPreset(file) {
     if (slots !== state.dyeSlots || slots.version !== request) {
       return;
     }
-    if (painter?.renderedMesh !== slots.mesh || state.motion || doc.schema !== 'zenith-author-dye-preset-v1' ||
+    if (!slotsMatchMesh(slots, painter?.renderedMesh) || doc.schema !== 'zenith-author-dye-preset-v1' ||
         doc.mesh !== slots.mesh.sourceSha256 || doc.sidecar !== slots.sidecar || typeof doc.active !== 'boolean' ||
         !Array.isArray(doc.colors) || doc.colors.length !== slots.colors.length ||
         doc.colors.some(c => c !== null && (typeof c !== 'string' || !/^#[0-9a-f]{6}$/.test(c)))) {
@@ -895,9 +915,17 @@ function toggleClip() {
   queueClip(clipPlayback, clipPlayback.interval);
 }
 
+function slotsMatchOnMotion(slots, mesh) {
+  return Boolean(slots.motionToken && authoredSlotToken(mesh) === slots.motionToken &&
+    mesh.sourceSha256 === slots.mesh.sourceSha256 && mesh.triangles === slots.mesh.triangles);
+}
+
 function motionAccepted(data) {
   const current = data.motion;
   state.motion = current;
+  if (state.dyeSlots && !slotsMatchOnMotion(state.dyeSlots, data.source)) {
+    clearSlots();
+  }
   byId('motion-play').disabled = current.frames < 2;
   if (current.photoAction) {
     photoMotions.delete(current.photoAction);
@@ -931,6 +959,7 @@ async function selectMotion(event, author = false) {
     return;
   }
   const generation = ++state.generation;
+  clearSlots();
   clearFaceForLoad();
   state.motion = null;
   state.file = null;
@@ -957,6 +986,7 @@ async function selectMotion(event, author = false) {
 async function chooseRecovered() {
   stopClip();
   const generation = ++state.generation;
+  clearSlots();
   clearFaceForLoad();
   state.motion = null;
   state.file = null;
@@ -1469,7 +1499,12 @@ function controls() {
     }
   });
   byId('recover-motion').addEventListener('click', chooseRecovered);
-  byId('mesh-version').addEventListener('change', renderMesh);
+  byId('mesh-version').addEventListener('change', () => {
+    if (state.dyeSlots?.motionToken && byId('mesh-version').value !== 'source') {
+      clearSlots();
+    }
+    renderMesh();
+  });
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
   byId('face-tab').addEventListener('click', () => switchScene('face'));
   const controls = ['outline', 'meshlet', 'rotation', 'tilt', 'roll',

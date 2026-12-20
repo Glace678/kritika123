@@ -103,6 +103,9 @@ class StartEdges:
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
     restart = StartEdges(devices) if descriptor.get("restartOnStart") else None
+    if descriptor.get("parryShoulder", False):
+        for seat in devices:
+            seat.parry_enabled = True
     initial = start_seats(devices, window)
     complete = descriptor.get("complete_local_match", False)
     total = 0
@@ -167,6 +170,8 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
     with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
+        if getattr(args, "parry_shoulder", False):
+            descriptor["parryShoulder"] = True
         if complete:
             descriptor["complete_local_match"] = True
         if getattr(args, "restart_on_start", False):
@@ -322,6 +327,9 @@ def convert(args):
     if getattr(args, "practice_bot", False):
         check_bot(args, second, complete, ghost_source)
     restart = getattr(args, "restart_on_start", False)
+    shoulder = getattr(args, "parry_shoulder", False)
+    if shoulder and (second is None or args.input is not None or not args.arena or complete):
+        raise ValueError("right shoulder parry requires ordinary local dual-controller --arena")
     if getattr(args, "show_mount_lean", False) and (complete or args.input is not None or not args.arena):
         raise ValueError("mount lean requires ordinary local --arena practice")
     if getattr(args, "live_style", False) and (complete or args.input is not None or not args.arena):
@@ -336,7 +344,7 @@ def convert(args):
         events, descriptor, rumble, observer, sound, camera, style_view, bot = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
                           opponent_skills=second, sound=sound, complete=complete, camera=camera,
-                          restart=restart, style_view=style_view, bot=bot)
+                          restart=restart, style_view=style_view, bot=bot, shoulder=shoulder)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -395,4 +403,5 @@ def register(subparsers):
                         help="show first-party leaning sled in the arena")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
     parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
+    parser.add_argument("--parry-shoulder", action="store_true", help="opt in to right-shoulder local parry")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

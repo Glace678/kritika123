@@ -14,6 +14,7 @@ const GOLD = [1., .75, .18];
 const GRID = [.27, .38, .50];
 const LIMIT = 384 * 1024;
 let data;
+let rounds;
 let track;
 let stamps;
 let epoch = 0;
@@ -36,16 +37,36 @@ function verify(data) {
   const digests = [data.clipSha256, data.nativeSha256, data.framesSha256];
   requireView(digests.every(value => typeof value === 'string' && SHA.test(value)));
   requireView(Array.isArray(data.frames) && data.frames.length >= 1 && data.frames.length <= 600);
-  data.frames.forEach((frame, index) => {
+  verifyFrames(data.frames, false);
+  return data;
+}
+
+function verifyFrames(frames, round) {
+  frames.forEach((frame, index) => {
     requireView(Number.isSafeInteger(frame.tick) && frame.tick >= 0 && frame.tick <= 5184000);
-    requireView(frame.tick === data.frames[0].tick + index);
+    requireView(frame.tick === frames[0].tick + index);
     requireView(typeof frame.sha256 === 'string' && SHA.test(frame.sha256));
     requireView(Array.isArray(frame.actors) && frame.actors.length === 2);
     for (const actor of frame.actors) {
       requireView(vector(actor.position, 32) && vector(actor.velocity, 64) && typeof actor.combat === 'boolean');
+      if (round) {
+        requireView(Number.isSafeInteger(actor.hp) && actor.hp >= 0 && actor.hp <= 10000 &&
+          Number.isSafeInteger(actor.event) && actor.event >= 0 && actor.event <= 0xffffffff);
+      }
     }
   });
-  return data;
+}
+
+function verifyRounds(record) {
+  requireView(record.hz === 60 && record.rated === false && Array.isArray(record.rounds) &&
+    record.rounds.length >= 1 && record.rounds.length <= 3600);
+  let remaining = 3600;
+  for (const {frames} of record.rounds) {
+    requireView(Array.isArray(frames) && frames.length >= 1 && frames.length <= remaining && frames[0].tick === 1);
+    remaining -= frames.length;
+    verifyFrames(frames, true);
+  }
+  return record.rounds;
 }
 
 function add(a, b) {
@@ -167,7 +188,9 @@ function render(index) {
   const details = actors.map((actor, i) =>
     '席 ' + (i + 1) + ' Δ' + (actor.breath * 1000).toFixed(1) + ' mm／' +
     '模拟心率 ' + Math.round(actor.heart) + '／权重 ' + actor.weight);
-  get('report').value = 'Tick ' + frame.tick + ' · ' + details.join(' · ');
+  const health = rounds ? 'HP ' + frame.actors.map(actor => actor.hp).join(' / ') +
+    ' · 事件 ' + frame.actors.map(actor => actor.event).join(' / ') + ' · ' : '';
+  get('report').value = 'Tick ' + frame.tick + ' · ' + health + details.join(' · ');
 }
 
 function current() {
@@ -187,29 +210,47 @@ async function load(file) {
   const version = ++epoch;
   stop();
   data = null;
+  rounds = null;
+  get('round-picker').hidden = true;
+  get('round').replaceChildren();
   track = null;
   stamps = null;
   draw(null);
   freezeControls(true);
   get('source').value = '';
   try {
-    requireView(file && file.size >= 1 && file.size <= LIMIT);
-    const record = verify(JSON.parse(await file.text()));
+    requireView(file && file.size >= 1 && file.size <= 2 * 1024 * 1024);
+    const record = JSON.parse(await file.text());
     if (version !== epoch) {
       return;
     }
-    data = record;
-    track = buildTrack(data.frames);
-    stamps = trackStamps(data.frames);
-    get('frame').max = String(data.frames.length - 1);
-    freezeControls(false);
-    get('source').value = '真实练习时钟 60 Hz · DLR1 SHA-256 ' + data.clipSha256;
-    render(0);
+    if (record.schema === 'zenith-local-round-view-v1') {
+      rounds = verifyRounds(record);
+      rounds.forEach((_, index) => get('round').add(new Option('第 ' + (index + 1) + ' 局', index)));
+      get('round-picker').hidden = false;
+      get('source').value = '本机导出 · 离线练习不计分 · 浏览器只核对文件格式';
+      setFrames(rounds[0]);
+    } else {
+      requireView(file.size <= LIMIT);
+      verify(record);
+      get('source').value = '真实练习时钟 60 Hz · DLR1 SHA-256 ' + record.clipSha256;
+      setFrames(record);
+    }
   } catch {
     if (version === epoch) {
       get('report').value = '本机记录无效，已清空。';
     }
   }
+}
+
+function setFrames(record) {
+  stop();
+  data = record;
+  track = buildTrack(data.frames);
+  stamps = trackStamps(data.frames);
+  get('frame').max = String(data.frames.length - 1);
+  freezeControls(false);
+  render(0);
 }
 
 function play() {
@@ -244,6 +285,7 @@ try {
     stop();
     current();
   });
+  get('round').addEventListener('change', () => setFrames(rounds[Number(get('round').value)]));
   get('on').addEventListener('change', current);
   get('trails').addEventListener('change', current);
   get('play').addEventListener('click', play);

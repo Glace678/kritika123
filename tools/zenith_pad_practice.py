@@ -10,7 +10,7 @@ from dataclasses import asdict
 from hashlib import sha256
 
 from zenith_duel_axes import world_xyz
-from zenith_pad import Pad, active
+from zenith_pad import Edge, Pad, active
 from zenith_pad_style import LiveStyle
 from zenith_pad_feedback import ConfirmedFeedback, MAX_DURATION_MS, compose_feedback
 from zenith_physics import integer
@@ -19,7 +19,8 @@ from zenith_practice_tape import TICKS
 
 SKILL = 1
 DODGE = 2
-REQUESTS = {"dodge": DODGE, "attack": SKILL, "lift": SKILL, "skill": SKILL}
+PARRY = 4
+REQUESTS = {"parry": PARRY, "dodge": DODGE, "attack": SKILL, "lift": SKILL, "skill": SKILL}
 CAPACITY = 64
 RESTART = object()
 
@@ -80,9 +81,38 @@ def update(pad, event, *, swapping=False):
 
 
 class Seat:
-    def __init__(self, skills):
+    def __init__(self, skills, shoulder=False):
         self.pad = Pad(skills)
         self.queue = deque()
+        self.shoulder = shoulder
+        self.parry_held = True
+        self.parry_edge = None
+
+    def shoulder_actions(self, down):
+        if type(down) is not bool:
+            raise ValueError("invalid right shoulder state")
+        if not down:
+            self.parry_held = False
+            edge, self.parry_edge = self.parry_edge, None
+            return (edge.end("up"),) if edge is not None else ()
+        fresh = not self.parry_held
+        self.parry_held = True
+        if not fresh or not self.pad.enabled or not self.pad.armed:
+            return ()
+        self.pad.serial += 1
+        self.parry_edge = Edge(self.pad.serial, "rb", "parry", 0, 0, "down")
+        return (self.parry_edge,)
+
+    def actions(self, event, swapping):
+        if self.shoulder and len(event) == 2 and event[0] == "parry":
+            return self.shoulder_actions(event[1])
+        actions = update(self.pad, event, swapping=swapping)
+        if self.shoulder and event == ("focus", False):
+            self.parry_held = True
+            if self.parry_edge is not None:
+                actions += (self.parry_edge.end("cancel"),)
+                self.parry_edge = None
+        return actions
 
     def collect(self, events):
         if not isinstance(events, (tuple, list)):
@@ -94,7 +124,7 @@ class Seat:
         edges = []
         discarded = []
         for index, event in enumerate(events):
-            actions = update(self.pad, event, swapping=index in conflicts)
+            actions = self.actions(event, index in conflicts)
             if not self.pad.enabled:
                 discarded.extend(edge.serial for edge in self.queue)
                 self.queue.clear()
@@ -237,7 +267,8 @@ def play(
 
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
-    opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None
+    opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None,
+    shoulder=False
 ):
     from zenith_round_replay import SCHEMA, capture_round
 
@@ -245,8 +276,8 @@ def practice(
     archived = []
     source = iter(sources)
     while True:
-        participant = Seat(skills)
-        opponent = Seat(opponent_skills) if opponent_skills is not None else None
+        participant = Seat(skills, shoulder)
+        opponent = Seat(opponent_skills, shoulder) if opponent_skills is not None else None
         feedback = FeedbackTrack(config) if config else None
         style = LiveStyle(style_view) if style_view is not None else None
         if rumble is not None and feedback is None:

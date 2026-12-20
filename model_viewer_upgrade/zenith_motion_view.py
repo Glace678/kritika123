@@ -11,6 +11,8 @@ import secrets
 import time
 import zipfile
 
+from numpy import array_equal
+
 from zenith.mesh.dqs import deform
 from zenith.mesh.face_capture import FACE_BONE, FACE_CLIP, FACE_MESH, HEAD, capture_list
 from zenith.mesh.face_rig import reconstruct
@@ -96,10 +98,14 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
         scope = "verified dependencies for original face only; no full-body, game engine or authored lighting"
     else:
         scope = "verified offline skinning preview, not a change to the game"
+    dye_source = None
+    if motion.report.get("authorFlat") and mode == "dqs" and array_equal(body.faces, motion.source.faces):
+        dye_source = motion.report["sourceSha256"]["mesh"]
     return {"source": geometry(body, reference), "refined": geometry(transformed, reference),
             "scope": scope, "audit": audit,
             "motion": {"token": token, "fps": motion.fps, "frame": frame,
-                       "frames": motion.report["frames"], "method": mode, "faceOnly": face_only}}
+                       "frames": motion.report["frames"], "method": mode, "faceOnly": face_only,
+                       "authorDyeSource": dye_source}}
 
 
 
