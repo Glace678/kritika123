@@ -8,6 +8,7 @@ const MAX_FILE = 256 * 1024;
 const SHA = /^[0-9a-f]{64}$/;
 const field = id => document.getElementById('dojo-' + id);
 const toggle = field('overlay');
+const warning = field('warning');
 const slider = field('tick');
 const button = field('play');
 let view = null;
@@ -80,6 +81,25 @@ function checkRecord(raw) {
   return raw;
 }
 
+function findWarnings(raw) {
+  const windows = [];
+  if (raw.schema !== 'kritika-dojo-overlay-defense-v1') {
+    return windows;
+  }
+  let end = 0;
+  for (const {tick, defense, seats} of raw.frames) {
+    if (!defense || defense.warningTick === undefined) {
+      continue;
+    }
+    const start = defense.warningTick;
+    requireRecord(count(start, tick) && start > end && start >= raw.frames[0].tick && tick - start === 22);
+    requireRecord(seats[1].cast && ['hit', 'parried'].includes(defense.result));
+    windows.push({start, tick});
+    end = tick;
+  }
+  return windows;
+}
+
 function stop() {
   if (request !== null) {
     cancelAnimationFrame(request);
@@ -119,7 +139,9 @@ function render(index) {
   ].join(' · ');
   if (toggle.checked) {
     const bounds = data.schema !== 'kritika-dojo-overlay-v1' && data.limits.relativeCast;
-    view?.draw(frame, data.limits.contactRim, bounds);
+    const active = warning.checked &&
+      data.windows.some(span => span.start <= frame.tick && frame.tick < span.tick);
+    view?.draw(frame, data.limits.contactRim, bounds, active);
   } else {
     view?.draw(null);
   }
@@ -129,18 +151,20 @@ async function load(file) {
   const version = ++epoch;
   stop();
   data = null;
-  toggle.checked = false;
-  toggle.disabled = slider.disabled = button.disabled = true;
+  toggle.checked = warning.checked = false;
+  warning.disabled = toggle.disabled = slider.disabled = button.disabled = true;
   view?.draw(null);
   field('source').value = '';
   field('report').value = '正在读取本机记录；旧时间轴已清空。';
   try {
     requireRecord(file && file.size > 0 && file.size <= MAX_FILE);
     const verified = checkRecord(JSON.parse(await file.text()));
+    const windows = findWarnings(verified);
     if (version !== epoch) {
       return;
     }
-    data = verified;
+    data = {...verified, windows};
+    warning.disabled = !windows.length;
     slider.max = String(data.frames.length - 1);
     toggle.disabled = slider.disabled = button.disabled = false;
     const source = data.source;
@@ -182,6 +206,7 @@ try {
   view.draw(null);
   field('file').addEventListener('change', event => load(event.target.files[0]));
   toggle.addEventListener('change', () => render(selected));
+  warning.addEventListener('change', () => render(selected));
   slider.addEventListener('input', () => {
     stop();
     render(Number(slider.value));

@@ -11,6 +11,9 @@ label, output {display:block; margin:.5rem 0} input[type=range] {width:min(90vw,
 拖动时间轴或用方向键逐帧查看原生招架、受击与 HP。</p>
 <label>打开本机诊断 JSON <input type="file" id="dojo-file" accept=".json"></label>
 <label>显示调试线框 <input type="checkbox" id="dojo-overlay" disabled></label>
+<label>重建已确认出招前 22 Tick 的作者平地 SDF 提示 <input type="checkbox" id="dojo-warning" disabled></label>
+<p>橙环是离线重建：仅由第二席原生出招及玩家招架或受击结果计算，不读取记录里的预警时间。
+环心随第二席原生位置；半径仅用于阅读，不是原伤害体积。浏览器只检查导出数据结构。</p>
 <label>真实 60 Hz Tick 时间轴 <input type="range" id="dojo-tick" min="0" max="0" value="0" disabled></label>
 <button id="dojo-play" disabled>播放</button>
 <output id="dojo-report" role="status">尚无记录，线框默认关闭。</output>

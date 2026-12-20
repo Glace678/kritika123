@@ -14,6 +14,7 @@ from zenith_physics import bind
 from zenith_physics_duel import SIZE, configure, decode, duel
 from zenith_physics_replay import LIMIT, play, setup
 from zenith_round_replay import capture_round
+from zenith_pad_bot import WARNING_TICKS
 
 
 NATIVE_LIMIT = 8 * 1024 * 1024
@@ -124,6 +125,20 @@ class DefenseFrames:
         self.raw.update(raw)
 
 
+def threat_windows(rows):
+    end = 0
+    for closing in rows:
+        tick = closing["tick"]
+        opened = tick - WARNING_TICKS
+        result = closing["defense"]
+        if opened <= end or result is None or result["result"] not in ("hit", "parried"):
+            continue
+        if closing["seats"][1]["cast"]:
+            # Author replay reconstruction, never an asserted live warning timestamp.
+            result["warningTick"] = opened
+            end = tick
+
+
 def read_defense(path, source_sha, library, expected):
     source = local_input(path, LIVE_RECORD_LIMIT)
     require(SHA.fullmatch(source_sha) and sha256(source).hexdigest() == source_sha, "本机练习记录摘要不符")
@@ -139,6 +154,7 @@ def read_defense(path, source_sha, library, expected):
     witness = duel(api, dict(uids=data["uids"], frames=segment["frames"]), observe=observed)
     require(witness["sha256_by_tick"] == segment["sha256_by_tick"], "本机练习帧与原始摘要不符")
     artifact(library, expected)
+    threat_windows(observed.frames)
     limits = dict(contactRim=COLLISION_RIM, hitObb=False, hurtCapsule=False)
     shape = relative_cast_bounds(api.library)
     if shape is not None:

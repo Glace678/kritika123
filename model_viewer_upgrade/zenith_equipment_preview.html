@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- 【模块职责】展示已授权的离线普通装备预设记录。
+【上游入口与下游输出】固定快照读取；两份输入分别显示当前定义、目标定义和动作。
+【线程模型与不变量】不写文件或存档；切换记录只替换当前表格。
+【安全修改指南】不收集角色、账号、UID、文件路径或套用请求。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>普通装备预设 · 只读</title>
+<link rel="stylesheet" href="/zenith-ui.css">
+</head>
+<body><main>
+<header><h1>普通装备预设 · 只读</h1><a href="/zenith">返回工坊</a></header>
+<p>本页只显示导出时的装备定义和拟议动作。两份记录不保证属于同一角色，也不证明已套用。
+不读取账号、装备实例或背包空间；如确需套用，请在停服后单独使用 EquipmentPresetCopy。</p>
+<p>启动工坊时用 <code>--equipment-preview TSV SHA256</code> 固定记录；
+可另加 <code>--equipment-preview-compare TSV SHA256</code> 固定第二份记录。</p>
+<output id="equipment-preview-status" role="status">正在读取本机配置……</output>
+<label id="equipment-preview-choice" hidden>查看记录 <select id="equipment-preview-record"></select></label>
+<table id="equipment-preview-table" hidden>
+<caption>11 个普通装备槽点</caption>
+<thead><tr><th scope="col">槽点</th><th scope="col">当前定义</th>
+<th scope="col">目标定义</th><th scope="col">预览动作</th></tr></thead>
+<tbody id="equipment-preview-rows"></tbody></table>
+</main><script type="module" src="/zenith-equipment-preview.js"></script></body></html>

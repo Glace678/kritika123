@@ -19,6 +19,7 @@ import zenith_geometry
 import zenith_dojo
 import zenith_life_replay_routes as life_replay_page
 import zenith_recipes
+import zenith_equipment_preview
 import zenith_jewel_preview
 import zenith_stream_map
 import zenith_author_walk
@@ -66,7 +67,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if zenith_dojo.get(self):
             return
-        if zenith_recipes.get(self) or zenith_shutter.get(self) or zenith_geometry.get(self):
+        if zenith_equipment_preview.get(self) or zenith_recipes.get(self):
+            return
+        if zenith_shutter.get(self) or zenith_geometry.get(self):
             return
         if self.path == "/":
             return self.reply((ROOT / "p9.html").read_bytes(), "text/html; charset=utf-8")
@@ -128,7 +131,8 @@ class WorkshopServer(HTTPServer):
 
 
 def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None,
-           stream_map=None, author_walk=None, jewel=None, motion_kib=None, boss_source=None):
+           stream_map=None, author_walk=None, jewel=None, motion_kib=None, boss_source=None,
+           equipment_preview=None):
     if motion_kib is not None and not 1 <= motion_kib <= 65536:
         raise ValueError("Motion budget must be 1–65536 KiB")
     try:
@@ -149,6 +153,7 @@ def server(port=0, recovery=None, expressions=None, face_material=None, recipes=
     app.zenith_expressions = expressions
     app.zenith_face_material = face_material
     app.zenith_recipes = recipes
+    app.zenith_equipment_preview = equipment_preview
     app.zenith_jewel = jewel
     app.zenith_settlement = settlement
     app.zenith_boss_source = boss_source
@@ -185,6 +190,7 @@ def argument_parser():
     parser.add_argument("--settlement-source", type=Path)
     parser.add_argument("--settlement-source-sha256")
     parser.add_argument("--boss-source", nargs=3, metavar=("REPORT", "SHA256", "ITEM"))
+    zenith_equipment_preview.arguments(parser)
     zenith_stream_map.arguments(parser)
     zenith_author_walk.arguments(parser)
     parser.add_argument("--cut-library", type=Path, help="Local opt-in Linux production cut library")
@@ -198,6 +204,15 @@ def configure_workshop_maps(args):
     stream = zenith_stream_map.configure(*zenith_stream_map.options(args))
     author = zenith_author_walk.configure(args)
     return zenith_stream_map.bind_author_walk(stream, author, args.stream_map_author_walk), author
+
+
+def configured_readonly_views(args):
+    return zenith_recipes.configure_workshop(args), zenith_equipment_preview.configure(args)
+
+
+def uses_workshop_sources(args):
+    return (args.settlement_source or args.settlement_source_sha256 or args.boss_source
+            or args.equipment_preview or args.equipment_preview_compare)
 
 
 def main():
@@ -217,7 +232,7 @@ def main():
         recovery = authority(*scope)
     if args.photo8k is not None:
         cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
-        source_args = args.settlement_source or args.settlement_source_sha256 or args.boss_source
+        source_args = uses_workshop_sources(args)
         workshop_args = args.port or zenith_recipes.arguments_used(args) or cut_args or source_args
         author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
         if (args.temporal_photo or workshop_args or author_walk_args or args.stream_map_author_walk
@@ -239,7 +254,7 @@ def main():
         expressions = configure(args.expressions, args.expression_bindings)
         material = configure_material(args.face_material, expressions)
         jewel = zenith_jewel_preview.configure(args.jewel_source, args.jewel_static)
-        recipes = zenith_recipes.configure_workshop(args)
+        recipes, equipment_preview = configured_readonly_views(args)
         settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
         boss_source = zenith_recipes.configure_boss_source(args.boss_source)
         stream_map, author_walk = configure_workshop_maps(args)
@@ -250,7 +265,7 @@ def main():
         parser.error("--motion-cache-kib must be 1–65536 KiB")
     app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
                  stream_map=stream_map, author_walk=author_walk, jewel=jewel,
-                 motion_kib=args.motion_cache_kib, boss_source=boss_source)
+                 motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
     with app:
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)
