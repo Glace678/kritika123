@@ -121,3 +121,43 @@ class PracticeBot:
         if self.adaptive is not None:
             report["adaptation"] = self.adaptive.report()
         return report
+
+
+class DefenseCourse(PracticeBot):
+    """同一个可见预警陪练，课后逐次报告原生结果，不判定未出招或未确认命中。"""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.results = []
+
+    def accepted(self, before, after):
+        if not self.events:
+            return
+        action = self.events[-1]
+        if action["tick"] != after["tick"] or action["action"] != "attack":
+            return
+        prior = before["actors"][0]["fields"]
+        actor = after["actors"][0]["fields"]
+        opponent = after["actors"][1]["fields"]
+        self.results.append(dict(tick=after["tick"], warningTick=action["warningTick"],
+                                 hpBefore=prior["hp"], hpAfter=actor["hp"], guard=actor["guard"],
+                                 playerEvent=actor["event"], opponentEvent=opponent["event"],
+                                 evadeDelta=after["counts"]["evades"] - before["counts"]["evades"]))
+
+    def caption(self):
+        if not self.results:
+            return " | Defense: Right shoulder to parry"
+        row = self.results[-1]
+        if row["hpAfter"] < row["hpBefore"]:
+            outcome = f"Hit, {row['hpBefore'] - row['hpAfter']} HP lost"
+        elif row["guard"] and row["playerEvent"] & 4 and row["evadeDelta"] == 1:
+            outcome = "Parried"
+        else:
+            outcome = "No confirmed hit or parry"
+        return f" | Defense frame {row['tick']}: {outcome}"
+
+    def report(self):
+        result = super().report()
+        result["kind"] = "local timed-defense course"
+        result["defenseAttempts"] = self.results
+        return result

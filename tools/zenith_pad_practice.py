@@ -205,10 +205,21 @@ def take_opponent(opponent, actors, batch, report):
     return word
 
 
+def live_rumble(rumble, feedback, seat, batch, report):
+    if rumble is None:
+        return
+    if any(event[0] == "focus" and not event[1] for event in batch) or not seat.pad.enabled:
+        feedback.history.clear()
+        rumble.frame(None)
+    else:
+        rumble.frame(report["feedback"]["requested_motors"])
+
+
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
     opponent=None, sound=None, complete=False, camera=None, style=None, bot=None
 ):
+    accept_defense = getattr(bot, "accepted", None)
     previous, _ = snapshot(native, handle, 0)
     observations = []
     frames = []
@@ -227,15 +238,12 @@ def play(
         if not native.kpu_duel_step(handle, word, other_word):
             raise ValueError(f"practice rejected frame {tick}")
         current, digest = snapshot(native, handle, tick)
+        if accept_defense is not None:
+            accept_defense(previous, current)
         report["tick"] = tick
         if feedback:
             report["feedback"] = feedback.observe(previous, current)
-        if rumble is not None:
-            if any(event[0] == "focus" and not event[1] for event in batch) or not seat.pad.enabled:
-                feedback.history.clear()
-                rumble.frame(None)
-            else:
-                rumble.frame(report["feedback"]["requested_motors"])
+        live_rumble(rumble, feedback, seat, batch, report)
         if sound is not None:
             enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
             blurred = any(event[0] == "focus" and not event[1] for event in batch)

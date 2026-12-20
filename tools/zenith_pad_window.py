@@ -262,6 +262,9 @@ class ArenaView:
             self.frame_data.take(snapshot, self.window.focused())
             self.frame_data.draw(self)
             data_label = self.frame_data.caption()
+        course = getattr(self.bot, "caption", None)
+        if course is not None:
+            data_label += course()
         status = (hp, scores, self.window.focused(), self.style, data_label)
         if status != self.label:
             self.label = status

@@ -19,6 +19,7 @@ const meshSwitch = document.querySelector("#stream-mesh");
 const warningSwitch = document.querySelector("#stream-warning");
 const climateSwitch = document.querySelector("#stream-climate");
 const ddsStatus = document.querySelector("#stream-dds-status");
+const reflectionSwitch = document.querySelector("#stream-reflection");
 const climateStatus = document.querySelector("#stream-climate-status");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
@@ -40,7 +41,7 @@ function shader(gl, kind, source) {
 }
 
 function meshSetup() {
-    const gl = meshCanvas.getContext("webgl2", {preserveDrawingBuffer: true});
+    const gl = meshCanvas.getContext("webgl2", {preserveDrawingBuffer: true, stencil: true});
     if (!gl) {
         throw new Error("local WebGL2 unavailable");
     }
@@ -65,9 +66,19 @@ uniform bool climate;
 uniform vec3 sky;
 uniform vec3 weather;
 uniform float illuminance;
+uniform bool reflected;
+uniform vec3 objectToEye;
+uniform float wetness;
 out vec4 o;
 void main() {
     vec3 albedo = textured ? texture(skin,coordinates.xy / coordinates.z).rgb : c;
+    if (reflected) {
+        vec3 sight = objectToEye - surface.xyz / coordinates.z;
+        float facing = clamp(abs(sight.y) / max(length(sight),.001),0.,1.);
+        float schlick = .04 + .96 * pow(1.-facing,5.);
+        o = vec4(albedo, wetness * schlick);
+        return;
+    }
     vec3 color = albedo;
     if (warning && surface.w > 0.0) {
         vec2 local = surface.xz / surface.w;
@@ -110,7 +121,10 @@ void main() {
     const sky = gl.getUniformLocation(program, "sky");
     const weather = gl.getUniformLocation(program, "weather");
     const illuminance = gl.getUniformLocation(program, "illuminance");
-    return {gl, buffer, climate, sky, weather, illuminance, color: gl.getUniformLocation(program, "c"),
+    return {gl, buffer, climate, sky, weather, illuminance,
+        reflected: gl.getUniformLocation(program, "reflected"),
+        objectToEye: gl.getUniformLocation(program, "objectToEye"),
+        wetness: gl.getUniformLocation(program, "wetness"), color: gl.getUniformLocation(program, "c"),
         warning: gl.getUniformLocation(program, "warning"), scar: gl.getUniformLocation(program, "scar"),
         textured: gl.getUniformLocation(program, "textured")};
 }
@@ -128,13 +142,15 @@ function clearMeshes() {
     }
 }
 
-function meshTriangles(entry, project, markedTriangle) {
-    const projected = entry.vertices.map(project);
+function meshTriangles(entry, project, markedTriangle, reflectionY = null) {
+    const vertices = reflectionY === null ? entry.vertices :
+        entry.vertices.map(([x, y, z]) => [x, 2 * reflectionY - y, z]);
+    const projected = vertices.map(project);
     const data = [];
     for (let index = 0; index < entry.indices.length; index += 3) {
         const ids = entry.indices.slice(index, index + 3);
         const points = ids.map(i => projected[i]);
-        const world = ids.map(i => entry.vertices[i]);
+        const world = ids.map(i => vertices[i]);
         const normal = cross(delta(world[1], world[0]), delta(world[2], world[0]));
         const ground = normal[1] > .8 * Math.hypot(...normal);
         if (view.value === "perspective" && points.some(point => point[2] <= .01)) {
@@ -145,15 +161,16 @@ function meshTriangles(entry, project, markedTriangle) {
             const weight = view.value === "perspective" ? 1 / depth : 1;
             const local = delta(world[i], entry.position);
             const uv = entry.texture?.uv[ids[i]] ?? [0, 0];
+            const vertical = reflectionY === null ? Number(marked) : local[1];
             data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03),
-                local[0] * weight, Number(marked) * weight, local[2] * weight, ground ? weight : 0,
+                local[0] * weight, vertical * weight, local[2] * weight, ground ? weight : 0,
                 uv[0] * weight, uv[1] * weight, weight);
         }
     }
     return new Float32Array(data);
 }
 
-function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
+function drawMeshes(meshes, project, marksMeshIndex, atmosphere, eye) {
     if (!meshSwitch.checked || !meshes.length) {
         clearMeshes();
         return;
@@ -178,6 +195,9 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
         gl.uniform1i(textured, Number(image !== null));
         gl.drawArrays(gl.TRIANGLES, 0, points.length / 10);
     }
+    if (reflectionSwitch.checked && atmosphere?.wetness > 0 && eye) {
+        reflectWetGround(meshSurface, meshes, project, atmosphere.wetness, eye);
+    }
     const dds = meshes.filter(entry => entry.texture?.dxt1);
     const uploaded = dds.filter(entry => liveTextures.get(entry.texture)).length;
     ddsStatus.textContent = "";
@@ -185,6 +205,65 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
         ddsStatus.textContent = dxt1Status(dds, uploaded);
     }
     meshCanvas.hidden = false;
+}
+
+function mirrorEntries(meshes, floor) {
+    return meshes.filter(entry => entry !== floor && entry.vertices.every(point => point[1] >= floor.reflectorY)
+        && entry.vertices.some(point => point[1] > floor.reflectorY));
+}
+
+function drawMirrors(target, instances, eye) {
+    const {gl, color, textured, objectToEye} = target;
+    for (const {entry, vertices, tint, image} of instances) {
+        gl.uniform3fv(objectToEye, delta(eye, entry.position));
+        gl.uniform3fv(color, tint);
+        gl.uniform1i(textured, Number(image !== null));
+        gl.bindTexture(gl.TEXTURE_2D, image);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STREAM_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 10);
+    }
+}
+
+function visibleFloorStencil(gl, points) {
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.colorMask(false, false, false, false);
+    gl.depthMask(false);
+    gl.depthFunc(gl.EQUAL);
+    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STREAM_DRAW);
+    gl.drawArrays(gl.TRIANGLES, 0, points.length / 10);
+    gl.stencilFunc(gl.EQUAL, 1, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+}
+
+function reflectWetGround(target, meshes, project, wetness, eye) {
+    const {gl, reflected, wetness: amount} = target;
+    const floor = meshes.find(entry => Number.isFinite(entry.reflectorY));
+    if (!floor || eye[1] <= floor.reflectorY || !materialTexture(gl, floor.texture)) {
+        return;
+    }
+    const instances = mirrorEntries(meshes, floor).map(entry => ({
+        entry, vertices: meshTriangles(entry, project, null, floor.reflectorY),
+        tint: meshColors[meshes.indexOf(entry) % meshColors.length], image: materialTexture(gl, entry.texture)
+    }));
+    visibleFloorStencil(gl, meshTriangles(floor, project, null));
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.uniform1i(reflected, 1);
+    gl.uniform1f(amount, wetness);
+    drawMirrors(target, instances, eye);
+    gl.colorMask(true, true, true, true);
+    gl.depthFunc(gl.EQUAL);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    drawMirrors(target, instances, eye);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.STENCIL_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.uniform1i(reflected, 0);
 }
 
 function dxt1Status(entries, uploaded) {
@@ -414,6 +493,11 @@ function cross(a, b) {
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
+function perspectiveEye({center, span}) {
+    const offset = [1.2, .95, 1.5];
+    return center.map((value, axis) => value + span * offset[axis]);
+}
+
 function projection(area) {
     const { center, span } = area;
     const ox = canvas.width / 2;
@@ -422,8 +506,7 @@ function projection(area) {
         const scale = Math.min(canvas.width, canvas.height) * .75 / span;
         return (point) => [ox + (point[0] - center[0]) * scale, oy + (point[2] - center[2]) * scale, point[1]];
     }
-    const offset = [1.2, .95, 1.5];
-    const eye = center.map((value, axis) => value + span * offset[axis]);
+    const eye = perspectiveEye(area);
     const ahead = unit(delta(center, eye));
     const right = unit(cross(ahead, [0, 1, 0]));
     const up = unit(cross(right, ahead));
@@ -651,6 +734,8 @@ function resetScar() {
 }
 
 function clearView() {
+    reflectionSwitch.checked = false;
+    reflectionSwitch.disabled = true;
     resetScar();
     probeCurrent = null;
     groundProbe.textContent = "";
@@ -734,7 +819,14 @@ function show(doc, [key, expected]) {
             climateSwitch.checked = false;
             stopClimate();
         }
-        drawMeshes(meshes, projection(area), index, atmosphere());
+        const eye = view.value === "perspective" ? perspectiveEye(area) : null;
+        const floor = meshes.find(entry => Number.isFinite(entry.reflectorY));
+        reflectionSwitch.disabled = !eye || !climateSwitch.checked || !floor ||
+            !meshSurface?.gl.getContextAttributes()?.stencil || !mirrorEntries(meshes, floor).length;
+        if (reflectionSwitch.disabled) {
+            reflectionSwitch.checked = false;
+        }
+        drawMeshes(meshes, projection(area), index, atmosphere(), eye);
     };
     redraw();
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
@@ -803,6 +895,7 @@ view.addEventListener("change", () => {
     redraw?.();
     redrawMeshes?.();
 });
+reflectionSwitch.addEventListener("change", () => redrawMeshes?.());
 climateSwitch.addEventListener("change", () => {
     stopClimate();
     redrawMeshes?.();

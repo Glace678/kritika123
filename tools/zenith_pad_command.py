@@ -12,7 +12,7 @@ import time
 
 from zenith_pad import bindings
 from zenith_pad_audio import live_audio
-from zenith_pad_bot import PracticeBot
+from zenith_pad_bot import DefenseCourse, PracticeBot
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost, load_round_ghost
 from zenith_pad_mount import LEFT_STICK, MountLean
@@ -163,9 +163,12 @@ def set_overlays(args, view, window, descriptor):
 
 
 def attach_practice_bot(args, window, view, native, descriptor, mounted):
-    if not getattr(args, "practice_bot", False):
+    if getattr(args, "defense_course", False):
+        bot = DefenseCourse(window)
+    elif getattr(args, "practice_bot", False):
+        bot = PracticeBot(window, getattr(args, "adaptive_bot", False))
+    else:
         return None
-    bot = PracticeBot(window, getattr(args, "adaptive_bot", False))
     view.bot = bot
     attach_warning_bounds(native, view, descriptor, mounted)
     return bot
@@ -190,7 +193,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
     with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
-        if getattr(args, "parry_shoulder", False):
+        if getattr(args, "parry_shoulder", False) or getattr(args, "defense_course", False):
             descriptor["parryShoulder"] = True
         if complete:
             descriptor["complete_local_match"] = True
@@ -357,12 +360,16 @@ def convert(args):
     complete = complete_match(args, second)
     if getattr(args, "adaptive_bot", False) and not getattr(args, "practice_bot", False):
         raise ValueError("adaptive movement requires --practice-bot")
-    if getattr(args, "practice_bot", False):
+    course = getattr(args, "defense_course", False)
+    if course and getattr(args, "practice_bot", False):
+        raise ValueError("choose either --defense-course or --practice-bot")
+    if course or getattr(args, "practice_bot", False):
         check_bot(args, second, complete, ghost_source)
     restart = getattr(args, "restart_on_start", False)
     shoulder = getattr(args, "parry_shoulder", False)
     if shoulder and (second is None or args.input is not None or not args.arena or complete):
         raise ValueError("right shoulder parry requires ordinary local dual-controller --arena")
+    shoulder |= course
     if getattr(args, "mount_switch", False):
         if getattr(args, "show_mount_lean", False) or complete or args.input is not None or not args.arena:
             raise ValueError("mount switch requires ordinary local --arena, without --show-mount-lean")
@@ -442,6 +449,8 @@ def register(subparsers):
                         help="Player 1 left-stick press enters/exits the authored visual sled")
     parser.add_argument("--show-mount-lean", action="store_true",
                         help="show first-party leaning sled in the arena")
+    parser.add_argument("--defense-course", action="store_true",
+                        help="local real timed-defense drill; right shoulder parries the warned strike")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
     parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
     parser.add_argument("--parry-shoulder", action="store_true", help="opt in to right-shoulder local parry")
