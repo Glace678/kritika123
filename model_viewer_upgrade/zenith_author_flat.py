@@ -123,16 +123,32 @@ def file_bytes(path, limit):
     return blob
 
 
-def bundle(mesh, rotations, skeleton, fps):
+def bind_life(doc, raw):
+    selection = json.loads(raw)
+    require(isinstance(selection, dict) and selection.keys() == {"schema", "fps", "poses"}
+            and selection["schema"] == "zenith-author-life-selection-v1", "Author life selection format")
+    require(selection["fps"] == doc["fps"] == 30 and isinstance(selection["poses"], list)
+            and len(selection["poses"]) == doc["frames"], "Author life selection requires matching 30 Hz frames")
+    life = dict(schema="zenith-author-life-v1", meshSha256=doc["meshSha256"],
+                motionSha256=doc["motionSha256"], poses=selection["poses"])
+    raw = json.dumps(life, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    doc["lifeSha256"] = sha256(raw).hexdigest()
+    return raw
+
+
+def bundle(mesh, rotations, skeleton, fps, life_selection=None):
     bones = json.loads(skeleton)
     require(len(rotations) % (16 * max(1, len(bones))) == 0, "Rotation stream does not fit the skeleton")
     frames = len(rotations) // (16 * max(1, len(bones)))
     doc = dict(format="zenith-author-flat-v1", meshSha256=sha256(mesh).hexdigest(),
                motionSha256=sha256(rotations).hexdigest(), bones=bones, frames=frames, fps=fps)
+    members = {"body.mesh": mesh, "rotations.f32le": rotations}
+    if life_selection is not None:
+        members[LIFE] = bind_life(doc, life_selection)
     manifest = json.dumps(doc, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
     destination = BytesIO()
     with ZipFile(destination, "w") as archive:
-        for name, data in (("author-flat.json", manifest), ("body.mesh", mesh), ("rotations.f32le", rotations)):
+        for name, data in {"author-flat.json": manifest, **members}.items():
             entry = ZipInfo(name)
             entry.create_system = 3
             entry.external_attr = 0o100600 << 16
@@ -152,12 +168,17 @@ def main():
                         help="JSON rows [name, parent index (-1 root), local rest XYZ]")
     parser.add_argument("--fps", required=True, type=float)
     parser.add_argument("--output", required=True, type=Path, help="new ZIP, never overwrite")
+    parser.add_argument("--life-selection", type=Path,
+                        help="optional local visual selection at 30 Hz; author bones must be chest then head")
     args = parser.parse_args()
     try:
         mesh = file_bytes(args.mesh, MEMBERS["body.mesh"])
         rotations = file_bytes(args.rotations, MEMBERS["rotations.f32le"])
         bones = file_bytes(args.bones, MEMBERS["author-flat.json"])
-        result, doc = bundle(mesh, rotations, bones, args.fps)
+        selection = None
+        if args.life_selection is not None:
+            selection = file_bytes(args.life_selection, LIFE_BYTES)
+        result, doc = bundle(mesh, rotations, bones, args.fps, selection)
         require(args.output.suffix.lower() == ".zip", "Choose a new .zip output")
         with args.output.open("xb") as stream:
             stream.write(result)

@@ -19,6 +19,13 @@ input[type=range]{width:min(90vw,800px)}
 <output id="life-trail-status" role="status"></output>
 <output id="life-report" role="status">等待本机文件；叠加默认关闭。</output>
 <output id="life-source"></output>
+<label>视觉姿势导出席位 <select id="life-export-seat"><option value="0">席 1</option>
+<option value="1">席 2</option></select></label>
+<label>从当前 Tick 导出的 30 Hz 帧数 <input id="life-export-count" type="number" min="3" max="120" value="3"></label>
+<button id="life-export" disabled>导出作者微姿势</button>
+<output id="life-export-status" role="status"></output>
+<p>仅下载呼吸、视线与战斗关闭标记，不上传，不包含账号、坐标、原始事件或回放摘要。
+请自行选择同样帧数的 30 Hz 原创动画，并声明原创胸骨 chest、头骨 head；不认证游戏回放。</p>
 <p>红色胸骨是技法演示，不是命中部位。回放模型的心率不是传感器数据。
 战斗、停顿、闪避或招架时叠加权重为零；从不回写动作或判定。
 可选雪面仅从原创回放贴地位移计算，不含脚骨或重剑判定。</p>

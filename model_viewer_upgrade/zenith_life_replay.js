@@ -198,9 +198,10 @@ function current() {
 }
 
 function freezeControls(frozen) {
-  for (const key of ['on', 'trails', 'frame', 'play']) {
+  for (const key of ['on', 'trails', 'frame', 'play', 'export']) {
     get(key).disabled = frozen;
   }
+  get('export-status').value = '';
   get('on').checked = false;
   get('trails').checked = false;
   get('trail-status').value = '';
@@ -253,6 +254,33 @@ function setFrames(record) {
   render(0);
 }
 
+function exportAuthorSelection() {
+  const start = Number(get('frame').value);
+  const seat = Number(get('export-seat').value);
+  const count = Number(get('export-count').value);
+  const status = get('export-status');
+  if (!data || !Number.isInteger(start) || start < 0 || ![0, 1].includes(seat) ||
+      !Number.isInteger(count) || count < 3 || count > 120 || start + 2 * (count - 1) >= data.frames.length) {
+    status.value = '需要从当前 Tick 起的足量帧；未导出。';
+    return;
+  }
+  const poses = [];
+  for (let i = 0; i < count; ++i) {
+    const at = start + i * 2;
+    const actor = data.frames[at].actors[seat];
+    const result = visual(actor, track[at][seat], true);
+    poses.push([actor.combat, result.breath, result.q]);
+  }
+  const payload = JSON.stringify({schema: 'zenith-author-life-selection-v1', fps: 30, poses});
+  const url = URL.createObjectURL(new Blob([payload], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'author-life-selection.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  status.value = '已导出 ' + count + ' 个视觉姿势。';
+}
+
 function play() {
   if (raf !== null || !data) {
     stop();
@@ -289,6 +317,7 @@ try {
   get('on').addEventListener('change', current);
   get('trails').addEventListener('change', current);
   get('play').addEventListener('click', play);
+  get('export').addEventListener('click', exportAuthorSelection);
   window.addEventListener('pagehide', stop);
 } catch (error) {
   get('report').value = error.message;
