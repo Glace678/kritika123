@@ -27,6 +27,7 @@ class Window:
         if not self.identity:
             raise RuntimeError("invalid practice window")
         self.closed = False
+        self.focus_lost = False
         self.enabled = self.focused()
 
     def focused(self):
@@ -42,6 +43,7 @@ class Window:
             return "focus", False
         if kind == WINDOW and owner == self.identity:
             if change in (LOST, HIDDEN, MINIMIZED):
+                self.focus_lost = True
                 return "focus", False
             if change == GAINED and not self.closed:
                 return "focus", True

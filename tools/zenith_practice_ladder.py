@@ -126,6 +126,19 @@ def ranked(api, request, source, args):
         digest = stream_hash(result)
         raw = pack(data, digest)
         require(unpack(raw) == (data, digest), "input archive roundtrip drift")
+    return finish(args, data, digest, raw, result)
+
+
+def accepted_match(args, result):
+    validate(args)
+    data = canonical(result)
+    digest = stream_hash(result)
+    raw = pack(data, digest)
+    require(unpack(raw) == (data, digest), "input archive roundtrip drift")
+    return finish(args, data, digest, raw, result)
+
+
+def finish(args, data, digest, raw, result):
     season = judge(args, data, digest)
     final = season["games"][-1]["players"]
     for actor, player in zip(result["last"]["actors"], final, strict=True):

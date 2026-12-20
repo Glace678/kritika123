@@ -21,6 +21,8 @@ from zenith_pad_sdl import open_device, poll_devices, runtime
 from zenith_pad_window import arena_output, capture_seats, screen
 from zenith_physics import bind, integer
 from zenith_physics_duel import owners
+from zenith_practice_ladder import accepted_match, validate as validate_tape
+from zenith_practice_tape import TICKS
 
 
 def unique(pairs):
@@ -70,6 +72,7 @@ def start_seats(devices, window):
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
     initial = start_seats(devices, window)
+    complete = descriptor.get("complete_local_match", False)
     total = 0
     start = time.perf_counter_ns()
     for index in range(ticks):
@@ -80,6 +83,8 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
         if time.perf_counter_ns() - scheduled > 250_000_000:
             raise RuntimeError("practice clock overrun")
         changes = capture_seats(window, devices, descriptor)
+        if complete and (window.focus_lost or not window.focused() or "stopped" in descriptor):
+            raise ValueError("local practice interrupted: no tape or score")
         batches = tuple(fresh + change for fresh, change in zip(initial, changes, strict=True))
         if "stopped" in descriptor:
             batches = changes
@@ -108,9 +113,12 @@ def select(args, feedback=None, audio_options=None):
         digest = getattr(args, "input_sha256", None)
         yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None, None, None
         return
-    ticks = integer(args.ticks, 1, 3600)
+    complete = getattr(args, "save_tape", None) is not None
+    ticks = integer(args.ticks, 1, TICKS if complete else 3600)
     with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
         descriptor = {"source": "sdl2", "version": version, "controller_only": True}
+        if complete:
+            descriptor["complete_local_match"] = True
         opponent_index = getattr(args, "opponent_device", None)
         if opponent_index == args.device:
             raise ValueError("choose two different SDL controller indices")
@@ -177,16 +185,30 @@ def audio_config(args):
     return options
 
 
+def complete_match(args, opponent):
+    destination = getattr(args, "save_tape", None)
+    judge = getattr(args, "judge_jar", None)
+    if destination is None and judge is None:
+        return False
+    if destination is None or judge is None or opponent is None or args.ticks != TICKS:
+        raise ValueError("local tape requires two live controllers, --ticks 5400, --save-tape and --judge-jar")
+    validate_tape(args)
+    return True
+
+
 def convert(args):
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
+    complete = complete_match(args, second)
     config = settings(args)
     table = bind(args.library)
     with select(args, config, audio_config(args)) as (events, descriptor, rumble, observer, sound):
         result = practice(table, people, skills, events, config, rumble, observer,
-                          opponent_skills=second, sound=sound)
+                          opponent_skills=second, sound=sound, complete=complete)
     result["source"] = descriptor
     result["page"] = info
+    if complete:
+        return accepted_match(args, result)
     return result
 
 
@@ -226,7 +248,9 @@ def register(subparsers):
     parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
     parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")
     parser.add_argument("--ticks", type=int)
+    parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
+    parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
     parser.add_argument("--arena", action="store_true",
                         help="show the actual local practice in a software SDL2 window")
-    parser.set_defaults(handler=run)
+    parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

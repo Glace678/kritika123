@@ -28,6 +28,22 @@ python3 tools/zenith_physics.py duel --library "$LIB" --judge-jar "$JAR" \
   `practice.games` 为每期结果，`practice.standings` 按分数降序列出最后一次出场状态。
   不传旧录像就是新的练习序列。两次回放要比较的字段是逐帧摘要、终态及 `practice`，不是请求文本摘要。
 
+## 用两只本地手柄录完整一局
+
+连接两只不同的 SDL 控制器，并保持窗口有焦点。席位号只是本地练习别名，不是游戏账号。
+`seats.json` 用普通手柄配置的 `uids` 和 `skills`；`right.json` 是第二席的 16 个本地动作 ID。
+两个输出路径都必须全新。`LIB` 和 `JAR` 分别指此前核验的本机物理库和 Java 21 服务端构建产物。
+
+```sh
+python3 -m kritika_client_toolkit pad --library "$LIB" --profile seats.json \
+  --device 0 --opponent-device 1 --opponent-bindings right.json --arena \
+  --ticks 5400 --judge-jar "$JAR" --save-tape local.zdl --output local.json
+```
+
+完成 5,400 个真实练习帧、且 Java 对完整帧摘要核对一致后才生成录像与本地练习结果。
+失焦、关闭、手柄脱落或帧数不完整时，不生成录像或分数。不录赛时普通练习仍最多 3,600 帧。
+`--arena` 只是可选的本地画面，不开网络；录像可用上面的 `--watch-tape` 独立回读。
+
 ## 文件格式与上限
 
 `ZDL1` 头部为大端序标识、两个 64 位席位号、32 位帧数与 32 字节校验摘要，共 56 字节。
