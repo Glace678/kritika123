@@ -86,7 +86,24 @@ def options(args):
     parser.add_argument("--bone", required=True)
     parser.add_argument("--offset", nargs=3, type=float, required=True)
     parser.add_argument("--source-fps", choices=(24, 30, 40, 48, 60, 80, 120), type=int, required=True)
+    parser.add_argument("--groove-output", type=Path, help="write 240 Hz socket trace for the owned snow plane")
+    parser.add_argument("--groove-plane", type=float, nargs=4, metavar=("X", "Y", "Z", "RADIUS"),
+                        help="owned flat ground center and square half-side in Blender world")
     return parser.parse_args(args)
+
+
+def export_groove(opt, samples):
+    require(opt.groove_plane is not None and opt.groove_output.suffix == ".json",
+            "Choose a new .json output and explicit author plane")
+    x, y, z, radius = opt.groove_plane
+    require(all(isfinite(v) and abs(v) <= 1000 for v in (x, y, z)) and 1 <= radius <= 12,
+            "Author plane bounds")
+    points = [[row.center[0] - x, row.center[2] - z, y - row.center[1]] for row in samples]
+    require(len(points) <= 1025 and all(abs(v) <= 1024 for point in points for v in point), "Trace bounds")
+    payload = dict(schema="zenith-owned-socket-groove-v1", fps=240, radius=radius, samples=points,
+                   sourceSha256=opt.glb_sha256, nativeSha256=opt.library_sha256, bone=opt.bone)
+    with opt.groove_output.open("x", encoding="utf-8") as target:
+        json.dump(payload, target, allow_nan=False)
 
 
 def render(args, studio):
@@ -102,6 +119,9 @@ def render(args, studio):
     points, origin, fps = sampling(scene, rig, opt.bone, Vector(opt.offset), action)
     intervals = (len(points) - 1) * (240 // fps)
     samples = trajectory(native, points, [0., 0., 1.], 240, intervals, .026, fps)
+    if opt.groove_output is not None:
+        export_groove(opt, samples)
+        return
     vertices = []
     for sample in samples:
         vertices.extend((tuple(sample.left), tuple(sample.right)))

@@ -1,7 +1,7 @@
 """【模块职责】绑定作者地图物件与同一 CHD 包中的明确 FE126 静态网格。
-【上游入口与下游输出】固定地图和本机 sidecar，输出按 FE126 平移的顶点和索引。
+【上游入口与下游输出】固定地图和本机 sidecar，输出经明确作者刚体位姿处理的顶点索引。
 【线程模型与不变量】只在当前地图解析时读取，不保存旧图或退回本机散文件。
-【安全修改指南】不解读 .modelinfo、不接受旋转/缩放；摘要或索引失配拒绝整次显示。
+【安全修改指南】不解读 .modelinfo；只接受作者声明且与原矩阵一致的竖轴四分之一转，不支持缩放；摘要或索引失配拒绝整次显示。
 """
 from base64 import b64encode
 from hashlib import sha256
@@ -16,6 +16,12 @@ from p9_texture_budget_auditor import inspect as inspect_dds
 
 MESH_LIMIT = 128 * 1024
 POSE = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+UPRIGHT = (
+    POSE,
+    (0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0),
+    (-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0),
+    (0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0),
+)
 
 
 def unique(pairs):
@@ -25,9 +31,12 @@ def unique(pairs):
     return value
 
 
-def binding(row, maps):
+def binding(row, maps, rigid=False):
     fields = {"map", "mapSha256", "index", "object", "mesh", "meshSha256"}
-    if not isinstance(row, dict) or set(row) - {"texture", "reflector", "surface"} != fields:
+    optional = {"texture", "reflector", "surface"}
+    if rigid:
+        optional.add("yawQuarterTurns")
+    if not isinstance(row, dict) or set(row) - optional != fields:
         raise ValueError("authored mesh entry format")
     pair = row["map"], row["mapSha256"]
     index, object_key, mesh, digest = (row[key] for key in ("index", "object", "mesh", "meshSha256"))
@@ -46,7 +55,10 @@ def binding(row, maps):
     surface = row.get("surface")
     if surface is not None and (surface != "author-mud" or texture is None):
         raise ValueError("Author mud requires an explicitly bound terrain texture")
-    return pair, index, object_key, mesh, digest, texture, reflector, surface
+    yaw = row.get("yawQuarterTurns")
+    if "yawQuarterTurns" in row and (type(yaw) is not int or not 0 <= yaw < len(UPRIGHT)):
+        raise ValueError("Expected explicit authored upright quarter turns in 0..3")
+    return pair, index, object_key, mesh, digest, texture, reflector, surface, yaw
 
 
 def texture_binding(row):
@@ -121,9 +133,11 @@ def entries(path, maps):
     if not isinstance(data, dict) or data.keys() != {"format", "placements"}:
         raise ValueError("authored mesh manifest schema")
     rows = data["placements"]
-    if data["format"] != "zenith-author-map-mesh-v1" or not isinstance(rows, list) or not 1 <= len(rows) <= 8:
+    version = data["format"]
+    versions = ("zenith-author-map-mesh-v1", "zenith-author-map-mesh-v2")
+    if version not in versions or not isinstance(rows, list) or not 1 <= len(rows) <= 8:
         raise ValueError("authored mesh manifest version or count")
-    result = tuple(binding(row, maps) for row in rows)
+    result = tuple(binding(row, maps, version == versions[1]) for row in rows)
     if len({row[:2] for row in result}) != len(rows):
         raise ValueError("ambiguous authored mesh mapping")
     return result
@@ -144,18 +158,30 @@ def load_mesh(reader, key, digest):
 
 def placed(point, row, pose):
     index, resource, position, translation_y_offset = point
-    _, expected, name, mesh, digest, _, _, _ = row
+    _, expected, name, mesh, digest, _, _, _, yaw = row
     # Map.objects reports the y field's byte offset (float index 13), not a world coordinate.
     matrix = unpack_from("<16f", pose, translation_y_offset - 13 * 4)
-    if (index, resource) != (expected, name) or matrix[:12] != POSE or matrix[15] != 1:
-        raise ValueError("authored mesh needs an exact translation-only placement")
-    return index, position, mesh, digest
+    basis = POSE if yaw is None else UPRIGHT[yaw]
+    if (index, resource) != (expected, name) or matrix[:12] != basis or matrix[15] != 1:
+        raise ValueError("authored mesh placement does not match the declared exact upright basis")
+    if matrix[12:15] != tuple(position):
+        raise ValueError("authored mesh pivot does not match the map translation")
+    return index, position, mesh, digest, matrix
+
+
+def map_vertex(vertex, matrix):
+    # First-party FE126 convention: local row vector times basis, then pivot translation.
+    return tuple(sum(vertex[axis] * matrix[axis * 4 + column] for axis in range(3)) + matrix[12 + column]
+                 for column in range(3))
 
 
 def compiled(reader, point, row, pose):
-    index, position, key, digest = placed(point, row, pose)
+    index, position, key, digest, matrix = placed(point, row, pose)
     mesh = load_mesh(reader, key, digest)
-    points = [tuple(v + t for v, t in zip(vertex, position, strict=True)) for vertex in mesh["positions"]]
+    if row[8] is None:
+        points = [tuple(v + t for v, t in zip(vertex, position, strict=True)) for vertex in mesh["positions"]]
+    else:
+        points = [map_vertex(vertex, matrix) for vertex in mesh["positions"]]
     if any(not isfinite(v) or abs(v) > 1.e6 for vertex in points for v in vertex):
         raise ValueError("authored mesh exceeds preview coordinates")
     result = dict(index=index, key=key, sha256=digest, position=position, vertices=points, indices=mesh["indices"])

@@ -38,6 +38,26 @@ function contactStamp(entries, index, x, y, z, prior) {
   return [x, z];
 }
 
+export function bladeStamps(samples, radius) {
+  const entries = [];
+  for (let index = 1; index < samples.length; ++index) {
+    const [a, b] = [samples[index - 1], samples[index]];
+    if (!(a[1] > 0 && b[1] <= 0)) {
+      continue;
+    }
+    const fraction = a[1] / (a[1] - b[1]);
+    const dx = b[0] - a[0];
+    const dz = b[2] - a[2];
+    const x = a[0] + fraction * dx;
+    const z = a[2] + fraction * dz;
+    const along = Math.hypot(dx, dz);
+    if (along > 1.e-6 && Math.abs(x) <= radius - RADIUS && Math.abs(z) <= radius - RADIUS) {
+      entries.push({index, x, z, axis: [dx / along, dz / along]});
+    }
+  }
+  return entries;
+}
+
 function updateRegion(field, centerX, centerZ, radius, point) {
   const spacing = 2 * radius / (GRID - 1);
   const u = (point.x - centerX + radius) / spacing;
@@ -48,13 +68,22 @@ function updateRegion(field, centerX, centerZ, radius, point) {
   const jMin = Math.max(0, Math.floor(v - brush));
   const jMax = Math.min(GRID - 1, Math.ceil(v + brush));
   for (let j = jMin; j <= jMax; ++j) {
-    depositRow(field, j, iMin, iMax, [u, v], brush);
+    depositRow(field, j, iMin, iMax, [u, v], brush, point.axis);
   }
 }
 
-function depositRow(field, j, start, stop, center, brush) {
+function distanceSq(x, y, axis) {
+  if (!axis) {
+    return x ** 2 + y ** 2;
+  }
+  const along = x * axis[0] + y * axis[1];
+  const across = x * axis[1] - y * axis[0];
+  return along ** 2 + (across / .26) ** 2;
+}
+
+function depositRow(field, j, start, stop, center, brush, axis) {
   for (let i = start; i <= stop; ++i) {
-    const distance2 = ((i - center[0]) ** 2 + (j - center[1]) ** 2) / (brush * brush);
+    const distance2 = distanceSq(i - center[0], j - center[1], axis) / (brush * brush);
     if (distance2 < 1) {
       const falloff = (1 - distance2) ** 2;
       const at = j * GRID + i;

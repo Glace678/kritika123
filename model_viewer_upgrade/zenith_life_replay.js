@@ -3,7 +3,7 @@
  * 【线程模型与不变量】单个播放器响应；锁定选帧和状态来自清洗后的本机数据。
  * 【安全修改指南】不把报告文本当代码；不写原始动作、数值或命中状态。 */
 import {compileProgram} from '/zenith-optics.js';
-import {createTrailSurface, trackStamps} from '/zenith-trail-surface.js';
+import {bladeStamps, createTrailSurface, trackStamps} from '/zenith-trail-surface.js';
 import {buildTrack, pitchRotate, rotated, visual, yawRotate} from '/zenith-life-pose.js';
 
 const get = key => document.getElementById('life-' + key);
@@ -18,6 +18,7 @@ let rounds;
 let comparison;
 let track;
 let stamps;
+let groove;
 let epoch = 0;
 let raf = null;
 let draw;
@@ -195,10 +196,14 @@ function painter(canvas) {
     gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, 12 * i);
   });
   let terrain;
-  return (actors, trail, tick) => {
+  return (actors, trail, tick, plane) => {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.067, .10, .16, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (plane) {
+      terrain ??= createTrailSurface(gl);
+      return terrain(plane, trail, tick);
+    }
     if (actors) {
       const camera = cameraFrame(actors);
       let count = 0;
@@ -227,6 +232,14 @@ function stop() {
 }
 
 function render(index) {
+  if (groove) {
+    const enabled = get('trails').checked;
+    const camera = {x: 0, z: 0, radius: groove.radius, scale: .75 / groove.radius};
+    const marks = draw(null, enabled ? groove.marks : [], index, camera);
+    get('frame').value = String(index);
+    get('trail-status').value = '240 Hz 挂点 · 样本 ' + index + ' · 截至此帧实际穿越刻痕 ' + marks;
+    return;
+  }
   if (!data) {
     draw(null);
     return;
@@ -271,6 +284,7 @@ async function load(file) {
   const version = ++epoch;
   stop();
   data = null;
+  groove = null;
   rounds = null;
   comparison = null;
   get('fork-picker').hidden = true;
@@ -289,7 +303,9 @@ async function load(file) {
     if (version !== epoch) {
       return;
     }
-    if (record.schema === 'zenith-local-fork-view-v1') {
+    if (record.schema === 'zenith-owned-socket-groove-v1') {
+      loadGroove(record);
+    } else if (record.schema === 'zenith-local-fork-view-v1') {
       showFork(record);
     } else if (record.schema === 'zenith-local-round-view-v1') {
       rounds = verifyRounds(record);
@@ -308,6 +324,21 @@ async function load(file) {
       get('report').value = '本机记录无效，已清空。';
     }
   }
+}
+
+function loadGroove(record) {
+  const {fps, radius, samples, sourceSha256, nativeSha256, bone} = record;
+  requireView(fps === 240 && radius >= 1 && radius <= 12 && typeof radius === 'number');
+  requireView(SHA.test(sourceSha256) && SHA.test(nativeSha256) && typeof bone === 'string' && bone.length <= 80);
+  requireView(Array.isArray(samples) && samples.length >= 3 && samples.length <= 1025 &&
+    samples.every(point => vector(point, 1024)));
+  groove = {radius, marks: bladeStamps(samples, radius)};
+  get('frame').max = String(samples.length - 1);
+  get('frame').disabled = false;
+  get('trails').disabled = false;
+  get('report').value = '作者平地刻痕预览，仅显示挂点穿越；不读取角色根位置或战斗回放。';
+  get('source').value = '本机 240 Hz 作者挂点导出 · 浏览器只核对文件格式';
+  render(0);
 }
 
 function setFrames(record, index = 0) {
