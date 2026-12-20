@@ -92,27 +92,74 @@ def joint(identity):
     return f"AuthorJoint_{identity}"
 
 
+def packed_png(path, digest, non_color=False):
+    require(digest is not None, "texture digest is required")
+    texture = data_file(path, digest)
+    require(len(texture) > 24 and texture[:8] == b"\x89PNG\r\n\x1a\n", "only explicit PNG supported")
+    width, height = struct.unpack_from(">II", texture, 16)
+    require(0 < width <= 2048 and 0 < height <= 2048, "texture exceeds local bound")
+    image = bpy.data.images.load(str(path), check_existing=False)
+    require(tuple(image.size) == (width, height), "decoded PNG shape mismatch")
+    if non_color:
+        image.colorspace_settings.name = "Non-Color"
+    image.pack()
+    require(data_file(path, digest) == texture, "texture changed during import")
+    return image
+
+
+def texture_node(mat, path, digest, non_color=False):
+    mat.use_nodes = True
+    node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = packed_png(path, digest, non_color)
+    return node
+
+
 def material(opts):
     mat = bpy.data.materials.new("Owned authored surface")
     mat.diffuse_color = (.20, .53, .62, 1)
     if opts.texture is not None:
-        require(opts.texture_sha256 is not None, "texture digest is required")
-        texture = data_file(opts.texture, opts.texture_sha256)
-        require(len(texture) > 24 and texture[:8] == b"\x89PNG\r\n\x1a\n", "only explicit PNG supported")
-        width, height = struct.unpack_from(">II", texture, 16)
-        require(0 < width <= 2048 and 0 < height <= 2048, "texture exceeds local bound")
-        image = bpy.data.images.load(str(opts.texture), check_existing=False)
-        require(tuple(image.size) == (width, height), "decoded PNG shape mismatch")
-        image.pack()
-        require(data_file(opts.texture, opts.texture_sha256) == texture, "texture changed during import")
-        mat.use_nodes = True
-        node = mat.node_tree.nodes.new("ShaderNodeTexImage")
-        node.image = image
+        node = texture_node(mat, opts.texture, opts.texture_sha256)
         shader = mat.node_tree.nodes.get("Principled BSDF")
         mat.node_tree.links.new(node.outputs["Color"], shader.inputs["Base Color"])
     else:
         require(opts.texture_sha256 is None, "missing texture")
+    if opts.normal is not None:
+        node = texture_node(mat, opts.normal, opts.normal_sha256, non_color=True)
+        normal = mat.node_tree.nodes.new("ShaderNodeNormalMap")
+        normal.space = "TANGENT"
+        shader = mat.node_tree.nodes.get("Principled BSDF")
+        mat.node_tree.links.new(node.outputs["Color"], normal.inputs["Color"])
+        mat.node_tree.links.new(normal.outputs["Normal"], shader.inputs["Normal"])
+    else:
+        require(opts.normal_sha256 is None, "missing normal texture")
     return mat
+
+
+def normal_image(mat):
+    shader = next(node for node in mat.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+    normal = shader.inputs["Normal"].links[0].from_node
+    require(normal.type == "NORMAL_MAP" and normal.space == "TANGENT", "lost tangent normal node")
+    image = normal.inputs["Color"].links[0].from_node.image
+    require(image.colorspace_settings.name == "Non-Color", "normal pixels are not linear data")
+    return image
+
+
+def rgb(image):
+    pixels = np.empty(len(image.pixels), dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    return pixels.reshape(-1, 4)[:, :3]
+
+
+def uv_signature(obj):
+    layer = obj.data.uv_layers.active
+    require(layer is not None, "missing active UV")
+    points = set()
+    for loop in obj.data.loops:
+        vertex = obj.data.vertices[loop.vertex_index]
+        xyz = point_key(obj.matrix_world @ vertex.co)
+        uv = tuple(round(float(value), 5) for value in layer.uv[loop.index].vector)
+        points.add((xyz, uv))
+    return points
 
 
 def object_mesh(name, source, batch, mat):
@@ -193,7 +240,7 @@ def gltf_json(path):
     return json.loads(raw[20:20 + size])
 
 
-def inspect_glb(path, expected_faces, skinned, textured):
+def inspect_glb(path, expected_faces, skinned, textured, normal_mapped):
     document = gltf_json(path)
     accessors = document["accessors"]
     faces = 0
@@ -209,6 +256,10 @@ def inspect_glb(path, expected_faces, skinned, textured):
             require({"POSITION", "NORMAL", "TEXCOORD_0"} <= attributes.keys(), "lost surface attributes")
             if skinned:
                 require({"JOINTS_0", "WEIGHTS_0"} <= attributes.keys(), "lost glTF skin weights")
+            if normal_mapped:
+                material = document["materials"][part["material"]]
+                texture = document["textures"][material["normalTexture"]["index"]]
+                require("bufferView" in images[texture["source"]], "normal map is not embedded")
             points = accessors[attributes["POSITION"]]["count"]
             require(points <= MAX_VERTICES and index["componentType"] in (5121, 5123), "GLB index overflow")
             require(index["count"] % 3 == 0 and part.get("mode", 4) == 4, "lost triangle indices")
@@ -217,7 +268,7 @@ def inspect_glb(path, expected_faces, skinned, textured):
     return dict(triangles=faces, palettes=palettes, embeddedImageCount=len(document.get("images", [])))
 
 
-def inspect_reimport(path, reference, faces):
+def inspect_reimport(path, reference, faces, normal_proof=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     status = bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
     require("FINISHED" in status, "Blender cannot reopen exported GLB")
@@ -229,6 +280,13 @@ def inspect_reimport(path, reference, faces):
         source = reference.get(obj.name)
         require(source is not None, "different local mesh identity")
         require(signatures_match(obj, source), "GLB reimport changed source skin or vertex")
+        if normal_proof is not None:
+            uv, expected_pixels = normal_proof
+            require(uv_signature(obj) == uv[obj.name], "GLB reimport changed normal UV bindings")
+            imported_pixels = rgb(normal_image(obj.active_material))
+            require(imported_pixels.shape == expected_pixels.shape, "normal map pixel count changed")
+            require(np.max(abs(imported_pixels - expected_pixels)) <= 1 / 255 + 1.e-6,
+                    "normal map signal changed")
         count += len(obj.data.polygons)
     require(count == faces, "GLB reopened a different triangle count")
     return count
@@ -263,16 +321,23 @@ def export(opts):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mat = material(opts)
     models = {}
+    normal_uv = {}
     for index, part in enumerate(packed):
         model = object_mesh(f"zenith_part_{index:03}", source, part, mat)
         bind_object(model, part, rest, preserve_volume)
         models[model.name] = signatures(model)
+        if opts.normal is not None:
+            normal_uv[model.name] = uv_signature(model)
     blend, exchange = output / "asset.blend", output / "asset.glb"
     require("FINISHED" in bpy.ops.wm.save_as_mainfile(filepath=str(blend)), "Blender save failed")
     gltf = bpy.ops.export_scene.gltf(filepath=str(exchange), export_format="GLB", export_animations=False)
     require("FINISHED" in gltf, "Blender glTF export failed")
-    wire = inspect_glb(exchange, len(faces), bool(len(bones)), opts.texture is not None)
-    imported = inspect_reimport(exchange, models, len(faces))
+    mapped = opts.normal is not None
+    wire = inspect_glb(exchange, len(faces), bool(len(bones)), mapped or opts.texture is not None, mapped)
+    proof_inputs = (normal_uv, rgb(normal_image(mat))) if mapped else None
+    imported = inspect_reimport(exchange, models, len(faces), proof_inputs)
+    if mapped:
+        wire["verifiedNormalSha256"] = opts.normal_sha256
     return dict(scope="owned geometry with explicit flat bind; not native D3D9",
                 version=bpy.app.version_string, sourceSha256=opts.mesh_sha256, partition=proof,
                 blendSkinning="preserve_volume" if preserve_volume else "linear",
@@ -286,7 +351,7 @@ def main():
     args.add_argument("--output", type=Path, required=True)
     args.add_argument("--preserve-volume", action="store_true",
                       help="Enable dual-quaternion volume preservation in .blend only (rigged assets).")
-    for key in ("mesh", "bind", "texture"):
+    for key in ("mesh", "bind", "texture", "normal"):
         args.add_argument("--" + key, type=Path, required=key == "mesh")
         args.add_argument("--" + key + "-sha256", required=key == "mesh")
     opts = args.parse_args(sys.argv[sys.argv.index("--") + 1:])

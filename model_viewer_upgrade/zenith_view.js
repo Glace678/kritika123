@@ -295,9 +295,14 @@ class GeometryViewport {
     this.drawToBuffer(lighting, width / height);
     this.frameParticles = null;
     if (plan) {
-      this.frameParticles = this.drawSparks(plan, scale);
+      if (plan.sparks) {
+        this.frameParticles = this.drawSparks(plan, scale);
+      } else {
+        this.frameParticles = {near: 0, far: 0};
+      }
+      this.frameParticles.actualScale = scale;
     }
-    const history = this.historyKey(profile, width, height, spatial && plan == null);
+    const history = this.historyKey(profile, width, height, spatial && (!plan || !plan.sparks));
     this.canvas.dataset.temporalHistory = this.optics.display(width, height, spatial, lighting, history);
     byId('dof').disabled = true;
     const text = dimensions.join('×') + ' → ' + width + '×' + height + ' · ' + this.optics.sceneFormat;
@@ -309,14 +314,23 @@ class GeometryViewport {
   previewShift() {
     if (this.detached || !byId('optic-shift-mode').checked || !this.renderedMesh?.sourceSha256 ||
         this.renderedMesh.skinnedSource || state.motion || byId('outline').checked || state.dyeSlots ||
-        byId('frame-mpc').checked) {
+        byId('frame-mpc').checked && !this.sharedHistory()) {
       return 0;
     }
     return Math.fround(Number(byId('optic-shift').value));
   }
 
+  sharedHistory() {
+    return byId('frame-history-combine').checked && byId('optic-temporal').checked;
+  }
+
   historyKey(profile, width, height, stable) {
-    if (this.detached || !stable || !byId('optic-temporal').checked || byId('frame-mpc').checked) {
+    if (this.detached || !stable || !byId('optic-temporal').checked ||
+        byId('frame-mpc').checked && !this.sharedHistory()) {
+      return null;
+    }
+    if (byId('frame-mpc').checked && (!this.renderedMesh?.sourceSha256 || this.renderedMesh.skinnedSource ||
+        state.motion || state.dyeSlots || byId('outline').checked)) {
       return null;
     }
     const angles = ['rotation', 'tilt', 'roll'];
@@ -1207,7 +1221,7 @@ function frameControls(view) {
     return null;
   }
   const ceiling = Math.min(base, Number(byId('frame-thermal-cap').value));
-  return {ceiling, budget: Number(byId('frame-budget').value)};
+  return {ceiling, budget: Number(byId('frame-budget').value), sparks: !view.sharedHistory()};
 }
 
 function frameStatus(value) {
@@ -1216,7 +1230,7 @@ function frameStatus(value) {
     report.value = '关闭，或等待可用的空间重建与 ≥60% 手动比例。';
     return;
   }
-  const ratio = Math.round(value.scale * 100);
+  const ratio = Math.round(value.particles.actualScale * 100);
   const particles = '近 ' + value.particles.near + '／远 ' + value.particles.far;
   const source = value.source + '（GPU ' + value.gpuCount + ' 帧）';
   const cpu = 'CPU 提交 ' + value.cpu.toFixed(2) + ' ms';
@@ -1238,10 +1252,16 @@ function installFrameLoop(view) {
     view.draw();
   };
   for (const key of ['frame-mpc', 'frame-budget', 'frame-thermal-cap', 'optic-profile', 'optic-scale',
-    'studio-camera']) {
-    byId(key).addEventListener('change', redraw);
+    'studio-camera', 'frame-history-combine', 'optic-temporal']) {
+    byId(key).addEventListener('change', () => {
+      view.optics?.resetHistory();
+      redraw();
+    });
   }
-  document.addEventListener('visibilitychange', () => view.frameLoop.sync());
+  document.addEventListener('visibilitychange', () => {
+    view.optics?.resetHistory();
+    view.frameLoop.sync();
+  });
   window.addEventListener('pagehide', () => view.frameLoop.stop());
   view.canvas.addEventListener('webglcontextlost', () => view.frameLoop.stop());
 }

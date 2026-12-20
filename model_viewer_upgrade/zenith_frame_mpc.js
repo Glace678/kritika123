@@ -58,21 +58,21 @@ function frameForecast(frames) {
     label: gpu ? 'CPU + 已读 GPU 查询' : 'CPU 提交耗时；无可用 GPU 样本', gpuCount};
 }
 
-function stageCost(scale, previous, estimate, budget) {
-  const density = scale;
+function stageCost(scale, previous, estimate, budget, sparks) {
+  const density = sparks ? scale : 0;
   const overload = Math.max(0, (estimate * effort(scale, density) - budget) / budget);
   // Quality and slew terms remain explicit rather than blindly following load.
   return 12 * overload * overload + .12 * (1 - scale) ** 2 + .45 * (previous - scale) ** 2;
 }
 
-function bestStep(levels, from, time, cost, future, target) {
+function bestStep(levels, from, time, cost, future, target, sparks) {
   let choice = from;
   let score = Infinity;
   for (let i = 0; i < levels.length; ++i) {
     if (Math.abs(i - from) > 1 || (time % ACTUATE_EVERY !== 0 && i !== from)) {
       continue;
     }
-    const next = stageCost(levels[i], levels[from], cost, target) + future[i];
+    const next = stageCost(levels[i], levels[from], cost, target, sparks) + future[i];
     if (next < score || (next === score && i > choice)) {
       score = next;
       choice = i;
@@ -81,11 +81,11 @@ function bestStep(levels, from, time, cost, future, target) {
   return {score, choice};
 }
 
-function solve(levels, previous, forecast, target) {
+function solve(levels, previous, forecast, target, sparks) {
   let future = levels.map(() => 0);
   let decisions = [];
   for (let t = HORIZON - 1; t >= 0; --t) {
-    const stage = levels.map((_, from) => bestStep(levels, from, t, forecast[t], future, target));
+    const stage = levels.map((_, from) => bestStep(levels, from, t, forecast[t], future, target, sparks));
     future = stage.map(entry => entry.score);
     decisions = stage.map(entry => entry.choice);
   }
@@ -107,8 +107,8 @@ export class FrameMpc {
   }
 
   record(frame) {
-    if (!timeOK(frame.cpu) || !Number.isFinite(frame.scale) || frame.scale < .6 || frame.scale > 1 ||
-      !Number.isFinite(frame.density) || frame.density < .6 || frame.density > 1) {
+    if (!timeOK(frame.cpu) || !Number.isFinite(frame.scale) || frame.scale <= 0 || frame.scale > 1 ||
+      !Number.isFinite(frame.density) || frame.density < 0 || frame.density > 1) {
       return;
     }
     this.samples.push(frame);
@@ -118,7 +118,7 @@ export class FrameMpc {
     this.count++;
   }
 
-  plan(ceiling, budget) {
+  plan(ceiling, budget, sparks = true) {
     const max = clamp(ceiling, .6, 1);
     this.scale = Math.min(this.scale, max);
     if (this.samples.length === WINDOW && this.count % ACTUATE_EVERY === 0) {
@@ -127,9 +127,10 @@ export class FrameMpc {
       const forecast = frameForecast(this.samples);
       this.source = forecast.label;
       this.gpuCount = forecast.gpuCount;
-      this.scale = solve(levels, this.scale, forecast.cost, clamp(budget, 8, 34));
+      this.scale = solve(levels, this.scale, forecast.cost, clamp(budget, 8, 34), sparks);
     }
-    return {scale: this.scale, density: this.scale, frames: this.samples.length, source: this.source,
+    return {scale: this.scale, density: sparks ? this.scale : 0, sparks,
+      frames: this.samples.length, source: this.source,
       gpuCount: this.gpuCount};
   }
 }
@@ -311,7 +312,11 @@ export class PreviewFrameLoop {
         sample.gpu = null;
       }
     }
-    this.plan = this.controller.plan(config.ceiling, config.budget);
+    if (this.plan && this.plan.sparks !== config.sparks) {
+      this.controller.reset();
+      this.clock.reset();
+    }
+    this.plan = this.controller.plan(config.ceiling, config.budget, config.sparks);
     this.plan.seconds = (now % 3600000) / 1000;
     const sample = {cpu: 0, gpu: null, scale: this.plan.scale, density: this.plan.density};
     const query = this.clock.begin();
@@ -325,6 +330,7 @@ export class PreviewFrameLoop {
     }
     if (rendered) {
       sample.density = rendered.far / FAR;
+      sample.scale = rendered.actualScale;
       this.controller.record(sample);
       this.service.report({...this.plan, particles: rendered, cpu: sample.cpu});
     }
