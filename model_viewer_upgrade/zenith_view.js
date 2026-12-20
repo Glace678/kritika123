@@ -17,7 +17,7 @@ import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js'
 const byId = id => document.getElementById(id);
 const STUDIO_UNIFORMS = ['useStudio', 'studioOffset', 'studioFocal'];
 const PREVIEW_UNIFORMS = ['rotation', 'meshShift', 'aspect', 'shell', 'applyDye',
-  'dyes[0]', 'dyeSlot', 'dyeSlotTarget',
+  'dyes[0]', 'dyeSlot', 'dyeSlotTarget', 'authorTextureOn', 'authorTexture',
   ...STUDIO_UNIFORMS,
   ...DAYLIGHT_UNIFORMS];
 const status = byId('status');
@@ -91,6 +91,8 @@ precision highp float;
 in vec3 normalView;
 in vec2 uvPreview;
 uniform float shell;
+uniform bool authorTextureOn;
+uniform sampler2D authorTexture;
 out vec4 color;
 ${OKLAB_SHADER}
 ${DAYLIGHT_SHADER}
@@ -109,7 +111,9 @@ void main() {
   stepped += 0.33 * smoothstep(0.71, 0.75, diffuse);
   float rim = pow(1.0 - abs(normal.z), 4.0) * 0.12;
   vec3 neutral = vec3(0.37, 0.76, 0.82) * (stepped + rim);
-  if (applyDye) {
+  if (authorTextureOn) {
+    neutral = texture(authorTexture, uvPreview).rgb * (stepped + rim);
+  } else if (applyDye) {
     neutral = dyed(uvPreview.x, .53 + .47 * stepped + rim);
   }
   vec3 surface = daylightSurface(neutral, normal);
@@ -134,6 +138,7 @@ class GeometryViewport {
     gl.useProgram(this.program);
     const locations = PREVIEW_UNIFORMS.map(name => [name, gl.getUniformLocation(this.program, name)]);
     this.uniform = Object.fromEntries(locations);
+    this.authorTexture = null;
     this.facePass = null;
     this.faceError = '';
     this.vao = gl.createVertexArray();
@@ -204,21 +209,60 @@ class GeometryViewport {
     return this.uniform;
   }
 
+  setAuthorTexture(bitmap) {
+    const gl = this.gl;
+    if (this.authorTexture) {
+      gl.deleteTexture(this.authorTexture);
+      this.authorTexture = null;
+    }
+    if (!bitmap) {
+      return;
+    }
+    const image = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, image);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    gl.activeTexture(gl.TEXTURE0);
+    if (gl.getError() !== gl.NO_ERROR) {
+      gl.deleteTexture(image);
+      throw Error('无法上传作者 LOD 纹理。');
+    }
+    this.authorTexture = image;
+  }
+
+  applyAuthorTexture(uniform) {
+    const gl = this.gl;
+    gl.uniform1i(uniform.authorTextureOn, Number(this.authorTexture !== null));
+    gl.uniform1i(uniform.authorTexture, 5);
+    if (this.authorTexture) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.authorTexture);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+  }
+
   draw() {
     const profile = byId('optic-profile');
     const studio = byId('studio-camera').checked;
     if (!this.detached) {
-      profile.disabled = studio || !this.opticSources;
+      profile.disabled = studio || !this.opticSources || Boolean(this.authorTexture);
       byId('meshlet').disabled = studio || !this.meshlets;
       updateFaceControls(this.renderedMesh, this.faceError);
     }
-    if (!studio && profile.value !== 'legacy' && this.opticSources) {
+    if (!this.authorTexture && !studio && profile.value !== 'legacy' && this.opticSources) {
       this.canvas.dataset.faceLayer = 'off';
       this.drawOptics(profile.value);
       return;
     }
     if (!this.detached) {
       byId('optic-report').value = '关闭';
+      if (this.authorTexture) {
+        byId('optic-report').value = '作者纹理使用基础光照；未改变原光学预设。';
+      }
       byId('dof').disabled = studio;
     }
     this.optics?.resetHistory();
@@ -233,6 +277,7 @@ class GeometryViewport {
     const depthOn = !studio && byId('dof').checked;
     this.lens.use(depthOn);
     const uniform = this.legacyProgram(studio);
+    this.applyAuthorTexture(uniform);
     this.applyDye(uniform);
     this.applyDaylight(uniform);
     gl.viewport(0, 0, width, height);
@@ -624,7 +669,10 @@ function renderMesh() {
     return;
   }
   const choice = byId('mesh-version').value;
-  const mesh = state.view[choice] || state.view.source;
+  let mesh = state.view[choice] || state.view.source;
+  if (state.view.lod) {
+    mesh = state.view.lod[Number(byId('author-lod-level').value)];
+  }
   if (painter) {
     painter.upload(mesh);
   }
@@ -632,6 +680,9 @@ function renderMesh() {
   metrics.value = mesh.name + ' · ' + mesh.vertices + ' 顶点 / ' + mesh.triangles + ' 面 · ' +
     mesh.outline.duplicates + ' 重合描边位置';
   scope.value = mesh.sourceSha256 ? 'FE126 · 仅本机几何' : '原创几何样例';
+  if (state.view.lod) {
+    scope.value = state.view.lodScope === 'bind-pose' ? '作者 LOD · 静止绑定姿态' : '作者静态 LOD';
+  }
 }
 
 function authoredSlotToken(mesh) {
@@ -818,14 +869,31 @@ async function importSlotPreset(file) {
   }
 }
 
-function accepted(data) {
+async function decodeLodTexture(descriptor) {
+  if (!descriptor) {
+    return null;
+  }
+  const raw = Uint8Array.from(atob(descriptor.png), item => item.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([raw], {type: 'image/png'}));
+  const [width, height] = descriptor.size;
+  if (bitmap.width !== width || bitmap.height !== height) {
+    bitmap.close();
+    throw Error('作者 LOD 纹理的实际尺寸不符。');
+  }
+  return bitmap;
+}
+
+function accepted(data, bitmap = null) {
+  painter?.setAuthorTexture(bitmap);
   state.view = data;
+  byId('author-lod-control').hidden = !data.lod;
+  byId('author-lod-level').value = '0';
   byId('mesh-version').options[1].disabled = !data.refined;
   byId('mesh-version').value = data.refined ? 'refined' : 'source';
   renderMesh();
 }
 
-async function selectFile(event) {
+async function selectFile(event, lod = false) {
   stopClip();
   const file = event.target.files[0];
   if (!file) {
@@ -842,14 +910,29 @@ async function selectFile(event) {
   byId('motion-clock').value = '尚未加载动作';
   byId('subdivide').disabled = true;
   status.textContent = '正在核验本机网格…';
+  if (lod || state.view?.lod) {
+    if (demoMesh) {
+      accepted({source: demoMesh, refined: null});
+    }
+    byId('author-lod-control').hidden = true;
+  }
   try {
-    const data = await fetchData('/zenith/inspect', file);
+    const data = await fetchData(lod ? '/zenith/author-lod' : '/zenith/inspect', file);
+    const bitmap = await decodeLodTexture(data.lodTexture);
     if (generation === state.generation) {
-      state.file = file;
-      accepted(data);
-      byId('subdivide').disabled = false;
+      if (!lod) {
+        state.file = file;
+        byId('subdivide').disabled = false;
+      }
+      try {
+        accepted(data, bitmap);
+      } finally {
+        bitmap?.close();
+      }
       setFaceForPose(null, '普通几何未加载可定格的脸部动作。');
       status.textContent = '已读入原始三角、UV 与法线。未编辑源文件。';
+    } else {
+      bitmap?.close();
     }
   } catch (error) {
     if (generation === state.generation) {
@@ -857,6 +940,12 @@ async function selectFile(event) {
       status.textContent = error.message + ' 上次预览未被覆盖。';
     }
   }
+}
+
+function bindMeshFiles() {
+  byId('mesh-file').addEventListener('change', selectFile);
+  byId('author-lod-file').addEventListener('change', event => selectFile(event, true));
+  byId('author-lod-level').addEventListener('change', renderMesh);
 }
 
 function stopClip() {
@@ -1505,7 +1594,7 @@ function controls() {
   byId('shutter-take').addEventListener('click', takeShutter);
   byId('styled-take').addEventListener('click', takeStyledFrame);
   byId('temporal-take').addEventListener('click', takeTemporalPhoto);
-  byId('mesh-file').addEventListener('change', selectFile);
+  bindMeshFiles();
   byId('slot-dye-file').addEventListener('change', loadSlots);
   for (const id of ['slot-dye-active', 'slot-dye-target', 'slot-dye-color']) {
     byId(id).addEventListener('input', () => changeSlot(id));

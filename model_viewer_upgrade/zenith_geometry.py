@@ -273,11 +273,24 @@ def load_motion(handler):
     return True
 
 
+def author_lod(raw):
+    from zenith.mesh.lod_preview import load
+
+    scope, models, texture = load(raw)
+    frame = reference_frame(models[0].positions)
+    levels = [packed(model, frame) for model in models]
+    result = dict(source=levels[0], refined=None, lod=levels, lodScope=scope)
+    if texture is not None:
+        blob, size = texture
+        result["lodTexture"] = dict(png=base64.b64encode(blob).decode("ascii"), size=size)
+    return result
+
+
 def post(handler):
     route = handler.path
     if route in motion_view.ATTACHMENTS:
         return load_motion(handler)
-    if route not in ("/zenith/inspect", "/zenith/refine"):
+    if route not in ("/zenith/inspect", "/zenith/refine", "/zenith/author-lod"):
         return False
     if handler.headers.get_content_type() != "application/octet-stream":
         reply(handler, {"error": "请选择本机 FE126 二进制网格文件"}, 415)
@@ -290,7 +303,17 @@ def post(handler):
         data = handler.rfile.read(length)
         if len(data) != length:
             raise ValueError("Incomplete local request")
+        if route == "/zenith/author-lod":
+            return reply_lod(handler, data)
         reply(handler, inspect(data, route.endswith("/refine")))
     except (ValueError, NativeLayoutError, ArithmeticError):
         reply(handler, {"error": "网格结构、拓扑或法线未通过核验。未生成替代内容。"}, 422)
+    return True
+
+
+def reply_lod(handler, data):
+    try:
+        reply(handler, author_lod(data))
+    except (ValueError, TypeError, KeyError, ArithmeticError, RecursionError, zipfile.BadZipFile):
+        reply(handler, {"error": "作者 LOD 包未通过校验，未显示档位。"}, 422)
     return True
