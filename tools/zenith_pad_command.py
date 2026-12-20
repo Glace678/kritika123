@@ -314,8 +314,11 @@ def camera_config(args):
 
 
 def check_restart(args, opponent, complete):
-    if opponent is None or complete or args.input is not None or not args.arena:
-        raise ValueError("Start reset requires ordinary dual-controller --arena without a local ranking tape")
+    solo = getattr(args, "defense_course", False)
+    if (opponent is None and not solo) or complete or args.input is not None or not args.arena:
+        raise ValueError(
+          "Start reset requires dual-controller or defense course --arena without a local ranking tape"
+        )
 
 
 def ghost_options(args):
@@ -346,7 +349,7 @@ def ghost_options(args):
 def check_bot(args, opponent, complete, ghost):
     if args.input is not None or not args.arena or opponent is not None or complete or ghost is not None:
         raise ValueError("practice bot requires ordinary local single-controller --arena without tape or ghost")
-    if getattr(args, "restart_on_start", False):
+    if getattr(args, "restart_on_start", False) and not getattr(args, "defense_course", False):
         raise ValueError("practice bot does not support Start reset")
 
 
@@ -441,7 +444,8 @@ def register(subparsers):
                         help="show the actual local practice in a software SDL2 window")
     parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
-    parser.add_argument("--restart-on-start", action="store_true", help="restart ordinary dual-controller arena")
+    parser.add_argument("--restart-on-start", action="store_true",
+                        help="restart ordinary dual-controller arena or local defense course")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
     parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
     parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")

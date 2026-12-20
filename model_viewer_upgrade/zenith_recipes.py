@@ -231,27 +231,60 @@ BOSS_FIELDS = {"schema", "scope", "catalogSha256", "stageId", "difficulty", "ran
 BOSS_CATALOG_SHA = "8190daa3c526925b9b60be9544ca0968419a3b236e8b2c8e43464814108ef56e"
 
 
+BOSS_ROW = {"stageId", "difficulty", "npcId", "dropSource"}
+BOSS_SEARCH = (BOSS_FIELDS - BOSS_ROW - {"rank"}) | {
+    "entries", "stagesInspected", "stageFilesUnavailable", "coverageComplete"}
+
+
+def verify_boss_path(value):
+    require(isinstance(value, str) and re.fullmatch(r"Item/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+[.]xml", value),
+            "invalid local boss source label")
+
+
+def verify_boss_row(row):
+    for field in ("stageId", "difficulty", "npcId"):
+        key(row[field])
+    verify_boss_path(row["dropSource"])
+    require(row["dropSource"].endswith("_CN.xml"), "not an active CN source label")
+
+
+def verify_boss_search(doc):
+    require(doc["coverageComplete"] is False, "unsupported coverage claim")
+    positive(doc["stagesInspected"], 0, 1024)
+    positive(doc["stageFilesUnavailable"], 0, 1024)
+    rows = doc["entries"]
+    require(isinstance(rows, list) and len(rows) <= 4096, "boss source result count")
+    seen = set()
+    for row in rows:
+        typed_fields(row, BOSS_ROW)
+        verify_boss_row(row)
+        identity = tuple(row[field] for field in ("stageId", "difficulty", "npcId"))
+        require(identity not in seen, "duplicate boss source")
+        seen.add(identity)
+
+
 def configure_boss_source(options):
     if options is None:
         return None
     path, pinned, target = options
     require(valid_sha(pinned), "expected owner-pinned boss report SHA-256")
     key(target)
-    raw = read_local(Path(path), 4096)
+    raw = read_local(Path(path), 1024 * 1024)
     require(sha256(raw).hexdigest() == pinned, "boss source export digest differs")
     doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
-    typed_fields(doc, BOSS_FIELDS)
-    require(doc["schema"] == "zenith.boss-drop-source.v1"
-            and doc["scope"] == "static-explicit-NPC-item-list-only", "invalid boss source schema")
-    require(doc["catalogSha256"] == BOSS_CATALOG_SHA and doc["itemId"] == target and doc["rank"] == "BOSS",
-            "different boss source target, catalogue or rank")
-    for value in ("stageId", "difficulty", "npcId"):
-        key(doc[value])
-    for field in ("dropSource", "itemSource"):
-        require(isinstance(doc[field], str) and re.fullmatch(r"Item/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+[.]xml",
-                                                           doc[field]), "invalid local boss source label")
-    require(doc["dropSource"].endswith("_CN.xml") and doc["probabilityVerified"] is False
-            and doc["pickupVerified"] is False, "unsupported probability or authority claim")
+    reverse = isinstance(doc, dict) and doc.get("schema") == "zenith.boss-drop-search.v2"
+    typed_fields(doc, BOSS_SEARCH if reverse else BOSS_FIELDS)
+    require(doc["scope"] == "static-explicit-NPC-item-list-only", "invalid boss source schema")
+    require(doc["catalogSha256"] == BOSS_CATALOG_SHA and doc["itemId"] == target, "different boss source target")
+    verify_boss_path(doc["itemSource"])
+    require(doc["probabilityVerified"] is False and doc["pickupVerified"] is False,
+            "unsupported probability or authority claim")
+    if reverse:
+        verify_boss_search(doc)
+    else:
+        require(len(raw) <= 4096 and doc["schema"] == "zenith.boss-drop-source.v1" and doc["rank"] == "BOSS",
+                "invalid single boss source schema")
+        verify_boss_row(doc)
     return raw
 
 

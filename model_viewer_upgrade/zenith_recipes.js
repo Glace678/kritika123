@@ -334,6 +334,10 @@ async function bossSource() {
             return;
         }
         const data = await response.json();
+        if (data.schema === 'zenith.boss-drop-search.v2') {
+            showBossMatches(data);
+            return;
+        }
         if (data.schema !== 'zenith.boss-drop-source.v1') {
             return;
         }
@@ -345,6 +349,21 @@ async function bossSource() {
     } catch {
         // No approved local report; keep the optional section hidden.
     }
+}
+
+function showBossMatches(data) {
+    const region = document.querySelector('#boss-source-section');
+    const status = document.querySelector('#boss-source');
+    const summary = data.entries.length ? '已证直接来源 ' + data.entries.length + ' 项' : '在已查范围没有证据';
+    status.textContent = data.itemId + ' · ' + summary + ' · 已核关卡 ' + data.stagesInspected +
+        ' · 不可读关卡文件 ' + data.stageFilesUnavailable + '；不代表全量，未验证实际掉率或拾取。';
+    const list = document.createElement('ol');
+    for (const row of data.entries) {
+        const text = row.stageId + ' / ' + row.difficulty + ' · ' + row.npcId + ' · 原表 ' + row.dropSource;
+        list.append(element('li', text));
+    }
+    region.append(list);
+    region.hidden = false;
 }
 
 bossSource();

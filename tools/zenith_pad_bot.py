@@ -33,6 +33,9 @@ class PracticeBot:
     def __init__(self, window, adaptive=False):
         self.window = window
         self.adaptive = AdaptiveMove() if adaptive else None
+        self.clear_round()
+
+    def clear_round(self):
         self.frames = deque(maxlen=DELAY)
         self.pressed = deque()
         self.events = []
@@ -128,6 +131,9 @@ class DefenseCourse(PracticeBot):
 
     def __init__(self, window):
         super().__init__(window)
+
+    def clear_round(self):
+        super().clear_round()
         self.results = []
 
     def accepted(self, before, after):

@@ -11,11 +11,13 @@ from pathlib import Path
 import re
 
 from zenith_physics import bind
-from zenith_physics_duel import SIZE, configure, decode
+from zenith_physics_duel import SIZE, configure, decode, duel
 from zenith_physics_replay import LIMIT, play, setup
+from zenith_round_replay import capture_round
 
 
 NATIVE_LIMIT = 8 * 1024 * 1024
+LIVE_RECORD_LIMIT = 2 * 1024 * 1024
 COLLISION_RIM = .38
 SHA = re.compile(r"[a-f0-9]{64}")
 
@@ -91,13 +93,80 @@ def read_record(clip, library, expected):
                 limits=limits, frames=result)
 
 
+def defended(before, frame):
+    prior = before["actors"][0]["fields"]
+    human, coach = [a["fields"] for a in frame["actors"]]
+    if not coach["event"] & 2:
+        return None
+    loss = prior["hp"] - human["hp"]
+    scored = frame["counts"]["scores"] - before["counts"]["scores"]
+    evaded = frame["counts"]["evades"] - before["counts"]["evades"]
+    if loss > 0 and coach["event"] & 8 and scored == 1:
+        return dict(result="hit", hpBefore=prior["hp"], hpAfter=human["hp"])
+    if loss == 0 and human["guard"] and human["event"] & 4 and evaded == 1 and not coach["event"] & 8:
+        return dict(result="parried", hpBefore=prior["hp"], hpAfter=human["hp"])
+    return dict(result="unconfirmed", hpBefore=prior["hp"], hpAfter=human["hp"])
+
+
+class DefenseFrames:
+    def __init__(self):
+        self.before = None
+        self.frames = []
+        self.raw = sha256()
+
+    def __call__(self, tick, raw):
+        frame = decode(raw)
+        row = frame_record(raw)
+        require(tick == row["tick"] == len(self.frames) + 1, "道场防守帧时序不符")
+        row["defense"] = defended(self.before, frame) if self.before is not None else None
+        self.frames.append(row)
+        self.before = frame
+        self.raw.update(raw)
+
+
+def read_defense(path, source_sha, library, expected):
+    source = local_input(path, LIVE_RECORD_LIMIT)
+    require(SHA.fullmatch(source_sha) and sha256(source).hexdigest() == source_sha, "本机练习记录摘要不符")
+    data = json.loads(source)
+    require(isinstance(data, dict) and data.get("backend") == "scalar" and data.get("tick_hz") == 60,
+            "只接受本机 scalar 60Hz 练习记录")
+    segment = capture_round(data)
+    count = len(segment["frames"])
+    require(1 <= count <= 600 and len(segment["sha256_by_tick"]) == count, "本机练习帧数不符")
+    artifact(library, expected)
+    api = bind(library)
+    observed = DefenseFrames()
+    witness = duel(api, dict(uids=data["uids"], frames=segment["frames"]), observe=observed)
+    require(witness["sha256_by_tick"] == segment["sha256_by_tick"], "本机练习帧与原始摘要不符")
+    artifact(library, expected)
+    limits = dict(contactRim=COLLISION_RIM, hitObb=False, hurtCapsule=False)
+    shape = relative_cast_bounds(api.library)
+    if shape is not None:
+        limits["relativeCast"] = shape
+    return dict(schema="kritika-dojo-overlay-defense-v1", scope="native offline arena playback only",
+                source=dict(recordingSha256=source_sha, nativeSha256=expected,
+                            replaySha256=observed.raw.hexdigest(), hz=60, kind="accepted-input-to-DUL1"),
+                limits=limits, frames=observed.frames)
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
-    for name in ("clip", "library", "output"):
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--clip", type=Path)
+    inputs.add_argument("--defense-recording", type=Path)
+    parser.add_argument("--recording-sha256")
+    for name in ("library", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--library-sha256", required=True)
     args = parser.parse_args()
-    report = read_record(args.clip, args.library, args.library_sha256)
+    if args.defense_recording is not None:
+        if args.recording_sha256 is None:
+            parser.error("--defense-recording requires --recording-sha256")
+        report = read_defense(args.defense_recording, args.recording_sha256, args.library, args.library_sha256)
+    else:
+        if args.recording_sha256 is not None:
+            parser.error("--recording-sha256 requires --defense-recording")
+        report = read_record(args.clip, args.library, args.library_sha256)
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(report, stream, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         stream.write("\n")

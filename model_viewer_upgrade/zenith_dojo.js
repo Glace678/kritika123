@@ -34,18 +34,32 @@ function verifySeat(seat) {
   requireRecord(typeof cast === 'boolean' && typeof evade === 'boolean');
 }
 
+function verifyDefense(row) {
+  if (row === null) {
+    return;
+  }
+  const {result, hpBefore, hpAfter} = row;
+  requireRecord(['hit', 'parried', 'unconfirmed'].includes(result));
+  requireRecord(count(hpBefore, 10000) && count(hpAfter, 10000));
+  requireRecord(result !== 'hit' || hpBefore > hpAfter);
+  requireRecord(result !== 'parried' || hpBefore === hpAfter);
+}
+
 function checkRecord(raw) {
   const source = raw.source;
   const limits = raw.limits;
   const v2 = raw.schema === 'kritika-dojo-overlay-v2';
-  requireRecord((v2 || raw.schema === 'kritika-dojo-overlay-v1') &&
+  const defense = raw.schema === 'kritika-dojo-overlay-defense-v1';
+  requireRecord((defense || v2 || raw.schema === 'kritika-dojo-overlay-v1') &&
     raw.scope === 'native offline arena playback only');
-  if (v2) {
+  if (v2 || (defense && limits?.relativeCast !== undefined)) {
     requireRecord(Array.isArray(limits?.relativeCast) && limits.relativeCast.length === 2);
     requireRecord(limits.relativeCast.every(value => Number.isFinite(value) && value >= .1 && value <= 4));
   }
-  requireRecord(source?.kind === 'DLR1-to-DUL1' && source.hz === 60);
-  requireRecord([source.clipSha256, source.nativeSha256, source.replaySha256].every(value => SHA.test(value)));
+  const kind = defense ? 'accepted-input-to-DUL1' : 'DLR1-to-DUL1';
+  const original = defense ? source?.recordingSha256 : source?.clipSha256;
+  requireRecord(source?.kind === kind && source.hz === 60);
+  requireRecord([original, source.nativeSha256, source.replaySha256].every(value => SHA.test(value)));
   requireRecord(limits?.contactRim === .38 && limits.hitObb === false && limits.hurtCapsule === false);
   requireRecord(Array.isArray(raw.frames) && raw.frames.length > 0 && raw.frames.length <= 600);
   const first = raw.frames[0].tick;
@@ -53,9 +67,12 @@ function checkRecord(raw) {
     requireRecord(count(frame.tick, 5184000) && frame.tick === first + index);
     requireRecord(typeof frame.replaySha256 === 'string' && SHA.test(frame.replaySha256));
     requireRecord(Array.isArray(frame.seats) && frame.seats.length === 2);
+    if (defense) {
+      verifyDefense(frame.defense);
+    }
     for (const seat of frame.seats) {
       verifySeat(seat);
-      if (v2) {
+      if (v2 || defense) {
         requireRecord(count(seat.armor, 60) && typeof seat.score === 'boolean');
       }
     }
@@ -71,6 +88,20 @@ function stop() {
   button.textContent = '播放';
 }
 
+function defenseText(row) {
+  if (!row) {
+    return [];
+  }
+  const {result, hpBefore, hpAfter} = row;
+  if (result === 'parried') {
+    return ['招架成功 · HP ' + hpBefore + ' → ' + hpAfter];
+  }
+  if (result === 'hit') {
+    return ['受击 −' + (hpBefore - hpAfter) + ' HP · HP ' + hpBefore + ' → ' + hpAfter];
+  }
+  return ['本帧未确认受击或招架'];
+}
+
 function render(index) {
   if (!data) {
     view?.draw(null);
@@ -82,9 +113,12 @@ function render(index) {
   const poses = frame.seats.map((seat, i) => '席 ' + (i + 1) + ' Dash=' + seat.dash + ' Guard=' + seat.guard);
   const millis = (frame.tick / 60 * 1000).toFixed(3);
   const tag = toggle.checked ? '显示' : '关闭';
-  field('report').value = ['Tick ' + frame.tick + ' · ' + millis + ' ms', ...poses, '线框 ' + tag].join(' · ');
+  const defenseRow = data.schema === 'kritika-dojo-overlay-defense-v1' ? frame.defense : null;
+  field('report').value = [
+    'Tick ' + frame.tick + ' · ' + millis + ' ms', ...poses, ...defenseText(defenseRow), '线框 ' + tag
+  ].join(' · ');
   if (toggle.checked) {
-    const bounds = data.schema === 'kritika-dojo-overlay-v2' ? data.limits.relativeCast : null;
+    const bounds = data.schema !== 'kritika-dojo-overlay-v1' && data.limits.relativeCast;
     view?.draw(frame, data.limits.contactRim, bounds);
   } else {
     view?.draw(null);
@@ -99,6 +133,7 @@ async function load(file) {
   toggle.disabled = slider.disabled = button.disabled = true;
   view?.draw(null);
   field('source').value = '';
+  field('report').value = '正在读取本机记录；旧时间轴已清空。';
   try {
     requireRecord(file && file.size > 0 && file.size <= MAX_FILE);
     const verified = checkRecord(JSON.parse(await file.text()));
@@ -109,7 +144,8 @@ async function load(file) {
     slider.max = String(data.frames.length - 1);
     toggle.disabled = slider.disabled = button.disabled = false;
     const source = data.source;
-    field('source').value = '离线原生 · DLR1 ' + source.clipSha256 + ' · ABI ' + source.nativeSha256;
+    const origin = source.recordingSha256 ? '已接收动作 ' + source.recordingSha256 : 'DLR1 ' + source.clipSha256;
+    field('source').value = '离线原生 · ' + origin + ' · ABI ' + source.nativeSha256;
     render(0);
   } catch {
     if (version === epoch) {

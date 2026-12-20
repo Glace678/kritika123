@@ -10,6 +10,7 @@ from dataclasses import asdict
 from hashlib import sha256
 
 from zenith_duel_axes import world_xyz
+from zenith_pad_bot import DefenseCourse
 from zenith_pad import Edge, Pad, active
 from zenith_pad_style import LiveStyle
 from zenith_pad_feedback import ConfirmedFeedback, MAX_DURATION_MS, compose_feedback
@@ -298,16 +299,22 @@ def practice(
             break
         if not restart or complete:
             raise ValueError("unexpected restart in this room mode")
-        archived.append(capture_round(data))
-        rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
-                           sha256=data["sha256_by_tick"][-1]))
+        if isinstance(bot, DefenseCourse):
+            bot.clear_round()
+            rounds.append(len(data["frames"]))
+        else:
+            archived.append(capture_round(data))
+            rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
+                               sha256=data["sha256_by_tick"][-1]))
         if sound is not None:
             sound.reset()
         if rumble is not None:
             rumble.stop()
         if camera is not None:
             camera.restart()
-    if restart:
+    if restart and isinstance(bot, DefenseCourse):
+        data["discardedDefenseTicks"] = rounds
+    elif restart:
         data["discardedRounds"] = rounds
         data["roundReplay"] = dict(schema=SCHEMA, uids=seats, rounds=[*archived, capture_round(data)])
     if bot is not None:
