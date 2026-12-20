@@ -144,6 +144,7 @@ class ArenaView:
         self.api = window.lib
         self.renderer = renderer
         self.label = None
+        self.style = ()
 
     def color(self, rgb):
         self.check(self.api.SDL_SetRenderDrawColor(self.renderer, *rgb, 255))
@@ -220,11 +221,14 @@ class ArenaView:
         if frame is not None:
             for item in frame["sprites"]:
                 glyph(self, item)
-        status = (hp, scores, self.window.focused())
+        status = (hp, scores, self.window.focused(), self.style)
         if status != self.label:
             self.label = status
             note = "" if status[2] else " | Focus to play"
-            title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{note}"
+            style = " | ".join(grade + (": " + cue if cue else "") for grade, cue in self.style)
+            if style:
+                style = " | Style " + style
+            title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{note}"
             self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
         self.api.SDL_RenderPresent(self.renderer)
 

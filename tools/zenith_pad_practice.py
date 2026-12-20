@@ -11,6 +11,7 @@ from hashlib import sha256
 
 from zenith_duel_axes import world_xyz
 from zenith_pad import Pad, active
+from zenith_pad_style import LiveStyle
 from zenith_pad_feedback import ConfirmedFeedback, MAX_DURATION_MS, compose_feedback
 from zenith_physics import integer
 from zenith_physics_duel import SIZE, configure, controls, decode
@@ -176,7 +177,7 @@ def take_opponent(opponent, actors, batch, report):
 
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
-    opponent=None, sound=None, complete=False, camera=None
+    opponent=None, sound=None, complete=False, camera=None, style=None
 ):
     previous, _ = snapshot(native, handle, 0)
     observations = []
@@ -206,6 +207,8 @@ def play(
             enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
             blurred = any(event[0] == "focus" and not event[1] for event in batch)
             sound.frame(previous, current, enabled and not blurred)
+        if style is not None:
+            style.frame(previous, current)
         if camera is not None:
             camera.frame(previous, current)
         if observer is not None:
@@ -217,12 +220,17 @@ def play(
     if not frames:
         raise ValueError("empty practice stream")
     result = dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
+    if style is not None:
+        if style.disabled_reason is not None:
+            result["liveStyleDisabledReason"] = style.disabled_reason
+        else:
+            result["liveStyle"] = style.report()
     return result, restarting
 
 
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
-    opponent_skills=None, sound=None, complete=False, camera=None, restart=False
+    opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None
 ):
     rounds = []
     source = iter(sources)
@@ -230,11 +238,12 @@ def practice(
         participant = Seat(skills)
         opponent = Seat(opponent_skills) if opponent_skills is not None else None
         feedback = FeedbackTrack(config) if config else None
+        style = LiveStyle(style_view) if style_view is not None else None
         if rumble is not None and feedback is None:
             raise ValueError("live rumble requires a feedback configuration")
         with room(api.library, seats) as handle:
             data, restarting = play(api.library, handle, participant, source, feedback, rumble, observer,
-                                    opponent=opponent, sound=sound, complete=complete, camera=camera)
+                                    opponent=opponent, sound=sound, complete=complete, camera=camera, style=style)
         if not restarting:
             break
         if not restart or complete:

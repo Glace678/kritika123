@@ -144,7 +144,7 @@ def select(args, feedback=None, audio_options=None, native=None):
             raise ValueError("--ticks applies only to --device")
         digest = getattr(args, "input_sha256", None)
         events = rows(read(args.input, 8 << 20, digest))
-        yield events, {"source": "controller-event-replay"}, None, None, None, None
+        yield events, {"source": "controller-event-replay"}, None, None, None, None, None
         return
     complete = getattr(args, "save_tape", None) is not None
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
@@ -172,7 +172,8 @@ def select(args, feedback=None, audio_options=None, native=None):
                 if mounted is not None:
                     descriptor["dualFocusSceneSha256"] = camera[1]
                     observer = None
-                yield events, descriptor, rumble, observer, sound, mounted
+                style_view = view if getattr(args, "live_style", False) else None
+                yield events, descriptor, rumble, observer, sound, mounted, style_view
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
@@ -258,14 +259,18 @@ def convert(args):
     second = opponent_profile(args)
     complete = complete_match(args, second)
     restart = getattr(args, "restart_on_start", False)
+    if getattr(args, "live_style", False) and (complete or args.input is not None or not args.arena):
+        raise ValueError("live style is only available in ordinary local --arena practice")
     audio_options = audio_config(args)
     if restart:
         check_restart(args, second, complete)
     config = settings(args)
     table = bind(args.library)
-    with select(args, config, audio_options, table) as (events, descriptor, rumble, observer, sound, camera):
+    with select(args, config, audio_options, table) as bundle:
+        events, descriptor, rumble, observer, sound, camera, style_view = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
-                          opponent_skills=second, sound=sound, complete=complete, camera=camera, restart=restart)
+                          opponent_skills=second, sound=sound, complete=complete, camera=camera,
+                          restart=restart, style_view=style_view)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -317,4 +322,5 @@ def register(subparsers):
     parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
     parser.add_argument("--restart-on-start", action="store_true", help="restart ordinary dual-controller arena")
+    parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)
