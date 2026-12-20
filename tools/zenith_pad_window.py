@@ -280,9 +280,11 @@ class ArenaView:
             self.box(x, 24, max(0, min(280, hp[seat] * 280 // 10000)), 12, color)
         if frame is not None:
             for item in frame["sprites"]:
-                glyph(self, item)
+                glyph(self, item, "hudSafeArea" in frame)
         self.strike_points(snapshot, frame)
         data_label = self.strike_caption
+        if frame is not None and frame.get("hudSafeCrowded"):
+            data_label += " | Damage labels temporarily hidden: frame crowded"
         if self.frame_data is not None:
             self.frame_data.take(snapshot, self.window.focused())
             self.frame_data.draw(self)

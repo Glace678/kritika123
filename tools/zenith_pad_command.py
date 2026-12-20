@@ -186,6 +186,8 @@ def camera_metadata(descriptor, camera, wire, hit_spring):
         descriptor["cameraHitSpring"] = "confirmed hits alter native orbit before collision"
     if wire:
         descriptor["cameraSceneWire"] = "authored x-ray reference; native actor-anchor occlusion"
+    if camera[2]:
+        descriptor["cameraHudSafeArea"] = True
 
 
 @contextmanager
@@ -324,12 +326,13 @@ def complete_match(args, opponent):
 def camera_config(args):
     scene = getattr(args, "camera_scene", None)
     digest = getattr(args, "camera_scene_sha256", None)
-    effect = getattr(args, "camera_scene_wire", False) or getattr(args, "camera_hit_spring", False)
+    effect = any(getattr(args, option, False) for option in
+                 ("camera_scene_wire", "camera_hit_spring", "camera_hud_safe"))
     if scene is None and digest is None and not effect:
         return None
     if scene is None or digest is None or args.input is not None or not getattr(args, "arena", False):
         raise ValueError("camera scene requires --device, --arena, --camera-scene and --camera-scene-sha256")
-    return scene, digest
+    return scene, digest, getattr(args, "camera_hud_safe", False)
 
 
 def check_restart(args, opponent, complete):
@@ -474,6 +477,8 @@ def register(subparsers):
                         help="show the actual local practice in a software SDL2 window")
     parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
+    parser.add_argument("--camera-hud-safe", action="store_true",
+                        help="keep confirmed damage labels in the native dual-focus safe area; color by victim")
     parser.add_argument("--camera-hit-spring", action="store_true",
                         help="recoil from confirmed local hits through the collision-tested native camera")
     parser.add_argument("--camera-scene-wire", action="store_true",

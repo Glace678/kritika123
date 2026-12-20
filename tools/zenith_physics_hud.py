@@ -49,8 +49,28 @@ class DuelHud:
         self.native = native
         configure(native)
         self.width, self.height = vector(viewport, 2)
+        self.safe = None
         self.history = [None] * 12
         self.history[0] = (0, (10000, 10000), ())
+
+    def use_camera_safe_area(self):
+        # 与双焦点镜头相同的框架：水平 .16–.84，竖直 .18–.82。
+        self.safe = (.16 * self.width, .18 * self.height, .68 * self.width, .64 * self.height)
+
+    def place(self, tick, active, values, frame):
+        origin_x, origin_y, width, height = self.safe or (0., 0., self.width, self.height)
+        result = self.native.kpu_hud_relax(active, len(active), width, height)
+        if result == -2 and self.safe is not None:
+            frame["hudSafeCrowded"] = True
+            return []
+        if result != 1:
+            raise ValueError(f"duel label step {tick} rejected with code {result}")
+        sprites = batch(self.native, active, values)
+        if self.safe is not None:
+            for item in sprites:
+                left, top, right, bottom = item["rect"]
+                item["rect"] = [left + origin_x, top + origin_y, right + origin_x, bottom + origin_y]
+        return sprites
 
     def visible(self, tick, live, frame):
         items = []
@@ -64,16 +84,16 @@ class DuelHud:
             label.age = age
             if frame["status"] == 1:
                 x, y = frame["primary" if seat == 0 else "secondary"]
-                label.anchor = Pair(x * self.width, y * self.height - age * 60.)
+                origin_x, origin_y, _, _ = self.safe or (0., 0., self.width, self.height)
+                label.anchor = Pair(x * self.width - origin_x, y * self.height - origin_y - age * 60.)
             items.append((created, seat, amount))
             sizes.append(label)
             values.append(amount)
         active = (Label * len(sizes))(*sizes)
+        if self.safe is not None:
+            frame["hudSafeArea"] = self.safe
         if sizes and frame["status"] == 1:
-            result = self.native.kpu_hud_relax(active, len(sizes), self.width, self.height)
-            if result != 1:
-                raise ValueError(f"duel label step {tick} rejected with code {result}")
-            frame["sprites"] = batch(self.native, active, values)
+            frame["sprites"] = self.place(tick, active, values, frame)
         else:
             frame["sprites"] = []
         return tuple((*item, bytes(label)) for item, label in zip(items, active, strict=True))

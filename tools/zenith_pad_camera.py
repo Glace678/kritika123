@@ -18,17 +18,21 @@ STROKES = ("abcdef", "bc", "abdeg", "abcdg", "bcfg",
 SEGMENTS = (("a", 1, 0, 3, 1), ("b", 4, 1, 1, 2), ("c", 4, 4, 1, 2),
             ("d", 1, 6, 3, 1), ("e", 0, 4, 1, 2), ("f", 0, 1, 1, 2), ("g", 1, 3, 3, 1))
 DIGIT_COLOR = (255, 235, 156)
+SEAT_DIGITS = ((146, 227, 246), (255, 175, 157))
 
 
-def glyph(view, sprite):
+def glyph(view, sprite, seat_colors=False):
     x0, y0, x1, y1 = sprite["rect"]
     dx, dy = (x1 - x0) / 5, (y1 - y0) / 7
     active = STROKES[sprite["glyph"]]
+    color = DIGIT_COLOR
+    if seat_colors:
+        color = SEAT_DIGITS[sprite["serial"] % 2]
     for code, x, y, w, h in SEGMENTS:
         if code in active:
             left, top = round(x0 + x * dx), round(y0 + y * dy)
             right, bottom = round(x0 + (x + w) * dx), round(y0 + (y + h) * dy)
-            view.box(left, top, right - left, bottom - top, DIGIT_COLOR)
+            view.box(left, top, right - left, bottom - top, color)
 
 
 class HitSpring:
@@ -56,7 +60,7 @@ class HitSpring:
 
 
 class LiveCamera:
-    def __init__(self, view, native, scene, ticks, wire=False, hit_spring=False):
+    def __init__(self, view, native, scene, ticks, wire=False, hit_spring=False, safe_hud=False):
         self.view = view
         self.native = native
         self.scene = scene
@@ -65,6 +69,7 @@ class LiveCamera:
         self.camera = None
         self.hit_spring = HitSpring(view.window, native) if hit_spring else None
         self.hits = {}
+        self.safe_hud = safe_hud
         self.restart()
 
     def close(self):
@@ -79,6 +84,8 @@ class LiveCamera:
         if self.hit_spring is not None:
             self.hit_spring.clear()
         self.camera = DuelCamera(self.native, self.scene, None, self.ticks)
+        if self.safe_hud:
+            self.camera.hud.use_camera_safe_area()
 
     def listener(self, current, target):
         tick = current["tick"]
@@ -137,10 +144,11 @@ class LiveCamera:
 
 @contextmanager
 def live_camera(view, api, options, ticks, wire=False, hit_spring=False):
-    scene = load_scene(*options)
+    scene = load_scene(*options[:2])
+    safe_hud = len(options) == 3 and options[2]
     scene["viewport"] = list(view.size())
     scene["aspect"] = scene["viewport"][0] / scene["viewport"][1]
-    camera = LiveCamera(view, api.library, scene, ticks, wire, hit_spring)
+    camera = LiveCamera(view, api.library, scene, ticks, wire, hit_spring, safe_hud)
     try:
         yield camera
     finally:
