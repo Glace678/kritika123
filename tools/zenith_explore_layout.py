@@ -1,5 +1,5 @@
 """【模块职责】在明确授权的自制封闭地面图上编译保守的内部可探索步行通道。
-【上游入口与下游输出】原地面方格和阻挡边的可信摘录；输出双端同序邻接与本机路线。
+【上游入口与下游输出】原地面方格和阻挡边的可信摘录；输出双端同序邻接、本机路线和交互行走。
 【线程模型与不变量】每次只读新建，原图不动；每条放行边两端可站、可原路返回且不绕真门。
 【安全修改指南】不接受商业地图或猜测拓扑，不用于放宽线上移动或进度门禁；未知保持原闭合。
 """
@@ -45,13 +45,14 @@ def distinct(items):
     return result
 
 
-def load(path, expected, tabular=False):
+def load(path, expected, tabular=False, tabs_only=False):
     require(SHA.fullmatch(expected) and path.is_file() and not path.is_symlink(), "expected trusted local file")
     with path.open("rb") as source:
         raw = source.read(LIMIT + 1)
     require(0 < len(raw) <= LIMIT and sha256(raw).hexdigest() == expected, "source digest or size mismatch")
     if tabular and raw.startswith((VERSION + "\n").encode("ascii")):
         return decode_tabs(raw)
+    require(not tabs_only, "walk requires the canonical ASCII TSV layout")
     return json.loads(raw, object_pairs_hook=distinct)
 
 
@@ -273,7 +274,7 @@ def decode_tabs(raw):
     return data
 
 
-def route(data, stage, sector, start, goal):
+def verified_graph(data, stage, sector):
     require(data["version"] == VERSION and data["stage"] == stage and data["sector"] == sector, "wrong sector")
     floor = Floor(data)
     received = set()
@@ -284,8 +285,13 @@ def route(data, stage, sector, start, goal):
         require(edge not in received and floor.floors[a] == floor.floors[b], "unsafe route edge")
         received.add(edge)
     require(all((b, a) in received for a, b in received), "incomplete reverse route")
+    return floor, adjacency(floor.floors, received)
+
+
+def route(data, stage, sector, start, goal):
+    floor, graph = verified_graph(data, stage, sector)
     require(start in floor.floors and goal in floor.floors, "unknown floor endpoint")
-    previous = reach(adjacency(floor.floors, received), start)
+    previous = reach(graph, start)
     if goal not in previous:
         return []
     result = []
@@ -296,21 +302,73 @@ def route(data, stage, sector, start, goal):
     return result[::-1]
 
 
+DIRECTIONS = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
+
+
+def center_mm(floor, key):
+    x, z = floor.point(key)
+    half = floor.step / 2
+    return (floor.origin[0] + x * floor.step + half, floor.floors[key],
+            floor.origin[1] + z * floor.step + half)
+
+
+def stride(floor, graph, start, command):
+    if command not in DIRECTIONS:
+        return start, "unknown", ()
+    dx, dz = DIRECTIONS[command]
+    x, z = floor.point(start)
+    x, z = x + dx, z + dz
+    if not (0 <= x < floor.width and 0 <= z < floor.height):
+        return start, "boundary", ()
+    target = z * floor.width + x
+    if target not in graph[start] or start not in graph[target]:
+        return start, "closed", ()
+    a, b = center_mm(floor, start), center_mm(floor, target)
+    # 同一层相邻格的中心和公共边交点，单位毫米；没有跨格跳跃。
+    midpoint = tuple((left + right) / 2 for left, right in zip(a, b, strict=True))
+    return target, "moved", (a, midpoint, b)
+
+
+def walk(data, args, source, emit):
+    require(not data["removed"] or args.enable_author_exploration,
+            "layout has author openings; pass --enable-author-exploration to opt in")
+    floor, graph = verified_graph(data, args.stage, args.sector)
+    current = args.start
+    require(current in floor.floors, "unknown walk start")
+    emit(dict(stage=args.stage, sector=args.sector, sourceSha256=data["sourceSha256"],
+              layoutSha256=args.sha256, cell=current, xyzMm=center_mm(floor, current),
+              controls="N/E/S/W, Q exits"))
+    for _ in range(4096):
+        raw = source.readline(16)
+        if not raw:
+            return
+        require(len(raw) < 16 or raw.endswith("\n"), "overlong local walk command")
+        command = raw.strip().upper()
+        if command == "Q":
+            return
+        current, status, samples = stride(floor, graph, current, command)
+        emit(dict(action=command, status=status, cell=current, xyzMm=center_mm(floor, current), pathMm=samples))
+    raise ValueError("local walk step limit reached")
+
+
 def options(parser):
     modes = parser.add_subparsers(dest="mode", required=True)
     build = modes.add_parser("compile")
-    walk = modes.add_parser("route")
+    query = modes.add_parser("route")
+    walking = modes.add_parser("walk", help="step through a trusted local ASCII layout using stdin N/E/S/W, Q")
     topology = modes.add_parser("topology", help="exact lower-star and F2 persistence on trusted terrain")
-    for branch in (build, walk, topology):
+    for branch in (build, query, walking, topology):
         branch.add_argument("--input", type=Path, required=True)
         branch.add_argument("--sha256", required=True)
     build.add_argument("--output", type=Path, required=True)
     build.add_argument("--format", choices=("json", "tsv"), default="tsv")
     build.add_argument("--enable-author-exploration", action="store_true")
-    walk.add_argument("--stage", required=True)
-    walk.add_argument("--sector", required=True)
-    walk.add_argument("--start", type=int, required=True)
-    walk.add_argument("--goal", type=int, required=True)
+    for branch in (query, walking):
+        branch.add_argument("--stage", required=True)
+        branch.add_argument("--sector", required=True)
+        branch.add_argument("--start", type=int, required=True)
+    query.add_argument("--goal", type=int, required=True)
+    walking.add_argument("--enable-author-exploration", action="store_true")
     parser.set_defaults(handler=run)
 
 
@@ -320,7 +378,7 @@ def register(commands):
 
 def run(args):
     try:
-        document = load(args.input, args.sha256, args.mode != "compile")
+        document = load(args.input, args.sha256, args.mode != "compile", tabs_only=args.mode == "walk")
         if args.mode == "compile":
             projection = projected(document, args.sha256, args.enable_author_exploration)
             if args.format == "tsv":
@@ -330,6 +388,8 @@ def run(args):
             with args.output.open("xb") as stream:
                 stream.write(encoded)
             print(json.dumps(dict(sha256=sha256(encoded).hexdigest(), removed=projection["removed"])))
+        elif args.mode == "walk":
+            walk(document, args, sys.stdin, lambda row: print(json.dumps(row), flush=True))
         elif args.mode == "topology":
             from zenith_floor_topology import analyze
 

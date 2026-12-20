@@ -15,6 +15,7 @@ uniform bool dynamicOrbit;
 uniform vec3 anglesCurrent;
 uniform vec3 anglesPrevious;
 uniform float orbitAspect;
+uniform vec2 meshShifts;
 out vec4 pixel;
 
 vec3 yaw(vec3 p, float a) {
@@ -33,8 +34,10 @@ vec3 roll(vec3 p, float a) {
 vec3 earlierProjection(vec2 pixelCenter, float depth) {
   vec2 ndc = 2.0 * pixelCenter / vec2(inputSize) - 1.0;
   vec3 p = vec3(ndc.x * orbitAspect / 2.02, ndc.y / 2.02, 1.0 - 2.0 * depth);
+  p.x -= meshShifts.x;
   p = yaw(pitch(roll(p, -anglesCurrent.z), -anglesCurrent.y), -anglesCurrent.x);
   p = roll(pitch(yaw(p, anglesPrevious.x), anglesPrevious.y), anglesPrevious.z);
+  p.x += meshShifts.y;
   vec2 earlier = vec2(p.x * 2.02 / orbitAspect, p.y * 2.02);
   return vec3((earlier * .5 + .5) * vec2(inputSize), (1.0 - p.z) * .5);
 }
@@ -103,7 +106,11 @@ void main() {
 }
 
 function continuousOrbit(prior, current) {
-  return prior && prior.signature === current.signature && prior.aspect === current.aspect &&
+  if (current.translation && prior && Math.abs(current.shift - prior.shift) > .12) {
+    return false;
+  }
+  return prior && prior.translation === current.translation && prior.signature === current.signature &&
+    prior.aspect === current.aspect &&
     current.rotation.every((angle, i) => Math.abs(angle - prior.rotation[i]) <= .18);
 }
 
@@ -114,7 +121,7 @@ export class StaticHistory {
     const [vertex, header, input] = shaders;
     this.program = compileProgram(gl, vertex, fragment(header, input, sources));
     this.fields = Object.fromEntries(['sourceColor', 'sourceDepth', 'historyColor', 'historyDepth', 'inputSize']
-      .concat(['dynamicOrbit', 'anglesCurrent', 'anglesPrevious', 'orbitAspect'])
+      .concat(['dynamicOrbit', 'anglesCurrent', 'anglesPrevious', 'orbitAspect', 'meshShifts'])
       .map(name => [name, gl.getUniformLocation(this.program, name)]));
     this.reset();
   }
@@ -168,7 +175,10 @@ export class StaticHistory {
     this.signature = orbit ? null : renderKey;
     this.orbit = orbit;
     if (ready) {
-      const stage = orbit ? 'orbit-depth-check' : 'static-depth-check';
+      let stage = 'static-depth-check';
+      if (orbit) {
+        stage = orbit.translation ? 'translation-depth-check' : 'orbit-depth-check';
+      }
       return {color: this.output, stage};
     }
     return {color: layer.color, stage: 'first-or-reset'};
@@ -189,6 +199,7 @@ export class StaticHistory {
       gl.uniform3fv(this.fields.anglesCurrent, orbit.rotation);
       gl.uniform3fv(this.fields.anglesPrevious, this.orbit.rotation);
       gl.uniform1f(this.fields.orbitAspect, orbit.aspect);
+      gl.uniform2f(this.fields.meshShifts, orbit.shift, this.orbit.shift);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

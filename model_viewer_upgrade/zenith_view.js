@@ -16,7 +16,8 @@ import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js'
 
 const byId = id => document.getElementById(id);
 const STUDIO_UNIFORMS = ['useStudio', 'studioOffset', 'studioFocal'];
-const PREVIEW_UNIFORMS = ['rotation', 'aspect', 'shell', 'applyDye', 'dyes[0]', 'dyeSlot', 'dyeSlotTarget',
+const PREVIEW_UNIFORMS = ['rotation', 'meshShift', 'aspect', 'shell', 'applyDye',
+  'dyes[0]', 'dyeSlot', 'dyeSlotTarget',
   ...STUDIO_UNIFORMS,
   ...DAYLIGHT_UNIFORMS];
 const status = byId('status');
@@ -37,6 +38,7 @@ layout(location=1) in vec3 shadeNormal;
 layout(location=2) in vec2 outlineCode;
 layout(location=3) in vec2 textureUV;
 uniform vec3 rotation;
+uniform float meshShift;
 uniform bool useStudio;
 uniform vec3 studioOffset;
 uniform float studioFocal;
@@ -77,6 +79,7 @@ void main() {
     gl_Position = perspectivePreview(rotate(pointWithShell - studioOffset));
   } else {
     vec3 vertex = rotate(pointWithShell);
+    vertex.x += meshShift;
     gl_Position = vec4(vertex.x * 2.02 / aspect, vertex.y * 2.02, -vertex.z, 1.0);
   }
 }
@@ -235,6 +238,7 @@ class GeometryViewport {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uniform.aspect, width / height);
     this.applyRotation(uniform);
+    gl.uniform1f(uniform.meshShift, 0);
     this.applyStudio(uniform, studio);
     if (byId('outline').checked) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
@@ -302,6 +306,15 @@ class GeometryViewport {
     this.canvas.dataset.opticsMode = profile;
   }
 
+  previewShift() {
+    if (this.detached || !byId('optic-shift-mode').checked || !this.renderedMesh?.sourceSha256 ||
+        this.renderedMesh.skinnedSource || state.motion || byId('outline').checked || state.dyeSlots ||
+        byId('frame-mpc').checked) {
+      return 0;
+    }
+    return Math.fround(Number(byId('optic-shift').value));
+  }
+
   historyKey(profile, width, height, stable) {
     if (this.detached || !stable || !byId('optic-temporal').checked || byId('frame-mpc').checked) {
       return null;
@@ -310,7 +323,12 @@ class GeometryViewport {
     const inputs = ['outline', 'meshlet', 'dye', 'dye1', 'dye2', 'dye3',
       'dye-transport', 'target1', 'target2', 'target3', 'daylight', 'day-minute',
       'photo-key', 'photo-rim', 'photo-catch'];
-    const orbit = byId('optic-orbit').checked;
+    const translation = byId('optic-shift-mode').checked;
+    const orbit = byId('optic-orbit').checked || translation;
+    inputs.push('optic-shift-mode');
+    if (translation && state.dyeSlots) {
+      return null;
+    }
     if (!orbit) {
       inputs.unshift(...angles);
     }
@@ -323,7 +341,8 @@ class GeometryViewport {
         byId('outline').checked) {
       return null;
     }
-    return {signature, rotation: this.rotationAngles(), aspect: width / height};
+    return {signature, translation, shift: this.previewShift(), rotation: this.rotationAngles(),
+      aspect: width / height};
   }
 
   adaptivePlan(spatial) {
@@ -353,6 +372,7 @@ class GeometryViewport {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uniform.aspect, aspect);
     this.applyRotation(uniform);
+    gl.uniform1f(uniform.meshShift, this.previewShift());
     this.applyStudio(uniform, false);
     if (byId('outline').checked) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
@@ -1261,6 +1281,11 @@ function controls() {
   for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {
     byId(key).addEventListener('input', () => painter?.draw());
   }
+  byId('optic-shift').addEventListener('input', () => painter?.draw());
+  byId('optic-shift-mode').addEventListener('change', () => {
+    painter?.optics?.resetHistory();
+    painter?.draw();
+  });
   for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget', 'optic-orbit']) {
     byId(key).addEventListener('change', () => painter?.draw());
   }
