@@ -146,6 +146,7 @@ class ArenaView:
         self.renderer = renderer
         self.label = None
         self.style = ()
+        self.frame_data = None
         self.bot = None
         self.warning_bounds = None
         self.warning_camera = None
@@ -256,14 +257,19 @@ class ArenaView:
         if frame is not None:
             for item in frame["sprites"]:
                 glyph(self, item)
-        status = (hp, scores, self.window.focused(), self.style)
+        data_label = ""
+        if self.frame_data is not None:
+            self.frame_data.take(snapshot, self.window.focused())
+            self.frame_data.draw(self)
+            data_label = self.frame_data.caption()
+        status = (hp, scores, self.window.focused(), self.style, data_label)
         if status != self.label:
             self.label = status
             note = "" if status[2] else " | Focus to play"
             style = " | ".join(grade + (": " + cue if cue else "") for grade, cue in self.style)
             if style:
                 style = " | Style " + style
-            title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{note}"
+            title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{data_label}{note}"
             self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
         warned = self.draw_bot_warning(snapshot, frame)
         self.api.SDL_RenderPresent(self.renderer)

@@ -21,6 +21,8 @@ const climateSwitch = document.querySelector("#stream-climate");
 const climateStatus = document.querySelector("#stream-climate-status");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
+const groundProbe = document.querySelector("#stream-ground-probe");
+let probeCurrent = null;
 let meshSurface = null;
 const liveTextures = new Map();
 
@@ -478,7 +480,79 @@ function toggleEffects() {
 let generation = 0;
 let catalogue = [];
 
+function probeWeights(vertices, x, y) {
+    const [a, b, c] = vertices;
+    const denominator = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if (Math.abs(denominator) < 1e-8) {
+        return null;
+    }
+    const first = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / denominator;
+    const second = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / denominator;
+    const weights = [first, second, 1 - first - second];
+    return weights.some(weight => weight < 0) ? null : weights;
+}
+
+function probeTriangle(world, project, x, y) {
+    const screen = world.map(project);
+    const perspective = view.value === "perspective";
+    if (perspective && screen.some(vertex => vertex[2] <= .01)) {
+        return null;
+    }
+    const weights = probeWeights(screen, x, y);
+    if (!weights) {
+        return null;
+    }
+    let depth = 0;
+    let total = 0;
+    const xyz = [0, 0, 0];
+    for (const [index, weight] of weights.entries()) {
+        const z = screen[index][2];
+        const corrected = perspective ? weight / z : weight;
+        depth += weight * Math.tanh(z * .03);
+        total += corrected;
+        for (const [axis, value] of world[index].entries()) {
+            xyz[axis] += corrected * value;
+        }
+    }
+    const normal = cross(delta(world[1], world[0]), delta(world[2], world[0]));
+    const up = normal[1] / Math.hypot(...normal);
+    return {depth, up, xyz: xyz.map(value => value / total)};
+}
+
+function probeVisibleGround(meshes, project, x, y) {
+    let closest = null;
+    for (const entry of meshes) {
+        for (let offset = 0; offset < entry.indices.length; offset += 3) {
+            const triangle = entry.indices.slice(offset, offset + 3).map(index => entry.vertices[index]);
+            const candidate = probeTriangle(triangle, project, x, y);
+            if (candidate && (!closest || candidate.depth < closest.depth)) {
+                closest = candidate;
+            }
+        }
+    }
+    if (!closest || closest.up <= .8) {
+        return "未命中朝上的可见作者三角面";
+    }
+    const xyz = closest.xyz.map(value => value.toFixed(3)).join(", ");
+    const slope = (Math.acos(Math.min(1, closest.up)) * 180 / Math.PI).toFixed(1);
+    return `作者地表 XYZ [${xyz}] · 坡度 ${slope}°`;
+}
+
+function readGroundAtClick(event) {
+    if (!meshSwitch.checked || meshCanvas.hidden || !probeCurrent) {
+        return;
+    }
+    const rect = meshCanvas.getBoundingClientRect();
+    const x = event.offsetX * meshCanvas.width / meshCanvas.clientWidth;
+    const y = event.offsetY * meshCanvas.height / meshCanvas.clientHeight;
+    if (rect.width > 0 && rect.height > 0) {
+        groundProbe.textContent = probeCurrent(x, y);
+    }
+}
+
 function clearView() {
+    probeCurrent = null;
+    groundProbe.textContent = "";
     clearMeshes();
     stopClimate();
     climateSwitch.checked = false;
@@ -536,6 +610,7 @@ function show(doc, [key, expected]) {
         throw new Error("invalid author meshes");
     }
     meshSwitch.disabled = !meshes.length;
+    probeCurrent = (x, y) => probeVisibleGround(meshes, projection(area), x, y);
     redraw = (seconds = 0) => draw(marks, regions, area, fxSwitch.checked ? effects : [], seconds);
     redrawMeshes = () => {
         const picked = item.value === "" ? null : marks[Number(item.value)];
@@ -600,10 +675,15 @@ async function start() {
 mapSelect.addEventListener("change", selectMap);
 fxSwitch.addEventListener("change", toggleEffects);
 item.addEventListener("change", () => redraw?.());
-meshSwitch.addEventListener("change", () => redrawMeshes?.());
+meshSwitch.addEventListener("change", () => {
+    groundProbe.textContent = "";
+    redrawMeshes?.();
+});
+meshCanvas.addEventListener("click", readGroundAtClick);
 warningSwitch.addEventListener("change", () => redrawMeshes?.());
 item.addEventListener("change", () => redrawMeshes?.());
 view.addEventListener("change", () => {
+    groundProbe.textContent = "";
     redraw?.();
     redrawMeshes?.();
 });

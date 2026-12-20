@@ -239,7 +239,10 @@ def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
     opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None
 ):
+    from zenith_round_replay import SCHEMA, capture_round
+
     rounds = []
+    archived = []
     source = iter(sources)
     while True:
         participant = Seat(skills)
@@ -256,6 +259,7 @@ def practice(
             break
         if not restart or complete:
             raise ValueError("unexpected restart in this room mode")
+        archived.append(capture_round(data))
         rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
                            sha256=data["sha256_by_tick"][-1]))
         if sound is not None:
@@ -266,6 +270,7 @@ def practice(
             camera.restart()
     if restart:
         data["discardedRounds"] = rounds
+        data["roundReplay"] = dict(schema=SCHEMA, uids=seats, rounds=[*archived, capture_round(data)])
     if bot is not None:
         bot.cancel()
         data["opponentPolicy"] = bot.report()

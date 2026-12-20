@@ -89,6 +89,10 @@ def play(native, raw, mode):
 
 
 def replay(api, data):
+    from zenith_round_replay import SCHEMA, replay_rounds
+
+    if data.get("schema") == SCHEMA:
+        return replay_rounds(api, data)
     native = api.library
     room_api(native)
     setup(native)

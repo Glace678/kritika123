@@ -16,6 +16,7 @@ from zenith_pad_bot import PracticeBot
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost
 from zenith_pad_mount import MountLean
+from zenith_pad_frame_data import FrameData
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_dojo_view import relative_cast_bounds
 from zenith_linux_volume import loose_bytes
@@ -129,10 +130,22 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
             batches, fresh = restart.filter(batches)
             if fresh and index and window.focused() and "stopped" not in descriptor:
                 batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
+                if hasattr(window, "frame_data"):
+                    window.frame_data.clear()
                 yield RESTART, 0
         yield batches[0], batches[1] if opponent is not None else 0
         if "stopped" in descriptor:
             break
+
+
+def set_overlays(args, view, window, descriptor):
+    if getattr(args, "show_mount_lean", False):
+        view.mount = MountLean()
+        descriptor["mountLean"] = "first-party sled visualization only"
+    if getattr(args, "frame_data", False):
+        view.frame_data = FrameData()
+        window.frame_data = view.frame_data
+        descriptor["frameData"] = dict(hz=60, rollingDamageSeconds=60, skill="native local skill")
 
 
 @contextmanager
@@ -166,9 +179,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
         display = arena_output(window) if wants_arena else nullcontext(None)
         audio = live_audio(lib, audio_options, descriptor) if audio_options else nullcontext(None)
         with second as opponent, target as rumble, display as view, audio as sound:
-            if getattr(args, "show_mount_lean", False):
-                view.mount = MountLean()
-                descriptor["mountLean"] = "first-party sled visualization only"
+            set_overlays(args, view, window, descriptor)
             observer = view.draw if view is not None else None
             if opponent is not None:
                 descriptor["local_controller_seats"] = 2
@@ -303,6 +314,8 @@ def check_bot(args, opponent, complete, ghost):
 def convert(args):
     camera_config(args)
     ghost_source = ghost_options(args)
+    if getattr(args, "frame_data", False) and (args.input is not None or not args.arena):
+        raise ValueError("frame data requires live local --arena")
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
@@ -381,4 +394,5 @@ def register(subparsers):
     parser.add_argument("--show-mount-lean", action="store_true",
                         help="show first-party leaning sled in the arena")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
+    parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)
