@@ -17,6 +17,12 @@
 <output id="walk-basin-report" role="status"></output>
 <p>路线仅沿核验通道到同层临界点。等高格以格号确定方向，不代表下坡，也不会开启门或传送。</p>
 </div>
+<div id="walk-separatrix-options" hidden>
+<label><input type="checkbox" id="walk-separatrix">显示到两个不同临界点的下降支路</label>
+<output id="walk-separatrix-report" role="status"></output>
+<p>金色是离散临界边；两色线只沿已核验通道。等高格以格号定序，不是地形坡度。
+没有验证上升支路，也不改变通行。</p>
+</div>
 <canvas id="walk" width="640" height="360" aria-label="当前位置"></canvas>
 <p><a href="/zenith">工坊</a></p>
 <script src="/zenith-author-walk.js" defer></script></html>

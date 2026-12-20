@@ -16,6 +16,9 @@ const basinToggle = document.querySelector("#walk-basin");
 const basinNext = document.querySelector("#walk-basin-next");
 const basinOptions = document.querySelector("#walk-basin-options");
 const basinReport = document.querySelector("#walk-basin-report");
+const separatrixToggle = document.querySelector("#walk-separatrix");
+const separatrixOptions = document.querySelector("#walk-separatrix-options");
+const separatrixReport = document.querySelector("#walk-separatrix-report");
 const colors = {gate:"#a72237", warp:"#833eac", drop:"#1e2731", "interior-visual":"#bb5618"};
 let mode = "";
 let world = null;
@@ -46,6 +49,9 @@ function clear() {
     clearBasin();
     basinOptions.hidden = true;
     basinToggle.checked = false;
+    separatrixToggle.checked = false;
+    separatrixOptions.hidden = true;
+    separatrixReport.value = "";
     delete status.dataset.cell;
     delete status.dataset.layout;
 }
@@ -98,6 +104,40 @@ function drawTopology() {
     }
 }
 
+function drawCellPath(cells, color, lineWidth) {
+    const width = canvas.width / world.width;
+    const height = canvas.height / world.height;
+    pixels.strokeStyle = color;
+    pixels.lineWidth = lineWidth;
+    pixels.beginPath();
+    for (const [index, cell] of cells.entries()) {
+        const x = (cell % world.width + .5) * width;
+        const y = (Math.floor(cell / world.width) + .5) * height;
+        if (index) {
+            pixels.lineTo(x, y);
+        } else {
+            pixels.moveTo(x, y);
+        }
+    }
+    pixels.stroke();
+}
+
+function drawSeparatrices() {
+    const layer = world.separatrix;
+    if (!layer || !separatrixToggle.checked) {
+        separatrixReport.value = "";
+        return;
+    }
+    for (const {edge, branches, roots} of layer.edges) {
+        drawCellPath(branches[0], "#245bd6", 4);
+        drawCellPath(branches[1], "#a442c4", 4);
+        drawCellPath(edge, "#e09e22", 6);
+        tile(roots[0], "#245bd6");
+        tile(roots[1], "#a442c4");
+    }
+    separatrixReport.value = "有两个不同临界根的临界边 " + layer.total + " · 显示 " + layer.edges.length;
+}
+
 function draw(result) {
     pixels.clearRect(0, 0, canvas.width, canvas.height);
     for (const cell of world.cells) {
@@ -109,6 +149,7 @@ function draw(result) {
         }
         tile(basin.root, "#3159ad");
     }
+    drawSeparatrices();
     tile(actor, "#16a077");
     drawTopology();
     status.dataset.cell = actor;
@@ -160,6 +201,7 @@ async function start(requested = "") {
             mode = requested;
             topologyOptions.hidden = !layout.canOpen;
             basinOptions.hidden = !layout.canBasin;
+            separatrixOptions.hidden = !layout.separatrix;
             topologyToggle.checked = mode === "/open";
             actor = layout.start;
             directions.hidden = false;
@@ -203,6 +245,11 @@ document.querySelector("#start").addEventListener("click", () => start());
 topologyToggle.addEventListener("change", () => start(topologyToggle.checked ? "/open" : ""));
 document.querySelector("#stop").addEventListener("click", clear);
 basinToggle.addEventListener("change", requestBasin);
+separatrixToggle.addEventListener("change", () => {
+    if (world) {
+        repaintBasin();
+    }
+});
 basinNext.addEventListener("click", () => {
     if (basin?.next) {
         advance(basin.next);

@@ -29,16 +29,20 @@ DISPLAY_MAP_BYTES = 16 * 1024 ** 2
 
 
 def read_layout(cache, key, expected, *, spatial=False, decorate=None):
+    with ResourceCache(cache) as reader:
+        return read_layout_in_cache(reader, key, expected, spatial=spatial, decorate=decorate)
+
+
+def read_layout_in_cache(reader, key, expected, *, spatial=False, decorate=None):
     if key != canonical(key) or not key.endswith(".exportedmap"):
         raise ValueError("select a canonical .exportedmap resource key")
     if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
         raise ValueError("provide the trusted original map SHA-256")
-    with ResourceCache(cache) as reader:
-        if spatial:
-            _, record = reader.index.locate(key)
-            if not 0 < record.decoded <= DISPLAY_MAP_BYTES:
-                raise ValueError("map too large for the local browser")
-        raw = reader.read(key)
+    if spatial:
+        _, record = reader.index.locate(key)
+        if not 0 < record.decoded <= DISPLAY_MAP_BYTES:
+            raise ValueError("map too large for the local browser")
+    raw = reader.read(key)
     actual = sha256(raw).hexdigest()
     if actual != expected:
         raise ValueError("original map SHA-256 mismatch")

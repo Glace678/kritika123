@@ -4,6 +4,7 @@
 # 【安全修改指南】只处理同图同摘要的小网格，不代表游戏碰撞资产或零售机位。
 
 import argparse
+from functools import partial
 import json
 from math import isfinite
 from pathlib import Path
@@ -12,17 +13,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "model_viewer_upgrade")]
+from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
 from zenith_stream_mesh import attach, entries
-from zenith_streamed_map import read_layout
+from zenith_streamed_map import read_layout_in_cache
 
 
 def scene(cache, key, digest, manifest, origin, view):
     profiles = entries(manifest, ((key, digest),))
 
-    def decorate(layout, parsed):
-        attach(layout, parsed, cache, profiles)
-
-    layout = read_layout(cache, key, digest, spatial=True, decorate=decorate)
+    with ResourceCache(cache) as reader:
+        decorate = partial(attach, reader=reader, profiles=profiles)
+        layout = read_layout_in_cache(reader, key, digest, spatial=True, decorate=decorate)
     vertices, triangles = [], []
     for mesh in layout.get("authoredMeshes", ()):
         offset = len(vertices)

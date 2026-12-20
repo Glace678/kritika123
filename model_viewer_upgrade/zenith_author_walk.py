@@ -70,10 +70,10 @@ def topology_marks(floor, graph, source):
 
 def basin_forest(floor, graph):
     if len(floor.floors) > MAX_VERTICES:
-        return None
+        return None, None
     edges = {(cell, target) for cell, others in graph.items() for target in others if cell < target}
     cells = cubical(floor, edges)
-    pairs, _ = morse(cells, boundary_indices(cells))
+    pairs, critical = morse(cells, boundary_indices(cells))
     following = {}
     for low, high in pairs:
         vertex, edge = cells[low], cells[high]
@@ -86,7 +86,37 @@ def basin_forest(floor, graph):
         if dest not in graph[source] or (floor.floors[dest], dest) >= (floor.floors[source], source):
             raise ValueError("Lower-star gradient violated the verified walking graph")
         following[source] = dest
-    return following
+    roots = {cells[index].corners[0] for index in critical if cells[index].dimension == 0}
+    saddles = [cells[index].corners for index in critical if cells[index].dimension == 1]
+    return following, separatrices(saddles, following, roots, graph)
+
+
+def descent(start, following):
+    path = [start]
+    while path[-1] in following:
+        path.append(following[path[-1]])
+    return path
+
+
+def separatrices(saddles, following, roots, graph):
+    visible = []
+    count = 0
+    points = 0
+    for left, right in saddles:
+        if right not in graph[left]:
+            raise ValueError("Critical edge leaves the verified walk graph")
+        branches = descent(left, following), descent(right, following)
+        first, second = (path[-1] for path in branches)
+        if first not in roots or second not in roots:
+            raise ValueError("Discrete gradient did not reach a critical vertex")
+        if first == second:
+            continue
+        count += 1
+        take = sum(map(len, branches))
+        if len(visible) < 16 and points + take <= 3072:
+            visible.append(dict(edge=(left, right), branches=branches, roots=(first, second)))
+            points += take
+    return dict(edges=visible, total=count)
 
 
 def basin(handler, selected, request):
@@ -94,9 +124,7 @@ def basin(handler, selected, request):
     start = int(request[2])
     if following is None or start not in floor.floors:
         return handler.send_error(404)
-    path = [start]
-    while path[-1] in following:
-        path.append(following[path[-1]])
+    path = descent(start, following)
     direction = None
     if len(path) > 1:
         dx = path[1] - start
@@ -126,7 +154,7 @@ def paired_selection(data, source_path, source_sha, stage, sector, origin, enabl
         floor, graph, info, _ = selection(decode_tabs(encoded), digest, stage, sector, origin)
         info["topology"] = topology_marks(floor, graph, source)
         info["canOpen"] = "open" in pairs
-        following = basin_forest(floor, graph)
+        following, info["separatrix"] = basin_forest(floor, graph)
         info["canBasin"] = following is not None
         result[mode] = floor, graph, info, following
     return result

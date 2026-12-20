@@ -11,7 +11,6 @@ import re
 from struct import unpack_from
 
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical
-from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
 from kritika_skin_addon import parse_mesh_bytes
 from p9_texture_budget_auditor import inspect as inspect_dds
 
@@ -181,17 +180,16 @@ def reflection_height(points, indices):
     return height
 
 
-def attach(layout, source, cache, profiles):
+def attach(layout, source, reader, profiles):
     pair = layout["map"], layout["sourceSha256"]
     selected = {row[1]: row for row in profiles if row[0] == pair}
     if not selected:
         return
     mesh_rows = []
-    with ResourceCache(cache) as reader:
-        for point in source.objects():
-            row = selected.pop(point[0], None)
-            if row is not None:
-                mesh_rows.append(compiled(reader, point, row, source.body))
+    for point in source.objects():
+        row = selected.pop(point[0], None)
+        if row is not None:
+            mesh_rows.append(compiled(reader, point, row, source.body))
     if selected:
         raise ValueError("authored mesh index missing from verified map")
     if sum("reflectorY" in row for row in mesh_rows) > 1:

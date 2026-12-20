@@ -1,9 +1,10 @@
 """【模块职责】在回环工坊展示操作者预先固定的一两份压缩地图。
 【上游入口与下游输出】槽位交给生产 read_layout 验 CHD/LZ4/CRC、原图 SHA 和 FE126。
-【线程模型与不变量】原工坊顺序处理请求；每次只解码一个地图，服务端不留布局快照。
+【线程模型与不变量】每次只解码一个地图；图、网格、贴图及效果键使用同一只读缓存视图。
 【安全修改指南】默认关闭；不接收客户端路径、不回源、不赋予通行权。失配不显示旧图。
 """
 from dataclasses import dataclass, replace
+from functools import partial
 from math import hypot
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ import struct
 
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
-from zenith_streamed_map import read_layout
+from zenith_streamed_map import read_layout_in_cache
 from zenith_explore_layout import center_mm
 import zenith_stream_mesh
 
@@ -40,16 +41,15 @@ class Selection:
 
     def load(self, slot):
         key, expected = self.maps[slot]
-        result = read_layout(self.cache, key, expected, spatial=True, decorate=self.bind_meshes)
-        bind_effects(result, self.effects, self.cache)
+        with ResourceCache(self.cache) as reader:
+            attach = partial(zenith_stream_mesh.attach, reader=reader, profiles=self.meshes)
+            result = read_layout_in_cache(reader, key, expected, spatial=True, decorate=attach)
+            bind_effects(result, self.effects, reader.index)
         bind_walk(result, self.walk)
         encoded = json_bytes(result)
         if len(encoded) > 4 * 1024 ** 2:
             raise ValueError("layout too large for the local browser")
         return encoded
-
-    def bind_meshes(self, layout, view):
-        zenith_stream_mesh.attach(layout, view, self.cache, self.meshes)
 
 
 def bind_author_walk(stream, modes, args):
@@ -114,16 +114,15 @@ def json_bytes(value):
     return json.dumps(value, allow_nan=False, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def cache_has(cache, resource):
-    with ResourceCache(cache) as reader:
-        try:
-            reader.index.locate(resource)
-        except KeyError:
-            return False
+def cache_has(lookup, resource):
+    try:
+        lookup.locate(resource)
+    except KeyError:
+        return False
     return True
 
 
-def bind_effects(result, profiles, cache):
+def bind_effects(result, profiles, lookup):
     records = {row["index"]: row for row in result["environment"]}
     compiled, suppressed = [], 0
     identity = result["map"], result["sourceSha256"]
@@ -136,7 +135,7 @@ def bind_effects(result, profiles, cache):
         entry = dict(index=index, resource=resource, position=record["position"],
                      kind=kind, radius=radius, strength=strength)
         if kind == "missing-author-beacon":
-            if cache_has(cache, resource):
+            if cache_has(lookup, resource):
                 suppressed += 1
                 continue
             entry["fallback"] = "absent-from-local-cache"
