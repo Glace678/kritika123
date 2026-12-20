@@ -24,9 +24,10 @@ CENTERED = 0x2FFF0000
 
 
 class Window:
-    def __init__(self, lib, handle):
+    def __init__(self, lib, handle, arena_size=None):
         self.lib = lib
         self.handle = handle
+        self.arena_size = arena_size
         self.identity = lib.SDL_GetWindowID(handle)
         if not self.identity:
             raise RuntimeError("invalid practice window")
@@ -107,18 +108,20 @@ def video_api(lib):
 
 
 @contextmanager
-def screen(lib, arena=False):
+def screen(lib, arena=False, arena_size=None):
     on_main()
     video_api(lib)
     if lib.SDL_InitSubSystem(VIDEO) != 0:
         raise RuntimeError("SDL display unavailable; use --input for offline replay")
     try:
         width, height = (ARENA_WIDTH, ARENA_HEIGHT) if arena else (600, 100)
+        if arena_size is not None:
+            width, height = arena_size
         handle = lib.SDL_CreateWindow(b"Local controller practice", CENTERED, CENTERED, width, height, SHOWN)
         if not handle:
             raise RuntimeError("cannot create the local practice window")
         try:
-            yield Window(lib, handle)
+            yield Window(lib, handle, arena_size)
         finally:
             lib.SDL_DestroyWindow(handle)
     finally:
@@ -143,12 +146,29 @@ def arena_api(lib):
     bind(lib, "RenderPresent", None, pointer)
 
 
+def set_letterbox(window, renderer):
+    ptr, integer, real = ct.c_void_p, ct.c_int, ct.c_float
+    lib = window.lib
+    logical = bind(lib, "RenderSetLogicalSize", integer, ptr, integer, integer)
+    output = bind(lib, "GetRendererOutputSize", integer, ptr, ct.POINTER(integer), ct.POINTER(integer))
+    scale = bind(lib, "RenderGetScale", None, ptr, ct.POINTER(real), ct.POINTER(real))
+    width, height = integer(), integer()
+    ArenaView.check(output(renderer, ct.byref(width), ct.byref(height)))
+    ArenaView.check(logical(renderer, ARENA_WIDTH, ARENA_HEIGHT))
+    x, y = real(), real()
+    scale(renderer, ct.byref(x), ct.byref(y))
+    expected = min(width.value / ARENA_WIDTH, height.value / ARENA_HEIGHT)
+    if expected <= 0 or abs(x.value - expected) > 1e-5 or abs(y.value - expected) > 1e-5:
+        raise RuntimeError("SDL2 logical fit unavailable (check SDL_RENDER_LOGICAL_SIZE_MODE)")
+
+
 class ArenaView:
     """Display one immutable post-step snapshot; never advance or modify the practice world."""
 
     def __init__(self, window, renderer):
         self.window = window
         self.api = window.lib
+        self.letterbox = window.arena_size is not None
         self.renderer = renderer
         self.label = None
         self.style = ()
@@ -260,6 +280,16 @@ class ArenaView:
             outcomes = "/".join(row["outcome"] for row in snapshot["strikeProbe"])
             self.strike_caption = f" | Checked point t{snapshot['tick']}: {outcomes}"
 
+    def clear(self):
+        background = (17, 26, 39)
+        if self.letterbox:
+            self.color((0, 0, 0))
+            self.check(self.api.SDL_RenderClear(self.renderer))
+            self.box(0, 0, ARENA_WIDTH, ARENA_HEIGHT, background)
+            return
+        self.color(background)
+        self.check(self.api.SDL_RenderClear(self.renderer))
+
     def draw(self, snapshot, frame=None):
         on_main()
         if self.window.closed:
@@ -271,8 +301,7 @@ class ArenaView:
         hp = tuple(actor["fields"]["hp"] for actor in actors)
         # Native local Arena maxHp is 10000; never invent a second damage calculation.
         scores = snapshot["counts"]["scores"]
-        self.color((17, 26, 39))
-        self.check(self.api.SDL_RenderClear(self.renderer))
+        self.clear()
         if frame is None:
             self.floor()
         elif "sceneWire" in frame:
@@ -329,6 +358,8 @@ def arena_output(window):
     if not renderer:
         raise RuntimeError("SDL2 software arena rendering unavailable")
     try:
+        if window.arena_size is not None:
+            set_letterbox(window, renderer)
         yield ArenaView(window, renderer)
     finally:
         window.lib.SDL_DestroyRenderer(renderer)

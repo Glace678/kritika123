@@ -52,8 +52,29 @@ class Selection:
         return encoded
 
 
-def bind_author_walk(stream, modes, args):
+def warp_warm_target(stream, source, floor, modes, selected):
+    cell_text, key, digest = selected
+    target = (key, digest)
+    if len(stream.maps) != 2 or target not in stream.maps or target == source:
+        raise ValueError("Warp warmup requires the other pinned author map")
+    if re.fullmatch(r"[0-9]{1,5}", cell_text) is None or int(cell_text) not in floor.floors:
+        raise ValueError("Unknown warp approach cell")
+    cell = int(cell_text)
+    edges = [row["edge"] for row in modes["closed"][2]["topology"]
+             if row["role"] == "warp" and not row["opened"] and cell in row["edge"]]
+    if len(edges) != 1:
+        raise ValueError("Warp approach needs one unambiguous protected author warp edge")
+    edge = edges[0]
+    for _, graph, _, _ in modes.values():
+        if edge[1] in graph[edge[0]]:
+            raise ValueError("Warp warmup cannot bind an open edge")
+    return dict(cell=cell, edge=edge, slot=stream.maps.index(target), key=key, sha256=digest)
+
+
+def bind_author_walk(stream, modes, args, warp_warm=None):
     if args is None:
+        if warp_warm is not None:
+            raise ValueError("Warp warmup needs a pinned author walk")
         return stream
     key, map_sha, source_sha = args
     if stream is None or (key, map_sha) not in stream.maps or not modes:
@@ -67,6 +88,8 @@ def bind_author_walk(stream, modes, args):
     open_digest = modes["open"][2]["layoutSha256"] if "open" in modes else None
     wire = dict(sourceSha256=source_sha, closed=info["layoutSha256"], opened=open_digest,
                 cell=info["start"], xyzMm=info["xyzMm"])
+    if warp_warm is not None:
+        wire["warpWarm"] = warp_warm_target(stream, (key, map_sha), floor, modes, warp_warm)
     return replace(stream, walk=((key, map_sha), expected, wire))
 
 
@@ -205,6 +228,8 @@ def effect_entry(row, maps):
 def arguments(parser):
     parser.add_argument("--stream-map-author-walk", nargs=3, metavar=("KEY", "MAP_SHA256", "SOURCE_SHA256"),
                         help="require exact first-party map floor markers for an existing author walk")
+    parser.add_argument("--stream-map-warp-warm", nargs=3, metavar=("CELL", "TARGET_KEY", "TARGET_SHA256"),
+                        help="bind one closed author warp approach to the other pinned preview")
     parser.add_argument("--stream-map-cache", type=Path, help="private local CHD cache")
     parser.add_argument("--stream-map-key", help="explicit canonical .exportedmap resource key")
     parser.add_argument("--stream-map-sha256", help="trusted original map SHA-256")

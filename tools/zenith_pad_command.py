@@ -240,10 +240,25 @@ def ghost_events(ghost, events, window, descriptor):
     return ghost.play(events, window, descriptor)
 
 
+def arena_window_size(args, complete):
+    raw = getattr(args, "arena_size", None)
+    if raw is None:
+        return None
+    if complete or args.input is not None or not args.arena or args.device is None:
+        raise ValueError("--arena-size needs ordinary local --device --arena")
+    width, sep, height = raw.partition("x")
+    values = (width, height)
+    if not sep or not all(3 <= len(value) <= 4 and value.isascii() and value.isdigit() for value in values):
+        raise ValueError("--arena-size requires WIDTHxHEIGHT")
+    return integer(int(width), 640, 1920), integer(int(height), 360, 1200)
+
+
 @contextmanager
 def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
     wants_arena = getattr(args, "arena", False)
+    complete = getattr(args, "save_tape", None) is not None
+    arena_size = arena_window_size(args, complete)
     if wants_rumble and (args.input is not None or feedback is None):
         raise ValueError("--rumble requires --device and an explicit feedback configuration")
     if args.input is not None:
@@ -255,10 +270,12 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
         events = rows(read(args.input, 8 << 20, digest))
         yield events, {"source": "controller-event-replay"}, None, None, None, None, None, None
         return
-    complete = getattr(args, "save_tape", None) is not None
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
-    with runtime() as (lib, version), screen(lib, wants_arena) as window, open_device(lib, args.device) as device:
+    with (runtime() as (lib, version), screen(lib, wants_arena, arena_size) as window,
+          open_device(lib, args.device) as device):
         descriptor = live_descriptor(args, version, complete)
+        if arena_size is not None:
+            descriptor["arenaWindowRequest"] = list(arena_size)
         opponent_index = getattr(args, "opponent_device", None)
         if opponent_index == args.device:
             raise ValueError("choose two different SDL controller indices")
@@ -556,6 +573,13 @@ def camera_arguments(parser):
                         help="use the native RGB caption atlas with --camera-hud-safe")
 
 
+def arena_arguments(parser):
+    parser.add_argument("--arena", action="store_true",
+                        help="show the actual local practice in a software SDL2 window")
+    parser.add_argument("--arena-size", metavar="WIDTHxHEIGHT",
+                        help="local window size (640–1920 x 360–1200), fixed 800x450 logical arena")
+
+
 def register(subparsers):
     parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
     parser.add_argument("--profile", required=True, type=Path)
@@ -576,8 +600,7 @@ def register(subparsers):
     parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
     parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
-    parser.add_argument("--arena", action="store_true",
-                        help="show the actual local practice in a software SDL2 window")
+    arena_arguments(parser)
     camera_arguments(parser)
     parser.add_argument("--restart-on-start", action="store_true",
                         help="restart local dual-controller, defense course or ordinary ghost round")

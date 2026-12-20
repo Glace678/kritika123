@@ -48,6 +48,8 @@ const walkPanel = document.querySelector("#stream-author-walk");
 const walkOpen = document.querySelector("#stream-walk-open");
 const walkControls = document.querySelector("#stream-walk-directions");
 const walkStatus = document.querySelector("#stream-walk-status");
+const warpWarm = document.querySelector("#stream-warp-warm");
+const warpOptions = document.querySelector("#stream-warp-options");
 const splashSwitch = document.querySelector("#stream-walk-splash");
 const splashCanvas = document.querySelector("#stream-splash-canvas");
 let splashGpu = null;
@@ -57,12 +59,19 @@ let walkProfile = null;
 let walkActor = null;
 let walkEpoch = 0;
 let walkBusy = false;
+let usedWarpWarm = false;
 
 function stopWalk() {
     stopWalkSplash();
     splashSwitch.checked = false;
     splashSwitch.disabled = true;
     walkEpoch++;
+    warpWarm.checked = false;
+    warpWarm.disabled = true;
+    usedWarpWarm = false;
+    if (warmed?.automatic) {
+        clearPreload();
+    }
     walkBusy = false;
     walkActor = null;
     walkOpen.checked = false;
@@ -108,6 +117,7 @@ async function startWalk(mode) {
             throw new Error("author walk map identity");
         }
         splashSwitch.disabled = Object.keys(walkProfile.water).length === 0;
+        warpWarm.disabled = !walkProfile.warpWarm;
         splashSwitch.checked = enabled && !splashSwitch.disabled;
         walkOpen.disabled = !walkProfile.opened;
         walkOpen.checked = mode;
@@ -137,6 +147,7 @@ async function requestStride(direction) {
         if (ticket === walkEpoch) {
             showWalkActor(step);
             triggerWalkSplash(before, step);
+            warmOnApproach(before, step);
             trackMudStep(step);
         }
     } catch {
@@ -1164,6 +1175,7 @@ function resetScar() {
 }
 
 function clearView() {
+    warpOptions.hidden = true;
     mudMeshes = [];
     mudSwitch.checked = false;
     mudSwitch.disabled = true;
@@ -1205,6 +1217,7 @@ function clearView() {
 function bindWalkPreview(doc, area) {
     walkProfile = doc.authorWalk ?? null;
     walkPanel.hidden = !walkProfile;
+    warpOptions.hidden = !walkProfile?.warpWarm;
     walkProjection = walkProfile ? (() => projection(area)) : null;
 }
 
@@ -1312,12 +1325,27 @@ async function fetchWarmLayout(entry) {
     return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(payload));
 }
 
-async function preloadOther() {
+function warmOnApproach(before, step) {
+    const plan = walkProfile?.warpWarm;
+    if (!plan || !warpWarm.checked || usedWarpWarm || warmed || step.status !== "moved" ||
+            before.cell === step.cell || step.cell !== plan.cell || step.pathMm.length !== 3) {
+        return;
+    }
+    const expected = catalogue[plan.slot];
+    if (plan.slot !== 1 - Number(mapSelect.value) || !expected || expected[0] !== plan.key ||
+            expected[1] !== plan.sha256) {
+        return;
+    }
+    usedWarpWarm = true;
+    preloadOther(true);
+}
+
+async function preloadOther(automatic = false) {
     if (warmed || catalogue.length !== 2 || !status.dataset.sourceSha256) {
         return;
     }
     const slot = 1 - Number(mapSelect.value);
-    const entry = {slot, identity: catalogue[slot], generation, controller: new AbortController(),
+    const entry = {slot, identity: catalogue[slot], generation, automatic, controller: new AbortController(),
         expires: performance.now() + PRELOAD_MS, timer: null, layout: null};
     warmed = entry;
     entry.timer = setTimeout(() => {
@@ -1403,7 +1431,12 @@ document.addEventListener("visibilitychange", () => {
     }
 });
 window.addEventListener("pagehide", stopWalkSplash);
-preloadButton.addEventListener("click", preloadOther);
+preloadButton.addEventListener("click", () => preloadOther());
+warpWarm.addEventListener("change", () => {
+    if (!warpWarm.checked && warmed?.automatic) {
+        clearPreload();
+    }
+});
 preloadClear.addEventListener("click", () => clearPreload("预读已清除"));
 window.addEventListener("pagehide", () => clearPreload());
 mapSelect.addEventListener("change", selectMap);

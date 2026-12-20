@@ -203,7 +203,9 @@ def argument_parser():
 def configure_workshop_maps(args):
     stream = zenith_stream_map.configure(*zenith_stream_map.options(args))
     author = zenith_author_walk.configure(args)
-    return zenith_stream_map.bind_author_walk(stream, author, args.stream_map_author_walk), author
+    mode = zenith_stream_map.bind_author_walk(
+        stream, author, args.stream_map_author_walk, args.stream_map_warp_warm)
+    return mode, author
 
 
 def configured_readonly_views(args):
