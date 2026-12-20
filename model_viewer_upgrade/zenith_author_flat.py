@@ -1,0 +1,134 @@
+"""【模块职责】把显式原创残片网格与平面四元数动画绑定为现有工坊 Motion。
+【上游入口与下游输出】本机明确选择三个成员的作者 ZIP；不自称 FE126 原版动画。
+【线程模型与不变量】只读、无新会话层；网格和动画分别固定摘要，动画严格为刚性骨骼。
+【安全修改指南】不猜原版绑定、维持解包限制和已验证模态隔离。
+"""
+from argparse import ArgumentParser
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import sys
+from zipfile import ZipFile, ZipInfo
+import json
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+
+from p9_native_clip import pose
+from zenith.mesh.native import read_surface
+from zenith.mesh.rig import Motion, require
+
+
+MEMBERS = {"author-flat.json": 8192, "body.mesh": 262144, "rotations.f32le": 65536}
+
+
+def read(archive, name):
+    info = archive.getinfo(name)
+    require(0 < info.file_size <= MEMBERS[name], "Author member size")
+    with archive.open(info) as stream:
+        return stream.read(MEMBERS[name] + 1)
+
+
+def matrices(doc, raw):
+    bones = doc["bones"]
+    require(isinstance(bones, list) and 2 <= len(bones) <= 16, "Author bones")
+    names, parent, rest = [], [], []
+    for i, (tag, node, xyz) in enumerate(bones):
+        require(isinstance(tag, str) and 1 <= len(tag) <= 32 and tag not in names, "Author bone name")
+        require(type(node) is int and -1 <= node < i and (i == 0) == (node == -1), "Author hierarchy")
+        require(isinstance(xyz, list) and len(xyz) == 3, "Author rest translation")
+        names.append(tag)
+        parent.append(node)
+        rest.append(xyz)
+    rest = np.asarray(rest, dtype=np.float64)
+    require(np.isfinite(rest).all() and np.max(abs(rest)) <= 10, "Author translation bounds")
+    n, frames = len(bones), doc["frames"]
+    require(type(frames) is int and 3 <= frames <= 120 and len(raw) == frames * n * 16, "Author frame bytes")
+    q = np.frombuffer(raw, "<f4").reshape(frames, n, 4).copy()
+    require(np.isfinite(q).all() and np.allclose(np.linalg.norm(q, axis=2), 1, rtol=0, atol=1e-5),
+            "Author frame rotations must be unit quaternions")
+    identity = np.broadcast_to([0., 0., 0., 1.], (1, n, 4)).copy()
+    bind = pose(parent, identity, rest[None], np.ones((1, n, 3)))[0]
+    motions = pose(parent, q, np.broadcast_to(rest, (frames, n, 3)), np.ones((frames, n, 3)))
+    return tuple(names), motions @ np.linalg.inv(bind)
+
+
+def load(archive):
+    require(len(archive.namelist()) == 3 and set(archive.namelist()) == set(MEMBERS), "Author ZIP members")
+    manifest = read(archive, "author-flat.json")
+    doc = json.loads(manifest)
+    required = {"format", "meshSha256", "motionSha256", "bones", "frames", "fps"}
+    require(isinstance(doc, dict) and doc.keys() == required and doc["format"] == "zenith-author-flat-v1",
+            "Author flat format")
+    mesh, motion = read(archive, "body.mesh"), read(archive, "rotations.f32le")
+    require(sha256(mesh).hexdigest() == doc["meshSha256"] and sha256(motion).hexdigest() == doc["motionSha256"],
+            "Author mesh or motion digest mismatch")
+    fps = doc["fps"]
+    require(type(fps) in (int, float) and 1 <= fps <= 30, "Author frame rate")
+    names, skin = matrices(doc, motion)
+    surface = read_surface(mesh)
+    require(surface.has_skin and len(surface.positions) <= 2048 and surface.bones.max() < len(names),
+            "Author mesh weights do not match declared bones")
+    report = dict(authorFlat=True, sourceSha256={"mesh": doc["meshSha256"], "anim": doc["motionSha256"]},
+                  descriptorSha256=sha256(manifest).hexdigest(), frames=len(skin), fps=fps)
+    return Motion(surface, skin, names, float(fps), report)
+
+
+def file_bytes(path, limit):
+    require(path.is_file() and not path.is_symlink(), "Choose a regular local author input")
+    with path.open("rb") as stream:
+        blob = stream.read(limit + 1)
+    require(0 < len(blob) <= limit, "Author source size")
+    return blob
+
+
+def bundle(mesh, rotations, skeleton, fps):
+    bones = json.loads(skeleton)
+    require(len(rotations) % (16 * max(1, len(bones))) == 0, "Rotation stream does not fit the skeleton")
+    frames = len(rotations) // (16 * max(1, len(bones)))
+    doc = dict(format="zenith-author-flat-v1", meshSha256=sha256(mesh).hexdigest(),
+               motionSha256=sha256(rotations).hexdigest(), bones=bones, frames=frames, fps=fps)
+    manifest = json.dumps(doc, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    destination = BytesIO()
+    with ZipFile(destination, "w") as archive:
+        for name, data in (("author-flat.json", manifest), ("body.mesh", mesh), ("rotations.f32le", rotations)):
+            entry = ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = 0o100600 << 16
+            archive.writestr(entry, data)
+    destination.seek(0)
+    with ZipFile(destination) as archive:
+        load(archive)
+    return destination.getvalue(), doc
+
+
+def main():
+    parser = ArgumentParser(description="Package an owned body mesh and explicit author-flat rotations")
+    parser.add_argument("--mesh", required=True, type=Path, help="owned skinned mesh with verified weights")
+    parser.add_argument("--rotations", required=True, type=Path,
+                        help="LE float32 XYZW quaternions, frame-major then bone order")
+    parser.add_argument("--bones", required=True, type=Path,
+                        help="JSON rows [name, parent index (-1 root), local rest XYZ]")
+    parser.add_argument("--fps", required=True, type=float)
+    parser.add_argument("--output", required=True, type=Path, help="new ZIP, never overwrite")
+    args = parser.parse_args()
+    try:
+        mesh = file_bytes(args.mesh, MEMBERS["body.mesh"])
+        rotations = file_bytes(args.rotations, MEMBERS["rotations.f32le"])
+        bones = file_bytes(args.bones, MEMBERS["author-flat.json"])
+        result, doc = bundle(mesh, rotations, bones, args.fps)
+        require(args.output.suffix.lower() == ".zip", "Choose a new .zip output")
+        with args.output.open("xb") as stream:
+            stream.write(result)
+    except (ValueError, OSError, TypeError, KeyError, ArithmeticError, RuntimeError) as exc:
+        parser.exit(2, f"Author bundle refused: {exc}\n")
+    receipt = dict(format=doc["format"], frames=doc["frames"], meshSha256=doc["meshSha256"],
+                   motionSha256=doc["motionSha256"], zipSha256=sha256(result).hexdigest())
+    print(json.dumps(receipt, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

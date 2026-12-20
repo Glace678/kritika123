@@ -18,6 +18,7 @@ const fxStatus = document.querySelector("#stream-fx-status");
 const meshSwitch = document.querySelector("#stream-mesh");
 const warningSwitch = document.querySelector("#stream-warning");
 const climateSwitch = document.querySelector("#stream-climate");
+const ddsStatus = document.querySelector("#stream-dds-status");
 const climateStatus = document.querySelector("#stream-climate-status");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
@@ -105,6 +106,7 @@ void main() {
 }
 
 function clearMeshes() {
+    ddsStatus.textContent = "";
     meshCanvas.hidden = true;
     if (meshSurface) {
         const {gl} = meshSurface;
@@ -160,6 +162,13 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
         gl.bindTexture(gl.TEXTURE_2D, image);
         gl.uniform1i(textured, Number(image !== null));
         gl.drawArrays(gl.TRIANGLES, 0, points.length / 10);
+    }
+    const dds = meshes.filter(entry => entry.texture?.dxt1);
+    const uploaded = dds.filter(entry => liveTextures.get(entry.texture)).length;
+    ddsStatus.textContent = "";
+    if (dds.length) {
+        ddsStatus.textContent = uploaded === dds.length ? "作者 DXT1：原压缩块已上传" :
+            "作者 DXT1：设备扩展或上传不可用，缺失贴图以纯色显示";
     }
     meshCanvas.hidden = false;
 }
@@ -239,25 +248,56 @@ function materialTexture(gl, texture) {
 
 function uploadAuthorTexture(gl, texture) {
     const image = gl.createTexture();
-    const rgba = Uint8Array.from(atob(texture.rgba), byte => byte.charCodeAt(0));
     gl.bindTexture(gl.TEXTURE_2D, image);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texture.width, texture.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    if (texture.dxt1) {
+        if (!uploadDxt1(gl, texture)) {
+            gl.deleteTexture(image);
+            return null;
+        }
+    } else {
+        const rgba = textureBytes(texture.rgba);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texture.width, texture.height,
+            0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    }
     return image;
+}
+
+function textureBytes(base64) {
+    return Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
+}
+
+function uploadDxt1(gl, texture) {
+    const format = gl.getExtension("WEBGL_compressed_texture_s3tc");
+    if (!format) {
+        return false;
+    }
+    gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format.COMPRESSED_RGB_S3TC_DXT1_EXT,
+        texture.width, texture.height, 0, textureBytes(texture.dxt1));
+    return gl.getError() === gl.NO_ERROR;
+}
+
+function checkedTextureBytes(width, height, rgba, dxt1) {
+    if (typeof dxt1 === "string") {
+        return rgba === undefined && width % 4 === 0 && height % 4 === 0 &&
+            dxt1.length <= 2732 && atob(dxt1).length === width * height / 2;
+    }
+    return dxt1 === undefined && typeof rgba === "string" && rgba.length <= 21848 &&
+        atob(rgba).length === width * height * 4;
 }
 
 function checkedTexture(entry) {
     if (!entry.texture) {
         return true;
     }
-    const {sha256, width, height, uv, rgba} = entry.texture;
+    const {sha256, width, height, uv, rgba, dxt1} = entry.texture;
     return /^[0-9a-f]{64}$/.test(sha256) && [width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 64) &&
         uv.length === entry.vertices.length &&
         uv.every(pair => pair.length === 2 && pair.every(n => Number.isFinite(n) && n >= 0 && n <= 1)) &&
-        typeof rgba === "string" && rgba.length <= 21848 && atob(rgba).length === width * height * 4;
+        checkedTextureBytes(width, height, rgba, dxt1);
 }
 
 function checkedMesh(entry, source) {
@@ -619,7 +659,12 @@ function show(doc, [key, expected]) {
         if (warningSwitch.disabled) {
             warningSwitch.checked = false;
         }
-        climateSwitch.disabled = !meshSwitch.checked || !meshes.some(mesh => mesh.texture);
+        if (meshSwitch.checked && meshes.length) {
+            meshSurface ??= meshSetup();
+        }
+        const dxt1 = meshSurface?.gl.getExtension("WEBGL_compressed_texture_s3tc");
+        const textures = meshes.some(mesh => mesh.texture?.rgba || (dxt1 && mesh.texture?.dxt1));
+        climateSwitch.disabled = !meshSwitch.checked || !textures;
         if (climateSwitch.disabled) {
             climateSwitch.checked = false;
             stopClimate();

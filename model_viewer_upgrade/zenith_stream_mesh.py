@@ -13,6 +13,7 @@ from struct import unpack_from
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
 from kritika_skin_addon import parse_mesh_bytes
+from p9_texture_budget_auditor import inspect as inspect_dds
 
 MESH_LIMIT = 128 * 1024
 POSE = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
@@ -47,8 +48,8 @@ def texture_binding(row):
     if not isinstance(row, dict) or set(row) != {"key", "sha256", "width", "height", "uv"}:
         raise ValueError("authored texture entry format")
     key, digest, width, height, uv = (row[k] for k in ("key", "sha256", "width", "height", "uv"))
-    if not isinstance(key, str) or key != canonical(key) or not key.endswith(".rgba"):
-        raise ValueError("expected a canonical raw RGBA texture key")
+    if not isinstance(key, str) or key != canonical(key) or not key.endswith((".rgba", ".dds")):
+        raise ValueError("expected a canonical RGBA or DXT1 DDS texture key")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("authored texture digest")
     if any(type(n) is not int or not 1 <= n <= 64 for n in (width, height)):
@@ -63,17 +64,36 @@ def uv_pair(point):
             and all(type(n) in (float, int) and 0 <= n <= 1 for n in point))
 
 
+def dxt1_top(raw, width, height):
+    if raw[84:88] != b"DXT1" or min(width, height) < 4 or width % 4 or height % 4:
+        raise ValueError("expected a block-aligned flat DXT1 mip")
+    start, levels = inspect_dds(raw)
+    actual_width, actual_height, size, _ = levels[0]
+    if (actual_width, actual_height) != (width, height):
+        raise ValueError("authored DDS dimensions differ from the bound mip")
+    return raw[start:start + size]
+
+
 def texture_pixels(reader, descriptor, vertices):
     key, digest, width, height, uv = descriptor
     _, record = reader.index.locate(key)
-    if len(uv) != vertices or record.decoded != width * height * 4:
+    compressed = key.endswith(".dds")
+    budget = width * height * 4
+    if len(uv) != vertices or not 0 < record.decoded <= budget:
         raise ValueError("authored texture byte or UV count mismatch")
+    if not compressed and record.decoded != budget:
+        raise ValueError("authored raw RGBA byte count mismatch")
     raw = reader.read(key)
     if sha256(raw).hexdigest() != digest:
         raise ValueError("authored texture SHA-256 mismatch")
-    if any(alpha != 255 for alpha in raw[3::4]):
-        raise ValueError("expected opaque author RGBA texture")
-    return dict(sha256=digest, width=width, height=height, uv=uv, rgba=b64encode(raw).decode("ascii"))
+    result = dict(sha256=digest, width=width, height=height, uv=uv)
+    if compressed:
+        result["dxt1"] = b64encode(dxt1_top(raw, width, height)).decode("ascii")
+    else:
+        if any(alpha != 255 for alpha in raw[3::4]):
+            raise ValueError("expected opaque author RGBA texture")
+        result["rgba"] = b64encode(raw).decode("ascii")
+    return result
 
 
 def entries(path, maps):

@@ -22,7 +22,7 @@ SESSIONS = OrderedDict()
 MAX_ZIP = 8 * 1024 * 1024
 ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})(?:/(lbs|dqs))?$")
 LIFETIME = 1200
-ATTACHMENTS = ("/zenith/motion/0", "/zenith/motion/1")
+ATTACHMENTS = ("/zenith/motion/0", "/zenith/motion/1", "/zenith/motion/author-flat")
 
 
 def clear_old():
@@ -35,6 +35,10 @@ def clear_old():
 def model(blob, choice):
     require(0 < len(blob) <= MAX_ZIP, "Choose a bounded local ZIP")
     with zipfile.ZipFile(BytesIO(blob)) as archive:
+        if choice == 2:
+            from zenith_author_flat import load as load_author
+
+            return open_session(load_author(archive))
         entries = archive.namelist()
         require(len(entries) <= 512 and len(entries) == len(set(entries)), "Ambiguous ZIP")
         choices = sorted(name for name in entries if name.endswith("_owner_rig_descriptor.json"))
@@ -86,7 +90,9 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
         transformed, _ = deform(refined, motion.skin[frame])
     else:
         raise ValueError("Motion mode or frame unsupported")
-    if face_only:
+    if motion.report.get("authorFlat"):
+        scope = "author-flat offline skinning; not original FE126 animation"
+    elif face_only:
         scope = "verified dependencies for original face only; no full-body, game engine or authored lighting"
     else:
         scope = "verified offline skinning preview, not a change to the game"

@@ -52,11 +52,14 @@
 <button type="button" id="subdivide" disabled>执行曲率细分</button>
 <details><summary>原件动作定格</summary>
 <label>描述槽 <select id="motion-slot"><option>1</option><option>2</option></select></label>
+<label class="file">打开作者平面骨骼 ZIP <input id="motion-flat-file" type="file" accept=".zip" hidden></label>
 <label class="file">打开机主描述 ZIP <input id="motion-file" type="file" accept=".zip" hidden></label>
 <button type="button" id="recover-motion" hidden>打开已授权归档动作</button>
 <label>已验证帧 <input id="motion-frame" type="range" min="0" max="0" value="0" disabled></label>
 <label>蒙皮对比 <select id="motion-method" disabled><option value="lbs">LBS 线性</option>
 <option value="dqs">刚性 DQS</option></select></label>
+<button type="button" id="motion-play" disabled>播放已验证动作</button>
+<p>逐帧请求校验过的实际姿态，最多每秒 30 帧，不补帧；骨骼动作不复用静态时序历史。</p>
 <output id="motion-clock">尚未加载动作</output>
 <p>只对已核验同代骨骼、动画和模型提供定格，仅在本机进程内存暂存。</p></details>
 <label>几何 <select id="mesh-version"><option value="source">原始</option>

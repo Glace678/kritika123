@@ -27,6 +27,7 @@ const state = {file: null, view: null, atlas: null, motion: null, generation: 0,
   material: null, materialStatus: '未加载有机主许可的脸部材质。', dyeSlots: null};
 let painter;
 let dyeSelection = 0;
+let clipPlayback = null;
 let demoMesh;
 let shadows;
 const photoMotions = new Map();
@@ -328,7 +329,7 @@ class GeometryViewport {
   }
 
   historyKey(profile, width, height, stable) {
-    if (this.detached || !stable || !byId('optic-temporal').checked ||
+    if (this.detached || !stable || state.motion || !byId('optic-temporal').checked ||
         byId('frame-mpc').checked && !this.sharedHistory()) {
       return null;
     }
@@ -803,6 +804,7 @@ function accepted(data) {
 }
 
 async function selectFile(event) {
+  stopClip();
   const file = event.target.files[0];
   if (!file) {
     return;
@@ -813,6 +815,7 @@ async function selectFile(event) {
   state.file = null;
   state.motion = null;
   byId('motion-frame').disabled = true;
+  byId('motion-play').disabled = true;
   byId('motion-method').disabled = true;
   byId('motion-clock').value = '尚未加载动作';
   byId('subdivide').disabled = true;
@@ -834,9 +837,68 @@ async function selectFile(event) {
   }
 }
 
+function stopClip() {
+  if (clipPlayback) {
+    clearTimeout(clipPlayback.timer);
+    clipPlayback = null;
+  }
+  const control = byId('motion-play');
+  control.textContent = '播放已验证动作';
+  control.disabled = !state.motion || state.motion.frames < 2;
+}
+
+function queueClip(play, delay) {
+  if (clipPlayback === play) {
+    play.timer = setTimeout(() => advanceClip(play), delay);
+  }
+}
+
+async function advanceClip(play) {
+  const current = state.motion;
+  if (clipPlayback !== play || !current || current.token !== play.token ||
+      current.method !== play.method || play.generation !== state.generation || document.hidden) {
+    return;
+  }
+  const frame = (current.frame + 1) % current.frames;
+  const started = performance.now();
+  try {
+    const data = await fetchData('/zenith/pose/' + current.token + '/' + frame + '/' + current.method);
+    if (clipPlayback !== play || play.generation !== state.generation) {
+      return;
+    }
+    if (data.motion.token !== play.token || data.motion.frame !== frame || data.motion.method !== play.method) {
+      throw Error('动作帧不匹配。');
+    }
+    motionAccepted(data);
+    queueClip(play, Math.max(0, play.interval - (performance.now() - started)));
+  } catch (error) {
+    if (clipPlayback === play) {
+      stopClip();
+      status.textContent = error.message;
+    }
+  }
+}
+
+function toggleClip() {
+  if (clipPlayback) {
+    stopClip();
+    return;
+  }
+  const current = state.motion;
+  if (!current || current.frames < 2 || !Number.isFinite(current.fps) || current.fps <= 0) {
+    return;
+  }
+  painter?.optics?.resetHistory();
+  clipPlayback = {token: current.token, method: current.method, generation: state.generation,
+    interval: 1000 / Math.min(30, current.fps), timer: null};
+  byId('motion-play').textContent = '暂停';
+  queueClip(clipPlayback, clipPlayback.interval);
+}
+
 function motionAccepted(data) {
   const current = data.motion;
   state.motion = current;
+  byId('motion-play').disabled = current.frames < 2;
   if (current.photoAction) {
     photoMotions.delete(current.photoAction);
     photoMotions.set(current.photoAction, current);
@@ -862,7 +924,8 @@ function motionAccepted(data) {
   loadFaceForPose(data);
 }
 
-async function selectMotion(event) {
+async function selectMotion(event, author = false) {
+  stopClip();
   const file = event.target.files[0];
   if (!file) {
     return;
@@ -873,14 +936,15 @@ async function selectMotion(event) {
   state.file = null;
   byId('subdivide').disabled = true;
   byId('motion-frame').disabled = true;
+  byId('motion-play').disabled = true;
   byId('motion-method').disabled = true;
   status.textContent = '正在核对同代模型、骨骼、动画和机主来源描述…';
   try {
     const slot = byId('motion-slot').selectedIndex;
-    const data = await fetchData('/zenith/motion/' + slot, file);
+    const data = await fetchData('/zenith/motion/' + (author ? 'author-flat' : slot), file);
     if (generation === state.generation) {
       motionAccepted(data);
-      status.textContent = '原件动作可定格。这里的动作不代表原版面部表情。';
+      status.textContent = data.scope;
     }
   } catch (error) {
     if (generation === state.generation) {
@@ -891,12 +955,14 @@ async function selectMotion(event) {
 }
 
 async function chooseRecovered() {
+  stopClip();
   const generation = ++state.generation;
   clearFaceForLoad();
   state.motion = null;
   state.file = null;
   byId('subdivide').disabled = true;
   byId('motion-frame').disabled = true;
+  byId('motion-play').disabled = true;
   byId('motion-method').disabled = true;
   status.textContent = '正在计算已授权的归档原始动作…';
   try {
@@ -914,6 +980,7 @@ async function chooseRecovered() {
 }
 
 async function chooseFrame() {
+  stopClip();
   if (!state.motion) {
     return;
   }
@@ -1392,8 +1459,15 @@ function controls() {
   });
   byId('subdivide').addEventListener('click', refineFile);
   byId('motion-file').addEventListener('change', selectMotion);
+  byId('motion-flat-file').addEventListener('change', event => selectMotion(event, true));
   byId('motion-frame').addEventListener('change', chooseFrame);
   byId('motion-method').addEventListener('change', chooseFrame);
+  byId('motion-play').addEventListener('click', toggleClip);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopClip();
+    }
+  });
   byId('recover-motion').addEventListener('click', chooseRecovered);
   byId('mesh-version').addEventListener('change', renderMesh);
   byId('mesh-tab').addEventListener('click', () => switchScene('mesh'));
