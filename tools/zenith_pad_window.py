@@ -9,6 +9,7 @@ import struct
 
 from zenith_duel_axes import world_xyz
 from zenith_pad_camera import glyph
+from zenith_pad_ground_cue import draw as draw_ground_cue
 from zenith_pad_projection import edges, visible_edges
 from zenith_pad_sdl import bind, Disconnected, on_main, poll_devices
 
@@ -150,6 +151,7 @@ class ArenaView:
         self.bot = None
         self.warning_bounds = None
         self.warning_camera = None
+        self.ground_cue = False
         self.mount = None
 
     def color(self, rgb):
@@ -224,6 +226,8 @@ class ArenaView:
             return False
         if self.warning_bounds is not None:
             self.draw_relative_volume(snapshot, frame)
+        if self.ground_cue:
+            draw_ground_cue(self, snapshot, frame)
         self.box(388, 23, 24, 20, (222, 96, 39))
         self.box(398, 26, 4, 8, (255, 243, 189))
         self.box(398, 36, 4, 3, (255, 243, 189))
@@ -274,6 +278,8 @@ class ArenaView:
         if status != self.label:
             self.label = status
             note = "" if status[2] else " | Focus to play"
+            if self.ground_cue:
+                note += " | Authored floor: warning time only"
             if frame is not None and "sceneWire" in frame:
                 note += " | Authored x-ray wire"
             style = " | ".join(grade + (": " + cue if cue else "") for grade, cue in self.style)

@@ -170,6 +170,9 @@ def attach_practice_bot(args, window, view, native, descriptor, mounted):
     else:
         return None
     view.bot = bot
+    if getattr(args, "defense_ground", False):
+        view.ground_cue = True
+        descriptor["defenseGround"] = "authored floor warning timing, not attack range"
     attach_warning_bounds(native, view, descriptor, mounted)
     return bot
 
@@ -361,7 +364,9 @@ def check_bot(args, opponent, complete, ghost):
 
 
 def convert(args):
-    camera_config(args)
+    camera = camera_config(args)
+    if getattr(args, "defense_ground", False) and (camera is None or not getattr(args, "defense_course", False)):
+        raise ValueError("floor warning requires --defense-course and a pinned --camera-scene")
     ghost_source = ghost_options(args)
     if getattr(args, "frame_data", False) and (args.input is not None or not args.arena):
         raise ValueError("frame data requires live local --arena")
@@ -462,6 +467,8 @@ def register(subparsers):
                         help="Player 1 left-stick press enters/exits the authored visual sled")
     parser.add_argument("--show-mount-lean", action="store_true",
                         help="show first-party leaning sled in the arena")
+    parser.add_argument("--defense-ground", action="store_true",
+                        help="show the defense warning time on a verified authored floor, not its attack range")
     parser.add_argument("--defense-course", action="store_true",
                         help="local real timed-defense drill; right shoulder parries the warned strike")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
