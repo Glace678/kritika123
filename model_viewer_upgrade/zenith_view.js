@@ -330,7 +330,7 @@ class GeometryViewport {
       return null;
     }
     if (byId('frame-mpc').checked && (!this.renderedMesh?.sourceSha256 || this.renderedMesh.skinnedSource ||
-        state.motion || state.dyeSlots || byId('outline').checked)) {
+        state.motion || byId('outline').checked)) {
       return null;
     }
     const angles = ['rotation', 'tilt', 'roll'];
@@ -340,14 +340,19 @@ class GeometryViewport {
     const translation = byId('optic-shift-mode').checked;
     const orbit = byId('optic-orbit').checked || translation;
     inputs.push('optic-shift-mode');
-    if (translation && state.dyeSlots) {
+    if (orbit && state.dyeSlots) {
       return null;
     }
     if (!orbit) {
       inputs.unshift(...angles);
     }
     const values = inputs.map(id => [byId(id).value, byId(id).checked]);
-    const signature = JSON.stringify([profile, width, height, values]);
+    const slots = state.dyeSlots;
+    let dye = null;
+    if (slots && this.renderedMesh === slots.mesh) {
+      dye = [slots.mesh.sourceSha256, slots.sidecar, byId('slot-dye-active').checked, slots.colors];
+    }
+    const signature = JSON.stringify([profile, width, height, values, dye]);
     if (!orbit) {
       return signature;
     }

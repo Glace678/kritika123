@@ -177,7 +177,7 @@ def take_opponent(opponent, actors, batch, report):
 
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
-    opponent=None, sound=None, complete=False, camera=None, style=None
+    opponent=None, sound=None, complete=False, camera=None, style=None, bot=None
 ):
     previous, _ = snapshot(native, handle, 0)
     observations = []
@@ -190,7 +190,10 @@ def play(
             break
         integer(tick, 1, TICKS if complete else 3600)
         word, report = seat.take(point_at(previous["actors"]), batch)
-        other_word = take_opponent(opponent, previous["actors"], other, report)
+        if bot is None:
+            other_word = take_opponent(opponent, previous["actors"], other, report)
+        else:
+            other_word = bot.choose(tick, previous)
         if not native.kpu_duel_step(handle, word, other_word):
             raise ValueError(f"practice rejected frame {tick}")
         current, digest = snapshot(native, handle, tick)
@@ -230,7 +233,7 @@ def play(
 
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
-    opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None
+    opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None
 ):
     rounds = []
     source = iter(sources)
@@ -243,7 +246,8 @@ def practice(
             raise ValueError("live rumble requires a feedback configuration")
         with room(api.library, seats) as handle:
             data, restarting = play(api.library, handle, participant, source, feedback, rumble, observer,
-                                    opponent=opponent, sound=sound, complete=complete, camera=camera, style=style)
+                                    opponent=opponent, sound=sound, complete=complete, camera=camera,
+                                    style=style, bot=bot)
         if not restarting:
             break
         if not restart or complete:
@@ -258,6 +262,8 @@ def practice(
             camera.restart()
     if restart:
         data["discardedRounds"] = rounds
+    if bot is not None:
+        data["opponentPolicy"] = bot.report()
     if opponent is not None:
         data["opponent_bindings"] = opponent.pad.skills
         data["opponent_cancelled_at_end"] = [asdict(e) for e in opponent.pad.focus(False)]

@@ -12,6 +12,7 @@ import time
 
 from zenith_pad import bindings
 from zenith_pad_audio import live_audio
+from zenith_pad_bot import PracticeBot
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost
 from zenith_pad_mount import MountLean
@@ -146,7 +147,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
             raise ValueError("--ticks applies only to --device")
         digest = getattr(args, "input_sha256", None)
         events = rows(read(args.input, 8 << 20, digest))
-        yield events, {"source": "controller-event-replay"}, None, None, None, None, None
+        yield events, {"source": "controller-event-replay"}, None, None, None, None, None, None
         return
     complete = getattr(args, "save_tape", None) is not None
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
@@ -182,7 +183,8 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                     descriptor["dualFocusSceneSha256"] = camera[1]
                     observer = None
                 style_view = view if getattr(args, "live_style", False) else None
-                yield events, descriptor, rumble, observer, sound, mounted, style_view
+                bot = PracticeBot(window) if getattr(args, "practice_bot", False) else None
+                yield events, descriptor, rumble, observer, sound, mounted, style_view, bot
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
@@ -276,12 +278,21 @@ def ghost_options(args):
     return path, digest
 
 
+def check_bot(args, opponent, complete, ghost):
+    if args.input is not None or not args.arena or opponent is not None or complete or ghost is not None:
+        raise ValueError("practice bot requires ordinary local single-controller --arena without tape or ghost")
+    if getattr(args, "restart_on_start", False):
+        raise ValueError("practice bot does not support Start reset")
+
+
 def convert(args):
     camera_config(args)
     ghost_source = ghost_options(args)
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
+    if getattr(args, "practice_bot", False):
+        check_bot(args, second, complete, ghost_source)
     restart = getattr(args, "restart_on_start", False)
     if getattr(args, "show_mount_lean", False) and (complete or args.input is not None or not args.arena):
         raise ValueError("mount lean requires ordinary local --arena practice")
@@ -294,10 +305,10 @@ def convert(args):
     table = bind(args.library)
     ghost = load_ghost(table, *ghost_source, people) if ghost_source is not None else None
     with select(args, config, audio_options, table, ghost) as bundle:
-        events, descriptor, rumble, observer, sound, camera, style_view = bundle
+        events, descriptor, rumble, observer, sound, camera, style_view, bot = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
                           opponent_skills=second, sound=sound, complete=complete, camera=camera,
-                          restart=restart, style_view=style_view)
+                          restart=restart, style_view=style_view, bot=bot)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -354,4 +365,5 @@ def register(subparsers):
     parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
     parser.add_argument("--show-mount-lean", action="store_true",
                         help="show first-party leaning sled in the arena")
+    parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

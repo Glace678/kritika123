@@ -3,6 +3,7 @@
 【线程模型与不变量】只在当前地图解析时读取，不保存旧图或退回本机散文件。
 【安全修改指南】不解读 .modelinfo、不接受旋转/缩放；摘要或索引失配拒绝整次显示。
 """
+from base64 import b64encode
 from hashlib import sha256
 import json
 from math import isfinite
@@ -25,7 +26,8 @@ def unique(pairs):
 
 
 def binding(row, maps):
-    if not isinstance(row, dict) or row.keys() != {"map", "mapSha256", "index", "object", "mesh", "meshSha256"}:
+    fields = {"map", "mapSha256", "index", "object", "mesh", "meshSha256"}
+    if not isinstance(row, dict) or set(row) - {"texture"} != fields:
         raise ValueError("authored mesh entry format")
     pair = row["map"], row["mapSha256"]
     index, object_key, mesh, digest = (row[key] for key in ("index", "object", "mesh", "meshSha256"))
@@ -37,7 +39,41 @@ def binding(row, maps):
         raise ValueError("authored mesh key")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("authored mesh digest")
-    return pair, index, object_key, mesh, digest
+    texture = texture_binding(row["texture"]) if "texture" in row else None
+    return pair, index, object_key, mesh, digest, texture
+
+
+def texture_binding(row):
+    if not isinstance(row, dict) or set(row) != {"key", "sha256", "width", "height", "uv"}:
+        raise ValueError("authored texture entry format")
+    key, digest, width, height, uv = (row[k] for k in ("key", "sha256", "width", "height", "uv"))
+    if not isinstance(key, str) or key != canonical(key) or not key.endswith(".rgba"):
+        raise ValueError("expected a canonical raw RGBA texture key")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("authored texture digest")
+    if any(type(n) is not int or not 1 <= n <= 64 for n in (width, height)):
+        raise ValueError("authored texture dimensions")
+    if not isinstance(uv, list) or not 1 <= len(uv) <= 1024 or not all(uv_pair(point) for point in uv):
+        raise ValueError("authored texture UV bounds")
+    return key, digest, width, height, uv
+
+
+def uv_pair(point):
+    return (isinstance(point, list) and len(point) == 2
+            and all(type(n) in (float, int) and 0 <= n <= 1 for n in point))
+
+
+def texture_pixels(reader, descriptor, vertices):
+    key, digest, width, height, uv = descriptor
+    _, record = reader.index.locate(key)
+    if len(uv) != vertices or record.decoded != width * height * 4:
+        raise ValueError("authored texture byte or UV count mismatch")
+    raw = reader.read(key)
+    if sha256(raw).hexdigest() != digest:
+        raise ValueError("authored texture SHA-256 mismatch")
+    if any(alpha != 255 for alpha in raw[3::4]):
+        raise ValueError("expected opaque author RGBA texture")
+    return dict(sha256=digest, width=width, height=height, uv=uv, rgba=b64encode(raw).decode("ascii"))
 
 
 def entries(path, maps):
@@ -76,7 +112,7 @@ def load_mesh(reader, key, digest):
 
 def placed(point, row, pose):
     index, resource, position, translation_y_offset = point
-    _, expected, name, mesh, digest = row
+    _, expected, name, mesh, digest, _ = row
     # Map.objects reports the y field's byte offset (float index 13), not a world coordinate.
     matrix = unpack_from("<16f", pose, translation_y_offset - 13 * 4)
     if (index, resource) != (expected, name) or matrix[:12] != POSE or matrix[15] != 1:
@@ -90,7 +126,10 @@ def compiled(reader, point, row, pose):
     points = [tuple(v + t for v, t in zip(vertex, position, strict=True)) for vertex in mesh["positions"]]
     if any(not isfinite(v) or abs(v) > 1.e6 for vertex in points for v in vertex):
         raise ValueError("authored mesh exceeds preview coordinates")
-    return dict(index=index, key=key, sha256=digest, position=position, vertices=points, indices=mesh["indices"])
+    result = dict(index=index, key=key, sha256=digest, position=position, vertices=points, indices=mesh["indices"])
+    if row[-1] is not None:
+        result["texture"] = texture_pixels(reader, row[-1], len(points))
+    return result
 
 
 def attach(layout, source, cache, profiles):

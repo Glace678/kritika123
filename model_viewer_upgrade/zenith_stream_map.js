@@ -38,22 +38,28 @@ function meshSetup() {
     const vertex = `#version 300 es
 layout(location=0) in vec3 p;
 layout(location=1) in vec4 local;
+layout(location=2) in vec3 uvWeighted;
 out vec4 surface;
-void main() { gl_Position=vec4(p,1.); surface=local; }`;
+out vec3 coordinates;
+void main() { gl_Position=vec4(p,1.); surface=local; coordinates=uvWeighted; }`;
     const fragment = `#version 300 es
 precision highp float;
 in vec4 surface;
+in vec3 coordinates;
+uniform sampler2D skin;
+uniform bool textured;
 uniform vec3 c;
 uniform bool warning;
 out vec4 o;
 void main() {
-    vec3 color = c;
+    vec3 albedo = textured ? texture(skin,coordinates.xy / coordinates.z).rgb : c;
+    vec3 color = albedo;
     if (warning && surface.w > 0.0) {
         vec2 local = surface.xz / surface.w;
         float ring = abs(length(local)-.58)-.045;
         float aa = clamp(fwidth(ring), .002, .025);
         float alpha = 1.0-smoothstep(-aa,aa,ring);
-        color = mix(c,vec3(1.,.08,.14),alpha);
+        color = mix(albedo,vec3(1.,.08,.14),alpha);
     }
     o=vec4(color,1.);
 }`;
@@ -67,13 +73,15 @@ void main() {
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 40, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 28);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.063, .094, .141, 1);
     return {gl, buffer, color: gl.getUniformLocation(program, "c"),
-        warning: gl.getUniformLocation(program, "warning")};
+        warning: gl.getUniformLocation(program, "warning"), textured: gl.getUniformLocation(program, "textured")};
 }
 
 function clearMeshes() {
@@ -99,8 +107,10 @@ function meshTriangles(entry, project) {
         for (const [i, [x, y, depth]] of points.entries()) {
             const weight = view.value === "perspective" ? 1 / depth : 1;
             const local = delta(world[i], entry.position);
+            const uv = entry.texture?.uv[ids[i]] ?? [0, 0];
             data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03),
-                local[0] * weight, 0, local[2] * weight, ground ? weight : 0);
+                local[0] * weight, 0, local[2] * weight, ground ? weight : 0,
+                uv[0] * weight, uv[1] * weight, weight);
         }
     }
     return new Float32Array(data);
@@ -112,7 +122,7 @@ function drawMeshes(meshes, project, marksMeshIndex) {
         return;
     }
     meshSurface ??= meshSetup();
-    const {gl, buffer, color, warning} = meshSurface;
+    const {gl, buffer, color, warning, textured} = meshSurface;
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const [index, entry] of meshes.entries()) {
@@ -121,9 +131,37 @@ function drawMeshes(meshes, project, marksMeshIndex) {
         gl.uniform3fv(color, meshColors[index % meshColors.length]);
         gl.uniform1i(warning, Number(warningSwitch.checked && item.value !== "" &&
             marksMeshIndex === entry.index));
-        gl.drawArrays(gl.TRIANGLES, 0, points.length / 7);
+        const image = entry.texture ? uploadAuthorTexture(gl, entry.texture) : null;
+        gl.uniform1i(textured, Number(image !== null));
+        gl.drawArrays(gl.TRIANGLES, 0, points.length / 10);
+        if (image) {
+            gl.deleteTexture(image);
+        }
     }
     meshCanvas.hidden = false;
+}
+
+function uploadAuthorTexture(gl, texture) {
+    const image = gl.createTexture();
+    const rgba = Uint8Array.from(atob(texture.rgba), byte => byte.charCodeAt(0));
+    gl.bindTexture(gl.TEXTURE_2D, image);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texture.width, texture.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    return image;
+}
+
+function checkedTexture(entry) {
+    if (!entry.texture) {
+        return true;
+    }
+    const {sha256, width, height, uv, rgba} = entry.texture;
+    return /^[0-9a-f]{64}$/.test(sha256) && [width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 64) &&
+        uv.length === entry.vertices.length &&
+        uv.every(pair => pair.length === 2 && pair.every(n => Number.isFinite(n) && n >= 0 && n <= 1)) &&
+        typeof rgba === "string" && rgba.length <= 21848 && atob(rgba).length === width * height * 4;
 }
 
 function checkedMesh(entry, source) {
@@ -132,7 +170,8 @@ function checkedMesh(entry, source) {
         /^[0-9a-f]{64}$/.test(entry.sha256) && entry.vertices.length <= 1024 &&
         entry.vertices.every(v => v.length === 3 && v.every(Number.isFinite)) &&
         entry.indices.length <= 6144 && entry.indices.length % 3 === 0 &&
-        entry.indices.every(i => Number.isInteger(i) && i >= 0 && i < entry.vertices.length);
+        entry.indices.every(i => Number.isInteger(i) && i >= 0 && i < entry.vertices.length) &&
+        checkedTexture(entry);
 }
 
 
