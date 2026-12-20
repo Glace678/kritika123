@@ -14,6 +14,7 @@ const position = document.querySelector("#stream-position");
 const fxSwitch = document.querySelector("#stream-fx");
 const fxStatus = document.querySelector("#stream-fx-status");
 const meshSwitch = document.querySelector("#stream-mesh");
+const warningSwitch = document.querySelector("#stream-warning");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
 let meshSurface = null;
@@ -34,9 +35,28 @@ function meshSetup() {
         throw new Error("local WebGL2 unavailable");
     }
     const program = gl.createProgram();
-    const vertex = "#version 300 es\nlayout(location=0) in vec3 p; void main(){gl_Position=vec4(p,1.);}";
-    const fragment = "#version 300 es\nprecision mediump float; uniform vec3 c; out vec4 o;" +
-                     "void main(){o=vec4(c,1.);}";
+    const vertex = `#version 300 es
+layout(location=0) in vec3 p;
+layout(location=1) in vec4 local;
+out vec4 surface;
+void main() { gl_Position=vec4(p,1.); surface=local; }`;
+    const fragment = `#version 300 es
+precision highp float;
+in vec4 surface;
+uniform vec3 c;
+uniform bool warning;
+out vec4 o;
+void main() {
+    vec3 color = c;
+    if (warning && surface.w > 0.0) {
+        vec2 local = surface.xz / surface.w;
+        float ring = abs(length(local)-.58)-.045;
+        float aa = clamp(fwidth(ring), .002, .025);
+        float alpha = 1.0-smoothstep(-aa,aa,ring);
+        color = mix(c,vec3(1.,.08,.14),alpha);
+    }
+    o=vec4(color,1.);
+}`;
     gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertex));
     gl.attachShader(program, shader(gl, gl.FRAGMENT_SHADER, fragment));
     gl.linkProgram(program);
@@ -47,10 +67,13 @@ function meshSetup() {
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.063, .094, .141, 1);
-    return {gl, buffer, color: gl.getUniformLocation(program, "c")};
+    return {gl, buffer, color: gl.getUniformLocation(program, "c"),
+        warning: gl.getUniformLocation(program, "warning")};
 }
 
 function clearMeshes() {
@@ -65,31 +88,40 @@ function meshTriangles(entry, project) {
     const projected = entry.vertices.map(project);
     const data = [];
     for (let index = 0; index < entry.indices.length; index += 3) {
-        const points = entry.indices.slice(index, index + 3).map(i => projected[i]);
+        const ids = entry.indices.slice(index, index + 3);
+        const points = ids.map(i => projected[i]);
+        const world = ids.map(i => entry.vertices[i]);
+        const normal = cross(delta(world[1], world[0]), delta(world[2], world[0]));
+        const ground = normal[1] > .8 * Math.hypot(...normal);
         if (view.value === "perspective" && points.some(point => point[2] <= .01)) {
             continue;
         }
-        for (const [x, y, depth] of points) {
-            data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03));
+        for (const [i, [x, y, depth]] of points.entries()) {
+            const weight = view.value === "perspective" ? 1 / depth : 1;
+            const local = delta(world[i], entry.position);
+            data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03),
+                local[0] * weight, 0, local[2] * weight, ground ? weight : 0);
         }
     }
     return new Float32Array(data);
 }
 
-function drawMeshes(meshes, project) {
+function drawMeshes(meshes, project, marksMeshIndex) {
     if (!meshSwitch.checked || !meshes.length) {
         clearMeshes();
         return;
     }
     meshSurface ??= meshSetup();
-    const {gl, buffer, color} = meshSurface;
+    const {gl, buffer, color, warning} = meshSurface;
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const [index, entry] of meshes.entries()) {
         const points = meshTriangles(entry, project);
         gl.bufferData(gl.ARRAY_BUFFER, points, gl.STREAM_DRAW);
         gl.uniform3fv(color, meshColors[index % meshColors.length]);
-        gl.drawArrays(gl.TRIANGLES, 0, points.length / 3);
+        gl.uniform1i(warning, Number(warningSwitch.checked && item.value !== "" &&
+            marksMeshIndex === entry.index));
+        gl.drawArrays(gl.TRIANGLES, 0, points.length / 7);
     }
     meshCanvas.hidden = false;
 }
@@ -315,6 +347,8 @@ let catalogue = [];
 
 function clearView() {
     clearMeshes();
+    warningSwitch.checked = false;
+    warningSwitch.disabled = true;
     meshSwitch.checked = false;
     meshSwitch.disabled = true;
     stopEffects();
@@ -367,7 +401,15 @@ function show(doc, [key, expected]) {
     }
     meshSwitch.disabled = !meshes.length;
     redraw = (seconds = 0) => draw(marks, regions, area, fxSwitch.checked ? effects : [], seconds);
-    redrawMeshes = () => drawMeshes(meshes, projection(area));
+    redrawMeshes = () => {
+        const picked = item.value === "" ? null : marks[Number(item.value)];
+        const index = picked?.kind === "模型位置" ? picked.index : -1;
+        warningSwitch.disabled = !meshSwitch.checked || !meshes.some(mesh => mesh.index === index);
+        if (warningSwitch.disabled) {
+            warningSwitch.checked = false;
+        }
+        drawMeshes(meshes, projection(area), index);
+    };
     redraw();
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
         ` · 环境 ${doc.environment.length} · 覆盖 ${regions.length}`;
@@ -418,6 +460,8 @@ mapSelect.addEventListener("change", selectMap);
 fxSwitch.addEventListener("change", toggleEffects);
 item.addEventListener("change", () => redraw?.());
 meshSwitch.addEventListener("change", () => redrawMeshes?.());
+warningSwitch.addEventListener("change", () => redrawMeshes?.());
+item.addEventListener("change", () => redrawMeshes?.());
 view.addEventListener("change", () => {
     redraw?.();
     redrawMeshes?.();

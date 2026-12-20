@@ -13,6 +13,7 @@ import time
 from zenith_pad import bindings
 from zenith_pad_audio import live_audio
 from zenith_pad_camera import live_camera
+from zenith_pad_ghost import load_ghost
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
@@ -132,7 +133,7 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
 
 
 @contextmanager
-def select(args, feedback=None, audio_options=None, native=None):
+def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
     wants_arena = getattr(args, "arena", False)
     if wants_rumble and (args.input is not None or feedback is None):
@@ -166,6 +167,10 @@ def select(args, feedback=None, audio_options=None, native=None):
             if opponent is not None:
                 descriptor["local_controller_seats"] = 2
             events = live(device, ticks, window, descriptor, wants_arena, opponent=opponent)
+            if ghost is not None:
+                descriptor["ghost"] = dict(tapeSha256=ghost.tape_sha, nativeHistorySha256=ghost.history_sha,
+                                           seat=2, ranked=False)
+                events = ghost.play(events, window, descriptor)
             camera = camera_config(args)
             camera_scope = live_camera(view, native, camera, ticks) if camera else nullcontext(None)
             with camera_scope as mounted:
@@ -253,8 +258,23 @@ def check_restart(args, opponent, complete):
         raise ValueError("Start reset requires ordinary dual-controller --arena without a local ranking tape")
 
 
+def ghost_options(args):
+    path = getattr(args, "ghost_tape", None)
+    digest = getattr(args, "ghost_tape_sha256", None)
+    if path is None and digest is None:
+        return None
+    if path is None or digest is None or args.input is not None or not args.arena:
+        raise ValueError("ghost needs --device, --arena, --ghost-tape and --ghost-tape-sha256")
+    conflict = ("opponent_device", "opponent_bindings", "save_tape", "judge_jar")
+    if (any(getattr(args, field, None) is not None for field in conflict)
+            or getattr(args, "restart_on_start", False)):
+        raise ValueError("ghost cannot be combined with a live opponent, ranked tape or Start reset")
+    return path, digest
+
+
 def convert(args):
     camera_config(args)
+    ghost_source = ghost_options(args)
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
@@ -266,7 +286,8 @@ def convert(args):
         check_restart(args, second, complete)
     config = settings(args)
     table = bind(args.library)
-    with select(args, config, audio_options, table) as bundle:
+    ghost = load_ghost(table, *ghost_source, people) if ghost_source is not None else None
+    with select(args, config, audio_options, table, ghost) as bundle:
         events, descriptor, rumble, observer, sound, camera, style_view = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
                           opponent_skills=second, sound=sound, complete=complete, camera=camera,
@@ -323,4 +344,6 @@ def register(subparsers):
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
     parser.add_argument("--restart-on-start", action="store_true", help="restart ordinary dual-controller arena")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
+    parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
+    parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)
