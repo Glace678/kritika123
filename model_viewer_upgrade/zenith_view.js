@@ -303,7 +303,10 @@ class GeometryViewport {
       this.frameParticles.actualScale = scale;
     }
     const history = this.historyKey(profile, width, height, spatial && (!plan || !plan.sparks));
-    this.canvas.dataset.temporalHistory = this.optics.display(width, height, spatial, lighting, history);
+    const horizon = !this.detached && byId('optic-horizon').checked &&
+      this.renderedMesh?.sourceSha256 && !this.renderedMesh.skinnedSource && !state.motion &&
+      !byId('outline').checked && !(plan && plan.sparks);
+    this.canvas.dataset.temporalHistory = this.optics.display(width, height, spatial, lighting, history, horizon);
     byId('dof').disabled = true;
     const text = dimensions.join('×') + ' → ' + width + '×' + height + ' · ' + this.optics.sceneFormat;
     const status = limit ? ' · ' + this.optics.nominalBytes() + ' / ' + limit + ' B 名义附件' : '';
@@ -1409,7 +1412,8 @@ function controls() {
     painter?.optics?.resetHistory();
     painter?.draw();
   });
-  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget', 'optic-orbit']) {
+  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget',
+    'optic-orbit', 'optic-horizon']) {
     byId(key).addEventListener('change', () => painter?.draw());
   }
   for (const key of ['azimuth', 'softness', 'field']) {

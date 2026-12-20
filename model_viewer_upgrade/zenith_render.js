@@ -58,6 +58,7 @@ uniform highp sampler2D tensors;
 uniform vec2 outputSize;
 uniform bool useRim;
 uniform bool useSpatial;
+uniform bool horizonAO;
 out vec4 pixel;
 float sampleDepth(vec2 coord) {
   ivec2 at = clamp(ivec2(floor(coord)), ivec2(0), inputSize-1);
@@ -70,6 +71,56 @@ float rim(vec2 target, vec2 inputPixel) {
   float beyond = sampleDepth(inputPixel + scaledOffset);
   return center < .99999 ? smoothstep(.012, .025, beyond - center) : 0.0;
 }
+bool depthPoint(ivec2 at, out vec3 point) {
+  point = vec3(0.);
+  if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, inputSize))) return false;
+  float depth = texelFetch(sourceDepth,at,0).x;
+  if (depth >= 1.0) return false;
+  vec2 ndc = 2.0 * (vec2(at) + .5) / vec2(inputSize) - 1.0;
+  float aspect = outputSize.x / outputSize.y;
+  point = vec3(ndc.x * aspect / 2.02, ndc.y / 2.02, 1.0 - 2.0 * depth);
+  return true;
+}
+
+bool tangent(ivec2 at, ivec2 axis, vec3 center, out vec3 edge) {
+  vec3 minusPoint, plusPoint;
+  bool left = depthPoint(at-axis, minusPoint);
+  bool right = depthPoint(at+axis, plusPoint);
+  if (!left && !right) return false;
+  vec3 a = center - minusPoint;
+  vec3 b = plusPoint - center;
+  edge = a;
+  if (!left || (right && abs(b.z) < abs(a.z))) edge = b;
+  // 几何断边不能恢复出可靠的同一表面法线。
+  return abs(edge.z) <= .045;
+}
+
+float directionalHorizon(ivec2 at, ivec2 axis, vec3 center, vec3 normal) {
+  float best = 0.0;
+  for (int step = 1; step <= 4; ++step) {
+    vec3 hit;
+    if (!depthPoint(at+axis*(3*step), hit)) continue;
+    vec3 ray = hit-center;
+    float reach = length(ray);
+    if (reach > .18) continue;
+    float above = max(dot(normal,ray) - .007, 0.);
+    best = max(best, above / max(reach,.001) * (1.0 - reach/.18));
+  }
+  return best;
+}
+
+float horizonVisibility(ivec2 at) {
+  vec3 center, horizontal, vertical;
+  if (!depthPoint(at,center) || !tangent(at,ivec2(1,0),center,horizontal) ||
+      !tangent(at,ivec2(0,1),center,vertical)) return 1.0;
+  vec3 normal = normalize(cross(horizontal,vertical));
+  ivec2 axes[8] = ivec2[8](ivec2(1,0),ivec2(1,1),ivec2(0,1),ivec2(-1,1),
+                           ivec2(-1,0),ivec2(-1,-1),ivec2(0,-1),ivec2(1,-1));
+  float total = 0.0;
+  for (int i = 0; i < 8; ++i) total += directionalHorizon(at, axes[i], center, normal);
+  return 1.0 - .62 * total / 8.0;
+}
+
 void main() {
   vec2 inputPixel = gl_FragCoord.xy * vec2(inputSize) / outputSize;
   ivec2 nearest = clamp(ivec2(floor(inputPixel)), ivec2(0), inputSize-1);
@@ -81,6 +132,7 @@ void main() {
   if (useRim) {
     color = hueShoulder(color * 1.8 + rim(outputSize, inputPixel) * vec3(.23,.16,.07), .65);
   }
+  if (horizonAO) color *= horizonVisibility(nearest);
   pixel = vec4(color, 1.0);
 }
 `;
@@ -196,7 +248,8 @@ export class OpticsLayer {
     this.tensorPass = compileProgram(gl, FULLSCREEN, tensorFragment(sources));
     this.displayPass = compileProgram(gl, FULLSCREEN, displayFragment(sources));
     this.tensorLocations = locs(gl, this.tensorPass, ['sourceColor', 'inputSize']);
-    const names = ['sourceColor', 'inputSize', 'sourceDepth', 'tensors', 'outputSize', 'useRim', 'useSpatial'];
+    const names = ['sourceColor', 'inputSize', 'sourceDepth', 'tensors',
+      'outputSize', 'useRim', 'useSpatial', 'horizonAO'];
     this.displayLocations = locs(gl, this.displayPass, names);
     this.size = null;
     this.sceneFormat = null;
@@ -282,7 +335,7 @@ export class OpticsLayer {
     return this.history.resolve(this, renderKey);
   }
 
-  display(outWidth, outHeight, reconstruct, rim, renderKey = null) {
+  display(outWidth, outHeight, reconstruct, rim, renderKey = null, horizonAO = false) {
     const gl = this.gl;
     gl.disable(gl.DEPTH_TEST);
     const frame = this.resolvedFrame(renderKey);
@@ -305,6 +358,7 @@ export class OpticsLayer {
     gl.uniform2f(value.outputSize, outWidth, outHeight);
     gl.uniform1i(value.useRim, rim ? 1 : 0);
     gl.uniform1i(value.useSpatial, reconstruct ? 1 : 0);
+    gl.uniform1i(value.horizonAO, Number(horizonAO));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST);
     return frame.stage;

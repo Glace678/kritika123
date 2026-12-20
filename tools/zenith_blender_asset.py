@@ -309,6 +309,69 @@ def signatures_match(obj, source):
     return True
 
 
+def bake_parts(source):
+    faces, weights, bones = (source[key] for key in ("indices", "skinWeights", "boneIds"))
+    require(not len(bones) and len(faces) <= 16384, "normal bake requires a small static authored mesh")
+    parts = list(batches(faces, weights, bones))
+    require(len(parts) == 1, "normal bake requires one static partition per asset")
+    return parts[0]
+
+
+def prepare_bake(opts, low, low_parts):
+    high_path = getattr(opts, "bake_normal_from", None)
+    if high_path is None:
+        require(getattr(opts, "bake_normal_sha256", None) is None and getattr(opts, "bake_size", None) is None
+                and getattr(opts, "bake_cage", None) is None, "provide the authored source for bake options")
+        return None
+    require(opts.normal is None and opts.normal_sha256 is None, "choose either --normal or --bake-normal-from")
+    require(opts.bake_normal_sha256 is not None, "high mesh digest required")
+    require(opts.bake_size in (16, 32, 64, 128, 256), "use an explicit supported bake size")
+    require(opts.bake_cage is not None and 0 < opts.bake_cage <= 1, "use an explicit cage up to 1 author unit")
+    require(not len(low["boneIds"]) and len(low_parts) == 1 and len(low["indices"]) <= 16384,
+            "normal bake requires a small static one-partition target")
+    uv = low["uv"][low["indices"]]
+    delta = uv[:, 1:] - uv[:, :1]
+    area = delta[:, 0, 0] * delta[:, 1, 1] - delta[:, 0, 1] * delta[:, 1, 0]
+    require(np.all(abs(area) > 1.e-10), "target bake UV contains a degenerate triangle")
+    high = mesh_payload(data_file(high_path, opts.bake_normal_sha256))
+    return high, bake_parts(high)
+
+
+def cpu_normal_bake(opts, source, low, bake, output):
+    high, high_part = bake
+    high_obj = object_mesh("Owned high bake source", high, high_part, bpy.data.materials.new("High surface"))
+    mat = bpy.data.materials.new("Low bake target")
+    mat.use_nodes = True
+    low_obj = object_mesh("Owned low bake target", source, low, mat)
+    size = opts.bake_size
+    image = bpy.data.images.new("Author tangent normal bake", size, size, alpha=False)
+    image.colorspace_settings.name = "Non-Color"
+    node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    mat.node_tree.nodes.active = node
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 1
+    scene.render.threads_mode = "FIXED"
+    scene.render.threads = 2
+    high_obj.select_set(True)
+    low_obj.select_set(True)
+    bpy.context.view_layer.objects.active = low_obj
+    result = bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT", use_selected_to_active=True,
+                                 cage_extrusion=opts.bake_cage, margin=0)
+    require("FINISHED" in result, "Cycles selected-to-active normal bake failed")
+    path = output / "baked-normal.png"
+    image.filepath_raw = str(path)
+    image.file_format = "PNG"
+    image.save()
+    digest = sha256(data_file(path)).hexdigest()
+    report = dict(engine="cycles-cpu", method="selected-to-active-tangent", width=size, height=size,
+                  highMeshSha256=opts.bake_normal_sha256, pngSha256=digest, cage=opts.bake_cage)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    return SimpleNamespace(**(vars(opts) | dict(normal=path, normal_sha256=digest))), report
+
+
 def export(opts):
     require(bpy.app.background and bpy.app.version == (4, 3, 2), "requires headless Blender 4.3.2")
     source = mesh_payload(data_file(opts.mesh, opts.mesh_sha256))
@@ -318,9 +381,13 @@ def export(opts):
     rest = rest_payload(opts, bones)
     packed = list(batches(faces, weights, bones))
     proof = audit(packed, faces, weights, bones)
+    bake = prepare_bake(opts, source, packed)
     output = opts.output.resolve()
     output.mkdir()
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    bake_report = None
+    if bake is not None:
+        opts, bake_report = cpu_normal_bake(opts, source, packed[0], bake, output)
     mat = material(opts)
     models = {}
     normal_uv = {}
@@ -340,12 +407,15 @@ def export(opts):
     imported = inspect_reimport(exchange, models, len(faces), proof_inputs)
     if mapped:
         wire["verifiedNormalSha256"] = opts.normal_sha256
-    return dict(scope="owned geometry with explicit flat bind; not native D3D9",
+    receipt = dict(scope="owned geometry with explicit flat bind; not native D3D9",
                 version=bpy.app.version_string, sourceSha256=opts.mesh_sha256, partition=proof,
                 blendSkinning="preserve_volume" if preserve_volume else "linear",
                 glbSkinning="standard glTF skin; Blender modifier is not exported",
                 glb=wire, importedTriangles=imported, glbSha256=sha256(data_file(exchange)).hexdigest(),
                 blendSha256=sha256(data_file(blend)).hexdigest())
+    if bake_report is not None:
+        receipt["bakedNormal"] = bake_report
+    return receipt
 
 
 ASSET_FIELDS = ("mesh", "bind", "texture", "normal")
@@ -417,8 +487,15 @@ def main():
         if key != "mesh":
             args.add_argument("--" + key, type=Path)
         args.add_argument("--" + key + "-sha256")
+    args.add_argument("--bake-normal-from", type=Path, help="SHA-pinned, same-space static author NPZ high mesh.")
+    args.add_argument("--bake-normal-sha256")
+    args.add_argument("--bake-size", type=int, choices=(16, 32, 64, 128, 256))
+    args.add_argument("--bake-cage", type=float, help="Positive ray cage extrusion in author mesh units.")
     opts = args.parse_args(sys.argv[sys.argv.index("--") + 1:])
     if opts.batch:
+        require(all(getattr(opts, field) is None
+                    for field in ("bake_normal_from", "bake_normal_sha256", "bake_size", "bake_cage")),
+                "normal bake is currently supported for single asset only")
         require(not opts.preserve_volume and not any(getattr(opts, key) for key in ASSET_FIELDS)
                 and not any(getattr(opts, key + "_sha256") for key in ASSET_FIELDS),
                 "put per-asset options in the manifest, not next to --batch")

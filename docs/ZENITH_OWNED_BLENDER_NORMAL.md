@@ -37,3 +37,16 @@ blender --background --factory-startup --python-exit-code 2 \
 在同一 Blender 4.3.2 进程实际批出并重导两份作者资产：66 根骨、66 面的资产
 按 58/8 骨簇分批；另外一份 2 面静态资产带 1 张已烘法线图。
 这不是商用模型批次，不是 Win11 或 D3D9 运行时验收。
+
+### 在单资产入口实际烘焙法线
+
+不传现成 `--normal` 时，可显式提供 `--bake-normal-from <作者静态高网格>`、
+`--bake-normal-sha256 <高网格SHA>`、`--bake-size <分辨率>`、
+`--bake-cage <笼距离>`。低网格仍需正常 `--mesh` 及其独立摘要，高低网格必须
+在同一作者坐标系中。仅用于单资产的有 UV 静态网格，不将这些开关带进原批量命令。
+Blender 的 Cycles CPU 实际计算 selected-to-active 切线空间法线，
+然后用同一 Non-Color 输入导入 GLB 和 .blend 输出链。
+
+本机 Blender 4.3.2 的实际作者 16×16 烘焙产生有倾角的法线信号；
+低模 2 个三角形，GLB 内嵌贴图后重导通过，重新打开 .blend 确认同一信号。
+未测批量烘焙、复杂遮挡或原版商业模型、D3D9/Win11。
