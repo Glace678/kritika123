@@ -31,6 +31,7 @@ const state = {file: null, view: null, atlas: null, motion: null, generation: 0,
 let painter;
 let dyeSelection = 0;
 let clipPlayback = null;
+let lodPlayback = null;
 let demoMesh;
 let shadows;
 const photoMotions = new Map();
@@ -708,7 +709,64 @@ function activeLodPose() {
   return state.view?.lodPoses?.[frame];
 }
 
-function bindLodPoses(frames) {
+function stopLodPlayback() {
+  if (lodPlayback !== null) {
+    cancelAnimationFrame(lodPlayback);
+  }
+  lodPlayback = null;
+  byId('author-lod-play').textContent = '播放作者短动作';
+}
+
+function displayLodPose(control, index, milliseconds) {
+  control.value = String(index);
+  byId('author-lod-clock').value = milliseconds + ' ms';
+  if (!updateCameraLod()) {
+    renderMesh();
+  }
+}
+
+function playLodOnce() {
+  if (lodPlayback !== null) {
+    stopLodPlayback();
+    return;
+  }
+  const source = state.view;
+  const times = source?.lodTimesMs;
+  if (!times) {
+    return;
+  }
+  const control = byId('author-lod-pose');
+  let start = null;
+  let index = -1;
+  byId('author-lod-play').textContent = '停止';
+  function advance(now) {
+    if (state.view !== source || document.hidden) {
+      stopLodPlayback();
+      return;
+    }
+    start ??= now;
+    const elapsed = now - start;
+    let sample = index;
+    while (sample + 1 < times.length && times[sample + 1] <= elapsed) {
+      ++sample;
+    }
+    if (sample !== index) {
+      index = sample;
+      displayLodPose(control, index, times[index]);
+    }
+    if (index + 1 < times.length) {
+      lodPlayback = requestAnimationFrame(advance);
+    } else {
+      stopLodPlayback();
+    }
+  }
+  lodPlayback = requestAnimationFrame(advance);
+}
+
+function bindLodPoses(frames, times) {
+  stopLodPlayback();
+  byId('author-lod-clock').value = '';
+  byId('author-lod-play').hidden = !times;
   const control = byId('author-lod-pose');
   control.replaceChildren(new Option('静止绑定姿态', -1));
   for (let i = 0; i < (frames?.length ?? 0); ++i) {
@@ -947,7 +1005,7 @@ async function decodeLodTexture(descriptor) {
 function accepted(data, bitmap = null) {
   painter?.setAuthorTexture(bitmap);
   state.view = data;
-  bindLodPoses(data.lodPoses);
+  bindLodPoses(data.lodPoses, data.lodTimesMs);
   byId('author-lod-control').hidden = !data.lod;
   byId('author-lod-level').value = '0';
   byId('author-lod-auto').checked = false;
@@ -1015,11 +1073,16 @@ function bindMeshFiles() {
     renderMesh();
   });
   byId('author-lod-auto').addEventListener('change', cameraChanged);
-  byId('author-lod-pose').addEventListener('change', () => {
+  byId('author-lod-pose').addEventListener('change', event => {
+    stopLodPlayback();
+    const frame = Number(event.target.value);
+    byId('author-lod-clock').value = state.view?.lodTimesMs?.[frame] ?? '';
     if (!updateCameraLod()) {
       renderMesh();
     }
   });
+  byId('author-lod-play').addEventListener('click', playLodOnce);
+  window.addEventListener('pagehide', stopLodPlayback);
 }
 
 function stopClip() {

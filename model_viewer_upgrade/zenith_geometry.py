@@ -277,7 +277,7 @@ def load_motion(handler):
 def author_lod(raw):
     from zenith.mesh.lod_preview import load
 
-    scope, models, texture, frames = load(raw)
+    scope, models, texture, frames, times = load(raw)
     frame = reference_frame(models[0].positions)
     levels = [packed(model, frame) for model in models]
     origin, span = frame
@@ -286,6 +286,8 @@ def author_lod(raw):
     result = dict(source=levels[0], refined=None, lod=levels, lodScope=scope, lodBounds=bounds)
     if frames is not None:
         result["lodPoses"] = [pose_view(levels, models, frame) for models in frames]
+    if times is not None:
+        result["lodTimesMs"] = times
     if texture is not None:
         blob, size = texture
         result["lodTexture"] = dict(png=base64.b64encode(blob).decode("ascii"), size=size)

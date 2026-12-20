@@ -520,13 +520,14 @@ def export_lods(opts):
 
         texture = data_file(opts.texture, opts.texture_sha256)
         texture_shape(texture)
-    transforms = None
+    transforms, times = None, None
     if opts.workshop_lod_pose is not None:
         from zenith.mesh.lod_pose import authored_transforms
 
         raw_pose = data_file(opts.workshop_lod_pose, opts.workshop_lod_pose_sha256)
         require(len(raw_pose) <= 64 * 1024, "Author pose descriptor too large")
-        transforms = authored_transforms(raw_pose, opts.mesh_sha256, opts.bind_sha256, source["boneIds"].tolist())
+        transforms, times = authored_transforms(
+            raw_pose, opts.mesh_sha256, opts.bind_sha256, source["boneIds"].tolist())
     levels = list(lod_levels(source, opts.rigged_lod))
     output.mkdir(mode=0o700)
     rows = []
@@ -548,7 +549,7 @@ def export_lods(opts):
 
         frames = bake_poses(levels, transforms)
         lod_receipt["poseSha256"] = opts.workshop_lod_pose_sha256
-    create(output / "workshop-lod.zip", lod_receipt, levels, opts.rigged_lod, texture, frames)
+    create(output / "workshop-lod.zip", lod_receipt, levels, opts.rigged_lod, texture, frames, times)
     write_receipt(output / "lod-receipt.json", lod_receipt)
 
 

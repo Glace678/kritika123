@@ -19,6 +19,7 @@ TEXTURED = "zenith-author-lod-preview-v2"
 TEXTURE = "base-color.png"
 ANIMATED = "zenith-author-lod-preview-v3"
 POSES = "derived-poses.json"
+TIMED = "zenith-author-lod-preview-v4"
 FIELDS = ("positions", "indices", "uv", "normals")
 LEVELS = tuple(f"lod{i}" for i in range(4))
 RATIOS = (1., .55, .28, .12)
@@ -39,7 +40,7 @@ def texture_shape(raw):
     return width, height
 
 
-def create(path, receipt, levels, rigged, texture=None, poses=None):
+def create(path, receipt, levels, rigged, texture=None, poses=None, times=None):
     members = {"receipt.json": encode(receipt)}
     digests = {}
     for name, (_, surface, _) in zip(LEVELS, levels, strict=True):
@@ -55,6 +56,9 @@ def create(path, receipt, levels, rigged, texture=None, poses=None):
     if poses is not None:
         members[POSES] = encode(poses)
         manifest["format"] = ANIMATED
+        if times is not None:
+            members[POSES] = encode(dict(timesMs=times, frames=poses))
+            manifest["format"] = TIMED
         manifest["posesSha256"] = sha256(members[POSES]).hexdigest()
     members["preview.json"] = encode(manifest)
     out = BytesIO()
@@ -124,7 +128,7 @@ def load(raw):
         version = manifest["format"]
         expected = TEXTURED if TEXTURE in found else FORMAT
         if POSES in found:
-            expected = ANIMATED
+            expected = TIMED if version == TIMED else ANIMATED
         if version != expected or not DIGEST.fullmatch(manifest["receiptSha256"]):
             raise ValueError("Unrecognized LOD bundle")
         doc = checked_json(archive, "receipt.json", manifest["receiptSha256"])
@@ -137,20 +141,28 @@ def load(raw):
             if sha256(raw_texture).hexdigest() != doc["textureSha256"]:
                 raise ValueError("LOD base color differs from Blender receipt")
             texture = (raw_texture, size)
-        frames = None
-        if version == ANIMATED:
-            frames = load_poses(archive, doc, manifest, levels)
-        return manifest["scope"], levels, texture, frames
+        frames, times = None, None
+        if version in (ANIMATED, TIMED):
+            frames, times = load_poses(archive, doc, manifest, levels, version == TIMED)
+        return manifest["scope"], levels, texture, frames, times
 
 
-def load_poses(archive, receipt, manifest, levels):
-    from .lod_pose import restore_poses
+def load_poses(archive, receipt, manifest, levels, timed):
+    from .lod_pose import is_clock, restore_poses
 
     digest = manifest["posesSha256"]
     if (manifest["scope"] != "bind-pose" or not DIGEST.fullmatch(digest)
             or not DIGEST.fullmatch(receipt["poseSha256"])):
         raise ValueError("Unbound author LOD motion")
-    return restore_poses(levels, checked_json(archive, POSES, digest))
+    data = checked_json(archive, POSES, digest)
+    if not timed:
+        return restore_poses(levels, data), None
+    if not isinstance(data, dict) or data.keys() != {"timesMs", "frames"} or not is_clock(data["timesMs"], 2, 28):
+        raise ValueError("Invalid author animation time grid")
+    frames, times = data["frames"], data["timesMs"]
+    if len(frames) != len(times) or max(b - a for a, b in zip(times, times[1:])) > 50:
+        raise ValueError("Author animation samples do not match timing")
+    return restore_poses(levels, frames, timed=True), times
 
 
 def verified_levels(archive, rows, digests):

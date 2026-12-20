@@ -115,12 +115,16 @@ class LiveAudio:
             self.device = 0
 
     def paired_hit(self, current, changes, camera):
-        camera_used = False
-        for target, damage in changes:
+        listeners = []
+        if camera is not None:
+            listeners = [camera.listener(current, target) for target, _ in changes]
+        camera_used = bool(listeners) and all(scene is not None for scene in listeners)
+        for index, (target, damage) in enumerate(changes):
             actor = current["actors"][target]
-            listener = camera.listener(current, target) if camera is not None else None
-            camera_used |= listener is not None
-            scene = listener or local_listener(actor)
+            # 同一帧只能使用同一个听者坐标系，不拼接实况与固定观察位。
+            scene = local_listener(actor)
+            if camera_used:
+                scene = listeners[index]
             ensure(self.mixer.kz_strike_at(target, *scene["direction"], scene["meters"], scene["speed"],
                    0, damage / 300, actor["fields"]["combo"], 0), "native paired impact refused")
         if camera_used:

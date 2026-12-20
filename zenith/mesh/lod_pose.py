@@ -13,9 +13,13 @@ from .native import Surface
 
 def authored_transforms(raw, mesh, bind, identities):
     data = json.loads(raw)
-    if not isinstance(data, dict) or data.keys() != {"format", "meshSha256", "bindSha256", "boneIds", "frames"}:
+    fields = {"format", "meshSha256", "bindSha256", "boneIds", "frames"}
+    if not isinstance(data, dict) or data.keys() - {"timesMs"} != fields:
         raise ValueError("Author LOD pose format")
-    if data["format"] != "zenith-author-lod-rigid-v1" or data["meshSha256"] != mesh or data["bindSha256"] != bind:
+    kind = "zenith-author-lod-rigid-v1"
+    if "timesMs" in data:
+        kind = "zenith-author-lod-timed-rigid-v1"
+    if data["format"] != kind or data["meshSha256"] != mesh or data["bindSha256"] != bind:
         raise ValueError("Author LOD pose does not bind to this mesh and rig")
     if not identities or data["boneIds"] != identities:
         raise ValueError("Author LOD pose joint order differs from original boneIds")
@@ -24,7 +28,38 @@ def authored_transforms(raw, mesh, bind, identities):
         raise ValueError("Author LOD expects 2..4 frames of model-space 4x4 rigid transforms")
     if not np.isfinite(values).all() or np.max(abs(values[:, :, :3, 3])) > 10:
         raise ValueError("Author LOD pose translation outside preview range")
-    return values
+    if "timesMs" not in data:
+        return values, None
+    timings = data["timesMs"]
+    if not is_clock(timings, 2, 4) or len(timings) != len(values):
+        raise ValueError("Author timing needs exact increasing milliseconds for each input pose")
+    return tween_transforms(values, timings)
+
+
+def is_clock(times, minimum, maximum):
+    return (isinstance(times, list) and minimum <= len(times) <= maximum
+            and all(type(ms) is int for ms in times) and times[0] == 0
+            and 100 <= times[-1] <= 1200 and all(x < y for x, y in zip(times, times[1:])))
+
+
+def tween_transforms(matrices, timings):
+    from scipy.spatial.transform import Rotation, Slerp
+
+    from .dqs import rigid_palette
+
+    times = sorted(set(timings) | set(range(0, timings[-1], 50)))
+    output = np.broadcast_to(np.eye(4), (len(times), matrices.shape[1], 4, 4)).copy()
+    for joint in range(matrices.shape[1]):
+        original = matrices[:, joint]
+        orientations, _, _ = rigid_palette(original)
+        if np.any(abs(np.sum(orientations[:-1] * orientations[1:], axis=1)) <= 1.e-6):
+            raise ValueError("Ambiguous half-turn author pose; explicitly add an intermediate key")
+        output[:, joint, :3, :3] = Slerp(timings, Rotation.from_quat(orientations))(times).as_matrix()
+        for axis in range(3):
+            output[:, joint, axis, 3] = np.interp(times, timings, original[:, axis, 3])
+    for index, time in enumerate(timings):
+        output[times.index(time)] = matrices[index]
+    return output, times
 
 
 def bake_poses(levels, transforms):
@@ -44,8 +79,9 @@ def pose_arrays(model):
     return dict(positions=model.positions.tolist(), normals=model.normals.tolist())
 
 
-def restore_poses(models, frames):
-    if not isinstance(frames, list) or not 2 <= len(frames) <= 4:
+def restore_poses(models, frames, timed=False):
+    maximum = 28 if timed else 4
+    if not isinstance(frames, list) or not 2 <= len(frames) <= maximum:
         raise ValueError("Author LOD derived pose count")
     return [one_restored_pose(models, frame) for frame in frames]
 
