@@ -217,6 +217,8 @@ def camera_metadata(descriptor, camera, wire, hit_spring):
         descriptor["cameraSceneWire"] = "authored x-ray reference; native actor-anchor occlusion"
     if camera[2]:
         descriptor["cameraHudSafeArea"] = True
+    if camera[3]:
+        descriptor["cameraMsdf"] = "local native RGB distance field"
 
 
 def live_descriptor(args, version, complete):
@@ -306,7 +308,18 @@ def attach_warning_bounds(api, view, descriptor, mounted):
         descriptor["warningBounds"] = dict(radius=limits[0], halfHeight=limits[1], projection=projection)
 
 
+def validate_msdf(args):
+    if not getattr(args, "camera_msdf", False):
+        return
+    if not getattr(args, "camera_hud_safe", False) or camera_config(args) is None:
+        raise ValueError("camera MSDF requires the pinned local camera and --camera-hud-safe")
+    conflicts = ("save_tape", "judge_jar", "fork_tape", "fork_tape_sha256", "fork_accepted_sha256", "fork_tick")
+    if any(getattr(args, name, None) is not None for name in conflicts):
+        raise ValueError("camera MSDF is only available for ordinary unrated local practice")
+
+
 def load_profile(args):
+    validate_msdf(args)
     profile = read(args.profile, 4096)
     if not isinstance(profile, dict) or "uids" not in profile:
         raise ValueError("missing seats")
@@ -377,7 +390,7 @@ def camera_config(args):
         return None
     if scene is None or digest is None or args.input is not None or not getattr(args, "arena", False):
         raise ValueError("camera scene requires --device, --arena, --camera-scene and --camera-scene-sha256")
-    return scene, digest, getattr(args, "camera_hud_safe", False)
+    return scene, digest, getattr(args, "camera_hud_safe", False), getattr(args, "camera_msdf", False)
 
 
 def check_restart(args, opponent, complete):
@@ -530,6 +543,19 @@ def fork_arguments(parser):
     parser.add_argument("--fork-tick", type=int, help="last source tick included before fresh controller input")
 
 
+def camera_arguments(parser):
+    parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
+    parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
+    parser.add_argument("--camera-hud-safe", action="store_true",
+                        help="keep confirmed damage labels in the native dual-focus safe area; color by victim")
+    parser.add_argument("--camera-hit-spring", action="store_true",
+                        help="recoil from confirmed local hits through the collision-tested native camera")
+    parser.add_argument("--camera-scene-wire", action="store_true",
+                        help="show the pinned authored camera mesh as x-ray lines")
+    parser.add_argument("--camera-msdf", action="store_true",
+                        help="use the native RGB caption atlas with --camera-hud-safe")
+
+
 def register(subparsers):
     parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
     parser.add_argument("--profile", required=True, type=Path)
@@ -552,14 +578,7 @@ def register(subparsers):
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
     parser.add_argument("--arena", action="store_true",
                         help="show the actual local practice in a software SDL2 window")
-    parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
-    parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
-    parser.add_argument("--camera-hud-safe", action="store_true",
-                        help="keep confirmed damage labels in the native dual-focus safe area; color by victim")
-    parser.add_argument("--camera-hit-spring", action="store_true",
-                        help="recoil from confirmed local hits through the collision-tested native camera")
-    parser.add_argument("--camera-scene-wire", action="store_true",
-                        help="show the pinned authored camera mesh as x-ray lines")
+    camera_arguments(parser)
     parser.add_argument("--restart-on-start", action="store_true",
                         help="restart local dual-controller, defense course or ordinary ghost round")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")

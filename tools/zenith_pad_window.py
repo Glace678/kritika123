@@ -8,7 +8,7 @@ import ctypes as ct
 import struct
 
 from zenith_duel_axes import world_xyz
-from zenith_pad_camera import glyph
+from zenith_pad_camera import SEAT_DIGITS, glyph
 from zenith_pad_ground_cue import draw as draw_ground_cue
 from zenith_pad_projection import edges, visible_edges
 from zenith_pad_strike_probe import paint_strike
@@ -156,6 +156,7 @@ class ArenaView:
         self.bot = None
         self.warning_bounds = None
         self.warning_camera = None
+        self.msdf_captions = None
         self.ground_cue = False
         self.strike_caption = ""
         self.mount = None
@@ -239,6 +240,15 @@ class ArenaView:
         self.box(398, 36, 4, 3, (255, 243, 189))
         return True
 
+    def damage_labels(self, frame):
+        if frame is None:
+            return
+        for item in frame["sprites"]:
+            if self.msdf_captions is None:
+                glyph(self, item, "hudSafeArea" in frame)
+            else:
+                self.msdf_captions.draw(item, SEAT_DIGITS[item["serial"] % 2], Rect)
+
     def strike_points(self, snapshot, frame):
         if snapshot["tick"] == 1:
             self.strike_caption = ""
@@ -280,9 +290,7 @@ class ArenaView:
             x = (32, 488)[seat]
             self.box(x, 24, 280, 12, (40, 51, 64))
             self.box(x, 24, max(0, min(280, hp[seat] * 280 // 10000)), 12, color)
-        if frame is not None:
-            for item in frame["sprites"]:
-                glyph(self, item, "hudSafeArea" in frame)
+        self.damage_labels(frame)
         self.strike_points(snapshot, frame)
         data_label = self.strike_caption
         if frame is not None and frame.get("hudSafeCrowded"):

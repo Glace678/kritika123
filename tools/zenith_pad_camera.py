@@ -150,11 +150,18 @@ class LiveCamera:
 @contextmanager
 def live_camera(view, api, options, ticks, wire=False, hit_spring=False):
     scene = load_scene(*options[:2])
-    safe_hud = len(options) == 3 and options[2]
+    safe_hud = len(options) >= 3 and options[2]
     scene["viewport"] = list(view.size())
     scene["aspect"] = scene["viewport"][0] / scene["viewport"][1]
     camera = LiveCamera(view, api.library, scene, ticks, wire, hit_spring, safe_hud)
     try:
+        if len(options) >= 4 and options[3]:
+            from zenith_pad_msdf import CaptionTextures
+
+            view.msdf_captions = CaptionTextures(api.library, view)
         yield camera
     finally:
+        if view.msdf_captions is not None:
+            view.msdf_captions.close()
+            view.msdf_captions = None
         camera.close()
