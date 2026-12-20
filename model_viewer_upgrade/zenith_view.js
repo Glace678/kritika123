@@ -37,7 +37,48 @@ let shadows;
 const photoMotions = new Map();
 let photoEntries = [];
 
+const DUAL_SKIN_SHADER = `
+layout(location=5) in vec3 restPoint;
+layout(location=6) in vec3 restNormal;
+layout(location=7) in vec4 skinWeight;
+layout(location=8) in vec4 skinSlot;
+uniform vec4 dqReal[16];
+uniform vec4 dqDual[16];
+out vec3 authoredSkinPoint;
+vec3 dqRotate(vec3 point, vec4 orientation) {
+  vec3 crossTwice = 2.0 * cross(orientation.xyz, point);
+  return point + orientation.w * crossTwice + cross(orientation.xyz, crossTwice);
+}
+vec3 dqTranslation(vec4 orientation, vec4 shift) {
+  return 2.0 * (orientation.w * shift.xyz - shift.w * orientation.xyz -
+                cross(shift.xyz, orientation.xyz));
+}
+void authorSkin(out vec3 vertex, out vec3 normal) {
+  vec4 strongest = dqReal[int(skinSlot.x)];
+  vec4 real = vec4(0.0);
+  vec4 dual = vec4(0.0);
+  for (int i = 0; i < 4; ++i) {
+    int slot = int(skinSlot[i]);
+    vec4 bone = dqReal[slot];
+    float coefficient = skinWeight[i];
+    if (dot(strongest, bone) < 0.0) {
+      coefficient = -coefficient;
+    }
+    real += coefficient * bone;
+    dual += coefficient * dqDual[slot];
+  }
+  float inverse = inversesqrt(dot(real, real));
+  real *= inverse;
+  dual *= inverse;
+  dual -= real * dot(real, dual);
+  vertex = dqRotate(restPoint, real) + dqTranslation(real, dual);
+  normal = normalize(dqRotate(restNormal, real));
+  authoredSkinPoint = vertex;
+}
+`;
+
 const GLSL_VERTEX = `#version 300 es
+/* author gpu defines */
 layout(location=0) in vec3 point;
 layout(location=1) in vec3 shadeNormal;
 layout(location=2) in vec2 outlineCode;
@@ -76,9 +117,17 @@ vec4 perspectivePreview(vec3 vertex) {
   float clipZ = (far + near) / (far - near) * depth - 2.0 * far * near / (far - near);
   return vec4(vertex.x * focalScale, vertex.y * focalScale * aspect, clipZ, depth);
 }
+#ifdef AUTHOR_GPU_DQS
+${DUAL_SKIN_SHADER}
+#endif
 void main() {
-  vec3 pointWithShell = point + shell * octDirection(outlineCode);
-  normalView = rotate(shadeNormal);
+  vec3 vertexPoint = point;
+  vec3 vertexNormal = shadeNormal;
+#ifdef AUTHOR_GPU_DQS
+  authorSkin(vertexPoint, vertexNormal);
+#endif
+  vec3 pointWithShell = vertexPoint + shell * octDirection(outlineCode);
+  normalView = rotate(vertexNormal);
   uvPreview = textureUV;
   if (useStudio) {
     gl_Position = perspectivePreview(rotate(pointWithShell - studioOffset));
@@ -128,6 +177,51 @@ void main() {
 }
 `;
 
+class AuthorGpuDqs {
+  constructor(gl) {
+    this.gl = gl;
+    const vertex = GLSL_VERTEX.replace('/* author gpu defines */', '#define AUTHOR_GPU_DQS');
+    this.program = compileProgram(gl, vertex, GLSL_FRAGMENT);
+    const names = [...PREVIEW_UNIFORMS, 'dqReal[0]', 'dqDual[0]'];
+    this.uniform = Object.fromEntries(names.map(name => [name, gl.getUniformLocation(this.program, name)]));
+    this.buffers = Array.from({length: 4}, () => gl.createBuffer());
+    this.mesh = null;
+  }
+
+  use(mesh) {
+    const gl = this.gl;
+    const skin = mesh.gpuAuthorSkin;
+    if (this.mesh !== mesh) {
+      this.upload(skin);
+      this.mesh = mesh;
+    }
+    gl.useProgram(this.program);
+    gl.uniform4fv(this.uniform['dqReal[0]'], new Float32Array(skin.real));
+    gl.uniform4fv(this.uniform['dqDual[0]'], new Float32Array(skin.dual));
+    return this.uniform;
+  }
+
+  upload(skin) {
+    const gl = this.gl;
+    const values = [skin.rest, skin.normals, skin.weights, skin.slots];
+    for (let i = 0; i < values.length; i++) {
+      const slot = 5 + i;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[i]);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(values[i]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(slot);
+      gl.vertexAttribPointer(slot, i < 2 ? 3 : 4, gl.FLOAT, false, 0, 0);
+    }
+  }
+
+  release() {
+    for (const [index, buffer] of this.buffers.entries()) {
+      this.gl.disableVertexAttribArray(index + 5);
+      this.gl.deleteBuffer(buffer);
+    }
+    this.gl.deleteProgram(this.program);
+  }
+}
+
 class GeometryViewport {
   constructor(canvas, detached = false) {
     this.canvas = canvas;
@@ -146,6 +240,7 @@ class GeometryViewport {
     this.pageSuspended = false;
     this.facePass = null;
     this.faceError = '';
+    this.authorGpu = null;
     this.vao = gl.createVertexArray();
     this.buffers = Array.from({length: 5}, () => gl.createBuffer());
     this.count = 0;
@@ -188,10 +283,38 @@ class GeometryViewport {
     this.frameLoop?.sync();
   }
 
+  authorGpuRequested() {
+    return !this.detached && Boolean(state.motion && this.renderedMesh?.gpuAuthorSkin) &&
+      this.renderedMesh === state.view?.source && byId('author-gpu-dqs').checked;
+  }
+
+  authorGpuUniform() {
+    this.canvas.dataset.authorSkin = 'cpu';
+    if (!this.authorGpuRequested()) {
+      this.authorGpu?.release();
+      this.authorGpu = null;
+      return null;
+    }
+    this.authorGpu ??= new AuthorGpuDqs(this.gl);
+    const uniform = this.authorGpu.use(this.renderedMesh);
+    this.canvas.dataset.authorSkin = 'gpu-dqs';
+    return uniform;
+  }
+
   legacyProgram(studio) {
     const gl = this.gl;
     gl.disableVertexAttribArray(4);
     this.canvas.dataset.faceLayer = 'off';
+    try {
+      const gpu = this.authorGpuUniform();
+      if (gpu) {
+        return gpu;
+      }
+    } catch (error) {
+      byId('author-gpu-dqs').checked = false;
+      this.authorGpuUniform();
+      status.textContent = '本机 GPU 蒙皮无法启用；已恢复 CPU 姿势。';
+    }
     const style = !studio && selectedFaceStyle(this.renderedMesh);
     if (style && !this.faceError) {
       try {
@@ -271,13 +394,15 @@ class GeometryViewport {
       return;
     }
     const profile = byId('optic-profile');
+    const gpuSkin = this.authorGpuRequested();
     const studio = byId('studio-camera').checked;
     if (!this.detached) {
-      profile.disabled = studio || !this.opticSources || Boolean(this.authorTexture);
+      profile.disabled = gpuSkin || studio || !this.opticSources || Boolean(this.authorTexture);
       byId('meshlet').disabled = studio || !this.meshlets;
       updateFaceControls(this.renderedMesh, this.faceError);
     }
-    if (!this.authorTexture && !studio && profile.value !== 'legacy' && this.opticSources) {
+    if (!gpuSkin && !this.authorTexture && !studio && profile.value !== 'legacy' && this.opticSources) {
+      this.authorGpuUniform();
       this.canvas.dataset.faceLayer = 'off';
       this.drawOptics(profile.value);
       return;
@@ -829,6 +954,11 @@ function renderMesh() {
       mesh = {...mesh, authorLodSpans: state.view.lodSlots.levels[level]};
     }
   }
+  const gpu = byId('author-gpu-dqs');
+  gpu.disabled = !mesh.gpuAuthorSkin;
+  if (gpu.disabled) {
+    gpu.checked = false;
+  }
   if (painter) {
     painter.upload(mesh);
   }
@@ -1055,7 +1185,7 @@ function bindLodSlotDye(slots) {
 }
 
 
-function accepted(data, bitmap = null) {
+function accepted(data, bitmap = null, meshVersion = 'refined') {
   painter?.setAuthorTexture(bitmap);
   state.view = data;
   bindLodPoses(data.lodPoses, data.lodTimesMs);
@@ -1065,7 +1195,7 @@ function accepted(data, bitmap = null) {
   byId('author-lod-auto').checked = false;
   byId('author-lod-camera').value = '';
   byId('mesh-version').options[1].disabled = !data.refined;
-  byId('mesh-version').value = data.refined ? 'refined' : 'source';
+  byId('mesh-version').value = data.refined ? meshVersion : 'source';
   renderMesh();
 }
 
@@ -1251,9 +1381,7 @@ function motionAccepted(data) {
     (current.frame / current.fps).toFixed(3) + ' 秒 · ' + current.method.toUpperCase() +
     (current.faceOnly ? ' · 仅原脸，不代表全身' : '');
   const previous = byId('mesh-version').value;
-  accepted(data);
-  byId('mesh-version').value = previous;
-  renderMesh();
+  accepted(data, null, previous);
   loadFaceForPose(data);
 }
 
@@ -1799,6 +1927,11 @@ function installFrameLoop(view) {
   view.canvas.addEventListener('webglcontextlost', () => view.frameLoop.stop());
 }
 
+function bindAuthorMotionControls() {
+  byId('motion-play').addEventListener('click', toggleClip);
+  byId('author-gpu-dqs').addEventListener('change', () => painter?.draw());
+}
+
 function controls() {
   daylightControls();
   byId('photo-action').addEventListener('change', choosePhotoAction);
@@ -1826,7 +1959,7 @@ function controls() {
   byId('motion-flat-file').addEventListener('change', event => selectMotion(event, true));
   byId('motion-frame').addEventListener('change', chooseFrame);
   byId('motion-method').addEventListener('change', chooseFrame);
-  byId('motion-play').addEventListener('click', toggleClip);
+  bindAuthorMotionControls();
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopClip();

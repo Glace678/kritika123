@@ -14,7 +14,7 @@ import zipfile
 import numpy as np
 from numpy import array_equal
 
-from zenith.mesh.dqs import deform
+from zenith.mesh.dqs import deform, rigid_palette
 from zenith.mesh.face_capture import FACE_BONE, FACE_CLIP, FACE_MESH, HEAD, capture_list
 from zenith.mesh.face_rig import reconstruct
 from zenith.mesh.loose import calibrate, loose_motion, read_selected, selected_assets
@@ -169,6 +169,23 @@ def life_skin(motion, frame, mode):
     return transforms @ changes, 1
 
 
+def gpu_author_skin(source, skin, reference):
+    # Uniforms operate in the same normalized preview space as the existing packed CPU result.
+    center, size = reference
+    transforms = skin[source.bones].copy()
+    transforms[:, :3, 3] = (transforms[:, :3, :3] @ center + transforms[:, :3, 3] - center) / size
+    real, dual, _ = rigid_palette(transforms)
+    weights = source.weights
+    # Stable ordering preserves the exact same strongest-bone reference and ties as CPU DQS.
+    slots = np.argsort(-weights, axis=1, kind="stable")[:, :4]
+    values = np.take_along_axis(weights, slots, axis=1)
+    pad = ((0, 0), (0, 4 - slots.shape[1]))
+    return dict(rest=((source.positions - center) / size).ravel().tolist(),
+                normals=source.normals.ravel().tolist(), weights=np.pad(values, pad).ravel().tolist(),
+                slots=np.pad(slots, pad).ravel().tolist(), real=real.ravel().tolist(),
+                dual=dual.ravel().tolist())
+
+
 def preview(token, frame, geometry, reference_frame, mode="lbs", cache=DEFAULT):
     _, motion, refined, audit, _ = cache.get(token)
     reference = reference_frame(motion.source.positions)
@@ -198,6 +215,8 @@ def preview(token, frame, geometry, reference_frame, mode="lbs", cache=DEFAULT):
                        "frames": motion.report["frames"], "method": mode, "faceOnly": face_only,
                        "authorDyeSource": dye_source, "authorLife": "authorLife" in motion.report,
                        "authorLifeWeight": life_weight}}
+    if dye_source and 0 < len(motion.source.bones) <= 16 and len(motion.source.positions) <= 4096:
+        data["source"]["gpuAuthorSkin"] = gpu_author_skin(motion.source, skin, reference)
     if cache.limit is not None:
         data["motionCache"] = {"arrayBytes": cache.bytes, "maxArrayBytes": cache.limit,
                                "sessions": len(cache.sessions)}

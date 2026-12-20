@@ -76,6 +76,7 @@
 <label>蒙皮对比 <select id="motion-method" disabled><option value="lbs">LBS 线性</option>
 <option value="dqs">刚性 DQS</option>
 <option id="motion-life-mode" value="dqs-life" disabled>DQS + 作者回放生命层（仅预览）</option></select></label>
+<label><input id="author-gpu-dqs" type="checkbox" disabled>作者原网格 GPU DQS（不启用时序光学）</label>
 <button type="button" id="motion-play" disabled>播放已验证动作</button>
 <p>逐帧请求校验过的实际姿态，最多每秒 30 帧，不补帧；骨骼动作不复用静态时序历史。</p>
 <output id="motion-clock">尚未加载动作</output>
