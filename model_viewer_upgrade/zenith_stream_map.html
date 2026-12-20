@@ -46,6 +46,11 @@ a {color: #8ae2ff}
 <canvas id="stream-splash-canvas" width="840" height="500" aria-hidden="true" hidden></canvas>
 </div>
 <label>显示作者静态网格 <input id="stream-mesh" type="checkbox" disabled></label>
+<label>作者贴图负载上限 <select id="stream-texture-budget" disabled>
+<option value="">原样</option><option value="4096">4 KiB</option>
+<option value="1024">1 KiB</option><option value="0">关闭贴图</option>
+</select></label>
+<output id="stream-texture-budget-status" aria-live="polite"></output>
 <output id="stream-dds-status" aria-live="polite"></output>
 <label>预演选定作者地面的 SDF 环形警示 <input id="stream-warning" type="checkbox" disabled></label>
 <p>仅朝上的作者三角面。程序环按真实局部坐标裁剪；不对应战斗事件或伤害。</p>

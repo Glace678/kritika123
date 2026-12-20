@@ -38,6 +38,28 @@ class Ghost:
             descriptor.setdefault("stopped", "local-ghost-round-complete")
 
 
+    def retries(self, source, window, descriptor, restart):
+        index = 0
+        waiting = False
+        for batch, _ in source:
+            if "stopped" in descriptor or not window.focused() or window.focus_lost:
+                descriptor.setdefault("stopped", "ghost-practice-unfocused")
+                return
+            if batch is restart:
+                if index:
+                    index, waiting = 0, False
+                    yield restart, 0
+                continue
+            if index == len(self.inputs):
+                if not waiting:
+                    window.lib.SDL_SetWindowTitle(window.handle, b"Local ghost finished | Start to retry")
+                    waiting = True
+                continue
+            word = self.inputs[index]
+            index += 1
+            yield batch, word
+
+
 def unique(pairs):
     data = dict(pairs)
     if len(data) != len(pairs):

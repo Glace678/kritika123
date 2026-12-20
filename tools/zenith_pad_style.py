@@ -11,6 +11,7 @@ EVENTS = (8, 4, 16)  # Arena Score / Evade / Escape.
 HALF_LIFE, QUIET = 240, 120
 GRADES = "DCBA"
 CUES = ("", "Clean hit", "Clean evade", "Burst escape", "Mix it up")
+CAST, EVADE = 2, EVENTS[1]
 
 
 def authoritative(previous, current):
@@ -23,12 +24,25 @@ def authoritative(previous, current):
     return words
 
 
+def timed_parry(previous, current, index, event):
+    if not event & EVADE:
+        return False
+    before = previous["actors"][index]["fields"]
+    target = current["actors"][index]["fields"]
+    attacker = current["actors"][1 - index]["fields"]
+    # 若攻击使用回溯，不能排除旧闪避或防御恰好盖住了这次接触。
+    return (bool(attacker["event"] & CAST) and attacker["lag"] == 0
+            and target["hp"] == before["hp"] and before["guard"] == 0
+            and target["guard"] == 3 and target["dash"] == 0)
+
+
 class SeatStyle:
     def __init__(self):
         self.weights = [0., 0., 0.]
         self.tick = 0
         self.last_cue = -QUIET
         self.peak = self.grade = self.cue = self.cues = 0
+        self.parry_cue = False
 
     def band(self):
         total = sum(self.weights)
@@ -47,7 +61,7 @@ class SeatStyle:
             return 2
         return 1
 
-    def announce(self, event, improved):
+    def announce(self, event, improved, parry):
         candidate = 0
         if event & 16:
             candidate = 3
@@ -58,8 +72,9 @@ class SeatStyle:
         if candidate and candidate != self.cue:
             self.cue, self.last_cue = candidate, self.tick
             self.cues += 1
+            self.parry_cue = candidate == 2 and parry
 
-    def observe(self, tick, event):
+    def observe(self, tick, event, parry=False):
         if tick <= self.tick:
             raise ValueError("style frames must be strictly ordered")
         decay = .5 ** ((tick - self.tick) / HALF_LIFE)
@@ -70,10 +85,13 @@ class SeatStyle:
         improved = self.grade > self.peak
         self.peak = max(self.peak, self.grade)
         if tick - self.last_cue >= QUIET:
-            self.announce(event, improved)
+            self.announce(event, improved, parry)
+
+    def cue_text(self):
+        return "Timed parry" if self.parry_cue else CUES[self.cue]
 
     def report(self):
-        return dict(grade=GRADES[self.grade], peak=GRADES[self.peak], cue=CUES[self.cue], announcements=self.cues)
+        return dict(grade=GRADES[self.grade], peak=GRADES[self.peak], cue=self.cue_text(), announcements=self.cues)
 
 
 class LiveStyle:
@@ -90,10 +108,11 @@ class LiveStyle:
             return
         try:
             events = authoritative(previous, current)
-            for seat, event in zip(self.seats, events, strict=True):
-                seat.observe(current["tick"], event)
+            for index, (seat, event) in enumerate(zip(self.seats, events, strict=True)):
+                parry = timed_parry(previous, current, index, event)
+                seat.observe(current["tick"], event, parry)
         except ValueError as error:
             self.disabled_reason = str(error)
             self.view.style = ()
             return
-        self.view.style = tuple((GRADES[seat.grade], CUES[seat.cue]) for seat in self.seats)
+        self.view.style = tuple((GRADES[seat.grade], seat.cue_text()) for seat in self.seats)

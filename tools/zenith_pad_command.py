@@ -232,6 +232,12 @@ def live_descriptor(args, version, complete):
     return descriptor
 
 
+def ghost_events(ghost, events, window, descriptor):
+    if descriptor.get("restartOnStart"):
+        return ghost.retries(events, window, descriptor, RESTART)
+    return ghost.play(events, window, descriptor)
+
+
 @contextmanager
 def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
@@ -270,7 +276,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                 if ghost.round_index is not None:
                     descriptor["ghost"]["round"] = ghost.round_index
                     descriptor["ghost"]["roundExportSha256"] = descriptor["ghost"].pop("tapeSha256")
-                events = ghost.play(events, window, descriptor)
+                events = ghost_events(ghost, events, window, descriptor)
             camera = camera_config(args)
             wire = getattr(args, "camera_scene_wire", False)
             hit_spring = getattr(args, "camera_hit_spring", False)
@@ -375,10 +381,10 @@ def camera_config(args):
 
 
 def check_restart(args, opponent, complete):
-    solo = getattr(args, "defense_course", False)
+    solo = getattr(args, "defense_course", False) or getattr(args, "ghost_round", None) is not None
     if (opponent is None and not solo) or complete or args.input is not None or not args.arena:
         raise ValueError(
-          "Start reset requires dual-controller or defense course --arena without a local ranking tape"
+          "Start reset requires dual-controller, defense course or ordinary ghost round without ranking"
         )
 
 
@@ -401,9 +407,10 @@ def ghost_options(args):
             raise ValueError("use both --ghost-tape and --ghost-tape-sha256")
         selection = load_ghost, tape
     conflict = ("opponent_device", "opponent_bindings", "save_tape", "judge_jar")
-    if (any(getattr(args, field, None) is not None for field in conflict)
-            or getattr(args, "restart_on_start", False)):
-        raise ValueError("ghost cannot be combined with a live opponent, ranked tape or Start reset")
+    if any(getattr(args, field, None) is not None for field in conflict):
+        raise ValueError("ghost cannot be combined with a live opponent or ranked tape")
+    if getattr(args, "restart_on_start", False) and selection[0] is not load_round_ghost:
+        raise ValueError("Start reset requires an ordinary local ghost round, not a full tape")
     return selection
 
 
@@ -476,7 +483,8 @@ def convert(args):
         events, descriptor, rumble, observer, sound, camera, style_view, bot = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
                           opponent_skills=second, sound=sound, complete=complete, camera=camera,
-                          restart=restart, style_view=style_view, bot=bot, shoulder=shoulder, probe=probe)
+                          restart=restart, style_view=style_view, bot=bot, shoulder=shoulder, probe=probe,
+                          ghost_retry=restart and ghost is not None)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -553,7 +561,7 @@ def register(subparsers):
     parser.add_argument("--camera-scene-wire", action="store_true",
                         help="show the pinned authored camera mesh as x-ray lines")
     parser.add_argument("--restart-on-start", action="store_true",
-                        help="restart ordinary dual-controller arena or local defense course")
+                        help="restart local dual-controller, defense course or ordinary ghost round")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
     fork_arguments(parser)
     parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")

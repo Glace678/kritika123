@@ -283,12 +283,24 @@ def play(
     return result, restarting
 
 
+def restart_report(data, bot, ghost_retry, rounds, archived, seats):
+    from zenith_round_replay import SCHEMA, capture_round
+
+    if isinstance(bot, DefenseCourse):
+        data["discardedDefenseTicks"] = rounds
+    elif ghost_retry:
+        data["discardedGhostTicks"] = rounds
+    else:
+        data["discardedRounds"] = rounds
+        data["roundReplay"] = dict(schema=SCHEMA, uids=seats, rounds=[*archived, capture_round(data)])
+
+
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
     opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None,
-    shoulder=False, probe=None
+    shoulder=False, probe=None, ghost_retry=False
 ):
-    from zenith_round_replay import SCHEMA, capture_round
+    from zenith_round_replay import capture_round
 
     rounds = []
     archived = []
@@ -310,6 +322,7 @@ def practice(
             raise ValueError("unexpected restart in this room mode")
         if isinstance(bot, DefenseCourse):
             bot.clear_round()
+        if isinstance(bot, DefenseCourse) or ghost_retry:
             rounds.append(len(data["frames"]))
         else:
             archived.append(capture_round(data))
@@ -321,11 +334,8 @@ def practice(
             rumble.stop()
         if camera is not None:
             camera.restart()
-    if restart and isinstance(bot, DefenseCourse):
-        data["discardedDefenseTicks"] = rounds
-    elif restart:
-        data["discardedRounds"] = rounds
-        data["roundReplay"] = dict(schema=SCHEMA, uids=seats, rounds=[*archived, capture_round(data)])
+    if restart:
+        restart_report(data, bot, ghost_retry, rounds, archived, seats)
     if bot is not None:
         bot.cancel()
         data["opponentPolicy"] = bot.report()

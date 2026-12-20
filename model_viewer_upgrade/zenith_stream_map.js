@@ -25,6 +25,8 @@ const meshSwitch = document.querySelector("#stream-mesh");
 const warningSwitch = document.querySelector("#stream-warning");
 const climateSwitch = document.querySelector("#stream-climate");
 const ddsStatus = document.querySelector("#stream-dds-status");
+const textureBudget = document.querySelector("#stream-texture-budget");
+const textureBudgetStatus = document.querySelector("#stream-texture-budget-status");
 const reflectionSwitch = document.querySelector("#stream-reflection");
 const climateStatus = document.querySelector("#stream-climate-status");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
@@ -40,6 +42,7 @@ let mudMeshes = [];
 let probeCurrent = null;
 let meshSurface = null;
 const liveTextures = new Map();
+let residentMaterialBytes = 0;
 
 const walkPanel = document.querySelector("#stream-author-walk");
 const walkOpen = document.querySelector("#stream-walk-open");
@@ -367,15 +370,26 @@ void main() {
         textured: gl.getUniformLocation(program, "textured")};
 }
 
+function clearMaterialTextures() {
+    if (meshSurface) {
+        for (const {image} of liveTextures.values()) {
+            if (image) {
+                meshSurface.gl.deleteTexture(image);
+            }
+        }
+    }
+    liveTextures.clear();
+    residentMaterialBytes = 0;
+}
+
 function clearMeshes() {
     ddsStatus.textContent = "";
+    textureBudgetStatus.textContent = "";
+    textureBudget.disabled = true;
     meshCanvas.hidden = true;
+    clearMaterialTextures();
     if (meshSurface) {
         const {gl} = meshSurface;
-        for (const image of liveTextures.values()) {
-            gl.deleteTexture(image);
-        }
-        liveTextures.clear();
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
 }
@@ -437,12 +451,7 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere, eye) {
     if (reflectionSwitch.checked && atmosphere?.wetness > 0 && eye) {
         reflectWetGround(meshSurface, meshes, project, atmosphere.wetness, eye);
     }
-    const dds = meshes.filter(entry => entry.texture?.dxt1);
-    const uploaded = dds.filter(entry => liveTextures.get(entry.texture)).length;
-    ddsStatus.textContent = "";
-    if (dds.length) {
-        ddsStatus.textContent = dxt1Status(dds, uploaded);
-    }
+    updateTextureStatus(meshes);
     meshCanvas.hidden = false;
 }
 
@@ -561,12 +570,27 @@ function reflectWetGround(target, meshes, project, wetness, eye) {
     gl.uniform1i(reflected, 0);
 }
 
-function dxt1Status(entries, uploaded) {
-    if (uploaded !== entries.length) {
+function dxt1Status(entries) {
+    const rows = entries.map(entry => liveTextures.get(entry.texture));
+    if (rows.some(row => row.reason === "device")) {
         return "作者 DXT1：设备扩展或上传不可用，缺失贴图以纯色显示";
     }
-    const levels = entries.map(entry => entry.texture.dxt1.length).join(" / ");
+    const levels = rows.map(row => row.levels ?? 0).join(" / ");
+    if (rows.some(row => row.reason === "budget")) {
+        return "作者 DXT1：预算限制（各贴图保留级数 " + levels + "）";
+    }
     return "作者 DXT1：原压缩块已上传（各贴图保留级数 " + levels + "）";
+}
+
+function updateTextureStatus(meshes) {
+    const dds = meshes.filter(entry => entry.texture?.dxt1);
+    ddsStatus.textContent = dds.length ? dxt1Status(dds) : "";
+    textureBudgetStatus.textContent = "";
+    if (textureBudget.value !== "") {
+        const skipped = [...liveTextures.values()].filter(row => row.reason === "budget").length;
+        textureBudgetStatus.textContent = "作者贴图负载 " + residentMaterialBytes + " / " +
+            textureBudget.value + " B · 预算不足以纯色显示 " + skipped + " 件";
+    }
 }
 
 function bindClimate(target, atmosphere) {
@@ -631,26 +655,62 @@ function animateClimate(now) {
     resumeClimate();
 }
 
-// Only the current verified layout owns GPU textures; camera redraws reuse its objects.
+function chosenTexture(texture, free) {
+    const {width, height, dxt1} = texture;
+    if (!dxt1) {
+        const bytes = width * height * 4;
+        return bytes <= free ? {first: 0, bytes, levels: 1} : null;
+    }
+    const sizes = dxt1.map((_, level) => mipShape(width, height, level));
+    const blocks = sizes.map(([w, h]) => dxt1Bytes(w, h));
+    let bytes = blocks.reduce((sum, next) => sum + next, 0);
+    for (const [first, [w, h]] of sizes.entries()) {
+        // Lower dimensions still work beneath an aligned level 0; a tail must start at an aligned size.
+        if (w % 4 === 0 && h % 4 === 0 && bytes <= free) {
+            return {first, bytes, levels: blocks.length - first};
+        }
+        bytes -= blocks[first];
+    }
+    return null;
+}
+
+function allocateMaterial(gl, texture) {
+    const limit = textureBudget.value === "" ? Infinity : Number(textureBudget.value);
+    const selected = chosenTexture(texture, limit - residentMaterialBytes);
+    if (!selected) {
+        return {image: null, reason: "budget"};
+    }
+    const image = uploadAuthorTexture(gl, texture, selected.first);
+    if (!image) {
+        return {image: null, reason: "device"};
+    }
+    residentMaterialBytes += selected.bytes;
+    return {image, levels: selected.levels};
+}
+
+// Draw order owns the allocation order. Redrawing or reflecting the same mesh never reloads a texture.
 function materialTexture(gl, texture) {
     if (!texture) {
         return null;
     }
     if (!liveTextures.has(texture)) {
-        liveTextures.set(texture, uploadAuthorTexture(gl, texture));
+        liveTextures.set(texture, allocateMaterial(gl, texture));
     }
-    return liveTextures.get(texture);
+    return liveTextures.get(texture).image;
 }
 
-function uploadAuthorTexture(gl, texture) {
+function uploadAuthorTexture(gl, texture, first) {
     const image = gl.createTexture();
+    if (!image) {
+        return null;
+    }
     gl.bindTexture(gl.TEXTURE_2D, image);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (texture.dxt1) {
-        if (!uploadDxt1(gl, texture)) {
+        if (!uploadDxt1(gl, texture, first)) {
             gl.deleteTexture(image);
             return null;
         }
@@ -658,6 +718,10 @@ function uploadAuthorTexture(gl, texture) {
         const rgba = textureBytes(texture.rgba);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texture.width, texture.height,
             0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        if (gl.getError() !== gl.NO_ERROR) {
+            gl.deleteTexture(image);
+            return null;
+        }
     }
     return image;
 }
@@ -666,21 +730,22 @@ function textureBytes(base64) {
     return Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
 }
 
-function uploadDxt1(gl, texture) {
+function uploadDxt1(gl, texture, first) {
     const format = gl.getExtension("WEBGL_compressed_texture_s3tc");
     if (!format) {
         return false;
     }
-    for (const [level, blocks] of texture.dxt1.entries()) {
-        const [width, height] = mipShape(texture.width, texture.height, level);
+    const levels = texture.dxt1.slice(first);
+    for (const [level, blocks] of levels.entries()) {
+        const [width, height] = mipShape(texture.width, texture.height, first + level);
         gl.compressedTexImage2D(gl.TEXTURE_2D, level, format.COMPRESSED_RGB_S3TC_DXT1_EXT,
             width, height, 0, textureBytes(blocks));
         if (gl.getError() !== gl.NO_ERROR) {
             return false;
         }
     }
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, texture.dxt1.length - 1);
-    if (texture.dxt1.length > 1) {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels.length - 1);
+    if (levels.length > 1) {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
     }
     return gl.getError() === gl.NO_ERROR;
@@ -690,8 +755,12 @@ function mipShape(width, height, level) {
     return [Math.max(1, width >> level), Math.max(1, height >> level)];
 }
 
+function dxt1Bytes(width, height) {
+    return Math.ceil(width / 4) * Math.ceil(height / 4) * 8;
+}
+
 function checkedMip(blocks, width, height) {
-    const size = Math.ceil(width / 4) * Math.ceil(height / 4) * 8;
+    const size = dxt1Bytes(width, height);
     return [width, height].every(axis => axis <= 2 || axis % 4 === 0) &&
         typeof blocks === "string" && blocks.length <= Math.ceil(size / 3) * 4 &&
         atob(blocks).length === size;
@@ -1186,7 +1255,8 @@ function show(doc, [key, expected]) {
         }
         const dxt1 = meshSurface?.gl.getExtension("WEBGL_compressed_texture_s3tc");
         const textures = meshes.some(mesh => mesh.texture?.rgba || (dxt1 && mesh.texture?.dxt1));
-        climateSwitch.disabled = !meshSwitch.checked || !textures;
+        textureBudget.disabled = !meshSwitch.checked || !textures;
+        climateSwitch.disabled = textureBudget.disabled || textureBudget.value === "0";
         if (climateSwitch.disabled) {
             climateSwitch.checked = false;
             stopClimate();
@@ -1364,6 +1434,10 @@ item.addEventListener("change", () => redrawMeshes?.());
 view.addEventListener("change", () => {
     groundProbe.textContent = "";
     redraw?.();
+    redrawMeshes?.();
+});
+textureBudget.addEventListener("change", () => {
+    clearMaterialTextures();
     redrawMeshes?.();
 });
 reflectionSwitch.addEventListener("change", () => redrawMeshes?.());
