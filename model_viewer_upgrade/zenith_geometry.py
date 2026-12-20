@@ -108,7 +108,7 @@ def temporal_photo(handler):
 
     token, number, older, mode = match.groups()
     try:
-        motion = motion_view.temporal_subject(token)
+        motion = motion_view.temporal_subject(token, motion_view.cache_for(handler.server))
         current, prior = int(number), int(older)
         if not 0 <= current < len(motion.skin) or not -1 <= prior < len(motion.skin):
             raise ValueError("Frame outside authorized clip")
@@ -192,7 +192,7 @@ def attach_face_material(handler, data, motion, action):
 
 
 def send_motion(handler, data, token):
-    motion = motion_view.SESSIONS[token][1]
+    motion = motion_view.cache_for(handler.server).get(token)[1]
     action = identify(handler.server.zenith_expressions, motion)
     if action is not None:
         data["motion"]["photoAction"] = action
@@ -206,9 +206,10 @@ def recovered(handler):
         reply(handler, {"error": "未授权归档动作；使用启动时的只读选择配置"}, 404)
         return
     original, calibration = proof
+    cache = motion_view.cache_for(handler.server)
     try:
-        token = motion_view.open_session(original)
-        data = motion_view.preview(token, 0, packed, reference_frame)
+        token = motion_view.open_session(original, cache)
+        data = motion_view.preview(token, 0, packed, reference_frame, cache=cache)
         data["calibration"] = calibration
         data["sourceSha256"] = original.report["sourceSha256"]
         send_motion(handler, data, token)
@@ -221,10 +222,16 @@ def fetch_pose(handler, path):
     if match is None:
         reply(handler, {"error": "无效帧请求"}, 404)
         return
+    cache = motion_view.cache_for(handler.server)
     try:
         token, index, mode = match.groups()
-        data = motion_view.preview(token, int(index), packed, reference_frame, mode or "lbs")
+        data = motion_view.preview(token, int(index), packed, reference_frame, mode or "lbs", cache)
         send_motion(handler, data, token)
+    except motion_view.MissingMotion:
+        if cache.limit is not None:
+            reply(handler, {"error": "动作已释放，请重新打开。", "code": "motion-gone"}, 404)
+        else:
+            reply(handler, {"error": "动作未加载、过期或帧超界"}, 422)
     except (ValueError, ArithmeticError):
         reply(handler, {"error": "动作未加载、过期或帧超界"}, 422)
 
@@ -257,8 +264,9 @@ def load_motion(handler):
         if len(data) != size:
             raise ValueError("Incomplete local ZIP")
         index = motion_view.ATTACHMENTS.index(route)
-        token = motion_view.model(data, index)
-        data = motion_view.preview(token, 0, packed, reference_frame)
+        cache = motion_view.cache_for(handler.server)
+        token = motion_view.model(data, index, cache)
+        data = motion_view.preview(token, 0, packed, reference_frame, cache=cache)
         send_motion(handler, data, token)
     except (ValueError, KeyError, TypeError, ArithmeticError, zipfile.BadZipFile, NativeLayoutError):
         reply(handler, {"error": "动作描述、网格或骨骼校验不通过"}, 422)

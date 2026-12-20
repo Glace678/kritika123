@@ -21,32 +21,91 @@ from zenith.mesh.loose import calibrate, loose_motion, read_selected, selected_a
 from zenith.mesh.refine import refine
 from zenith.mesh.rig import load, mesh_at, require
 
-SESSIONS = OrderedDict()
 MAX_ZIP = 8 * 1024 * 1024
 ID = re.compile(r"^/zenith/pose/([0-9a-f]{32})/([0-9]{1,3})(?:/(lbs|dqs|dqs-life))?$")
 LIFETIME = 1200
 ATTACHMENTS = ("/zenith/motion/0", "/zenith/motion/1", "/zenith/motion/author-flat")
 
 
-def clear_old():
-    now = time.monotonic()
-    for key, value in list(SESSIONS.items()):
-        if now >= value[0]:
-            del SESSIONS[key]
+class MissingMotion(ValueError):
+    pass
 
 
-def model(blob, choice):
+class MotionCache:
+    """Budget resident array payloads, not Python metadata or transient workspace."""
+
+    def __init__(self, limit=None):
+        self.limit = limit
+        self.sessions = OrderedDict()
+        self.bytes = 0
+
+    def evict(self, token):
+        self.bytes -= self.sessions.pop(token)[4]
+
+    def clear_old(self):
+        now = time.monotonic()
+        for token, entry in list(self.sessions.items()):
+            if now >= entry[0]:
+                self.evict(token)
+
+    def retain(self, motion, refined, audit):
+        cost = resident_bytes(motion, refined) if self.limit is not None else 0
+        require(self.limit is None or cost <= self.limit, "Motion exceeds retained array budget")
+        self.clear_old()
+        while len(self.sessions) >= 2 or self.over_budget(cost):
+            self.evict(next(iter(self.sessions)))
+        token = secrets.token_hex(16)
+        self.sessions[token] = (time.monotonic() + LIFETIME, motion, refined, audit, cost)
+        self.bytes += cost
+        return token
+
+    def over_budget(self, extra):
+        return self.limit is not None and self.bytes + extra > self.limit
+
+    def get(self, token):
+        self.clear_old()
+        if token not in self.sessions:
+            raise MissingMotion("Verified motion session expired")
+        return self.sessions[token]
+
+
+ARRAY_FIELDS = ("positions", "normals", "faces", "uv", "weights", "bones", "materials")
+
+
+def resident_bytes(motion, refined):
+    buffers = {}
+    arrays = [motion.skin]
+    for surface in (motion.source, refined):
+        arrays.extend(getattr(surface, key) for key in ARRAY_FIELDS)
+    if "authorLife" in motion.report:
+        arrays.append(motion.report["authorLife"][0])
+    for array in arrays:
+        while isinstance(array.base, np.ndarray):
+            array = array.base
+        buffers[id(array)] = array.nbytes
+    return sum(buffers.values())
+
+
+DEFAULT = MotionCache()
+SESSIONS = DEFAULT.sessions  # Legacy local smoke helpers clear only the unmetered cache.
+
+
+def cache_for(server):
+    return getattr(server, "zenith_motion_cache", DEFAULT)
+
+
+def model(blob, choice, cache=DEFAULT):
     require(0 < len(blob) <= MAX_ZIP, "Choose a bounded local ZIP")
     with zipfile.ZipFile(BytesIO(blob)) as archive:
         if choice == 2:
             from zenith_author_flat import load as load_author
 
-            return open_session(load_author(archive))
+            return open_session(load_author(archive), cache)
         entries = archive.namelist()
         require(len(entries) <= 512 and len(entries) == len(set(entries)), "Ambiguous ZIP")
         choices = sorted(name for name in entries if name.endswith("_owner_rig_descriptor.json"))
         require(0 <= choice < len(choices) <= 2, "No such verified descriptor")
-    return open_session(load(BytesIO(blob), choices[choice]))
+    return open_session(load(BytesIO(blob), choices[choice]), cache)
 
 
 def authority(selection, reference, mesh, bone, clip):
@@ -67,15 +126,10 @@ def face_authority(selection, reference, capture):
     return motion, calibration
 
 
-def open_session(motion):
+def open_session(motion, cache=DEFAULT):
     require(len(motion.source.positions) <= 12000 and len(motion.source.faces) <= 20000, "Preview shape bound")
     refined, audit = refine(motion.source)
-    token = secrets.token_hex(16)
-    clear_old()
-    while len(SESSIONS) >= 2:
-        SESSIONS.popitem(last=False)
-    SESSIONS[token] = (time.monotonic() + LIFETIME, motion, refined, audit)
-    return token
+    return cache.retain(motion, refined, audit)
 
 
 def life_skin(motion, frame, mode):
@@ -101,11 +155,8 @@ def life_skin(motion, frame, mode):
     return transforms @ changes, 1
 
 
-def preview(token, frame, geometry, reference_frame, mode="lbs"):
-    clear_old()
-    if token not in SESSIONS:
-        raise ValueError("Verified motion session expired")
-    _, motion, refined, audit = SESSIONS[token]
+def preview(token, frame, geometry, reference_frame, mode="lbs", cache=DEFAULT):
+    _, motion, refined, audit, _ = cache.get(token)
     reference = reference_frame(motion.source.positions)
     face_only = "faceDependencyBones" in motion.report
     life_weight = 0
@@ -127,29 +178,27 @@ def preview(token, frame, geometry, reference_frame, mode="lbs"):
     dye_source = None
     if motion.report.get("authorFlat") and mode == "dqs" and array_equal(body.faces, motion.source.faces):
         dye_source = motion.report["sourceSha256"]["mesh"]
-    return {"source": geometry(body, reference), "refined": geometry(transformed, reference),
+    data = {"source": geometry(body, reference), "refined": geometry(transformed, reference),
             "scope": scope, "audit": audit,
             "motion": {"token": token, "fps": motion.fps, "frame": frame,
                        "frames": motion.report["frames"], "method": mode, "faceOnly": face_only,
                        "authorDyeSource": dye_source, "authorLife": "authorLife" in motion.report,
                        "authorLifeWeight": life_weight}}
+    if cache.limit is not None:
+        data["motionCache"] = {"arrayBytes": cache.bytes, "maxArrayBytes": cache.limit,
+                               "sessions": len(cache.sessions)}
+    return data
 
 
 
-def temporal_subject(token):
-    clear_old()
-    entry = SESSIONS.get(token)
-    require(entry is not None, "Temporal face session expired")
-    motion = entry[1]
+def temporal_subject(token, cache=DEFAULT):
+    motion = cache.get(token)[1]
     require("faceDependencyBones" in motion.report, "Temporal photograph requires the authorized original face")
     return motion
 
 
-def shutter_frame(token, frame, method, version):
-    clear_old()
-    entry = SESSIONS.get(token)
-    require(entry is not None, "Verified motion session expired")
-    _, motion, refined, _ = entry
+def shutter_frame(token, frame, method, version, cache=DEFAULT):
+    _, motion, refined, _, _ = cache.get(token)
     require(0 <= frame < len(motion.skin), "Frame outside verified clip")
     require(version in ("source", "refined"), "Unsupported diagnostic mesh")
     require(method in ("lbs", "dqs"), "Unsupported diagnostic skinning")

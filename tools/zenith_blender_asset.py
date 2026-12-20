@@ -19,7 +19,7 @@ import bpy
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 from zenith.mesh.partition import audit, batches, MAX_BONES, MAX_VERTICES
 
 
@@ -42,7 +42,7 @@ def data_file(path, digest=None):
     return raw
 
 
-def arrays(raw, fields):
+def arrays(raw, fields, optional=()):
     with zipfile.ZipFile(BytesIO(raw)) as container:
         items = container.infolist()
         names = {item.filename for item in items}
@@ -50,12 +50,15 @@ def arrays(raw, fields):
                 "unexpected mesh array bundle")
         require(all("/" not in name and name.endswith(".npy") for name in names), "unexpected archive path")
     with np.load(BytesIO(raw), allow_pickle=False) as bundle:
-        return {name: bundle[name] for name in fields}
+        return {name: bundle[name] for name in (*fields, *optional) if name in fields or name in bundle}
 
 
-def mesh_payload(raw):
+def mesh_payload(raw, read_materials=False):
     fields = ("positions", "indices", "normals", "uv", "skinWeights", "boneIds")
-    data = arrays(raw, fields)
+    optional = ()
+    if read_materials:
+        optional = ("materialIds",)
+    data = arrays(raw, fields, optional)
     vertices, normals, uv = (data[key] for key in ("positions", "normals", "uv"))
     count = len(vertices)
     require(vertices.shape == normals.shape == (count, 3) and uv.shape == (count, 2)
@@ -270,7 +273,7 @@ def inspect_glb(path, expected_faces, skinned, textured, normal_mapped):
     return dict(triangles=faces, palettes=palettes, embeddedImageCount=len(document.get("images", [])))
 
 
-def inspect_reimport(path, reference, faces, normal_proof=None):
+def inspect_reimport(path, reference, faces, normal_proof=None, texture_uv=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     status = bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
     require("FINISHED" in status, "Blender cannot reopen exported GLB")
@@ -282,6 +285,8 @@ def inspect_reimport(path, reference, faces, normal_proof=None):
         source = reference.get(obj.name)
         require(source is not None, "different local mesh identity")
         require(signatures_match(obj, source), "GLB reimport changed source skin or vertex")
+        if texture_uv is not None:
+            require(uv_signature(obj) == texture_uv[obj.name], "GLB reimport changed texture UV bindings")
         if normal_proof is not None:
             uv, expected_pixels = normal_proof
             require(uv_signature(obj) == uv[obj.name], "GLB reimport changed normal UV bindings")
@@ -372,9 +377,10 @@ def cpu_normal_bake(opts, source, low, bake, output):
     return SimpleNamespace(**(vars(opts) | dict(normal=path, normal_sha256=digest))), report
 
 
-def export(opts):
+def export(opts, source=None):
     require(bpy.app.background and bpy.app.version == (4, 3, 2), "requires headless Blender 4.3.2")
-    source = mesh_payload(data_file(opts.mesh, opts.mesh_sha256))
+    if source is None:
+        source = mesh_payload(data_file(opts.mesh, opts.mesh_sha256))
     faces, weights, bones = (source[key] for key in ("indices", "skinWeights", "boneIds"))
     preserve_volume = opts.preserve_volume
     require(not preserve_volume or len(bones) > 0, "volume preservation requires a bound mesh")
@@ -391,10 +397,13 @@ def export(opts):
     mat = material(opts)
     models = {}
     normal_uv = {}
+    texture_uv = {}
     for index, part in enumerate(packed):
         model = object_mesh(f"zenith_part_{index:03}", source, part, mat)
         bind_object(model, part, rest, preserve_volume)
         models[model.name] = signatures(model)
+        if opts.texture is not None and getattr(opts, "static_lod", False):
+            texture_uv[model.name] = uv_signature(model)
         if opts.normal is not None:
             normal_uv[model.name] = uv_signature(model)
     blend, exchange = output / "asset.blend", output / "asset.glb"
@@ -404,7 +413,7 @@ def export(opts):
     mapped = opts.normal is not None
     wire = inspect_glb(exchange, len(faces), bool(len(bones)), mapped or opts.texture is not None, mapped)
     proof_inputs = (normal_uv, rgb(normal_image(mat))) if mapped else None
-    imported = inspect_reimport(exchange, models, len(faces), proof_inputs)
+    imported = inspect_reimport(exchange, models, len(faces), proof_inputs, texture_uv or None)
     if mapped:
         wire["verifiedNormalSha256"] = opts.normal_sha256
     receipt = dict(scope="owned geometry with explicit flat bind; not native D3D9",
@@ -416,6 +425,55 @@ def export(opts):
     if bake_report is not None:
         receipt["bakedNormal"] = bake_report
     return receipt
+
+
+def static_lod_levels(source):
+    from zenith.mesh.qem8 import QEM8
+
+    require(not len(source["boneIds"]), "Static LOD does not accept a rig")
+    mesh = tuple(source[key] for key in ("positions", "indices", "uv", "skinWeights"))
+    faces = mesh[1]
+    require(24 <= len(faces) <= 1500, "Static LOD expects 24..1500 triangles")
+    list(batches(faces, mesh[3], source["boneIds"]))
+    if "materialIds" in source:
+        materials = source["materialIds"]
+        require(materials.shape == (len(faces),) and materials.dtype.kind in "iu"
+                and len(np.unique(materials)) == 1, "Static LOD accepts exactly one declared material")
+    simplifier = QEM8(mesh, source["normals"])
+    previous = len(faces) + 1
+    for ratio in (1., .55, .28, .12):
+        lod, normals, proof = simplifier.reduce(round(len(faces) * ratio))
+        points, triangles, uv, weights = lod
+        require(proof["targetReached"] and proof["exactPinnedPositions"] and len(triangles) < previous,
+                f"Protected topology did not reach distinct {ratio:g} budget: {len(triangles)} triangles")
+        previous = len(triangles)
+        payload = dict(positions=points, indices=triangles, uv=uv, normals=normals,
+                       skinWeights=weights, boneIds=source["boneIds"])
+        yield ratio, payload, proof
+
+
+def export_static_lods(opts):
+    require(opts.texture is not None and opts.texture_sha256 is not None, "Static LOD requires a pinned texture")
+    require(not opts.preserve_volume and opts.bind is None and opts.bind_sha256 is None
+            and opts.normal is None and opts.normal_sha256 is None and opts.bake_normal_from is None
+            and opts.bake_normal_sha256 is None and opts.bake_size is None and opts.bake_cage is None,
+            "Static LOD does not accept bones or normal-map transfer")
+    source = mesh_payload(data_file(opts.mesh, opts.mesh_sha256), read_materials=True)
+    output = opts.output.resolve()
+    require(not output.exists(), "Choose a fresh output directory")
+    levels = list(static_lod_levels(source))
+    output.mkdir(mode=0o700)
+    rows = []
+    for index, (ratio, payload, proof) in enumerate(levels):
+        name = f"lod{index}"
+        report = export(SimpleNamespace(**{**vars(opts), "output": output / name}), payload)
+        report.update(targetRatio=ratio, targetTriangles=proof["targetTriangles"],
+                      pinnedEdges=proof["lockedEdges"], uvRoundTrip=True)
+        write_receipt(output / name / "asset-receipt.json", report)
+        rows.append(dict(id=name, triangles=report["importedTriangles"], targetRatio=ratio,
+                         blendSha256=report["blendSha256"], glbSha256=report["glbSha256"]))
+    write_receipt(output / "lod-receipt.json", dict(complete=True, meshSha256=opts.mesh_sha256,
+                                                  textureSha256=opts.texture_sha256, levels=rows))
 
 
 ASSET_FIELDS = ("mesh", "bind", "texture", "normal")
@@ -500,6 +558,7 @@ def main():
     target = args.add_mutually_exclusive_group(required=True)
     target.add_argument("--batch", type=Path, help="Author manifest with 1..16 explicitly pinned assets.")
     target.add_argument("--mesh", type=Path)
+    args.add_argument("--static-lod", action="store_true", help="Build four guarded static textured Blender LODs.")
     args.add_argument("--preserve-volume", action="store_true",
                       help="Enable dual-quaternion volume preservation in .blend only (rigged assets).")
     for key in ASSET_FIELDS:
@@ -515,12 +574,16 @@ def main():
         require(all(getattr(opts, field) is None
                     for field in ("bake_normal_from", "bake_normal_sha256", "bake_size", "bake_cage")),
                 "put per-asset normalBake options in the batch manifest, not next to --batch")
-        require(not opts.preserve_volume and not any(getattr(opts, key) for key in ASSET_FIELDS)
+        require(not opts.static_lod and not opts.preserve_volume
+                and not any(getattr(opts, key) for key in ASSET_FIELDS)
                 and not any(getattr(opts, key + "_sha256") for key in ASSET_FIELDS),
                 "put per-asset options in the manifest, not next to --batch")
         batch_export(opts)
         return
     require(opts.mesh_sha256 is not None, "mesh digest is required")
+    if opts.static_lod:
+        export_static_lods(opts)
+        return
     write_receipt(opts.output / "asset-receipt.json", export(opts))
 
 

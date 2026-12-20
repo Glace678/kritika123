@@ -539,7 +539,9 @@ async function fetchData(path, file) {
   const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) {
-    throw Error(data.error || '本机预览失败');
+    const error = Error(data.error || '本机预览失败');
+    error.motionGone = response.status === 404 && data.code === 'motion-gone';
+    throw error;
   }
   return data;
 }
@@ -867,6 +869,24 @@ function stopClip() {
   control.disabled = !state.motion || state.motion.frames < 2;
 }
 
+function releasedMotion(error, token) {
+  if (!error.motionGone || state.motion?.token !== token) {
+    return;
+  }
+  ++state.generation;
+  state.motion = null;
+  clearSlots();
+  clearFaceForLoad();
+  stopClip();
+  byId('motion-frame').disabled = true;
+  byId('motion-method').disabled = true;
+  byId('motion-life-mode').disabled = true;
+  byId('motion-clock').value = '动作已释放';
+  if (demoMesh) {
+    accepted({source: demoMesh, refined: null});
+  }
+}
+
 function queueClip(play, delay) {
   if (clipPlayback === play) {
     play.timer = setTimeout(() => advanceClip(play), delay);
@@ -893,6 +913,7 @@ async function advanceClip(play) {
     queueClip(play, Math.max(0, play.interval - (performance.now() - started)));
   } catch (error) {
     if (clipPlayback === play) {
+      releasedMotion(error, play.token);
       stopClip();
       status.textContent = error.message;
     }
@@ -975,6 +996,11 @@ async function selectMotion(event, author = false) {
     if (generation === state.generation) {
       motionAccepted(data);
       status.textContent = data.scope;
+      if (data.motionCache) {
+        const cache = data.motionCache;
+        status.textContent += ' · 会话数组 ' + cache.arrayBytes + ' / ' + cache.maxArrayBytes +
+          ' B · ' + cache.sessions + ' 个';
+      }
     }
   } catch (error) {
     if (generation === state.generation) {
@@ -1018,14 +1044,16 @@ async function chooseFrame() {
   const generation = ++state.generation;
   clearFaceForLoad();
   const frame = byId('motion-frame').value;
+  const token = state.motion.token;
   try {
     const mode = byId('motion-method').value;
-    const data = await fetchData('/zenith/pose/' + state.motion.token + '/' + frame + '/' + mode);
+    const data = await fetchData('/zenith/pose/' + token + '/' + frame + '/' + mode);
     if (generation === state.generation) {
       motionAccepted(data);
     }
   } catch (error) {
     if (generation === state.generation) {
+      releasedMotion(error, token);
       setFaceForPose(null, '所选帧未通过脸部材质核验。');
       status.textContent = error.message;
     }
@@ -1376,6 +1404,7 @@ async function choosePhotoAction(event) {
     }
   } catch (error) {
     if (generation === state.generation) {
+      releasedMotion(error, selected.token);
       setFaceForPose(null, '所选动作未通过脸部材质核验。');
       photoMotions.delete(action);
       updatePhotoActions();
@@ -1564,8 +1593,8 @@ async function start() {
     updatePhotoActions();
     byId('recover-motion').hidden = !access.enabled;
     byId('temporal-photo-controls').hidden = !access.temporalPhoto;
+    demoMesh = data.source;
     if (state.generation === 0 && state.scene === 'mesh') {
-      demoMesh = data.source;
       accepted(data);
       if (painter) {
         status.textContent = '本机几何预览已就绪。可打开已持有的 FE126 网格。';

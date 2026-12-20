@@ -16,7 +16,7 @@ from zenith.mesh.dqs import deform
 from zenith.mesh.rig import posed
 from zenith.optics.studio_camera import StudioAperture, StudioCamera
 from zenith.optics.tiled_photo import export, original_scene
-from zenith_motion_view import shutter_frame
+from zenith_motion_view import DEFAULT, cache_for, shutter_frame
 
 ROUTE = "/zenith/shutter"
 JOB = re.compile(r"/zenith/shutter/([a-f0-9]{32})(/download)?")
@@ -77,7 +77,7 @@ def relay(handler, status, **data):
     return handler.reply(body, "application/json", status)
 
 
-def decode(data):
+def decode(data, cache=DEFAULT):
     if not isinstance(data, dict):
         raise ValueError("只能指定已验证帧")
     if data == {"demo": True} and data["demo"] is True:
@@ -88,7 +88,7 @@ def decode(data):
     frame = data["frame"]
     if not isinstance(token, str) or MOTION_TOKEN.fullmatch(token) is None or type(frame) is not int:
         raise ValueError("无效的动作帧")
-    return shutter_frame(token, frame, data["method"], data["version"])
+    return shutter_frame(token, frame, data["method"], data["version"], cache)
 
 
 def post(handler):
@@ -116,7 +116,7 @@ def post(handler):
             if camera is None:
                 raise ValueError("Aperture requires a studio camera")
             aperture = StudioAperture.parse(shot.pop("aperture"))
-        selection = decode(shot)
+        selection = decode(shot, cache_for(handler.server))
         token = handler.server.shutter.start(selection, camera, aperture)
         if token is None:
             relay(handler, 409, error="已有诊断照正在生成")

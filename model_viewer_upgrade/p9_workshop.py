@@ -23,7 +23,7 @@ import zenith_jewel_preview
 import zenith_stream_map
 import zenith_author_walk
 from zenith_face_material import configure_material
-from zenith_motion_view import authority, face_authority
+from zenith_motion_view import MotionCache, authority, face_authority
 import zenith_shutter
 import zenith_cut
 
@@ -128,13 +128,17 @@ class WorkshopServer(HTTPServer):
 
 
 def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None,
-           stream_map=None, author_walk=None, jewel=None):
+           stream_map=None, author_walk=None, jewel=None, motion_kib=None):
+    if motion_kib is not None and not 1 <= motion_kib <= 65536:
+        raise ValueError("Motion budget must be 1–65536 KiB")
     try:
         app = WorkshopServer(("127.0.0.1", port), Handler)
     except BaseException:
         if cut is not None:
             cut.close()
         raise
+    if motion_kib is not None:
+        app.zenith_motion_cache = MotionCache(motion_kib * 1024)
     app.zenith_cut = cut
     try:
         app.shutter = zenith_shutter.Shutter()
@@ -157,6 +161,8 @@ def argument_parser():
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--rig-reference", type=Path)
+    parser.add_argument("--motion-cache-kib", type=int, metavar="1..65536",
+                        help="Opt-in retained motion array limit, in KiB; not total process memory")
     parser.add_argument("--motion-mesh")
     parser.add_argument("--motion-bone")
     parser.add_argument("--motion-clip")
@@ -230,8 +236,10 @@ def main():
         cut = zenith_cut.configure(args.cut_library, args.cut_library_sha256, args.cut_mesh_sha256)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
         parser.error(str(error))
+    if args.motion_cache_kib is not None and not 1 <= args.motion_cache_kib <= 65536:
+        parser.error("--motion-cache-kib must be 1–65536 KiB")
     app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
-                 stream_map=stream_map, author_walk=author_walk, jewel=jewel)
+                 stream_map=stream_map, author_walk=author_walk, jewel=jewel, motion_kib=args.motion_cache_kib)
     with app:
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)
