@@ -151,6 +151,15 @@ def set_overlays(args, view, window, descriptor):
         descriptor["frameData"] = dict(hz=60, rollingDamageSeconds=60, skill="native local skill")
 
 
+def attach_practice_bot(args, window, view, native, descriptor, mounted):
+    if not getattr(args, "practice_bot", False):
+        return None
+    bot = PracticeBot(window, getattr(args, "adaptive_bot", False))
+    view.bot = bot
+    attach_warning_bounds(native, view, descriptor, mounted)
+    return bot
+
+
 @contextmanager
 def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
@@ -203,10 +212,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                     descriptor["dualFocusSceneSha256"] = camera[1]
                     observer = None
                 style_view = view if getattr(args, "live_style", False) else None
-                bot = PracticeBot(window) if getattr(args, "practice_bot", False) else None
-                if bot is not None:
-                    view.bot = bot
-                    attach_warning_bounds(native, view, descriptor, mounted)
+                bot = attach_practice_bot(args, window, view, native, descriptor, mounted)
                 yield events, descriptor, rumble, observer, sound, mounted, style_view, bot
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
@@ -338,6 +344,8 @@ def convert(args):
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
+    if getattr(args, "adaptive_bot", False) and not getattr(args, "practice_bot", False):
+        raise ValueError("adaptive movement requires --practice-bot")
     if getattr(args, "practice_bot", False):
         check_bot(args, second, complete, ghost_source)
     restart = getattr(args, "restart_on_start", False)
@@ -424,4 +432,6 @@ def register(subparsers):
     parser.add_argument("--ghost-round", type=Path, help="verified complete local ordinary round export")
     parser.add_argument("--ghost-round-sha256", help="pinned SHA-256 of --ghost-round")
     parser.add_argument("--ghost-round-index", type=int, help="one-based round from that exact export")
+    parser.add_argument("--adaptive-bot", action="store_true",
+                        help="opt in to delayed Fisher movement of practice bot")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

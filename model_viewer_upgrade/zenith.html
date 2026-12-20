@@ -177,6 +177,14 @@
 </div>
 </section>
 <p id="status" role="status">正在准备本机预览…</p>
+<details><summary>作者圆盘避碰训练</summary>
+<p>两群各 32 个虚拟圆盘，在作者封闭方形训练区交换目标槽。此处不读取游戏地图、玩家状态或战斗事件。</p>
+<label>作者场地 <select id="zenith-orca-layout"><option value="open">开放方场</option>
+<option value="baffle">矩形隔栏，上下两路</option></select></label>
+<button id="zenith-orca-start" type="button">开始或重置 64 圆盘</button>
+<output id="zenith-orca-status" role="status">未启动</output>
+<canvas id="zenith-orca-canvas" width="360" height="360" hidden aria-label="虚拟圆盘训练场"></canvas>
+<script type="module" src="/zenith-orca-room.js"></script></details>
 </main>
 <script type="module" src="/zenith.js"></script>
 </body>

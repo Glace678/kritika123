@@ -8,6 +8,7 @@ from math import hypot
 
 from zenith_duel_axes import world_xyz
 from zenith_physics_duel import controls
+from zenith_pad_fisher import AdaptiveMove
 
 DELAY = 12
 PRESS_LIMIT = 3
@@ -29,8 +30,9 @@ def direction(dx, dz):
 
 
 class PracticeBot:
-    def __init__(self, window):
+    def __init__(self, window, adaptive=False):
         self.window = window
+        self.adaptive = AdaptiveMove() if adaptive else None
         self.frames = deque(maxlen=DELAY)
         self.pressed = deque()
         self.events = []
@@ -79,6 +81,8 @@ class PracticeBot:
         if not human[2] or not bot[2]:
             self.cancel()
             return 0
+        if self.adaptive is not None:
+            self.adaptive.observe(tick, observed, human)
         if self.pending is not None:
             return self.fire(tick)
         return self.react(tick, observed, human[0] - bot[0], human[1] - bot[1])
@@ -98,16 +102,22 @@ class PracticeBot:
             self.move = (0, 0)
             self.pending = observed
             return 0
-        wanted = direction(dx, dz)
+        direct = direction(dx, dz)
+        wanted = self.adaptive.direction(dx, dz, direct) if self.adaptive is not None else direct
         if wanted != self.move:
             self.move = (0, 0)
             names = {(1, 0): "east", (-1, 0): "west", (0, 1): "south", (0, -1): "north"}
             if self.press(tick, observed, names[wanted]):
                 self.move = wanted
+                if self.adaptive is not None:
+                    self.adaptive.chosen(tick, observed, wanted, direct)
         return controls(*self.move, 0, 0, 0)
 
     def report(self):
-        return dict(kind="local delayed rule opponent", delayTicks=DELAY, pressLimit=PRESS_LIMIT,
+        report = dict(kind="local delayed rule opponent", delayTicks=DELAY, pressLimit=PRESS_LIMIT,
                     windowTicks=WINDOW, acceptedSchedule=self.events, focusStopped=not self.enabled,
                     minimumWarningTicks=WARNING_TICKS, visibleWarnings=self.signals,
                     canceledWarnings=self.canceled_warnings)
+        if self.adaptive is not None:
+            report["adaptation"] = self.adaptive.report()
+        return report
