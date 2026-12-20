@@ -14,7 +14,7 @@ from zenith_pad import bindings
 from zenith_pad_audio import live_audio
 from zenith_pad_bot import PracticeBot
 from zenith_pad_camera import live_camera
-from zenith_pad_ghost import load_ghost
+from zenith_pad_ghost import load_ghost, load_round_ghost
 from zenith_pad_mount import MountLean
 from zenith_pad_frame_data import FrameData
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
@@ -192,6 +192,9 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
             if ghost is not None:
                 descriptor["ghost"] = dict(tapeSha256=ghost.tape_sha, nativeHistorySha256=ghost.history_sha,
                                            seat=2, ranked=False)
+                if ghost.round_index is not None:
+                    descriptor["ghost"]["round"] = ghost.round_index
+                    descriptor["ghost"]["roundExportSha256"] = descriptor["ghost"].pop("tapeSha256")
                 events = ghost.play(events, window, descriptor)
             camera = camera_config(args)
             camera_scope = live_camera(view, native, camera, ticks) if camera else nullcontext(None)
@@ -296,17 +299,28 @@ def check_restart(args, opponent, complete):
 
 
 def ghost_options(args):
-    path = getattr(args, "ghost_tape", None)
-    digest = getattr(args, "ghost_tape_sha256", None)
-    if path is None and digest is None:
+    tape = getattr(args, "ghost_tape", None), getattr(args, "ghost_tape_sha256", None)
+    round_input = (getattr(args, "ghost_round", None), getattr(args, "ghost_round_sha256", None),
+                   getattr(args, "ghost_round_index", None))
+    if all(value is None for value in (*tape, *round_input)):
         return None
-    if path is None or digest is None or args.input is not None or not args.arena:
-        raise ValueError("ghost needs --device, --arena, --ghost-tape and --ghost-tape-sha256")
+    if args.input is not None or not args.arena:
+        raise ValueError("ghost needs a live local --device and --arena")
+    if any(value is not None for value in round_input):
+        if any(value is not None for value in tape) or any(value is None for value in round_input):
+            raise ValueError(
+                "use --ghost-round, --ghost-round-sha256 and --ghost-round-index without --ghost-tape"
+            )
+        selection = load_round_ghost, round_input
+    else:
+        if any(value is None for value in tape):
+            raise ValueError("use both --ghost-tape and --ghost-tape-sha256")
+        selection = load_ghost, tape
     conflict = ("opponent_device", "opponent_bindings", "save_tape", "judge_jar")
     if (any(getattr(args, field, None) is not None for field in conflict)
             or getattr(args, "restart_on_start", False)):
         raise ValueError("ghost cannot be combined with a live opponent, ranked tape or Start reset")
-    return path, digest
+    return selection
 
 
 def check_bot(args, opponent, complete, ghost):
@@ -339,7 +353,10 @@ def convert(args):
         check_restart(args, second, complete)
     config = settings(args)
     table = bind(args.library)
-    ghost = load_ghost(table, *ghost_source, people) if ghost_source is not None else None
+    ghost = None
+    if ghost_source is not None:
+        loader, arguments = ghost_source
+        ghost = loader(table, *arguments, people)
     with select(args, config, audio_options, table, ghost) as bundle:
         events, descriptor, rumble, observer, sound, camera, style_view, bot = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
@@ -404,4 +421,7 @@ def register(subparsers):
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
     parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
     parser.add_argument("--parry-shoulder", action="store_true", help="opt in to right-shoulder local parry")
+    parser.add_argument("--ghost-round", type=Path, help="verified complete local ordinary round export")
+    parser.add_argument("--ghost-round-sha256", help="pinned SHA-256 of --ghost-round")
+    parser.add_argument("--ghost-round-index", type=int, help="one-based round from that exact export")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

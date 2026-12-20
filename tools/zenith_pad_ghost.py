@@ -1,14 +1,21 @@
 """【模块职责】把自有完整本机练习的原生对席动作接入当前练习。
-【上游入口与下游输出】固定摘要的 ZDL1，经原生重演后输出每帧已接受的对席输入字。
+【上游入口与下游输出】固定摘要的 ZDL1 或普通分局，经复演只输出对席已接受输入字。
 【线程模型与不变量】一个本机时间轴、固定席序；失焦或卸载控制器时立即中止。
 【安全修改指南】不是原版角色、网络对手或计分比赛；不沿用录像命中或 HP。
 """
 from dataclasses import dataclass
 import zlib
+from hashlib import sha256
+from itertools import islice
+import json
 
 from zenith_duel_caption_view import pinned
+from zenith_physics import integer
 from zenith_physics_duel import duel
 from zenith_practice_tape import MAX_BYTES, stream_hash, unpack
+from zenith_round_replay import EXPORT_SCHEMA, MAX_TICKS, SCHEMA, replay_rounds
+
+ROUND_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -16,14 +23,44 @@ class Ghost:
     tape_sha: str
     history_sha: str
     inputs: tuple
+    round_index: int | None = None
 
     def play(self, source, window, descriptor):
-        for index, (batch, _) in enumerate(source):
+        completed = 0
+        for index, (batch, _) in enumerate(islice(source, len(self.inputs))):
             if "stopped" in descriptor or not window.focused() or window.focus_lost:
                 descriptor.setdefault("stopped", "ghost-practice-unfocused")
                 yield [("focus", False)], 0
                 return
+            completed += 1
             yield batch, self.inputs[index]
+        if self.round_index is not None and completed == len(self.inputs):
+            descriptor.setdefault("stopped", "local-ghost-round-complete")
+
+
+def unique(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("ambiguous local round fields")
+    return data
+
+
+def load_round_ghost(api, path, digest, ordinal, seats):
+    if path.suffix != ".json":
+        raise ValueError("ghost round needs an exported local .json")
+    document = json.loads(pinned(path, ROUND_BYTES, digest), object_pairs_hook=unique)
+    if not isinstance(document, dict) or document.keys() != {"schema", "recording"}:
+        raise ValueError("expected a complete local round export")
+    data = document["recording"]
+    if document["schema"] != EXPORT_SCHEMA or not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        raise ValueError("unsupported local round export")
+    if data.get("uids") != list(seats):
+        raise ValueError("round ghost seats must match the local profile in order")
+    verified = replay_rounds(api, data)
+    index = integer(ordinal, 1, min(MAX_TICKS, len(verified["rounds"]))) - 1
+    segment, evidence = data["rounds"][index], verified["rounds"][index]
+    history = sha256(b"".join(bytes.fromhex(value) for value in evidence["sha256_by_tick"])).hexdigest()
+    return Ghost(digest, history, tuple(pair[1] for pair in segment["frames"]), ordinal)
 
 
 def load_ghost(api, path, digest, seats):

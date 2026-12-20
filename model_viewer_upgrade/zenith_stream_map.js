@@ -167,10 +167,17 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
     const uploaded = dds.filter(entry => liveTextures.get(entry.texture)).length;
     ddsStatus.textContent = "";
     if (dds.length) {
-        ddsStatus.textContent = uploaded === dds.length ? "作者 DXT1：原压缩块已上传" :
-            "作者 DXT1：设备扩展或上传不可用，缺失贴图以纯色显示";
+        ddsStatus.textContent = dxt1Status(dds, uploaded);
     }
     meshCanvas.hidden = false;
+}
+
+function dxt1Status(entries, uploaded) {
+    if (uploaded !== entries.length) {
+        return "作者 DXT1：设备扩展或上传不可用，缺失贴图以纯色显示";
+    }
+    const levels = entries.map(entry => entry.texture.dxt1.length).join(" / ");
+    return "作者 DXT1：原压缩块已上传（各贴图保留级数 " + levels + "）";
 }
 
 function bindClimate(target, atmosphere) {
@@ -275,15 +282,38 @@ function uploadDxt1(gl, texture) {
     if (!format) {
         return false;
     }
-    gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format.COMPRESSED_RGB_S3TC_DXT1_EXT,
-        texture.width, texture.height, 0, textureBytes(texture.dxt1));
+    for (const [level, blocks] of texture.dxt1.entries()) {
+        const [width, height] = mipShape(texture.width, texture.height, level);
+        gl.compressedTexImage2D(gl.TEXTURE_2D, level, format.COMPRESSED_RGB_S3TC_DXT1_EXT,
+            width, height, 0, textureBytes(blocks));
+        if (gl.getError() !== gl.NO_ERROR) {
+            return false;
+        }
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, texture.dxt1.length - 1);
+    if (texture.dxt1.length > 1) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+    }
     return gl.getError() === gl.NO_ERROR;
 }
 
+function mipShape(width, height, level) {
+    return [Math.max(1, width >> level), Math.max(1, height >> level)];
+}
+
+function checkedMip(blocks, width, height) {
+    const size = Math.ceil(width / 4) * Math.ceil(height / 4) * 8;
+    return [width, height].every(axis => axis <= 2 || axis % 4 === 0) &&
+        typeof blocks === "string" && blocks.length <= Math.ceil(size / 3) * 4 &&
+        atob(blocks).length === size;
+}
+
 function checkedTextureBytes(width, height, rgba, dxt1) {
-    if (typeof dxt1 === "string") {
+    if (Array.isArray(dxt1)) {
+        const count = Math.floor(Math.log2(Math.max(width, height))) + 1;
         return rgba === undefined && width % 4 === 0 && height % 4 === 0 &&
-            dxt1.length <= 2732 && atob(dxt1).length === width * height / 2;
+            dxt1.length >= 1 && dxt1.length <= count &&
+            dxt1.every((blocks, level) => checkedMip(blocks, ...mipShape(width, height, level)));
     }
     return dxt1 === undefined && typeof rgba === "string" && rgba.length <= 21848 &&
         atob(rgba).length === width * height * 4;

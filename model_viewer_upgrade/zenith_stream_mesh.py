@@ -64,14 +64,21 @@ def uv_pair(point):
             and all(type(n) in (float, int) and 0 <= n <= 1 for n in point))
 
 
-def dxt1_top(raw, width, height):
+def dxt1_levels(raw, width, height):
     if raw[84:88] != b"DXT1" or min(width, height) < 4 or width % 4 or height % 4:
         raise ValueError("expected a block-aligned flat DXT1 mip")
     start, levels = inspect_dds(raw)
-    actual_width, actual_height, size, _ = levels[0]
+    actual_width, actual_height, _, _ = levels[0]
     if (actual_width, actual_height) != (width, height):
         raise ValueError("authored DDS dimensions differ from the bound mip")
-    return raw[start:start + size]
+    blocks = []
+    for mip_width, mip_height, size, _ in levels:
+        if any(axis > 2 and axis % 4 for axis in (mip_width, mip_height)):
+            # Some legal DDS shapes cannot supply a complete S3TC chain to WebGL.
+            return blocks[:1]
+        blocks.append(b64encode(raw[start:start + size]).decode("ascii"))
+        start += size
+    return blocks
 
 
 def texture_pixels(reader, descriptor, vertices):
@@ -88,7 +95,7 @@ def texture_pixels(reader, descriptor, vertices):
         raise ValueError("authored texture SHA-256 mismatch")
     result = dict(sha256=digest, width=width, height=height, uv=uv)
     if compressed:
-        result["dxt1"] = b64encode(dxt1_top(raw, width, height)).decode("ascii")
+        result["dxt1"] = dxt1_levels(raw, width, height)
     else:
         if any(alpha != 255 for alpha in raw[3::4]):
             raise ValueError("expected opaque author RGBA texture")
