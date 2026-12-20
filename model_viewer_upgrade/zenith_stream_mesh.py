@@ -28,7 +28,7 @@ def unique(pairs):
 
 def binding(row, maps):
     fields = {"map", "mapSha256", "index", "object", "mesh", "meshSha256"}
-    if not isinstance(row, dict) or set(row) - {"texture", "reflector"} != fields:
+    if not isinstance(row, dict) or set(row) - {"texture", "reflector", "surface"} != fields:
         raise ValueError("authored mesh entry format")
     pair = row["map"], row["mapSha256"]
     index, object_key, mesh, digest = (row[key] for key in ("index", "object", "mesh", "meshSha256"))
@@ -44,7 +44,10 @@ def binding(row, maps):
     reflector = row.get("reflector", False)
     if type(reflector) is not bool or (reflector and texture is None):
         raise ValueError("author reflector requires a bound texture")
-    return pair, index, object_key, mesh, digest, texture, reflector
+    surface = row.get("surface")
+    if surface is not None and (surface != "author-mud" or texture is None):
+        raise ValueError("Author mud requires an explicitly bound terrain texture")
+    return pair, index, object_key, mesh, digest, texture, reflector, surface
 
 
 def texture_binding(row):
@@ -142,7 +145,7 @@ def load_mesh(reader, key, digest):
 
 def placed(point, row, pose):
     index, resource, position, translation_y_offset = point
-    _, expected, name, mesh, digest, _, _ = row
+    _, expected, name, mesh, digest, _, _, _ = row
     # Map.objects reports the y field's byte offset (float index 13), not a world coordinate.
     matrix = unpack_from("<16f", pose, translation_y_offset - 13 * 4)
     if (index, resource) != (expected, name) or matrix[:12] != POSE or matrix[15] != 1:
@@ -161,18 +164,20 @@ def compiled(reader, point, row, pose):
         result["texture"] = texture_pixels(reader, row[5], len(points))
     if row[6]:
         result["reflectorY"] = reflection_height(points, mesh["indices"])
+    if row[7] == "author-mud":
+        result["mudY"] = reflection_height(points, mesh["indices"])
     return result
 
 
 def reflection_height(points, indices):
     height = points[0][1]
     if not indices or any(point[1] != height for point in points):
-        raise ValueError("author reflector vertices must share a horizontal plane")
+        raise ValueError("author horizontal terrain vertices must share a horizontal plane")
     for start in range(0, len(indices), 3):
         a, b, c = (points[index] for index in indices[start:start + 3])
         up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
         if up <= 0:
-            raise ValueError("author reflector requires upward nondegenerate faces")
+            raise ValueError("author horizontal terrain requires upward nondegenerate faces")
     return height
 
 

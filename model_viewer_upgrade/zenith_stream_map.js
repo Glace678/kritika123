@@ -32,6 +32,11 @@ const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
 const groundProbe = document.querySelector("#stream-ground-probe");
 const scarSwitch = document.querySelector("#stream-scar");
 let groundScar = null;
+const mudSwitch = document.querySelector("#stream-mud");
+const mudStatus = document.querySelector("#stream-mud-status");
+const mudSpots = [];
+const MUD_LIMIT = 8;
+let mudMeshes = [];
 let probeCurrent = null;
 let meshSurface = null;
 const liveTextures = new Map();
@@ -129,6 +134,7 @@ async function requestStride(direction) {
         if (ticket === walkEpoch) {
             showWalkActor(step);
             triggerWalkSplash(before, step);
+            trackMudStep(step);
         }
     } catch {
         if (ticket === walkEpoch) {
@@ -282,6 +288,20 @@ uniform float illuminance;
 uniform bool reflected;
 uniform vec3 objectToEye;
 uniform float wetness;
+uniform vec2 mudSpots[8];
+uniform int mudCount;
+vec3 dentColor(vec3 color, vec2 point) {
+    float depth = 0.;
+    float lighting = 0.;
+    for (int i=0;i<mudCount;i++) {
+        vec2 d = (point-mudSpots[i]) / vec2(.125,.19);
+        float radial = length(d);
+        float basin = 1.-smoothstep(.4,1.,radial);
+        depth = max(depth, basin);
+        lighting += .22 * smoothstep(.53,.71,radial) * basin * d.x;
+    }
+    return color * (1.-.52*depth) + vec3(clamp(lighting,-.07,.07));
+}
 out vec4 o;
 void main() {
     vec3 albedo = textured ? texture(skin,coordinates.xy / coordinates.z).rgb : c;
@@ -311,6 +331,9 @@ void main() {
         vec3 sheen = sky * weather.z * (.10 + .18*weather.x);
         color = mix(diffuse + sheen, sky * .62, weather.y * .36);
     }
+    if (mudCount > 0 && surface.w > 0.) {
+        color = dentColor(color,surface.xz / surface.w);
+    }
     o=vec4(color,1.);
 }`;
     gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertex));
@@ -337,7 +360,9 @@ void main() {
     return {gl, buffer, climate, sky, weather, illuminance,
         reflected: gl.getUniformLocation(program, "reflected"),
         objectToEye: gl.getUniformLocation(program, "objectToEye"),
-        wetness: gl.getUniformLocation(program, "wetness"), color: gl.getUniformLocation(program, "c"),
+        wetness: gl.getUniformLocation(program, "wetness"),
+        mudSpots: gl.getUniformLocation(program, "mudSpots[0]"),
+        mudCount: gl.getUniformLocation(program, "mudCount"), color: gl.getUniformLocation(program, "c"),
         warning: gl.getUniformLocation(program, "warning"), scar: gl.getUniformLocation(program, "scar"),
         textured: gl.getUniformLocation(program, "textured")};
 }
@@ -394,6 +419,7 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere, eye) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const [index, entry] of meshes.entries()) {
+        bindMud(meshSurface, entry);
         const mark = groundScar?.entry === entry ? groundScar : null;
         const points = meshTriangles(entry, project, mark?.offset);
         if (mark) {
@@ -418,6 +444,62 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere, eye) {
         ddsStatus.textContent = dxt1Status(dds, uploaded);
     }
     meshCanvas.hidden = false;
+}
+
+function bindMud(target, entry) {
+    const spots = mudSpots.filter(mark => mark.mesh === entry);
+    target.gl.uniform1i(target.mudCount, spots.length);
+    if (spots.length) {
+        target.gl.uniform2fv(target.mudSpots, spots.flatMap(mark => mark.point));
+    }
+}
+
+function terrainTriangleContains(a, b, c, point) {
+    const signs = [[a, b], [b, c], [c, a]].map(([first, second]) =>
+        (second[0] - first[0]) * (point[2] - first[2]) -
+        (second[2] - first[2]) * (point[0] - first[0]));
+    return signs.every(value => value <= 1e-8) || signs.every(value => value >= -1e-8);
+}
+
+function mudAt(mesh, point) {
+    if (Math.fround(point[1]) !== mesh.mudY) {
+        return false;
+    }
+    for (let offset = 0; offset < mesh.indices.length; offset += 3) {
+        const [a, b, c] = mesh.indices.slice(offset, offset + 3).map(index => mesh.vertices[index]);
+        if (terrainTriangleContains(a, b, c, point)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function updateMud(clear = false) {
+    if (clear) {
+        mudSpots.length = 0;
+    }
+    mudStatus.textContent = mudSwitch.checked ? "作者面足迹 " + mudSpots.length + " / " + MUD_LIMIT : "";
+}
+
+function trackMudStep(step) {
+    if (!mudSwitch.checked || !meshSwitch.checked || step.status !== "moved" || step.pathMm.length !== 3) {
+        return;
+    }
+    const point = step.xyzMm.map(value => value / 1000);
+    const candidates = mudMeshes.filter(mesh => mudAt(mesh, point));
+    if (candidates.length !== 1) {
+        return;
+    }
+    const mesh = candidates[0];
+    const [x, , z] = delta(point, mesh.position);
+    if (!mudSpots.some(mark => mark.mesh === mesh && mark.point[0] === x && mark.point[1] === z)) {
+        mudSpots.push({mesh, point: [x, z]});
+        if (mudSpots.length > MUD_LIMIT) {
+            mudSpots.shift();
+        }
+        updateMud();
+        redrawMeshes?.();
+    }
 }
 
 function mirrorEntries(meshes, floor) {
@@ -1013,6 +1095,10 @@ function resetScar() {
 }
 
 function clearView() {
+    mudMeshes = [];
+    mudSwitch.checked = false;
+    mudSwitch.disabled = true;
+    updateMud(true);
     preloadButton.disabled = true;
     redraw = null;
     stopWalk();
@@ -1081,6 +1167,7 @@ function show(doc, [key, expected]) {
         throw new Error("invalid author meshes");
     }
     meshSwitch.disabled = !meshes.length;
+    mudMeshes = meshes.filter(mesh => mesh.texture && Number.isFinite(mesh.mudY));
     probeCurrent = (x, y) => probeVisibleGround(meshes, projection(area), x, y);
     redraw = (seconds = 0) => draw(marks, regions, area, fxSwitch.checked ? effects : [], seconds);
     redrawMeshes = () => {
@@ -1252,8 +1339,17 @@ window.addEventListener("pagehide", () => clearPreload());
 mapSelect.addEventListener("change", selectMap);
 fxSwitch.addEventListener("change", toggleEffects);
 item.addEventListener("change", () => redraw?.());
+mudSwitch.addEventListener("change", () => {
+    updateMud(!mudSwitch.checked);
+    redrawMeshes?.();
+});
 meshSwitch.addEventListener("change", () => {
     groundProbe.textContent = "";
+    mudSwitch.disabled = !meshSwitch.checked || !mudMeshes.length || !walkProfile;
+    if (mudSwitch.disabled) {
+        mudSwitch.checked = false;
+        updateMud(true);
+    }
     redrawMeshes?.();
 });
 meshCanvas.addEventListener("click", readGroundAtClick);

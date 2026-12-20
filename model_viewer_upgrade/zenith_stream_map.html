@@ -58,6 +58,9 @@ a {color: #8ae2ff}
 <p>点击作者网格可读取可见地表坐标与坡度；这不是角色落地、碰撞权限或战斗事件。</p>
 <label>作者地表划痕预演 <input id="stream-scar" type="checkbox" disabled></label>
 <p>启用后点击可见的朝上三角面，划痕贴合该面；没有战斗判定，也不会保存。</p>
+<label>在作者泥面保留真实步进足迹 <input id="stream-mud" type="checkbox" disabled></label>
+<p>只记录已确认的步进与同图泥面交点；足迹只改变 WebGL 明暗，不改变地形碰撞或写入存档。</p>
+<output id="stream-mud-status" role="status"></output>
 <output id="stream-ground-probe" aria-live="polite"></output>
 <script type="module" src="/zenith-stream-map.js"></script>
 </html>

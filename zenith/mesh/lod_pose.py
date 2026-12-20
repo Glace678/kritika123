@@ -14,7 +14,7 @@ from .native import Surface
 def authored_transforms(raw, mesh, bind, identities):
     data = json.loads(raw)
     fields = {"format", "meshSha256", "bindSha256", "boneIds", "frames"}
-    if not isinstance(data, dict) or data.keys() - {"timesMs"} != fields:
+    if not isinstance(data, dict) or data.keys() - {"timesMs", "jointAngleLimitsDegrees"} != fields:
         raise ValueError("Author LOD pose format")
     kind = "zenith-author-lod-rigid-v1"
     if "timesMs" in data:
@@ -28,12 +28,43 @@ def authored_transforms(raw, mesh, bind, identities):
         raise ValueError("Author LOD expects 2..4 frames of model-space 4x4 rigid transforms")
     if not np.isfinite(values).all() or np.max(abs(values[:, :, :3, 3])) > 10:
         raise ValueError("Author LOD pose translation outside preview range")
+    if "jointAngleLimitsDegrees" in data:
+        verify_joint_limits(values, identities, data["jointAngleLimitsDegrees"], "timesMs" in data)
     if "timesMs" not in data:
         return values, None
     timings = data["timesMs"]
     if not is_clock(timings, 2, 4) or len(timings) != len(values):
         raise ValueError("Author timing needs exact increasing milliseconds for each input pose")
     return tween_transforms(values, timings)
+
+
+def verify_joint_limits(values, identities, limits, timed):
+    from .dqs import rigid_palette
+
+    if not isinstance(limits, list) or len(limits) != len(identities):
+        raise ValueError("Provide one joint rotation limit per original boneId")
+    if any(type(limit) not in (int, float) or not 0 <= limit <= 180 for limit in limits):
+        raise ValueError("Author joint rotation limits must be finite degrees in 0..180")
+    for index, (bone, limit) in enumerate(zip(identities, limits, strict=True)):
+        quaternions, _, _ = rigid_palette(values[:, index])
+        widest = excursion_degrees(quaternions, timed)
+        if widest > limit + 1.e-8:
+            raise ValueError(f"Author boneId {bone}: rotation excursion {widest:.6g} exceeds {limit:g} degrees")
+
+
+def excursion_degrees(quaternions, timed):
+    scalar = quaternions[:, 3]
+    vector_length = np.linalg.norm(quaternions[:, :3], axis=1)
+    widest = float(np.rad2deg(2. * np.max(np.arctan2(vector_length, abs(scalar)))))
+    if not timed:
+        return widest
+    adjacent = np.sum(quaternions[:-1] * quaternions[1:], axis=1)
+    aligned_next = scalar[1:] * np.where(adjacent < 0, -1., 1.)
+    # The shortest spherical arc has nonnegative coefficients whose sum is >= 1.
+    # Same-sign scalars cannot approach zero beyond their endpoint minimum; opposite signs cross zero.
+    if np.any(scalar[:-1] * aligned_next <= 0.):
+        return 180.
+    return widest
 
 
 def is_clock(times, minimum, maximum):

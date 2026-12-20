@@ -58,7 +58,8 @@ def bind_author_walk(stream, modes, args):
     key, map_sha, source_sha = args
     if stream is None or (key, map_sha) not in stream.maps or not modes:
         raise ValueError("Author walk needs an explicitly pinned cached map and layout")
-    floor, _, info = modes["closed"]
+    # The streamed view binds floor anchors; stride still uses the complete graph and grade.
+    floor, _, info, _grade = modes["closed"]
     if "topology" not in info or source_sha != info["sourceSha256"]:
         raise ValueError("Author walk needs the matching source topology SHA-256")
     expected = {f"author/walk/{cell}.modelinfo": to_map_meters(center_mm(floor, cell))

@@ -638,7 +638,8 @@ def main():
     lod = args.add_mutually_exclusive_group()
     lod.add_argument("--static-lod", action="store_true", help="Build four guarded static textured Blender LODs.")
     lod.add_argument("--rigged-lod", action="store_true", help="Build four textured LODs without mixing weights.")
-    args.add_argument("--workshop-lod-pose", type=Path, help="Exact model-space author pose JSON for rigged LOD.")
+    args.add_argument("--workshop-lod-pose", type=Path,
+                      help="Pinned model-space author pose JSON, with optional jointAngleLimitsDegrees.")
     args.add_argument("--workshop-lod-pose-sha256")
     args.add_argument("--workshop-lod-texture", action="store_true",
                       help="Include verified ≤256x256 RGB(A) base color in the local LOD preview bundle.")
