@@ -181,6 +181,7 @@ def argument_parser():
     parser.add_argument("--jewel-static", type=Path)
     parser.add_argument("--recipe-catalog", type=Path)
     parser.add_argument("--recipe-catalog-sha256")
+    parser.add_argument("--recipe-role-static", type=Path, help="exact approved read-only recipe static catalogue")
     parser.add_argument("--settlement-source", type=Path)
     parser.add_argument("--settlement-source-sha256")
     parser.add_argument("--boss-source", nargs=3, metavar=("REPORT", "SHA256", "ITEM"))
@@ -217,7 +218,7 @@ def main():
     if args.photo8k is not None:
         cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
         source_args = args.settlement_source or args.settlement_source_sha256 or args.boss_source
-        workshop_args = args.port or args.recipe_catalog or args.recipe_catalog_sha256 or cut_args or source_args
+        workshop_args = args.port or zenith_recipes.arguments_used(args) or cut_args or source_args
         author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
         if (args.temporal_photo or workshop_args or author_walk_args or args.stream_map_author_walk
                 or any(zenith_stream_map.options(args))):
@@ -238,7 +239,7 @@ def main():
         expressions = configure(args.expressions, args.expression_bindings)
         material = configure_material(args.face_material, expressions)
         jewel = zenith_jewel_preview.configure(args.jewel_source, args.jewel_static)
-        recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
+        recipes = zenith_recipes.configure_workshop(args)
         settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
         boss_source = zenith_recipes.configure_boss_source(args.boss_source)
         stream_map, author_walk = configure_workshop_maps(args)

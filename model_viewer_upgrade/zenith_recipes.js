@@ -6,6 +6,7 @@ const source = document.querySelector('#recipe-source');
 const query = document.querySelector('#recipe-query');
 const mode = document.querySelector('#recipe-mode');
 const form = document.querySelector('#recipe-search');
+const roleFilter = document.querySelector('#recipe-role-filter');
 const submit = document.querySelector('#recipe-submit');
 const results = document.querySelector('#recipe-results');
 const match = document.querySelector('#recipe-match');
@@ -64,8 +65,36 @@ function summary(row) {
         + ' ｜ ' + row.shop + ' · 配方 ' + row.recipeId + ' ｜ 金币 ' + row.gold;
 }
 
+const roleLabels = {
+    REVIEWED_ROLE: '已核对角色栏位类别',
+    ROLE_TAB_UNVERIFIED: '角色栏位未核对',
+    DEFINITION_NOT_FOUND: '静态定义缺失',
+    MULTIPLE_DEFINITIONS: '静态定义不唯一',
+};
+
+function roleLabel(state) {
+    return Object.hasOwn(roleLabels, state) ? roleLabels[state] : '';
+}
+
+function roleSummary(row) {
+    const missing = row.inputs.filter(item => item.roleTab !== 'REVIEWED_ROLE').length;
+    return '产物：' + roleLabel(row.roleTab) + '；栏位／定义未核对材料 ' + missing +
+        ' 项。仅静态资料，不判断玩家等级、阶位或持有量。';
+}
+
+function roleFilterAllows(row) {
+    if (roleFilter.value === 'all') {
+        return true;
+    }
+    const verified = row.roleTab === 'REVIEWED_ROLE' && row.inputs.every(item => item.roleTab === 'REVIEWED_ROLE');
+    return verified === (roleFilter.value === 'verified');
+}
+
 function annotateIngredient(item, lineage, allowance, index) {
     const entry = element('li', describe(item.code, item.status) + ' ×' + item.qty);
+    if (item.roleTab) {
+        entry.append(element('p', roleLabel(item.roleTab) + '；持有数量未查询。'));
+    }
     if (lineage.has(item.code)) {
         entry.append(element('p', '循环依赖；不重复展开'));
         return entry;
@@ -143,6 +172,9 @@ function renderPage(index) {
         const entry = element('li');
         entry.dataset.recipeId = String(row.recipeId);
         entry.append(element('h2', summary(row)));
+        if (row.roleTab) {
+            entry.append(element('p', roleSummary(row)));
+        }
         entry.append(element('p', '来源：' + row.source + ' ｜ 等级区间 ' + row.level.join('–')
             + ' ｜ 阶位区间 ' + row.tier.join('–')));
         entry.append(tree(row, new Set([row.product]), allowance, index.product));
@@ -154,7 +186,7 @@ function search(rows, index) {
     selection.page = 0;
     const key = query.value.trim();
     if (key) {
-        selection.rows = find(key, rows, index, mode.value);
+        selection.rows = find(key, rows, index, mode.value).filter(roleFilterAllows);
         match.textContent = '匹配 ' + selection.rows.length + ' 条。';
     } else {
         selection.rows = [];
@@ -196,6 +228,9 @@ async function load() {
             event.preventDefault();
             search(doc.recipes, index);
         });
+        const roleAvailable = doc.recipes.some(row => row.roleTab);
+        document.querySelector('#recipe-role-filter-wrap').hidden = !roleAvailable;
+        roleFilter.addEventListener('change', () => search(doc.recipes, index));
         paging(index);
         submit.disabled = false;
     } catch {

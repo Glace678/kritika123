@@ -14,6 +14,11 @@
 此页不会读取游戏账号或玩家存档，不读写服务器，不下载或上传，不提供掉率。
 有静态定义及可用栏位映射也仅证明目录对应关系，不代表当前角色可制作。
 
+可选 `--recipe-role-static "$APPROVED_REVIEWED_STATIC_DB"` 为同一固定摘要的配方导出
+追加角色栏位筛选。静态库只读，已核对类别限装备和消耗品；其他类别记为未核对，
+缺失或重复定义分别标注。等级、阶位、玩家持有量、可制作性和掉率均不由此确认。
+不启用此选项时仍返回原始导出字节。
+
 独立浏览器回归：
 
     python -B tools/test_zenith_recipe_browser.py --browser "$APPROVED_CHROMIUM" \

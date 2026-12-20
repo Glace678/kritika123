@@ -4,16 +4,22 @@
 【安全修改指南】结算权重只作原文，原始缺项照实显示，不添加掉率或可制作承诺。
 """
 from decimal import Decimal
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import sqlite3
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 4096
+ROLE_CATALOG_SHA = "8190daa3c526925b9b60be9544ca0968419a3b236e8b2c8e43464814108ef56e"
+ROLE_CATALOG_SIZE = 151207936
+# Stocked ROLE categories from FeatureSchema.createInventoryTabMap and seedRoleConsumableTab.
+# These are semantic labels for display, not a new wire tab binding.
+REVIEWED_ROLE_CATEGORIES = frozenset(("EQUIPMENT_TAB", "CONSUME_TAB"))
 SCHEMA = "zenith.recipe-codex.v1"
 SCOPE = "approved-cn-crafting-only"
 SETTLEMENT_CATALOG_SHA = "04f0ef161236594c40bcc4410fcf35910f220a478a6304be4518b97da8bb7e8c"
@@ -159,14 +165,67 @@ def read_local(path, size_limit=MAX_BYTES):
     return raw
 
 
-def configure(path, pinned):
-    if path is None and pinned is None:
+def verify_role_static(path):
+    regular = path.absolute()
+    require(regular == regular.resolve(strict=True) and regular.is_file(), "choose the approved static catalogue")
+    require(regular.stat().st_size == ROLE_CATALOG_SIZE, "unexpected static catalogue size")
+    with regular.open("rb") as stream:
+        require(file_digest(stream, "sha256").hexdigest() == ROLE_CATALOG_SHA, "static catalogue digest mismatch")
+    return regular
+
+
+def role_definitions(path):
+    from contextlib import closing
+
+    uri = path.as_uri() + "?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as catalog:
+        rows = catalog.execute("SELECT Id,count(*),min(InventoryTab) FROM ItemInfo GROUP BY Id")
+        return {key: (count, tab) for key, count, tab in rows if key}
+
+
+def role_status(items, key):
+    count, tab = items.get(key, (0, None))
+    if count == 0:
+        return "DEFINITION_NOT_FOUND"
+    if count != 1:
+        return "MULTIPLE_DEFINITIONS"
+    if tab in REVIEWED_ROLE_CATEGORIES:
+        return "REVIEWED_ROLE"
+    return "ROLE_TAB_UNVERIFIED"
+
+
+def annotate_role_catalog(doc, path):
+    require(doc["staticCatalogSha256"] == ROLE_CATALOG_SHA, "recipe view and ROLE catalogue must share a source")
+    approved = verify_role_static(path)
+    definitions = role_definitions(approved)
+    verify_role_static(approved)
+    for row in doc["recipes"]:
+        row["roleTab"] = role_status(definitions, row["product"])
+        for ingredient in row["inputs"]:
+            ingredient["roleTab"] = role_status(definitions, ingredient["code"])
+    response = json.dumps(doc, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    require(len(response) <= MAX_BYTES, "annotated recipe view is too large")
+    return response
+
+
+def arguments_used(args):
+    return bool(args.recipe_catalog or args.recipe_catalog_sha256 or args.recipe_role_static)
+
+
+def configure_workshop(args):
+    return configure(args.recipe_catalog, args.recipe_catalog_sha256, args.recipe_role_static)
+
+
+def configure(path, pinned, role_static=None):
+    if path is None and pinned is None and role_static is None:
         return None
     require(path is not None and valid_sha(pinned), "provide a JSON file and its exact SHA-256 together")
     raw = read_local(path)
     require(sha256(raw).hexdigest() == pinned, "recipe export does not match the supplied digest")
     doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
     validate(doc)
+    if role_static is not None:
+        return annotate_role_catalog(doc, role_static)
     return raw
 
 

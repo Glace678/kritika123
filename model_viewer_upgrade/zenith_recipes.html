@@ -53,6 +53,12 @@
   </select>
   <label for="recipe-query">物品 ID、店铺或配方编号</label>
   <input id="recipe-query" type="search" maxlength="128" autocomplete="off" required>
+  <label id="recipe-role-filter-wrap" hidden>角色栏位静态证据
+    <select id="recipe-role-filter"><option value="all">全部</option>
+      <option value="verified">产物与材料的角色栏位均已核对</option>
+      <option value="unverified">至少一项角色栏位／定义未核对</option>
+    </select>
+  </label>
   <button id="recipe-submit" type="submit" disabled>查询</button>
 </form>
 <p id="recipe-match" role="status" aria-live="polite"></p>
