@@ -264,6 +264,10 @@ def attach_practice_bot(args, window, view, native, descriptor, mounted):
         view.ground_cue = True
         view.ground_cue_slopes = getattr(args, "defense_ground_slopes", False)
         descriptor["defenseGround"] = ground_cue_scope(view.ground_cue_slopes)
+        view.ground_cue_patch = getattr(args, "defense_ground_patch", None)
+        if view.ground_cue_patch is not None:
+            descriptor["defenseGround"] = "connected authored pair; warning timing, not attack range"
+            descriptor["defenseGroundFaces"] = view.ground_cue_patch
     attach_warning_bounds(native, view, descriptor, mounted)
     return bot
 
@@ -519,7 +523,10 @@ def check_bot(args, opponent, complete, ghost):
 
 def validate_ground_cue(args, camera):
     ground = getattr(args, "defense_ground", False)
-    if getattr(args, "defense_ground_slopes", False) and not ground:
+    slopes = getattr(args, "defense_ground_slopes", False)
+    if getattr(args, "defense_ground_patch", None) is not None and not slopes:
+        raise ValueError("ground patch requires explicit --defense-ground-slopes")
+    if slopes and not ground:
         raise ValueError("slope warning requires explicit --defense-ground")
     if ground and (camera is None or not getattr(args, "defense_course", False)):
         raise ValueError("floor warning requires --defense-course and a pinned --camera-scene")
@@ -699,6 +706,8 @@ def register(subparsers):
                         help="show the defense warning time on a verified authored floor, not its attack range")
     parser.add_argument("--defense-ground-slopes", action="store_true",
                         help="allow one verified authored slope up to 25 degrees for --defense-ground")
+    parser.add_argument("--defense-ground-patch", type=int, nargs=2, metavar=("FACE_A", "FACE_B"),
+                        help="opt into two connected face indices from the same pinned scene")
     parser.add_argument("--defense-course", action="store_true",
                         help="local real timed-defense drill; right shoulder parries the warned strike")
     parser.add_argument("--practice-tactics", action="store_true",
