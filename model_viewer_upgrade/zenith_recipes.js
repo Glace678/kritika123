@@ -275,3 +275,54 @@ async function settlementSource() {
 
 load();
 settlementSource();
+
+function jewelOptions(select, values) {
+    select.replaceChildren(...values.map(value => new Option(value, value)));
+}
+
+function jewelBrowse(region, entries) {
+    const shape = region.querySelector('#jewel-shape');
+    const level = region.querySelector('#jewel-level');
+    const item = region.querySelector('#jewel-item');
+    const output = region.querySelector('output');
+    let filtered = [];
+    function updateValue() {
+        const row = filtered.find(candidate => candidate.itemId === item.value);
+        if (!row) {
+            output.textContent = '没有符合此形状和等级的宝石。';
+            return;
+        }
+        const {Id, IncreaseType, Value} = row.status;
+        output.textContent = row.itemId + ' · ' + Id + ' ' + IncreaseType + ' ' + Value;
+    }
+    function filter() {
+        filtered = entries.filter(row => row.shape === shape.value && row.level === Number(level.value));
+        jewelOptions(item, filtered.map(row => row.itemId));
+        updateValue();
+    }
+    jewelOptions(shape, [...new Set(entries.map(row => row.shape))].sort());
+    jewelOptions(level, [...new Set(entries.map(row => row.level))].sort((a, b) => a - b));
+    shape.addEventListener('change', filter);
+    level.addEventListener('change', filter);
+    item.addEventListener('change', updateValue);
+    filter();
+    region.hidden = false;
+}
+
+async function jewelPreview() {
+    const region = document.querySelector('#jewel-preview');
+    try {
+        const response = await fetch('/zenith/jewel-preview-data', {cache: 'no-store'});
+        if (!response.ok) {
+            return;
+        }
+        const data = await response.json();
+        if (data.schema === 'zenith.jewel-catalog.v2' && Array.isArray(data.entries)) {
+            jewelBrowse(region, data.entries);
+        }
+    } catch {
+        region.hidden = true;
+    }
+}
+
+jewelPreview();

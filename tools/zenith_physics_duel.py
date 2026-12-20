@@ -80,7 +80,7 @@ def commands(data, count, uids):
     return result
 
 
-def replay(native, room, frames, revisions, camera=None):
+def replay(native, room, frames, revisions, camera=None, *, observe=None):
     buffer = (ct.c_uint8 * SIZE)()
     hashes = [None] * len(frames)
     for tick, pair in enumerate(frames, 1):
@@ -101,10 +101,12 @@ def replay(native, room, frames, revisions, camera=None):
             hashes[at - 1] = hashlib.sha256(raw).hexdigest()
             if camera:
                 camera.submit(at, decode(raw))
+            if observe is not None:
+                observe(at, raw)
     return dict(sha256_by_tick=hashes, last=decode(bytes(buffer)))
 
 
-def duel(api, data, path=None):
+def duel(api, data, path=None, *, observe=None):
     frames = data["frames"]
     if not isinstance(frames, list) or not 1 <= len(frames) <= 108000:
         raise ValueError("provide 1..108000 frames")
@@ -131,7 +133,7 @@ def duel(api, data, path=None):
             camera = DuelCamera(native, data["camera"], path, len(frames))
         elif path:
             raise ValueError("--map in duel requires camera settings")
-        result = replay(native, room, frames, revisions, camera)
+        result = replay(native, room, frames, revisions, camera, observe=observe)
         if record:
             result["archive"] = collect(native, room, record)
         if camera:

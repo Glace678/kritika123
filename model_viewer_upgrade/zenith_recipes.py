@@ -233,7 +233,8 @@ def get(handler):
         handler.reply((ROOT / name).read_bytes(), mime)
         return True
     exports = {"/zenith/recipes-data": handler.server.zenith_recipes,
-               "/zenith/settlement-source-data": handler.server.zenith_settlement}
+               "/zenith/settlement-source-data": handler.server.zenith_settlement,
+               "/zenith/jewel-preview-data": getattr(handler.server, "zenith_jewel", None)}
     if path not in exports:
         return False
     raw = exports[path]

@@ -19,6 +19,7 @@ import zenith_geometry
 import zenith_dojo
 import zenith_life_replay_routes as life_replay_page
 import zenith_recipes
+import zenith_jewel_preview
 import zenith_stream_map
 import zenith_author_walk
 from zenith_face_material import configure_material
@@ -127,7 +128,7 @@ class WorkshopServer(HTTPServer):
 
 
 def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None,
-           stream_map=None, author_walk=None):
+           stream_map=None, author_walk=None, jewel=None):
     try:
         app = WorkshopServer(("127.0.0.1", port), Handler)
     except BaseException:
@@ -144,6 +145,7 @@ def server(port=0, recovery=None, expressions=None, face_material=None, recipes=
     app.zenith_expressions = expressions
     app.zenith_face_material = face_material
     app.zenith_recipes = recipes
+    app.zenith_jewel = jewel
     app.zenith_settlement = settlement
     app.zenith_stream_map = stream_map
     app.zenith_author_walk = author_walk
@@ -168,6 +170,8 @@ def argument_parser():
     parser.add_argument("--photo-tile", type=int, default=512)
     parser.add_argument("--photo-band", type=int, default=96)
     parser.add_argument("--photo-calibration", action="store_true")
+    parser.add_argument("--jewel-source", type=Path)
+    parser.add_argument("--jewel-static", type=Path)
     parser.add_argument("--recipe-catalog", type=Path)
     parser.add_argument("--recipe-catalog-sha256")
     parser.add_argument("--settlement-source", type=Path)
@@ -218,6 +222,7 @@ def main():
     try:
         expressions = configure(args.expressions, args.expression_bindings)
         material = configure_material(args.face_material, expressions)
+        jewel = zenith_jewel_preview.configure(args.jewel_source, args.jewel_static)
         recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
         settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
         stream_map = zenith_stream_map.configure(*zenith_stream_map.options(args))
@@ -226,7 +231,7 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
         parser.error(str(error))
     app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
-                 stream_map=stream_map, author_walk=author_walk)
+                 stream_map=stream_map, author_walk=author_walk, jewel=jewel)
     with app:
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)
