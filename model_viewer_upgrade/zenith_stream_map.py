@@ -11,6 +11,7 @@ import struct
 
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical
 from zenith_streamed_map import read_layout
+import zenith_stream_mesh
 
 
 ROOT = Path(__file__).resolve().parent
@@ -31,10 +32,11 @@ class Selection:
     cache: Path
     maps: tuple
     effects: tuple = ()
+    meshes: tuple = ()
 
     def load(self, slot):
         key, expected = self.maps[slot]
-        result = read_layout(self.cache, key, expected, spatial=True)
+        result = read_layout(self.cache, key, expected, spatial=True, decorate=self.bind_meshes)
         compiled = bind_effects(result, self.effects)
         if compiled:
             result["authoredEffects"] = compiled
@@ -42,6 +44,9 @@ class Selection:
         if len(encoded) > 4 * 1024 ** 2:
             raise ValueError("layout too large for the local browser")
         return encoded
+
+    def bind_meshes(self, layout, view):
+        zenith_stream_mesh.attach(layout, view, self.cache, self.meshes)
 
 
 def json_bytes(value):
@@ -123,11 +128,13 @@ def arguments(parser):
     parser.add_argument("--stream-map-extra", nargs=2, metavar=("KEY", "SHA256"),
                         help="optional second fixed map from the same cache")
     parser.add_argument("--stream-map-fx", type=Path, help="optional author effect JSON for exact local emitters")
+    parser.add_argument("--stream-map-meshes", type=Path,
+                        help="optional author mesh JSON for exact local placements")
 
 
 def options(args):
     return (args.stream_map_cache, args.stream_map_key, args.stream_map_sha256,
-            args.stream_map_extra, args.stream_map_fx)
+            args.stream_map_extra, args.stream_map_fx, args.stream_map_meshes)
 
 
 def validate_map(key, expected):
@@ -138,9 +145,9 @@ def validate_map(key, expected):
     return key, expected
 
 
-def configure(cache, key, expected, extra=None, effects=None):
+def configure(cache, key, expected, extra=None, effects=None, meshes=None):
     parts = cache, key, expected
-    if not any(parts) and extra is None and effects is None:
+    if not any(parts) and extra is None and effects is None and meshes is None:
         return None
     if not all(parts):
         raise ValueError("provide all three --stream-map-* options")
@@ -150,7 +157,7 @@ def configure(cache, key, expected, extra=None, effects=None):
         if second[0] == key:
             raise ValueError("the second map must have a distinct resource key")
         maps += (second,)
-    return Selection(cache, maps, effects_manifest(effects, maps))
+    return Selection(cache, maps, effects_manifest(effects, maps), zenith_stream_mesh.entries(meshes, maps))
 
 
 def reply_map(handler, selection, slot):

@@ -28,7 +28,7 @@ DISPLAY_ROWS = 4096
 DISPLAY_MAP_BYTES = 16 * 1024 ** 2
 
 
-def read_layout(cache, key, expected, *, spatial=False):
+def read_layout(cache, key, expected, *, spatial=False, decorate=None):
     if key != canonical(key) or not key.endswith(".exportedmap"):
         raise ValueError("select a canonical .exportedmap resource key")
     if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
@@ -59,7 +59,10 @@ def read_layout(cache, key, expected, *, spatial=False):
     if not spatial:
         layout["environmentCoverage"] = effect_coverage(view)
         return layout
-    return spatial_layout(layout, view)
+    result = spatial_layout(layout, view)
+    if decorate is not None:
+        decorate(result, view)
+    return result
 
 
 def spatial_layout(layout, view):

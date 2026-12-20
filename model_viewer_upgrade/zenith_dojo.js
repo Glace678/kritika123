@@ -37,7 +37,13 @@ function verifySeat(seat) {
 function checkRecord(raw) {
   const source = raw.source;
   const limits = raw.limits;
-  requireRecord(raw.schema === 'kritika-dojo-overlay-v1' && raw.scope === 'native offline arena playback only');
+  const v2 = raw.schema === 'kritika-dojo-overlay-v2';
+  requireRecord((v2 || raw.schema === 'kritika-dojo-overlay-v1') &&
+    raw.scope === 'native offline arena playback only');
+  if (v2) {
+    requireRecord(Array.isArray(limits?.relativeCast) && limits.relativeCast.length === 2);
+    requireRecord(limits.relativeCast.every(value => Number.isFinite(value) && value >= .1 && value <= 4));
+  }
   requireRecord(source?.kind === 'DLR1-to-DUL1' && source.hz === 60);
   requireRecord([source.clipSha256, source.nativeSha256, source.replaySha256].every(value => SHA.test(value)));
   requireRecord(limits?.contactRim === .38 && limits.hitObb === false && limits.hurtCapsule === false);
@@ -47,7 +53,12 @@ function checkRecord(raw) {
     requireRecord(count(frame.tick, 5184000) && frame.tick === first + index);
     requireRecord(typeof frame.replaySha256 === 'string' && SHA.test(frame.replaySha256));
     requireRecord(Array.isArray(frame.seats) && frame.seats.length === 2);
-    frame.seats.forEach(verifySeat);
+    for (const seat of frame.seats) {
+      verifySeat(seat);
+      if (v2) {
+        requireRecord(count(seat.armor, 60) && typeof seat.score === 'boolean');
+      }
+    }
   });
   return raw;
 }
@@ -73,7 +84,8 @@ function render(index) {
   const tag = toggle.checked ? '显示' : '关闭';
   field('report').value = ['Tick ' + frame.tick + ' · ' + millis + ' ms', ...poses, '线框 ' + tag].join(' · ');
   if (toggle.checked) {
-    view?.draw(frame, data.limits.contactRim);
+    const bounds = data.schema === 'kritika-dojo-overlay-v2' ? data.limits.relativeCast : null;
+    view?.draw(frame, data.limits.contactRim, bounds);
   } else {
     view?.draw(null);
   }

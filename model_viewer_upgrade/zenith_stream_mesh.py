@@ -1,0 +1,109 @@
+"""【模块职责】绑定作者地图物件与同一 CHD 包中的明确 FE126 静态网格。
+【上游入口与下游输出】固定地图和本机 sidecar，输出按 FE126 平移的顶点和索引。
+【线程模型与不变量】只在当前地图解析时读取，不保存旧图或退回本机散文件。
+【安全修改指南】不解读 .modelinfo、不接受旋转/缩放；摘要或索引失配拒绝整次显示。
+"""
+from hashlib import sha256
+import json
+from math import isfinite
+import re
+from struct import unpack_from
+
+from kritika_client_toolkit.fast_streaming.chd_hash import canonical
+from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
+from kritika_skin_addon import parse_mesh_bytes
+
+MESH_LIMIT = 128 * 1024
+POSE = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+
+
+def unique(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("duplicate authored mesh field")
+    return value
+
+
+def binding(row, maps):
+    if not isinstance(row, dict) or row.keys() != {"map", "mapSha256", "index", "object", "mesh", "meshSha256"}:
+        raise ValueError("authored mesh entry format")
+    pair = row["map"], row["mapSha256"]
+    index, object_key, mesh, digest = (row[key] for key in ("index", "object", "mesh", "meshSha256"))
+    if pair not in maps or type(index) is not int or not 0 <= index < 4096:
+        raise ValueError("authored mesh requires a verified map and placement")
+    if not isinstance(object_key, str) or not object_key or len(object_key) > 512:
+        raise ValueError("authored placement name")
+    if not isinstance(mesh, str) or mesh != canonical(mesh) or not mesh.endswith(".mesh"):
+        raise ValueError("authored mesh key")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("authored mesh digest")
+    return pair, index, object_key, mesh, digest
+
+
+def entries(path, maps):
+    if path is None:
+        return ()
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("select a local authored mesh binding file")
+    with path.open("rb") as stream:
+        raw = stream.read(16385)
+    if not 0 < len(raw) <= 16384:
+        raise ValueError("authored mesh manifest length")
+    data = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(data, dict) or data.keys() != {"format", "placements"}:
+        raise ValueError("authored mesh manifest schema")
+    rows = data["placements"]
+    if data["format"] != "zenith-author-map-mesh-v1" or not isinstance(rows, list) or not 1 <= len(rows) <= 8:
+        raise ValueError("authored mesh manifest version or count")
+    result = tuple(binding(row, maps) for row in rows)
+    if len({row[:2] for row in result}) != len(rows):
+        raise ValueError("ambiguous authored mesh mapping")
+    return result
+
+
+def load_mesh(reader, key, digest):
+    _, record = reader.index.locate(key)
+    if not 0 < record.decoded <= MESH_LIMIT:
+        raise ValueError("authored mesh exceeds preview limit")
+    raw = reader.read(key)
+    if sha256(raw).hexdigest() != digest:
+        raise ValueError("authored mesh SHA-256 mismatch")
+    mesh = parse_mesh_bytes(raw)
+    if mesh["has_skin"] or mesh["vertex_count"] > 1024 or mesh["triangle_count"] > 2048:
+        raise ValueError("authored preview requires a small unskinned mesh")
+    return mesh
+
+
+def placed(point, row, pose):
+    index, resource, position, translation_y_offset = point
+    _, expected, name, mesh, digest = row
+    # Map.objects reports the y field's byte offset (float index 13), not a world coordinate.
+    matrix = unpack_from("<16f", pose, translation_y_offset - 13 * 4)
+    if (index, resource) != (expected, name) or matrix[:12] != POSE or matrix[15] != 1:
+        raise ValueError("authored mesh needs an exact translation-only placement")
+    return index, position, mesh, digest
+
+
+def compiled(reader, point, row, pose):
+    index, position, key, digest = placed(point, row, pose)
+    mesh = load_mesh(reader, key, digest)
+    points = [tuple(v + t for v, t in zip(vertex, position, strict=True)) for vertex in mesh["positions"]]
+    if any(not isfinite(v) or abs(v) > 1.e6 for vertex in points for v in vertex):
+        raise ValueError("authored mesh exceeds preview coordinates")
+    return dict(index=index, key=key, sha256=digest, position=position, vertices=points, indices=mesh["indices"])
+
+
+def attach(layout, source, cache, profiles):
+    pair = layout["map"], layout["sourceSha256"]
+    selected = {row[1]: row for row in profiles if row[0] == pair}
+    if not selected:
+        return
+    mesh_rows = []
+    with ResourceCache(cache) as reader:
+        for point in source.objects():
+            row = selected.pop(point[0], None)
+            if row is not None:
+                mesh_rows.append(compiled(reader, point, row, source.body))
+    if selected:
+        raise ValueError("authored mesh index missing from verified map")
+    layout["authoredMeshes"] = mesh_rows

@@ -1,0 +1,57 @@
+# 【模块职责】从已核验的完整本地练习录像复制历史，开一局独立的反事实练习。
+# 【上游入口与下游输出】读取显式固定摘要的录像和两席新动作，返回本地训练结果。
+# 【线程模型与不变量】旧录像只读，新旧原生房间独立，分岔前每帧摘要必须一致。
+# 【安全修改指南】不写旧录像、天梯或账号；禁止把新练习结果转换为认证比分。
+from hashlib import sha256
+
+from zenith_physics import integer
+from zenith_physics_duel import controls, duel
+from zenith_practice_ladder import read_tape
+from zenith_practice_tape import TICKS, canonical, require, stream_hash
+
+
+def action(row):
+    require(isinstance(row, dict) and set(row) == {"x", "z", "buttons"},
+            "each seat must specify x, z and buttons")
+    return controls(row["x"], row["z"], row["buttons"], 0, 0)
+
+
+def replacement(rows, limit):
+    require(isinstance(rows, list) and 1 <= len(rows) <= limit, "invalid local branch length")
+    result = []
+    for pair in rows:
+        require(isinstance(pair, list) and len(pair) == 2, "each tick requires two explicit seats")
+        result.append([action(seat) for seat in pair])
+    return result
+
+
+def branch(api, request):
+    require(set(request) == {"tape", "tape_sha256", "accepted_sha256", "tick", "actions"},
+            "expected tape, explicit digests, tick and new ordinary actions")
+    from pathlib import Path
+
+    path = Path(request["tape"])
+    require(path.is_file() and not path.is_symlink(), "expected an ordinary local tape file")
+    raw, source, accepted = read_tape(path)
+    original = sha256(raw).hexdigest()
+    require(original == request["tape_sha256"] and accepted.hex() == request["accepted_sha256"],
+            "tape identity or accepted replay digest differs")
+    tick = integer(request["tick"], 0, TICKS - 1)
+    suffix = replacement(request["actions"], min(600, TICKS - tick))
+    source = canonical(source)
+    full = duel(api, source)
+    require(stream_hash(full) == accepted, "native full replay differs from accepted digest")
+    branch_data = dict(uids=source["uids"], frames=source["frames"][:tick] + suffix)
+    trial = duel(api, branch_data)
+    hashes = trial["sha256_by_tick"]
+    require(hashes[:tick] == full["sha256_by_tick"][:tick], "native prefix diverged")
+    end = len(hashes)
+    reference = duel(api, dict(uids=source["uids"], frames=source["frames"][:end]))
+    require(reference["sha256_by_tick"] == full["sha256_by_tick"][:end], "native reference differs")
+    after, _, _ = read_tape(path)
+    require(raw == after, "original recording changed")
+    return dict(schema="zenith-local-counterfactual-v1", rated=False, source_sha256=original,
+                accepted_sha256=accepted.hex(), fork_tick=tick, verified_prefix_ticks=tick,
+                original_sha256_by_tick=reference["sha256_by_tick"][tick:],
+                branch_sha256_by_tick=hashes[tick:], original_at_end=reference["last"],
+                branch_at_end=trial["last"])

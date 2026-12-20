@@ -1,5 +1,5 @@
 // 【模块职责】把已完整验证的地图摆件和 8 米环境体素画成本机双视图。
-// 【上游入口与下游输出】仅固定回环 JSON；输出实际位置标记与覆盖区域，不发起模型或粒子资源加载。
+// 【上游入口与下游输出】仅固定回环 JSON；默认只画标记，显式选项绘制作者网格。
 // 【线程模型与不变量】浏览器只持有当前快照；换图先清屏，过时响应不能恢复旧布局。
 // 【安全修改指南】禁止路径表单、HTML 注入与地图几何授权；标记本身不代表资产可运行。
 "use strict";
@@ -13,6 +13,96 @@ const status = document.querySelector("#stream-status");
 const position = document.querySelector("#stream-position");
 const fxSwitch = document.querySelector("#stream-fx");
 const fxStatus = document.querySelector("#stream-fx-status");
+const meshSwitch = document.querySelector("#stream-mesh");
+const meshCanvas = document.querySelector("#stream-mesh-canvas");
+const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
+let meshSurface = null;
+
+function shader(gl, kind, source) {
+    const item = gl.createShader(kind);
+    gl.shaderSource(item, source);
+    gl.compileShader(item);
+    if (!gl.getShaderParameter(item, gl.COMPILE_STATUS)) {
+        throw new Error("author mesh shader unavailable");
+    }
+    return item;
+}
+
+function meshSetup() {
+    const gl = meshCanvas.getContext("webgl2", {preserveDrawingBuffer: true});
+    if (!gl) {
+        throw new Error("local WebGL2 unavailable");
+    }
+    const program = gl.createProgram();
+    const vertex = "#version 300 es\nlayout(location=0) in vec3 p; void main(){gl_Position=vec4(p,1.);}";
+    const fragment = "#version 300 es\nprecision mediump float; uniform vec3 c; out vec4 o;" +
+                     "void main(){o=vec4(c,1.);}";
+    gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertex));
+    gl.attachShader(program, shader(gl, gl.FRAGMENT_SHADER, fragment));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error("author mesh WebGL unavailable");
+    }
+    const buffer = gl.createBuffer();
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(.063, .094, .141, 1);
+    return {gl, buffer, color: gl.getUniformLocation(program, "c")};
+}
+
+function clearMeshes() {
+    meshCanvas.hidden = true;
+    if (meshSurface) {
+        const {gl} = meshSurface;
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    }
+}
+
+function meshTriangles(entry, project) {
+    const projected = entry.vertices.map(project);
+    const data = [];
+    for (let index = 0; index < entry.indices.length; index += 3) {
+        const points = entry.indices.slice(index, index + 3).map(i => projected[i]);
+        if (view.value === "perspective" && points.some(point => point[2] <= .01)) {
+            continue;
+        }
+        for (const [x, y, depth] of points) {
+            data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03));
+        }
+    }
+    return new Float32Array(data);
+}
+
+function drawMeshes(meshes, project) {
+    if (!meshSwitch.checked || !meshes.length) {
+        clearMeshes();
+        return;
+    }
+    meshSurface ??= meshSetup();
+    const {gl, buffer, color} = meshSurface;
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (const [index, entry] of meshes.entries()) {
+        const points = meshTriangles(entry, project);
+        gl.bufferData(gl.ARRAY_BUFFER, points, gl.STREAM_DRAW);
+        gl.uniform3fv(color, meshColors[index % meshColors.length]);
+        gl.drawArrays(gl.TRIANGLES, 0, points.length / 3);
+    }
+    meshCanvas.hidden = false;
+}
+
+function checkedMesh(entry, source) {
+    const exact = source.find(row => row.index === entry.index);
+    return exact && exact.position.every((v, i) => v === entry.position[i]) &&
+        /^[0-9a-f]{64}$/.test(entry.sha256) && entry.vertices.length <= 1024 &&
+        entry.vertices.every(v => v.length === 3 && v.every(Number.isFinite)) &&
+        entry.indices.length <= 6144 && entry.indices.length % 3 === 0 &&
+        entry.indices.every(i => Number.isInteger(i) && i >= 0 && i < entry.vertices.length);
+}
+
 
 function pointsOf(doc) {
     const marks = [];
@@ -193,6 +283,7 @@ function draw(marks, regions, area, effects, seconds) {
 }
 
 let redraw = null;
+let redrawMeshes = null;
 let fxFrame = 0;
 let fxStart = 0;
 
@@ -223,8 +314,12 @@ let generation = 0;
 let catalogue = [];
 
 function clearView() {
+    clearMeshes();
+    meshSwitch.checked = false;
+    meshSwitch.disabled = true;
     stopEffects();
     redraw = null;
+    redrawMeshes = null;
     fxSwitch.checked = false;
     fxSwitch.disabled = true;
     fxStatus.textContent = "";
@@ -266,7 +361,13 @@ function show(doc, [key, expected]) {
     }
     fxSwitch.disabled = !effects.length;
     fxStatus.textContent = effects.length + " 个作者特效绑定";
+    const meshes = doc.authoredMeshes ?? [];
+    if (!Array.isArray(meshes) || meshes.length > 8 || meshes.some(mesh => !checkedMesh(mesh, doc.objects))) {
+        throw new Error("invalid author meshes");
+    }
+    meshSwitch.disabled = !meshes.length;
     redraw = (seconds = 0) => draw(marks, regions, area, fxSwitch.checked ? effects : [], seconds);
+    redrawMeshes = () => drawMeshes(meshes, projection(area));
     redraw();
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
         ` · 环境 ${doc.environment.length} · 覆盖 ${regions.length}`;
@@ -315,7 +416,10 @@ async function start() {
 
 mapSelect.addEventListener("change", selectMap);
 fxSwitch.addEventListener("change", toggleEffects);
-for (const control of [view, item]) {
-    control.addEventListener("change", () => redraw?.());
-}
+item.addEventListener("change", () => redraw?.());
+meshSwitch.addEventListener("change", () => redrawMeshes?.());
+view.addEventListener("change", () => {
+    redraw?.();
+    redrawMeshes?.();
+});
 start();

@@ -40,6 +40,28 @@ function observedSeat(lines, seat, radius) {
   }
 }
 
+function castVolume(lines, seat, target, bounds) {
+  if (!bounds || !seat.cast) {
+    return;
+  }
+  const [radius, height] = bounds;
+  const [x, y, z] = seat.position;
+  const low = [x, y - height, z], high = [x, y + height, z];
+  let color = [.88, .25, .94];
+  if (target.dash || target.guard) {
+    color = GOLD;
+  }
+  if (seat.score) {
+    color = [.25, .75, 1.];
+  }
+  rim(lines, low, radius, color);
+  rim(lines, high, radius, color);
+  for (let i = 0; i < 8; ++i) {
+    const azimuth = i * Math.PI / 4;
+    line(lines, turn(azimuth, low, radius), turn(azimuth, high, radius), color);
+  }
+}
+
 function floor(lines, x, z, size) {
   for (let i = -4; i <= 4; ++i) {
     const offset = i * size * .25;
@@ -48,7 +70,7 @@ function floor(lines, x, z, size) {
   }
 }
 
-function projected(frame, radius) {
+function projected(frame, radius, bounds) {
   const coords = frame.seats.map(seat => seat.position);
   const x = (coords[0][0] + coords[1][0]) * .5;
   const z = (coords[0][2] + coords[1][2]) * .5;
@@ -57,6 +79,7 @@ function projected(frame, radius) {
   const lines = [];
   floor(lines, x, z, range);
   frame.seats.forEach(seat => observedSeat(lines, seat, radius));
+  frame.seats.forEach((seat, i) => castVolume(lines, seat, frame.seats[1 - i], bounds));
   const vertices = [];
   for (const [[px, py, pz], color] of lines) {
     const side = px - x;
@@ -80,7 +103,7 @@ export class DojoWire {
     this.vao = gl.createVertexArray();
   }
 
-  draw(frame, radius) {
+  draw(frame, radius, bounds) {
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(.058, .091, .145, 1);
@@ -88,7 +111,7 @@ export class DojoWire {
     if (!frame) {
       return;
     }
-    const raw = projected(frame, radius);
+    const raw = projected(frame, radius, bounds);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);

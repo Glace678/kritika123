@@ -3,6 +3,7 @@
 【线程模型与不变量】独立复演不接账户/服务器；不输出席位 ID、操作字或原始帧。
 【安全修改指南】没有实际技能 OBB/人体胶囊时必须保持缺项，绝不能按位置反造。
 """
+import ctypes as ct
 from argparse import ArgumentParser
 from hashlib import file_digest, sha256
 import json
@@ -45,7 +46,8 @@ def actor(row):
     x, z, y = row["position"]
     flags = row["fields"]
     return dict(position=[x, y, z], dash=flags["dash"], guard=flags["guard"],
-                cast=bool(flags["event"] & 2), evade=bool(flags["event"] & 4))
+                cast=bool(flags["event"] & 2), evade=bool(flags["event"] & 4),
+                armor=flags["armor"], score=bool(flags["event"] & 8))
 
 
 def frame_record(raw):
@@ -66,10 +68,20 @@ def read_record(clip, library, expected):
     result = [frame_record(frames[i:i + SIZE]) for i in range(0, len(frames), SIZE)]
     require([row["tick"] for row in result] == list(range(info["first"], info["last"] + 1)),
             "原生逐帧或回放轴不一致")
-    return dict(schema="kritika-dojo-overlay-v1", scope="native offline arena playback only",
+    bounds = getattr(native, "kpu_duel_hit_bounds", None)
+    limits = dict(contactRim=COLLISION_RIM, hitObb=False, hurtCapsule=False)
+    schema = "kritika-dojo-overlay-v1"
+    if bounds is not None:
+        values = (ct.c_double * 2)()
+        bounds.argtypes = (ct.POINTER(ct.c_double), ct.c_uint32)
+        bounds.restype = ct.c_int
+        require(bounds(values, 2) == 1 and all(.1 <= value <= 4 for value in values), "不支持的判定范围")
+        limits["relativeCast"] = list(values)
+        schema = "kritika-dojo-overlay-v2"
+    return dict(schema=schema, scope="native offline arena playback only",
                 source=dict(clipSha256=info["sha256"], nativeSha256=expected,
                             replaySha256=sha256(frames).hexdigest(), hz=60, kind="DLR1-to-DUL1"),
-                limits=dict(contactRim=COLLISION_RIM, hitObb=False, hurtCapsule=False), frames=result)
+                limits=limits, frames=result)
 
 
 def main():

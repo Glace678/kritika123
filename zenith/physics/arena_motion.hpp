@@ -219,6 +219,9 @@ inline void move(Frame &frame, unsigned mode)
 }
 
 // 精确求相对水平线段最近点；先裁掉竖直区间分离的时段，避免二维投影误判。
+inline constexpr double HitRadius = 1.8;
+inline constexpr double HitHalfHeight = 1.4;
+
 inline bool overlap(const Frame &start, const Frame &end)
 {
     const double h = start.right.y - start.left.y;
@@ -227,8 +230,8 @@ inline bool overlap(const Frame &start, const Frame &end)
     double hi = 1;
     if (dh != 0)
     {
-        const double enter = (-1.4 - h) / dh;
-        const double leave = (1.4 - h) / dh;
+        const double enter = (-HitHalfHeight - h) / dh;
+        const double leave = (HitHalfHeight - h) / dh;
         lo = std::max(lo, std::min(enter, leave));
         hi = std::min(hi, std::max(enter, leave));
         if (lo > hi)
@@ -236,7 +239,7 @@ inline bool overlap(const Frame &start, const Frame &end)
             return false;
         }
     }
-    else if (std::abs(h) > 1.4)
+    else if (std::abs(h) > HitHalfHeight)
     {
         return false;
     }
@@ -249,6 +252,6 @@ inline bool overlap(const Frame &start, const Frame &end)
     const double at = std::min(hi, std::max(lo, nearest));
     x += at * dx;
     z += at * dz;
-    return x * x + z * z <= 1.8 * 1.8;
+    return x * x + z * z <= HitRadius * HitRadius;
 }
 } // namespace zenith::duel

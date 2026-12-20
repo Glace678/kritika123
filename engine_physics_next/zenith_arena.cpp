@@ -171,3 +171,16 @@ extern "C" uint32_t kpu_duel_play(const uint8_t *src, uint32_t bytes, uint32_t m
     const ControlWord ieee;
     return zenith::duel::ReplayReader(mode, src, bytes).playback(dst, capacity);
 }
+
+#if defined(__linux__)
+extern "C" int kpu_duel_hit_bounds(double *values, uint32_t count)
+{
+    if (!values || count != 2)
+    {
+        return 0;
+    }
+    values[0] = zenith::duel::HitRadius;
+    values[1] = zenith::duel::HitHalfHeight;
+    return 1;
+}
+#endif

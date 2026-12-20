@@ -80,3 +80,31 @@ python3 tools/zenith_physics_tests/practice_check.py --library "$LIB" --jar "$JA
 Linux SDL2 的软件画面验证了两个虚拟控制器共 82 帧。t1 无跳字，t5 与 t53 各出现一次
 600，t41 第一条已消失；两席的画面位置和镜位随原生轨迹移动。战斗帧摘要与无镜头基线
 一致，未验证多跳字同时挤压、真实手柄、原版渲染或 Windows。
+
+## 看出招范围或从旧录像另开练习
+
+Linux 本机新建原生库后，`tools/zenith_dojo_view.py` 能从 DLR1 回放输出 v2 查看记录。
+显示水平半径 1.8 m 与竖直半高 1.4 m 的出招当帧相对范围，同源于真实首方命中判定。
+它与绿色 0.38 m 身体间距轮廓不同。紫色画范围、金色画目标当帧保护、蓝色表示该席当帧计分。
+这是单时刻范围，不是完备扫掠、原版攻击 OBB 或受击胶囊。旧 v1 查看回放仍不画范围。
+
+```sh
+python3 tools/zenith_physics.py duel-branch --library "$LIB" --input branch.json --output comparison.json
+```
+
+`branch.json` 传原 `tape` 本地路径、其 `tape_sha256`、原已接受的 `accepted_sha256`、要保留的
+`tick` 帧数，以及下一帧开始的 `actions`。每个动作对有两个有序对象 `{x,z,buttons}`，
+方向属于 -1、0、1，按键沿用普通道场定义；无网络延迟。最多改 600 帧，不能超过原录像结尾。
+工具用实际原生库校验全部 5,400 帧，再用独立房间复制前缀，只输出本地对比，不写旧录像或分数。
+验证中保留前 52 帧，从第 53 帧换动作；第 82 帧原记录 HP [9400,9400]，
+新练习为 [10000,9400]，前缀摘要均相同。
+
+## 预览压缩地图内的首方静态网格
+
+本机工坊可在已固定地图键、SHA 和 CHD 缓存之后，显式增加 `--stream-map-meshes`。
+本地 JSON 格式为 `zenith-author-map-mesh-v1`，每项有 `map`、`mapSha256`、`index`、`object`、
+`mesh`、`meshSha256`。摆件必须确实出现在地图原始数据且为平移；网格必须为同一缓存中完整
+摘要匹配的无蒙皮 FE126 `.mesh`。不解析 `.modelinfo`，不猜旋转、缩放或渲染材质。
+默认不显示。切换地图、校验失败或关闭都清画面。
+Chrome 159 软件 WebGL 实测两个有独立摆件与网格的首方场景投影，随后 10 帧特效动画
+没有重复上传静态网格。没有证实原版地图、D3D9、加载性能或 Windows。
