@@ -1,0 +1,58 @@
+"""【模块职责】为活练习提供原生双焦点和已确认击中的数字。
+【上游入口与下游输出】显式作者三角形场景；同一次已接收的房间帧驱动 SDL。
+【线程模型与不变量】单线程顺序；真初帧建立基准，失败镜位不画角色或数字。
+【安全修改指南】验证三个计分证据和 native glyph，别用玩家输入或旧位置猜伤害。
+"""
+
+from contextlib import contextmanager
+
+from zenith_duel_caption_view import health, load_scene, score_changes, verified_digits
+from zenith_physics_camera import DuelCamera
+
+STROKES = ("abcdef", "bc", "abdeg", "abcdg", "bcfg",
+           "acdfg", "acdefg", "abc", "abcdefg", "abcdfg")
+SEGMENTS = (("a", 1, 0, 3, 1), ("b", 4, 1, 1, 2), ("c", 4, 4, 1, 2),
+            ("d", 1, 6, 3, 1), ("e", 0, 4, 1, 2), ("f", 0, 1, 1, 2), ("g", 1, 3, 3, 1))
+DIGIT_COLOR = (255, 235, 156)
+
+
+def glyph(view, sprite):
+    x0, y0, x1, y1 = sprite["rect"]
+    dx, dy = (x1 - x0) / 5, (y1 - y0) / 7
+    active = STROKES[sprite["glyph"]]
+    for code, x, y, w, h in SEGMENTS:
+        if code in active:
+            left, top = round(x0 + x * dx), round(y0 + y * dy)
+            right, bottom = round(x0 + (x + w) * dx), round(y0 + (y + h) * dy)
+            view.box(left, top, right - left, bottom - top, DIGIT_COLOR)
+
+
+class LiveCamera:
+    def __init__(self, view, camera):
+        self.view = view
+        self.camera = camera
+        self.hits = {}
+
+    def frame(self, previous, current):
+        tick = current["tick"]
+        if tick == 1:
+            self.camera.hud.history[0] = (0, health(previous), ())
+        for seat, amount in score_changes(previous, current):
+            self.hits[2 * tick + seat] = dict(amount=amount, tick=tick)
+        self.hits = {serial: hit for serial, hit in self.hits.items() if tick - hit["tick"] < 36}
+        self.camera.submit(tick, current)
+        frame = self.camera.frames[tick - 1]
+        verified_digits(frame["sprites"], self.hits)
+        self.view.draw(current, frame)
+
+
+@contextmanager
+def live_camera(view, api, options, ticks):
+    scene = load_scene(*options)
+    scene["viewport"] = list(view.size())
+    scene["aspect"] = scene["viewport"][0] / scene["viewport"][1]
+    camera = DuelCamera(api.library, scene, None, ticks)
+    try:
+        yield LiveCamera(view, camera)
+    finally:
+        camera.close()

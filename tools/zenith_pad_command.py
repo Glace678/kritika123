@@ -12,6 +12,7 @@ import time
 
 from zenith_pad import bindings
 from zenith_pad_audio import live_audio
+from zenith_pad_camera import live_camera
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
@@ -100,7 +101,7 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
 
 
 @contextmanager
-def select(args, feedback=None, audio_options=None):
+def select(args, feedback=None, audio_options=None, native=None):
     wants_rumble = getattr(args, "rumble", False)
     wants_arena = getattr(args, "arena", False)
     if wants_rumble and (args.input is not None or feedback is None):
@@ -111,7 +112,8 @@ def select(args, feedback=None, audio_options=None):
         if args.ticks is not None:
             raise ValueError("--ticks applies only to --device")
         digest = getattr(args, "input_sha256", None)
-        yield rows(read(args.input, 8 << 20, digest)), {"source": "controller-event-replay"}, None, None, None
+        events = rows(read(args.input, 8 << 20, digest))
+        yield events, {"source": "controller-event-replay"}, None, None, None, None
         return
     complete = getattr(args, "save_tape", None) is not None
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
@@ -131,7 +133,13 @@ def select(args, feedback=None, audio_options=None):
             if opponent is not None:
                 descriptor["local_controller_seats"] = 2
             events = live(device, ticks, window, descriptor, wants_arena, opponent=opponent)
-            yield events, descriptor, rumble, observer, sound
+            camera = camera_config(args)
+            camera_scope = live_camera(view, native, camera, ticks) if camera else nullcontext(None)
+            with camera_scope as mounted:
+                if mounted is not None:
+                    descriptor["dualFocusSceneSha256"] = camera[1]
+                    observer = None
+                yield events, descriptor, rumble, observer, sound, mounted
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
@@ -196,15 +204,26 @@ def complete_match(args, opponent):
     return True
 
 
+def camera_config(args):
+    scene = getattr(args, "camera_scene", None)
+    digest = getattr(args, "camera_scene_sha256", None)
+    if scene is None and digest is None:
+        return None
+    if scene is None or digest is None or args.input is not None or not getattr(args, "arena", False):
+        raise ValueError("camera scene requires --device, --arena, --camera-scene and --camera-scene-sha256")
+    return scene, digest
+
+
 def convert(args):
+    camera_config(args)
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
     config = settings(args)
     table = bind(args.library)
-    with select(args, config, audio_config(args)) as (events, descriptor, rumble, observer, sound):
+    with select(args, config, audio_config(args), table) as (events, descriptor, rumble, observer, sound, camera):
         result = practice(table, people, skills, events, config, rumble, observer,
-                          opponent_skills=second, sound=sound, complete=complete)
+                          opponent_skills=second, sound=sound, complete=complete, camera=camera)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -253,4 +272,6 @@ def register(subparsers):
     parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
     parser.add_argument("--arena", action="store_true",
                         help="show the actual local practice in a software SDL2 window")
+    parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
+    parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

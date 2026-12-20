@@ -8,6 +8,7 @@ import ctypes as ct
 import struct
 
 from zenith_duel_axes import world_xyz
+from zenith_pad_camera import glyph
 from zenith_pad_sdl import bind, Disconnected, on_main, poll_devices
 
 VIDEO = 0x20
@@ -172,8 +173,12 @@ class ArenaView:
         for j in range(-4, 5):
             self.line(self.project((-5, j, 0)), self.project((5, j, 0)))
 
-    def figure(self, actor, color):
-        x, y = self.project(actor["position"])
+    @staticmethod
+    def size():
+        return ARENA_WIDTH, ARENA_HEIGHT
+
+    def figure(self, actor, color, point):
+        x, y = point
         self.box(x - 8, y - 31, 16, 22, color)
         self.box(x - 6, y - 42, 12, 11, color)
         self.box(x - 8, y - 9, 5, 9, color)
@@ -181,7 +186,17 @@ class ArenaView:
         if actor["fields"]["event"] & 8:
             self.box(x - 4, y - 49, 8, 5, (255, 226, 127))
 
-    def draw(self, snapshot):
+    def locate(self, actor, seat, frame):
+        if frame is None:
+            return self.project(actor["position"])
+        if frame["status"] != 1:
+            return None
+        x, y = frame[("primary", "secondary")[seat]]
+        if not (0 <= x <= 1 and 0 <= y <= 1):
+            return None
+        return round(x * ARENA_WIDTH), round(y * ARENA_HEIGHT)
+
+    def draw(self, snapshot, frame=None):
         on_main()
         if self.window.closed:
             return
@@ -192,13 +207,19 @@ class ArenaView:
         scores = snapshot["counts"]["scores"]
         self.color((17, 26, 39))
         self.check(self.api.SDL_RenderClear(self.renderer))
-        self.floor()
+        if frame is None:
+            self.floor()
         for seat, actor in enumerate(actors):
             color = colors[seat]
-            self.figure(actor, color)
+            point = self.locate(actor, seat, frame)
+            if point is not None:
+                self.figure(actor, color, point)
             x = (32, 488)[seat]
             self.box(x, 24, 280, 12, (40, 51, 64))
             self.box(x, 24, max(0, min(280, hp[seat] * 280 // 10000)), 12, color)
+        if frame is not None:
+            for item in frame["sprites"]:
+                glyph(self, item)
         status = (hp, scores, self.window.focused())
         if status != self.label:
             self.label = status

@@ -175,7 +175,7 @@ def take_opponent(opponent, actors, batch, report):
 
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
-    opponent=None, sound=None, complete=False
+    opponent=None, sound=None, complete=False, camera=None
 ):
     previous, _ = snapshot(native, handle, 0)
     observations = []
@@ -201,6 +201,8 @@ def play(
             enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
             blurred = any(event[0] == "focus" and not event[1] for event in batch)
             sound.frame(previous, current, enabled and not blurred)
+        if camera is not None:
+            camera.frame(previous, current)
         if observer is not None:
             observer(current)
         observations.append(report)
@@ -214,7 +216,7 @@ def play(
 
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
-    opponent_skills=None, sound=None, complete=False
+    opponent_skills=None, sound=None, complete=False, camera=None
 ):
     participant = Seat(skills)
     opponent = Seat(opponent_skills) if opponent_skills is not None else None
@@ -225,7 +227,7 @@ def practice(
         raise ValueError("live rumble requires a feedback configuration")
     with room(api.library, seats) as handle:
         data = play(api.library, handle, participant, sources, feedback, rumble, observer,
-                    opponent=opponent, sound=sound, complete=complete)
+                    opponent=opponent, sound=sound, complete=complete, camera=camera)
     if opponent is not None:
         data["opponent_bindings"] = opponent.pad.skills
         data["opponent_cancelled_at_end"] = [asdict(e) for e in opponent.pad.focus(False)]
