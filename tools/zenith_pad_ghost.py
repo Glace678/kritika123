@@ -13,7 +13,7 @@ from zenith_duel_caption_view import pinned
 from zenith_physics import integer
 from zenith_physics_duel import duel
 from zenith_practice_tape import MAX_BYTES, stream_hash, unpack
-from zenith_round_replay import EXPORT_SCHEMA, MAX_TICKS, SCHEMA, replay_rounds
+from zenith_round_replay import EXPORT_SCHEMA, MAX_TICKS, SCHEMA, RoundTimeline, replay_rounds
 
 ROUND_BYTES = 1024 * 1024
 
@@ -24,6 +24,7 @@ class Ghost:
     history_sha: str
     inputs: tuple
     round_index: int | None = None
+    guide: tuple = ()
 
     def play(self, source, window, descriptor):
         completed = 0
@@ -67,7 +68,7 @@ def unique(pairs):
     return data
 
 
-def load_round_ghost(api, path, digest, ordinal, seats):
+def load_round_ghost(api, path, digest, ordinal, seats, *, guide=False):
     if path.suffix != ".json":
         raise ValueError("ghost round needs an exported local .json")
     document = json.loads(pinned(path, ROUND_BYTES, digest), object_pairs_hook=unique)
@@ -78,14 +79,25 @@ def load_round_ghost(api, path, digest, ordinal, seats):
         raise ValueError("unsupported local round export")
     if data.get("uids") != list(seats):
         raise ValueError("round ghost seats must match the local profile in order")
-    verified = replay_rounds(api, data)
+    verified = replay_rounds(api, data, view=guide)
     index = integer(ordinal, 1, min(MAX_TICKS, len(verified["rounds"]))) - 1
     segment, evidence = data["rounds"][index], verified["rounds"][index]
-    history = sha256(b"".join(bytes.fromhex(value) for value in evidence["sha256_by_tick"])).hexdigest()
-    return Ghost(digest, history, tuple(pair[1] for pair in segment["frames"]), ordinal)
+    points = ()
+    if guide:
+        rows = evidence["frames"]
+        hashes = [row["sha256"] for row in rows]
+        points = guide_positions(rows)
+    else:
+        hashes = evidence["sha256_by_tick"]
+    history = sha256(b"".join(map(bytes.fromhex, hashes))).hexdigest()
+    return Ghost(digest, history, tuple(pair[1] for pair in segment["frames"]), ordinal, points)
 
 
-def load_ghost(api, path, digest, seats):
+def guide_positions(rows):
+    return tuple(tuple(row["actors"][0]["position"]) for row in rows)
+
+
+def load_ghost(api, path, digest, seats, *, guide=False):
     if path.suffix != ".zdl":
         raise ValueError("ghost needs a complete local .zdl")
     raw = pinned(path, MAX_BYTES, digest)
@@ -95,6 +107,8 @@ def load_ghost(api, path, digest, seats):
         raise ValueError("damaged local ghost tape") from failed
     if list(seats) != data["uids"]:
         raise ValueError("ghost tape seats must match the local profile in order")
-    if stream_hash(duel(api, data)) != expected:
+    timeline = RoundTimeline() if guide else None
+    if stream_hash(duel(api, data, observe=timeline)) != expected:
         raise ValueError("ghost differs from current native practice build")
-    return Ghost(digest, expected.hex(), tuple(pair[1] for pair in data["frames"]))
+    points = guide_positions(timeline.frames) if timeline is not None else ()
+    return Ghost(digest, expected.hex(), tuple(pair[1] for pair in data["frames"]), guide=points)

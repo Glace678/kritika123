@@ -204,7 +204,7 @@ def configure_workshop_maps(args):
     stream = zenith_stream_map.configure(*zenith_stream_map.options(args))
     author = zenith_author_walk.configure(args)
     mode = zenith_stream_map.bind_author_walk(
-        stream, author, args.stream_map_author_walk, args.stream_map_warp_warm)
+        stream, author, args.stream_map_author_walk, args.stream_map_warp_warm, args.stream_map_surface_step)
     return mode, author
 
 

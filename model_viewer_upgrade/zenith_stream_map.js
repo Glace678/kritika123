@@ -48,6 +48,10 @@ const walkPanel = document.querySelector("#stream-author-walk");
 const walkOpen = document.querySelector("#stream-walk-open");
 const ascentSwitch = document.querySelector("#stream-walk-ascent");
 let ascentBranches = [];
+const surfaceOptions = document.querySelector("#stream-surface-options");
+const surfaceSwitch = document.querySelector("#stream-surface-step");
+let surfaceFrame = 0;
+let surfacePosition = null;
 const walkControls = document.querySelector("#stream-walk-directions");
 const walkStatus = document.querySelector("#stream-walk-status");
 const warpWarm = document.querySelector("#stream-warp-warm");
@@ -63,7 +67,16 @@ let walkEpoch = 0;
 let walkBusy = false;
 let usedWarpWarm = false;
 
+function resetSurface() {
+    cancelAnimationFrame(surfaceFrame);
+    surfaceFrame = 0;
+    surfacePosition = null;
+}
+
 function stopWalk() {
+    resetSurface();
+    surfaceSwitch.checked = false;
+    surfaceSwitch.disabled = true;
     stopWalkSplash();
     splashSwitch.checked = false;
     splashSwitch.disabled = true;
@@ -121,6 +134,7 @@ async function startWalk(mode) {
                 data.start !== walkProfile.cell || data.xyzMm.some((value, i) => value !== walkProfile.xyzMm[i])) {
             throw new Error("author walk map identity");
         }
+        surfaceSwitch.disabled = !walkProfile.surface;
         ascentBranches = walkProfile.dualAscent?.[mode ? "open" : "closed"] ?? [];
         ascentSwitch.disabled = ascentBranches.length === 0;
         splashSwitch.disabled = Object.keys(walkProfile.water).length === 0;
@@ -141,7 +155,7 @@ async function startWalk(mode) {
 }
 
 async function requestStride(direction) {
-    if (!walkActor || walkBusy) {
+    if (!walkActor || walkBusy || surfaceFrame) {
         return;
     }
     stopWalkSplash();
@@ -152,7 +166,14 @@ async function requestStride(direction) {
     try {
         const step = await walkRequest(`/step${mode}/${walkActor.cell}/${direction}`);
         if (ticket === walkEpoch) {
+            if (surfaceSwitch.checked && step.status === "moved" && !playSurface(before, step)) {
+                walkStatus.textContent = "此步不在绑定的作者网格上";
+                return;
+            }
             showWalkActor(step);
+            if (surfaceSwitch.checked) {
+                return;
+            }
             triggerWalkSplash(before, step);
             warmOnApproach(before, step);
             trackMudStep(step);
@@ -197,11 +218,45 @@ function drawWalkAscent(project) {
     ctx.restore();
 }
 
+function surfacePath(before, step) {
+    const { cells, pointsMm } = walkProfile.surface;
+    if (before.cell === cells[0] && step.cell === cells[1]) {
+        return pointsMm;
+    }
+    if (before.cell === cells[1] && step.cell === cells[0]) {
+        return [...pointsMm].reverse();
+    }
+    return null;
+}
+
+function playSurface(before, step) {
+    const path = surfacePath(before, step);
+    if (!path || !meshSwitch.checked) {
+        return false;
+    }
+    surfacePosition = path[0];
+    const start = performance.now();
+    const animate = (now) => {
+        const progress = Math.min(2, Math.max(0, (now - start) / 160));
+        if (progress < 2) {
+            const leg = Math.floor(progress);
+            const fraction = progress - leg;
+            surfacePosition = path[leg].map((value, i) => value + fraction * (path[leg + 1][i] - value));
+            surfaceFrame = requestAnimationFrame(animate);
+        } else {
+            resetSurface();
+        }
+        redraw?.();
+    };
+    surfaceFrame = requestAnimationFrame(animate);
+    return true;
+}
+
 function drawWalkActor(project) {
     if (!walkActor) {
         return;
     }
-    const [x, y, depth] = project(walkActor.xyzMm.map(value => value / 1000));
+    const [x, y, depth] = project((surfacePosition ?? walkActor.xyzMm).map(value => value / 1000));
     if (view.value === "perspective" && depth <= .01) {
         return;
     }
@@ -1254,6 +1309,7 @@ function clearView() {
 function bindWalkPreview(doc, area) {
     walkProfile = doc.authorWalk ?? null;
     walkPanel.hidden = !walkProfile;
+    surfaceOptions.hidden = !walkProfile?.surface;
     warpOptions.hidden = !walkProfile?.warpWarm;
     walkProjection = walkProfile ? (() => projection(area)) : null;
 }
@@ -1458,6 +1514,17 @@ async function start() {
 
 document.querySelector("#stream-walk-start").addEventListener("click", () => startWalk(false));
 document.querySelector("#stream-walk-stop").addEventListener("click", stopWalk);
+surfaceSwitch.addEventListener("change", () => {
+    resetSurface();
+    redraw?.();
+});
+meshSwitch.addEventListener("change", () => {
+    if (!meshSwitch.checked && surfaceSwitch.checked) {
+        surfaceSwitch.checked = false;
+        resetSurface();
+        redraw?.();
+    }
+});
 ascentSwitch.addEventListener("change", () => redraw?.());
 walkOpen.addEventListener("change", () => startWalk(walkOpen.checked));
 walkControls.querySelectorAll("button").forEach(

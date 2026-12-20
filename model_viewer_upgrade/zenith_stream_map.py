@@ -16,6 +16,7 @@ from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
 from zenith_streamed_map import read_layout_in_cache
 from zenith_explore_layout import center_mm
 import zenith_stream_mesh
+import zenith_stream_surface
 
 
 ROOT = Path(__file__).resolve().parent
@@ -71,10 +72,10 @@ def warp_warm_target(stream, source, floor, modes, selected):
     return dict(cell=cell, edge=edge, slot=stream.maps.index(target), key=key, sha256=digest)
 
 
-def bind_author_walk(stream, modes, args, warp_warm=None):
+def bind_author_walk(stream, modes, args, warp_warm=None, surface=None):
     if args is None:
-        if warp_warm is not None:
-            raise ValueError("Warp warmup needs a pinned author walk")
+        if warp_warm is not None or surface is not None:
+            raise ValueError("Warp warmup and surface walking need a pinned author walk")
         return stream
     key, map_sha, source_sha = args
     if stream is None or (key, map_sha) not in stream.maps or not modes:
@@ -92,7 +93,8 @@ def bind_author_walk(stream, modes, args, warp_warm=None):
                           for mode, row in modes.items()}
     if warp_warm is not None:
         wire["warpWarm"] = warp_warm_target(stream, (key, map_sha), floor, modes, warp_warm)
-    return replace(stream, walk=((key, map_sha), expected, wire))
+    surface_spec = None if surface is None else zenith_stream_surface.select(surface, modes["closed"][1])
+    return replace(stream, walk=((key, map_sha), expected, wire, surface_spec))
 
 
 def ascent_center(cells, anchors):
@@ -119,7 +121,7 @@ def to_map_meters(point):
 def bind_walk(layout, profile):
     if profile is None:
         return
-    key, expected, wire = profile
+    key, expected, wire, surface = profile
     if key != (layout["map"], layout["sourceSha256"]):
         return
     anchored = {}
@@ -133,6 +135,8 @@ def bind_walk(layout, profile):
     if anchored != expected:
         raise ValueError("Cached author walk markers do not match the verified floor")
     layout["authorWalk"] = dict(wire, water=wet_cells(anchored, layout.get("authoredEffects", ())))
+    if surface is not None:
+        layout["authorWalk"]["surface"] = zenith_stream_surface.bind(layout, surface, anchored)
 
 
 def wet_cells(anchors, effects):
@@ -248,6 +252,9 @@ def arguments(parser):
                         help="require exact first-party map floor markers for an existing author walk")
     parser.add_argument("--stream-map-warp-warm", nargs=3, metavar=("CELL", "TARGET_KEY", "TARGET_SHA256"),
                         help="bind one closed author warp approach to the other pinned preview")
+    parser.add_argument("--stream-map-surface-step", nargs=5,
+                        metavar=("START", "END", "OBJECT", "FACE_A", "FACE_B"),
+                        help="opt in to one exact two-face author surface step")
     parser.add_argument("--stream-map-cache", type=Path, help="private local CHD cache")
     parser.add_argument("--stream-map-key", help="explicit canonical .exportedmap resource key")
     parser.add_argument("--stream-map-sha256", help="trusted original map SHA-256")

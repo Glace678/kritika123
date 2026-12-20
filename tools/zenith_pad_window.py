@@ -183,6 +183,7 @@ class ArenaView:
         self.ground_cue = False
         self.strike_caption = ""
         self.mount = None
+        self.ghost_guide = ()
 
     def color(self, rgb):
         self.check(self.api.SDL_SetRenderDrawColor(self.renderer, *rgb, 255))
@@ -313,6 +314,15 @@ class ArenaView:
             self.pending_present = None
             self.paint(snapshot, frame)
 
+    def draw_ghost_guide(self, tick):
+        if not 1 <= tick <= len(self.ghost_guide) or not self.window.focused() or self.window.focus_lost:
+            return
+        x, y = self.project_iso(self.ghost_guide[tick - 1])
+        self.color((181, 148, 255))
+        points = ((x, y - 57), (x + 10, y - 46), (x, y - 35), (x - 10, y - 46), (x, y - 57))
+        for start, end in zip(points, points[1:]):
+            self.line(start, end)
+
     def paint(self, snapshot, frame):
         colors = ((78, 204, 236), (251, 121, 104))
         actors = snapshot["actors"]
@@ -322,6 +332,7 @@ class ArenaView:
         self.clear()
         if frame is None:
             self.floor()
+            self.draw_ghost_guide(snapshot["tick"])
         elif "sceneWire" in frame:
             # X-ray reference only, not filled depth rendering. Actor anchors are checked natively.
             self.color((82, 105, 130))
@@ -341,6 +352,8 @@ class ArenaView:
         for row in snapshot.get("strikeProbe", ()):
             paint_strike(self, snapshot, frame, row)
         data_label = self.strike_caption
+        if self.ghost_guide:
+            data_label += " | Purple: recorded seat 1 (guide only)"
         if frame is not None and frame.get("hudSafeCrowded"):
             data_label += " | Damage labels temporarily hidden: frame crowded"
         if self.frame_data is not None:

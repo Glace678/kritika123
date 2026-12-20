@@ -319,6 +319,17 @@ def arena_window_size(args, complete):
     return integer(int(width), 640, 1920), integer(int(height), 360, 1200)
 
 
+def show_ghost(ghost, view, descriptor):
+    details = dict(tapeSha256=ghost.tape_sha, nativeHistorySha256=ghost.history_sha, seat=2, ranked=False)
+    if ghost.round_index is not None:
+        details["round"] = ghost.round_index
+        details["roundExportSha256"] = details.pop("tapeSha256")
+    if ghost.guide:
+        view.ghost_guide = ghost.guide
+        details["guide"] = "seat-1 native history; display only"
+    descriptor["ghost"] = details
+
+
 @contextmanager
 def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
@@ -356,11 +367,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                 descriptor["local_controller_seats"] = 2
             events = live(device, ticks, window, descriptor, wants_arena, opponent=opponent)
             if ghost is not None:
-                descriptor["ghost"] = dict(tapeSha256=ghost.tape_sha, nativeHistorySha256=ghost.history_sha,
-                                           seat=2, ranked=False)
-                if ghost.round_index is not None:
-                    descriptor["ghost"]["round"] = ghost.round_index
-                    descriptor["ghost"]["roundExportSha256"] = descriptor["ghost"].pop("tapeSha256")
+                show_ghost(ghost, view, descriptor)
                 events = ghost_events(ghost, events, window, descriptor)
             camera = camera_config(args)
             wire = getattr(args, "camera_scene_wire", False)
@@ -532,6 +539,13 @@ def validate_ground_cue(args, camera):
         raise ValueError("floor warning requires --defense-course and a pinned --camera-scene")
 
 
+def selected_ghost(args, camera):
+    source = ghost_options(args)
+    if getattr(args, "ghost_guide", False) and (source is None or camera is not None):
+        raise ValueError("--ghost-guide requires a verified ghost and the ordinary isometric arena")
+    return source
+
+
 def convert(args):
     if any(getattr(args, name, None) is not None for name in
            ("fork_tape", "fork_tape_sha256", "fork_accepted_sha256", "fork_tick")):
@@ -541,7 +555,7 @@ def convert(args):
         return local_fork(args, people, skills, info, course_neutral_epoch)
     camera = camera_config(args)
     validate_ground_cue(args, camera)
-    ghost_source = ghost_options(args)
+    ghost_source = selected_ghost(args, camera)
     if getattr(args, "frame_data", False) and (args.input is not None or not args.arena):
         raise ValueError("frame data requires live local --arena")
     people, skills, info = load_profile(args)
@@ -581,7 +595,7 @@ def convert(args):
     ghost = None
     if ghost_source is not None:
         loader, arguments = ghost_source
-        ghost = loader(table, *arguments, people)
+        ghost = loader(table, *arguments, people, guide=getattr(args, "ghost_guide", False))
     with select(args, config, audio_options, table, ghost) as bundle:
         events, descriptor, rumble, observer, sound, camera, style_view, bot = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
@@ -719,6 +733,8 @@ def register(subparsers):
     parser.add_argument("--ghost-round", type=Path, help="verified complete local ordinary round export")
     parser.add_argument("--ghost-round-sha256", help="pinned SHA-256 of --ghost-round")
     parser.add_argument("--ghost-round-index", type=int, help="one-based round from that exact export")
+    parser.add_argument("--ghost-guide", action="store_true",
+                        help="show verified seat-1 reference in the ordinary local ghost arena")
     parser.add_argument("--adaptive-bot", action="store_true",
                         help="opt in to delayed Fisher movement of practice bot")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)
