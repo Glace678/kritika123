@@ -483,7 +483,7 @@ class GeometryViewport {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
     let count = this.count;
     this.canvas.dataset.meshletSkipped = '0';
-    if (this.drawSlotDye(uniform)) {
+    if (this.drawLodDye(uniform) || this.drawSlotDye(uniform)) {
       return;
     }
     const culling = this.meshlets && !byId('studio-camera').checked;
@@ -527,6 +527,23 @@ class GeometryViewport {
   rotationAngles() {
     const radians = Math.PI / 180;
     return ['rotation', 'tilt', 'roll'].map(key => Math.fround(Number(byId(key).value) * radians));
+  }
+
+  drawLodDye(uniform) {
+    const spans = this.renderedMesh?.authorLodSpans;
+    if (this.detached || !spans || !byId('author-lod-dye').checked ||
+        !uniform.dyeSlot || !uniform.dyeSlotTarget) {
+      return false;
+    }
+    const gl = this.gl;
+    const picked = Number(byId('author-lod-dye-id').value);
+    gl.uniform3fv(uniform.dyeSlotTarget, linearColor(byId('author-lod-dye-color').value));
+    for (const {id, start, count} of spans) {
+      gl.uniform1i(uniform.dyeSlot, Number(id === picked));
+      gl.drawElements(gl.TRIANGLES, count * 3, gl.UNSIGNED_SHORT, start * 6);
+    }
+    gl.uniform1i(uniform.dyeSlot, 0);
+    return true;
   }
 
   drawSlotDye(uniform) {
@@ -808,6 +825,9 @@ function renderMesh() {
     if (pose) {
       mesh = {...mesh, ...pose.levels[level]};
     }
+    if (state.view.lodSlots) {
+      mesh = {...mesh, authorLodSpans: state.view.lodSlots.levels[level]};
+    }
   }
   if (painter) {
     painter.upload(mesh);
@@ -1022,10 +1042,24 @@ async function decodeLodTexture(descriptor) {
   return bitmap;
 }
 
+function bindLodSlotDye(slots) {
+  byId('author-lod-slot-controls').hidden = !slots;
+  byId('author-lod-dye').checked = false;
+  const select = byId('author-lod-dye-id');
+  select.replaceChildren();
+  if (slots) {
+    for (const id of slots.ids) {
+      select.add(new Option('作者槽 ' + id, id));
+    }
+  }
+}
+
+
 function accepted(data, bitmap = null) {
   painter?.setAuthorTexture(bitmap);
   state.view = data;
   bindLodPoses(data.lodPoses, data.lodTimesMs);
+  bindLodSlotDye(data.lodSlots);
   byId('author-lod-control').hidden = !data.lod;
   byId('author-lod-level').value = '0';
   byId('author-lod-auto').checked = false;
@@ -1092,6 +1126,9 @@ function bindMeshFiles() {
     byId('author-lod-camera').value = '';
     renderMesh();
   });
+  for (const key of ['author-lod-dye', 'author-lod-dye-id', 'author-lod-dye-color']) {
+    byId(key).addEventListener('input', () => painter?.draw());
+  }
   byId('author-lod-auto').addEventListener('change', cameraChanged);
   byId('author-lod-pose').addEventListener('change', event => {
     stopLodPlayback();

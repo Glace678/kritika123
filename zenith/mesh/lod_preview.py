@@ -20,6 +20,8 @@ TEXTURE = "base-color.png"
 ANIMATED = "zenith-author-lod-preview-v3"
 POSES = "derived-poses.json"
 TIMED = "zenith-author-lod-preview-v4"
+SLOTTED = "zenith-author-lod-preview-v5"
+SLOTS = "face-slots.json"
 FIELDS = ("positions", "indices", "uv", "normals")
 LEVELS = tuple(f"lod{i}" for i in range(4))
 RATIOS = (1., .55, .28, .12)
@@ -60,6 +62,11 @@ def create(path, receipt, levels, rigged, texture=None, poses=None, times=None):
             members[POSES] = encode(dict(timesMs=times, frames=poses))
             manifest["format"] = TIMED
         manifest["posesSha256"] = sha256(members[POSES]).hexdigest()
+    if "materialIds" in levels[0][1]:
+        vectors = [surface["materialIds"].tolist() for _, surface, _ in levels]
+        members[SLOTS] = encode(vectors)
+        manifest["slotsSha256"] = sha256(members[SLOTS]).hexdigest()
+        manifest["format"] = SLOTTED
     members["preview.json"] = encode(manifest)
     out = BytesIO()
     with ZipFile(out, "w", compression=ZIP_STORED) as archive:
@@ -119,7 +126,7 @@ def load(raw):
         wanted = {"receipt.json", "preview.json", *(name + ".json" for name in LEVELS)}
         members = archive.infolist()
         found = {item.filename for item in members}
-        wanted.update(found.intersection((TEXTURE, POSES)))
+        wanted.update(found.intersection((TEXTURE, POSES, SLOTS)))
         if len(members) != len(wanted) or found != wanted:
             raise ValueError("Unexpected LOD bundle members")
         if any(item.compress_type != ZIP_STORED for item in members) or sum(x.file_size for x in members) > BOUND:
@@ -129,6 +136,10 @@ def load(raw):
         expected = TEXTURED if TEXTURE in found else FORMAT
         if POSES in found:
             expected = TIMED if version == TIMED else ANIMATED
+        if SLOTS in found:
+            if POSES not in found or not DIGEST.fullmatch(manifest["slotsSha256"]):
+                raise ValueError("Author LOD slots require bound timed geometry")
+            expected = SLOTTED
         if version != expected or not DIGEST.fullmatch(manifest["receiptSha256"]):
             raise ValueError("Unrecognized LOD bundle")
         doc = checked_json(archive, "receipt.json", manifest["receiptSha256"])
@@ -142,9 +153,35 @@ def load(raw):
                 raise ValueError("LOD base color differs from Blender receipt")
             texture = (raw_texture, size)
         frames, times = None, None
-        if version in (ANIMATED, TIMED):
-            frames, times = load_poses(archive, doc, manifest, levels, version == TIMED)
-        return manifest["scope"], levels, texture, frames, times
+        if version in (ANIMATED, TIMED, SLOTTED):
+            frames, times = load_poses(archive, doc, manifest, levels, version in (TIMED, SLOTTED))
+        slots = None
+        if version == SLOTTED:
+            slots = slot_spans(checked_json(archive, SLOTS, manifest["slotsSha256"]), levels)
+        return manifest["scope"], levels, texture, frames, times, slots
+
+
+def slot_spans(vectors, levels):
+    if not isinstance(vectors, list) or len(vectors) != len(levels):
+        raise ValueError("Unmatched author slot levels")
+    assigned = None
+    output = []
+    for ids, model in zip(vectors, levels, strict=True):
+        if not isinstance(ids, list) or len(ids) != len(model.faces):
+            raise ValueError("Unmatched author face slot count")
+        if any(type(value) is not int or not 0 <= value <= 65535 for value in ids):
+            raise ValueError("Invalid author slot identity")
+        same = sorted(set(ids))
+        if len(same) != 2 or (assigned is not None and same != assigned):
+            raise ValueError("Author slot identities differ by LOD")
+        assigned = same
+        spans = []
+        for index, value in enumerate(ids):
+            if not spans or spans[-1]["id"] != value:
+                spans.append(dict(id=value, start=index, count=0))
+            spans[-1]["count"] += 1
+        output.append(spans)
+    return dict(ids=assigned, levels=output)
 
 
 def load_poses(archive, receipt, manifest, levels, timed):

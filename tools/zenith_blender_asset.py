@@ -210,7 +210,32 @@ def object_mesh(name, source, batch, mat):
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     obj.data.materials.append(mat)
+    if "materialIds" in source:
+        bind_face_slots(obj, source["materialIds"], batch, mat)
     return obj
+
+
+def bind_face_slots(obj, ids, batch, base_material):
+    ordered = np.unique(ids).tolist()
+    base_material.name = f"AuthorSlot_{ordered[0]}"
+    alternate = bpy.data.materials.get(f"AuthorSlot_{ordered[1]}")
+    if alternate is None:
+        alternate = base_material.copy()
+        alternate.name = f"AuthorSlot_{ordered[1]}"
+    obj.data.materials.append(alternate)
+    for face in obj.data.polygons:
+        value = int(ids[batch.first + face.index])
+        face.material_index = ordered.index(value)
+
+
+def slot_faces(obj):
+    rows = {}
+    for face in obj.data.polygons:
+        material = obj.data.materials[face.material_index].name
+        points = tuple(sorted(point_key(obj.matrix_world @ obj.data.vertices[i].co) for i in face.vertices))
+        require(points not in rows, "Ambiguous author triangle slot")
+        rows[points] = material
+    return rows
 
 
 def bind_object(obj, batch, rest, preserve_volume=False):
@@ -298,7 +323,7 @@ def inspect_glb(path, expected_faces, skinned, textured, normal_mapped):
     return dict(triangles=faces, palettes=palettes, embeddedImageCount=len(document.get("images", [])))
 
 
-def inspect_reimport(path, reference, faces, normal_proof=None, texture_uv=None):
+def inspect_reimport(path, reference, faces, normal_proof=None, texture_uv=None, slot_proof=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     status = bpy.ops.import_scene.gltf(filepath=str(path), disable_bone_shape=True)
     require("FINISHED" in status, "Blender cannot reopen exported GLB")
@@ -320,6 +345,8 @@ def inspect_reimport(path, reference, faces, normal_proof=None, texture_uv=None)
             require(imported_pixels.shape == expected_pixels.shape, "normal map pixel count changed")
             require(np.max(abs(imported_pixels - expected_pixels)) <= 1 / 255 + 1.e-6,
                     "normal map signal changed")
+        if slot_proof is not None:
+            require(slot_faces(obj) == slot_proof[obj.name], "GLB reimport changed authored face slots")
         count += len(obj.data.polygons)
     require(count == faces, "GLB reopened a different triangle count")
     return count
@@ -424,10 +451,13 @@ def export(opts, source=None):
     models = {}
     normal_uv = {}
     texture_uv = {}
+    slot_proof = {}
     for index, part in enumerate(packed):
         model = object_mesh(f"zenith_part_{index:03}", source, part, mat)
         bind_object(model, part, rest, preserve_volume)
         models[model.name] = signatures(model)
+        if "materialIds" in source:
+            slot_proof[model.name] = slot_faces(model)
         if lod_mode(opts):
             texture_uv[model.name] = texture_binding(model)
         if opts.normal is not None:
@@ -439,7 +469,8 @@ def export(opts, source=None):
     mapped = opts.normal is not None
     wire = inspect_glb(exchange, len(faces), bool(len(bones)), mapped or opts.texture is not None, mapped)
     proof_inputs = (normal_uv, rgb(normal_image(mat))) if mapped else None
-    imported = inspect_reimport(exchange, models, len(faces), proof_inputs, texture_uv or None)
+    imported = inspect_reimport(
+        exchange, models, len(faces), proof_inputs, texture_uv or None, slot_proof or None)
     if getattr(opts, "rigged_lod", False):
         verify_saved_rig(blend, models, texture_uv, rest, preserve_volume)
     if mapped:
@@ -477,7 +508,7 @@ def lod_mode(opts):
     return getattr(opts, "static_lod", False) or getattr(opts, "rigged_lod", False)
 
 
-def lod_levels(source, rigged):
+def lod_levels(source, rigged, preserve_slots=False):
     from zenith.mesh.qem8 import QEM8
 
     require(bool(len(source["boneIds"])) == rigged, "LOD mode does not match declared rig")
@@ -486,12 +517,17 @@ def lod_levels(source, rigged):
     faces = mesh[1]
     require(24 <= len(faces) <= 1500, "Static LOD expects 24..1500 triangles")
     list(batches(faces, mesh[3], source["boneIds"]))
-    if "materialIds" in source:
-        materials = source["materialIds"]
+    materials = source.get("materialIds")
+    if materials is not None:
         require(materials.shape == (len(faces),) and materials.dtype.kind in "iu"
-                and len(np.unique(materials)) == 1, "Static LOD accepts exactly one declared material")
+                and 0 <= materials.min() <= materials.max() <= 65535, "Invalid author face slot IDs")
+    if preserve_slots:
+        require(materials is not None and len(np.unique(materials)) == 2,
+                "Author dye needs two explicit face slots")
+    else:
+        require(materials is None or len(np.unique(materials)) == 1, "Enable explicit LOD slot preservation")
     simplify = ConstantSkinQEM if rigged else QEM8
-    simplifier = simplify(mesh, source["normals"])
+    simplifier = simplify(mesh, source["normals"], materials)
     previous = len(faces) + 1
     for ratio in (1., .55, .28, .12):
         lod, normals, proof = simplifier.reduce(round(len(faces) * ratio))
@@ -501,6 +537,10 @@ def lod_levels(source, rigged):
         previous = len(triangles)
         payload = dict(positions=points, indices=triangles, uv=uv, normals=normals,
                        skinWeights=weights, boneIds=source["boneIds"])
+        if preserve_slots:
+            surviving = simplifier.lod_materials
+            require(np.array_equal(np.unique(surviving), np.unique(materials)), "An author slot vanished")
+            payload["materialIds"] = surviving.copy()
         yield ratio, payload, proof
 
 
@@ -528,7 +568,8 @@ def export_lods(opts):
         require(len(raw_pose) <= 64 * 1024, "Author pose descriptor too large")
         transforms, times = authored_transforms(
             raw_pose, opts.mesh_sha256, opts.bind_sha256, source["boneIds"].tolist())
-    levels = list(lod_levels(source, opts.rigged_lod))
+    levels = list(lod_levels(source, opts.rigged_lod, opts.workshop_lod_slots))
+    require(not opts.workshop_lod_slots or times is not None, "Author LOD dye requires an explicit author clock")
     output.mkdir(mode=0o700)
     rows = []
     for index, (ratio, payload, proof) in enumerate(levels):
@@ -641,6 +682,8 @@ def main():
     args.add_argument("--workshop-lod-pose", type=Path,
                       help="Pinned model-space author pose JSON, with optional jointAngleLimitsDegrees.")
     args.add_argument("--workshop-lod-pose-sha256")
+    args.add_argument("--workshop-lod-slots", action="store_true",
+                      help="Keep two exact source materialIds across a timed rigged LOD bundle.")
     args.add_argument("--workshop-lod-texture", action="store_true",
                       help="Include verified ≤256x256 RGB(A) base color in the local LOD preview bundle.")
     args.add_argument("--preserve-volume", action="store_true",
@@ -658,6 +701,8 @@ def main():
     require((opts.workshop_lod_pose is None) == (opts.workshop_lod_pose_sha256 is None),
             "Provide both the author pose and its digest")
     require(opts.workshop_lod_pose is None or opts.rigged_lod, "Author pose requires --rigged-lod")
+    require(not opts.workshop_lod_slots or opts.rigged_lod and opts.workshop_lod_pose is not None,
+            "Author LOD dye requires a rig and exact timed pose")
     if opts.batch:
         require(all(getattr(opts, field) is None
                     for field in ("bake_normal_from", "bake_normal_sha256", "bake_size", "bake_cage")),
