@@ -78,3 +78,58 @@ def visible_edges(camera, frame, snapshot, limits, size):
             return ()
         result.append(tuple(tuple(round(v * s) for v, s in zip(item, size, strict=True)) for item in pair))
     return result
+
+
+def scene_edges(positions, triangles):
+    if len(triangles) > 96:
+        raise ValueError("live camera wire supports at most 96 authored faces")
+    pairs = set()
+    for a, b, c in triangles:
+        pairs.update(tuple(sorted(pair)) for pair in ((a, b), (b, c), (c, a)))
+    return tuple((positions[a], positions[b]) for a, b in sorted(pairs) if a != b)
+
+
+def frustum_distances(camera, point):
+    local = tuple(a - b for a, b in zip(point, camera.eye, strict=True))
+    depth = dot(local, camera.forward)
+    x, y = dot(local, camera.right), dot(local, camera.up)
+    horizontal, vertical = depth * camera.tx, depth * camera.ty
+    # Keep the wire's near plane strictly ahead of Perspective.project's rejection plane.
+    return depth - .02, horizontal + x, horizontal - x, vertical + y, vertical - y
+
+
+def clip_segment(camera, a, b):
+    start, end = 0., 1.
+    sides = zip(frustum_distances(camera, a), frustum_distances(camera, b), strict=True)
+    for first, last in sides:
+        if max(first, last) < 0:
+            return None
+        if first < 0:
+            start = max(start, first / (first - last))
+        if last < 0:
+            end = min(end, first / (first - last))
+    if start > end:
+        return None
+    return tuple(tuple(x + t * (y - x) for x, y in zip(a, b, strict=True)) for t in (start, end))
+
+
+def wire_pixels(camera, segments, size):
+    result = []
+    for a, b in segments:
+        clipped = clip_segment(camera, a, b)
+        if clipped is None:
+            continue
+        pair = [camera.project(point) for point in clipped]
+        if any(point is None for point in pair):
+            continue
+        result.append(tuple(tuple(round(max(0., min(1., v)) * (s - 1))
+                                  for v, s in zip(point, size, strict=True)) for point in pair))
+    return result
+
+
+def visible_anchor(camera, projector, actor):
+    probe = Probe()
+    result = camera.native.kpu_camera_cast(camera.scene, Triplet(*projector.eye),
+                                           Triplet(*camera.locate(actor)), 0., probe)
+    # A floor hit exactly at the actor's anchor is not an intervening wall.
+    return result == 0 or (result == 1 and probe.fraction >= 1. - 1.e-7)

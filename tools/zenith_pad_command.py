@@ -174,6 +174,12 @@ def attach_practice_bot(args, window, view, native, descriptor, mounted):
     return bot
 
 
+def camera_metadata(descriptor, camera, wire):
+    descriptor["dualFocusSceneSha256"] = camera[1]
+    if wire:
+        descriptor["cameraSceneWire"] = "authored x-ray reference; native actor-anchor occlusion"
+
+
 @contextmanager
 def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
@@ -220,10 +226,11 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                     descriptor["ghost"]["roundExportSha256"] = descriptor["ghost"].pop("tapeSha256")
                 events = ghost.play(events, window, descriptor)
             camera = camera_config(args)
-            camera_scope = live_camera(view, native, camera, ticks) if camera else nullcontext(None)
+            wire = getattr(args, "camera_scene_wire", False)
+            camera_scope = live_camera(view, native, camera, ticks, wire) if camera else nullcontext(None)
             with camera_scope as mounted:
                 if mounted is not None:
-                    descriptor["dualFocusSceneSha256"] = camera[1]
+                    camera_metadata(descriptor, camera, wire)
                     observer = None
                 style_view = view if getattr(args, "live_style", False) else None
                 bot = attach_practice_bot(args, window, view, native, descriptor, mounted)
@@ -306,7 +313,7 @@ def complete_match(args, opponent):
 def camera_config(args):
     scene = getattr(args, "camera_scene", None)
     digest = getattr(args, "camera_scene_sha256", None)
-    if scene is None and digest is None:
+    if scene is None and digest is None and not getattr(args, "camera_scene_wire", False):
         return None
     if scene is None or digest is None or args.input is not None or not getattr(args, "arena", False):
         raise ValueError("camera scene requires --device, --arena, --camera-scene and --camera-scene-sha256")
@@ -444,6 +451,8 @@ def register(subparsers):
                         help="show the actual local practice in a software SDL2 window")
     parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
+    parser.add_argument("--camera-scene-wire", action="store_true",
+                        help="show the pinned authored camera mesh as x-ray lines")
     parser.add_argument("--restart-on-start", action="store_true",
                         help="restart ordinary dual-controller arena or local defense course")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")

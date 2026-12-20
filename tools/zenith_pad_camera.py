@@ -10,7 +10,7 @@ from math import hypot
 
 from zenith_duel_caption_view import health, load_scene, score_changes, verified_digits
 from zenith_physics_camera import DuelCamera
-from zenith_pad_projection import Perspective, dot, matches
+from zenith_pad_projection import Perspective, dot, matches, scene_edges, visible_anchor, wire_pixels
 
 STROKES = ("abcdef", "bc", "abdeg", "abcdg", "bcfg",
            "acdfg", "acdefg", "abc", "abcdefg", "abcdfg")
@@ -31,11 +31,12 @@ def glyph(view, sprite):
 
 
 class LiveCamera:
-    def __init__(self, view, native, scene, ticks):
+    def __init__(self, view, native, scene, ticks, wire=False):
         self.view = view
         self.native = native
         self.scene = scene
         self.ticks = ticks
+        self.wire = scene_edges(scene["positions"], scene["triangles"]) if wire else None
         self.camera = None
         self.hits = {}
         self.restart()
@@ -84,15 +85,30 @@ class LiveCamera:
         frame = self.camera.frames[tick - 1]
         verified_digits(frame["sprites"], self.hits)
         self.view.warning_camera = self.camera
+        if self.wire is not None:
+            frame = self.wire_frame(frame, current["actors"])
         self.view.draw(current, frame)
+
+    def wire_frame(self, frame, actors):
+        output = dict(frame, sceneWire=(), seatVisibility=(False, False), sprites=())
+        if frame["status"] != 1:
+            return output
+        projector = Perspective(frame, self.camera.options["aspect"])
+        if not matches(projector, self.camera, frame, actors):
+            return output
+        output["sceneWire"] = wire_pixels(projector, self.wire, self.view.size())
+        visible = [visible_anchor(self.camera, projector, actor) for actor in actors]
+        output["seatVisibility"] = visible
+        output["sprites"] = [sprite for sprite in frame["sprites"] if visible[sprite["serial"] % 2]]
+        return output
 
 
 @contextmanager
-def live_camera(view, api, options, ticks):
+def live_camera(view, api, options, ticks, wire=False):
     scene = load_scene(*options)
     scene["viewport"] = list(view.size())
     scene["aspect"] = scene["viewport"][0] / scene["viewport"][1]
-    camera = LiveCamera(view, api.library, scene, ticks)
+    camera = LiveCamera(view, api.library, scene, ticks, wire)
     try:
         yield camera
     finally:

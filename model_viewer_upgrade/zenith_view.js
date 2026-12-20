@@ -1584,7 +1584,8 @@ function frameControls(view) {
     return null;
   }
   const ceiling = Math.min(base, Number(byId('frame-thermal-cap').value));
-  return {ceiling, budget: Number(byId('frame-budget').value), sparks: !view.sharedHistory()};
+  return {ceiling, budget: Number(byId('frame-budget').value), sparks: !view.sharedHistory(),
+    allowFrameInterval: byId('frame-interval-fallback').checked};
 }
 
 function frameStatus(value) {
@@ -1597,7 +1598,11 @@ function frameStatus(value) {
   const particles = '近 ' + value.particles.near + '／远 ' + value.particles.far;
   const source = value.source + '（GPU ' + value.gpuCount + ' 帧）';
   const cpu = 'CPU 提交 ' + value.cpu.toFixed(2) + ' ms';
-  report.value = '3D ' + ratio + '%，' + particles + '，' + cpu + '，时序 ' + value.frames + '/30，' + source;
+  let interval = '';
+  if (value.interval !== null) {
+    interval = '，浏览器帧间隔 ' + value.interval.toFixed(2) + ' ms';
+  }
+  report.value = '3D ' + ratio + '%，' + particles + '，' + cpu + interval + '，时序 ' + value.frames + '/30，' + source;
 }
 
 function installFrameLoop(view) {
@@ -1614,7 +1619,8 @@ function installFrameLoop(view) {
     view.frameLoop.sync();
     view.draw();
   };
-  for (const key of ['frame-mpc', 'frame-budget', 'frame-thermal-cap', 'optic-profile', 'optic-scale',
+  for (const key of ['frame-mpc', 'frame-budget', 'frame-thermal-cap', 'frame-interval-fallback',
+    'optic-profile', 'optic-scale',
     'studio-camera', 'frame-history-combine', 'optic-temporal']) {
     byId(key).addEventListener('change', () => {
       view.optics?.resetHistory();

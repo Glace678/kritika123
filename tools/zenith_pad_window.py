@@ -196,7 +196,7 @@ class ArenaView:
     def locate(self, actor, seat, frame):
         if frame is None:
             return self.project(actor["position"])
-        if frame["status"] != 1:
+        if frame["status"] != 1 or not frame.get("seatVisibility", (True, True))[seat]:
             return None
         x, y = frame[("primary", "secondary")[seat]]
         if not (0 <= x <= 1 and 0 <= y <= 1):
@@ -244,6 +244,11 @@ class ArenaView:
         self.check(self.api.SDL_RenderClear(self.renderer))
         if frame is None:
             self.floor()
+        elif "sceneWire" in frame:
+            # X-ray reference only, not filled depth rendering. Actor anchors are checked natively.
+            self.color((82, 105, 130))
+            for start, end in frame["sceneWire"]:
+                self.line(start, end)
         for seat, actor in enumerate(actors):
             color = colors[seat]
             point = self.locate(actor, seat, frame)
@@ -269,6 +274,8 @@ class ArenaView:
         if status != self.label:
             self.label = status
             note = "" if status[2] else " | Focus to play"
+            if frame is not None and "sceneWire" in frame:
+                note += " | Authored x-ray wire"
             style = " | ".join(grade + (": " + cue if cue else "") for grade, cue in self.style)
             if style:
                 style = " | Style " + style

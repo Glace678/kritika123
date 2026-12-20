@@ -19,6 +19,11 @@ function timeOK(ms) {
   return Number.isFinite(ms) && ms >= 0 && ms <= 240;
 }
 
+function intervalOK(ms) {
+  // The animation loop was active; exclude long suspension gaps, not ordinary missed refreshes.
+  return Number.isFinite(ms) && ms > 0 && ms <= 1000;
+}
+
 function average(samples) {
   if (!samples.length) {
     return null;
@@ -31,8 +36,9 @@ function effort(scale, particles) {
 }
 
 function sampleMean(frames, key, start, end) {
+  const valid = key === "interval" ? intervalOK : timeOK;
   return average(frames.slice(start, end)
-    .filter(frame => timeOK(frame[key]))
+    .filter(frame => valid(frame[key]))
     .map(frame => frame[key] / effort(frame.scale, frame.density)));
 }
 
@@ -50,12 +56,18 @@ function forecasts(frames, key) {
     last + slope * (j + 1) + .5 * curvature * (j + 1) ** 2, 0, 240));
 }
 
-function frameForecast(frames) {
+function frameForecast(frames, allowFrameInterval) {
   const cpu = forecasts(frames, 'cpu');
   const gpuCount = frames.filter(frame => timeOK(frame.gpu)).length;
   const gpu = gpuCount >= 8 ? forecasts(frames, 'gpu') : null;
-  return {cost: cpu.map((ms, i) => Math.max(ms, gpu?.[i] ?? 0)),
-    label: gpu ? 'CPU + 已读 GPU 查询' : 'CPU 提交耗时；无可用 GPU 样本', gpuCount};
+  if (gpu) {
+    return {cost: cpu.map((ms, i) => Math.max(ms, gpu[i])), label: 'CPU + 已读 GPU 查询', gpuCount};
+  }
+  const intervalCount = frames.filter(frame => intervalOK(frame.interval)).length;
+  if (allowFrameInterval && intervalCount >= 24) {
+    return {cost: forecasts(frames, 'interval'), label: '实际浏览器帧间隔；不是 GPU 用时', gpuCount};
+  }
+  return {cost: cpu, label: 'CPU 提交耗时；无可用 GPU 样本', gpuCount};
 }
 
 function stageCost(scale, previous, estimate, budget, sparks) {
@@ -118,13 +130,13 @@ export class FrameMpc {
     this.count++;
   }
 
-  plan(ceiling, budget, sparks = true) {
+  plan(ceiling, budget, sparks = true, allowFrameInterval = false) {
     const max = clamp(ceiling, .6, 1);
     this.scale = Math.min(this.scale, max);
     if (this.samples.length === WINDOW && this.count % ACTUATE_EVERY === 0) {
       const levels = STEPS.filter(s => s < max);
       levels.push(max);
-      const forecast = frameForecast(this.samples);
+      const forecast = frameForecast(this.samples, allowFrameInterval);
       this.source = forecast.label;
       this.gpuCount = forecast.gpuCount;
       this.scale = solve(levels, this.scale, forecast.cost, clamp(budget, 8, 34), sparks);
@@ -271,6 +283,8 @@ export class PreviewFrameLoop {
     this.clock = null;
     this.request = null;
     this.plan = null;
+    this.previous = null;
+    this.intervalMode = false;
     this.tick = this.tick.bind(this);
   }
 
@@ -289,6 +303,7 @@ export class PreviewFrameLoop {
     }
     this.request = null;
     this.plan = null;
+    this.previous = null;
     this.controller.reset();
     this.clock?.reset();
     this.service.report(null);
@@ -305,6 +320,18 @@ export class PreviewFrameLoop {
     this.sync();
   }
 
+  observePrevious(now, enabled) {
+    const previous = this.previous;
+    if (enabled && previous) {
+      const interval = now - previous.now;
+      if (intervalOK(interval)) {
+        previous.sample.interval = interval;
+      }
+    }
+    this.previous = null;
+    return previous?.sample.interval ?? null;
+  }
+
   render(now, config) {
     this.clock ??= new PreviewGpuTime(this.gl);
     if (this.clock.poll()) {
@@ -312,13 +339,16 @@ export class PreviewFrameLoop {
         sample.gpu = null;
       }
     }
-    if (this.plan && this.plan.sparks !== config.sparks) {
+    if (this.intervalMode !== config.allowFrameInterval || (this.plan && this.plan.sparks !== config.sparks)) {
+      this.previous = null;
+      this.intervalMode = config.allowFrameInterval;
       this.controller.reset();
       this.clock.reset();
     }
-    this.plan = this.controller.plan(config.ceiling, config.budget, config.sparks);
+    const interval = this.observePrevious(now, config.allowFrameInterval);
+    this.plan = this.controller.plan(config.ceiling, config.budget, config.sparks, config.allowFrameInterval);
     this.plan.seconds = (now % 3600000) / 1000;
-    const sample = {cpu: 0, gpu: null, scale: this.plan.scale, density: this.plan.density};
+    const sample = {cpu: 0, gpu: null, interval: null, scale: this.plan.scale, density: this.plan.density};
     const query = this.clock.begin();
     const before = performance.now();
     let rendered = null;
@@ -332,7 +362,8 @@ export class PreviewFrameLoop {
       sample.density = rendered.far / FAR;
       sample.scale = rendered.actualScale;
       this.controller.record(sample);
-      this.service.report({...this.plan, particles: rendered, cpu: sample.cpu});
+      this.previous = {now, sample};
+      this.service.report({...this.plan, particles: rendered, cpu: sample.cpu, interval});
     }
   }
 }
