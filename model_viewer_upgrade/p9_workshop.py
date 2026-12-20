@@ -20,6 +20,7 @@ import zenith_dojo
 import zenith_life_replay_routes as life_replay_page
 import zenith_recipes
 import zenith_stream_map
+import zenith_author_walk
 from zenith_face_material import configure_material
 from zenith_motion_view import authority, face_authority
 import zenith_shutter
@@ -56,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
+        if zenith_author_walk.get(self):
+            return
         if zenith_stream_map.get(self) or zenith_cut.get(self):
             return
         if life_replay_page.get(self):
@@ -124,7 +127,7 @@ class WorkshopServer(HTTPServer):
 
 
 def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None,
-           stream_map=None):
+           stream_map=None, author_walk=None):
     try:
         app = WorkshopServer(("127.0.0.1", port), Handler)
     except BaseException:
@@ -143,6 +146,7 @@ def server(port=0, recovery=None, expressions=None, face_material=None, recipes=
     app.zenith_recipes = recipes
     app.zenith_settlement = settlement
     app.zenith_stream_map = stream_map
+    app.zenith_author_walk = author_walk
     return app
 
 
@@ -169,6 +173,7 @@ def argument_parser():
     parser.add_argument("--settlement-source", type=Path)
     parser.add_argument("--settlement-source-sha256")
     zenith_stream_map.arguments(parser)
+    zenith_author_walk.arguments(parser)
     parser.add_argument("--cut-library", type=Path, help="Local opt-in Linux production cut library")
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
@@ -195,7 +200,8 @@ def main():
         cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
         source_args = args.settlement_source or args.settlement_source_sha256
         workshop_args = args.port or args.recipe_catalog or args.recipe_catalog_sha256 or cut_args or source_args
-        if args.temporal_photo or workshop_args or any(zenith_stream_map.options(args)):
+        author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
+        if args.temporal_photo or workshop_args or author_walk_args or any(zenith_stream_map.options(args)):
             parser.error("Offline stills do not use the HTTP or temporal mode")
         from zenith.optics.tiled_photo import export, subject
 
@@ -215,16 +221,20 @@ def main():
         recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
         settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
         stream_map = zenith_stream_map.configure(*zenith_stream_map.options(args))
+        author_walk = zenith_author_walk.configure(args)
         cut = zenith_cut.configure(args.cut_library, args.cut_library_sha256, args.cut_mesh_sha256)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
         parser.error(str(error))
-    app = server(args.port, recovery, expressions, material, recipes, cut, settlement, stream_map=stream_map)
+    app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
+                 stream_map=stream_map, author_walk=author_walk)
     with app:
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)
         print("Open " + origin + "/", flush=True)
         if stream_map is not None:
             print("Cached map: " + origin + zenith_stream_map.PAGE, flush=True)
+        if author_walk is not None:
+            print("Author walk: " + origin + zenith_author_walk.PAGE, flush=True)
         app.serve_forever()
 
 

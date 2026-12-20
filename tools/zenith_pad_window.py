@@ -145,6 +145,7 @@ class ArenaView:
         self.renderer = renderer
         self.label = None
         self.style = ()
+        self.mount = None
 
     def color(self, rgb):
         self.check(self.api.SDL_SetRenderDrawColor(self.renderer, *rgb, 255))
@@ -203,6 +204,8 @@ class ArenaView:
             return
         colors = ((78, 204, 236), (251, 121, 104))
         actors = snapshot["actors"]
+        if self.mount is not None:
+            self.mount.observe(snapshot, self.window.focused())
         hp = tuple(actor["fields"]["hp"] for actor in actors)
         # Native local Arena maxHp is 10000; never invent a second damage calculation.
         scores = snapshot["counts"]["scores"]
@@ -214,6 +217,8 @@ class ArenaView:
             color = colors[seat]
             point = self.locate(actor, seat, frame)
             if point is not None:
+                if seat == 0 and self.mount is not None:
+                    self.mount.draw(self, point)
                 self.figure(actor, color, point)
             x = (32, 488)[seat]
             self.box(x, 24, 280, 12, (40, 51, 64))

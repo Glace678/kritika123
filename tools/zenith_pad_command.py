@@ -14,6 +14,7 @@ from zenith_pad import bindings
 from zenith_pad_audio import live_audio
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost
+from zenith_pad_mount import MountLean
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
@@ -163,6 +164,9 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
         display = arena_output(window) if wants_arena else nullcontext(None)
         audio = live_audio(lib, audio_options, descriptor) if audio_options else nullcontext(None)
         with second as opponent, target as rumble, display as view, audio as sound:
+            if getattr(args, "show_mount_lean", False):
+                view.mount = MountLean()
+                descriptor["mountLean"] = "first-party sled visualization only"
             observer = view.draw if view is not None else None
             if opponent is not None:
                 descriptor["local_controller_seats"] = 2
@@ -279,6 +283,8 @@ def convert(args):
     second = opponent_profile(args)
     complete = complete_match(args, second)
     restart = getattr(args, "restart_on_start", False)
+    if getattr(args, "show_mount_lean", False) and (complete or args.input is not None or not args.arena):
+        raise ValueError("mount lean requires ordinary local --arena practice")
     if getattr(args, "live_style", False) and (complete or args.input is not None or not args.arena):
         raise ValueError("live style is only available in ordinary local --arena practice")
     audio_options = audio_config(args)
@@ -346,4 +352,6 @@ def register(subparsers):
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
     parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
     parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
+    parser.add_argument("--show-mount-lean", action="store_true",
+                        help="show first-party leaning sled in the arena")
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)
