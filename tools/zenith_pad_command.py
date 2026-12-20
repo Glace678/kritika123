@@ -378,13 +378,16 @@ def audio_config(args):
     options = tuple(getattr(args, name, None) for name in ("audio_mixer", "audio_mixer_sha256", "audio_device"))
     pair = getattr(args, "audio_spatial_pair", False)
     occlusion = getattr(args, "audio_authored_occlusion", False)
+    reflection = getattr(args, "audio_reflection_face", None)
+    if reflection is not None and (not pair or camera_config(args) is None or not 0 <= reflection < 4096):
+        raise ValueError("audio reflection requires paired audio and a pinned authored camera face index")
     if occlusion and (not pair or camera_config(args) is None):
         raise ValueError("authored audio occlusion requires paired audio and a pinned camera scene")
     if not pair and all(option is None for option in options):
         return None
     if args.input is not None or any(option is None for option in options):
         raise ValueError("live audio requires --device, --audio-device, --audio-mixer and --audio-mixer-sha256")
-    return (*options, pair, occlusion)
+    return (*options, pair, occlusion, reflection)
 
 
 def complete_match(args, opponent):
@@ -544,6 +547,8 @@ def run(args):
 
 
 def audio_arguments(parser):
+    parser.add_argument("--audio-reflection-face", type=int, metavar="INDEX",
+                        help="optional zero-based authored camera triangle for local early reflections")
     parser.add_argument("--audio-device", help="opt in to one exact named SDL2 playback device")
     parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
     parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")

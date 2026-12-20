@@ -93,7 +93,7 @@ extern "C" int kz_strike(unsigned surface, double impulse, unsigned combo, unsig
 
 #if !defined(_WIN32)
 // 只供自有 Linux 本机练习；原宿主的启动编号、导出和回调保持不变。
-extern "C" int kz_start_pair(unsigned rate) noexcept {
+static int start_spatial(unsigned rate, bool reflects) noexcept {
     if (attached || rate != sample_rate) {
         return 0;
     }
@@ -102,15 +102,30 @@ extern "C" int kz_start_pair(unsigned rate) noexcept {
     if (!space) {
         return 0;
     }
+    std::unique_ptr<EchoSpace> reflected;
+    if (reflects) {
+        reflected.reset(new (std::nothrow) EchoSpace);
+        if (!reflected) {
+            return 0;
+        }
+    }
     selected = Mode::impact_pair;
-    bus.emplace(selected, std::move(space));
+    bus.emplace(selected, std::move(space), std::move(reflected));
     return 1;
 }
 
-extern "C" int kz_strike_at(unsigned lane, double front, double left, double up, double meters,
+extern "C" int kz_start_pair(unsigned rate) noexcept {
+    return start_spatial(rate, false);
+}
+
+extern "C" int kz_start_reflection(unsigned rate) noexcept {
+    return start_spatial(rate, true);
+}
+
+static int spatial_strike(unsigned lane, double front, double left, double up, double meters,
                             double speed, unsigned surface, double impulse, unsigned combo,
                             unsigned breaking) noexcept {
-    if (!bus || selected != Mode::impact_pair || lane >= 2 || breaking > 1) {
+    if (!bus || selected != Mode::impact_pair || breaking > 1) {
         return 0;
     }
     Control event;
@@ -122,6 +137,20 @@ extern "C" int kz_strike_at(unsigned lane, double front, double left, double up,
     }
     return bus->events.push(event);
 }
+extern "C" int kz_strike_at(unsigned lane, double front, double left, double up, double meters,
+                            double speed, unsigned surface, double impulse, unsigned combo,
+                            unsigned breaking) noexcept {
+    return lane < 2 ? spatial_strike(lane, front, left, up, meters, speed, surface, impulse, combo, breaking) : 0;
+}
+
+extern "C" int kz_reflect_at(unsigned lane, double front, double left, double up, double meters,
+                             unsigned surface, double impulse, unsigned combo) noexcept {
+    if (lane >= 2 || !bus || !bus->reflection_ready()) {
+        return 0;
+    }
+    return spatial_strike(lane + 2, front, left, up, meters, 0., surface, impulse, combo, 0);
+}
+
 #endif
 
 extern "C" int kz_accent() noexcept {

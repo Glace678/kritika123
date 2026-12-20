@@ -89,7 +89,7 @@ class LiveCamera:
         if self.safe_hud:
             self.camera.hud.use_camera_safe_area()
 
-    def listener(self, current, target, occlusion=False):
+    def listener(self, current, target, occlusion=False, reflection_face=None):
         tick = current["tick"]
         if not self.window_ready() or not 1 <= tick <= len(self.camera.frames):
             return None
@@ -109,6 +109,10 @@ class LiveCamera:
         source = dict(frame=0, op="scene", direction=direction, meters=distance, speed=0.0)
         if occlusion:
             source["occluded"] = audio_obstruction(self.camera, projector, point)
+        if reflection_face is not None:
+            from zenith_audio_reflection import reflection
+
+            source["reflection"] = reflection(self.camera, projector, point, reflection_face)
         return source
 
     def window_ready(self):

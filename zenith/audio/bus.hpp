@@ -70,11 +70,36 @@ struct PairSpace {
     std::array<unsigned, voice_slots> seat{};
 };
 
+struct EchoSpace {
+    std::array<Binaural, 2> ears{};
+    std::array<std::array<Voice, voice_slots>, 2> voices{};
+
+    void trigger(const Control& input) noexcept {
+        const unsigned index = input.lane - 2;
+        for (auto& voice : voices[index]) {
+            if (!voice.active()) {
+                ears[index].set(input.spatial);
+                voice.trigger(input.hit);
+                return;
+            }
+        }
+    }
+
+    Stereo next(unsigned index) noexcept {
+        double sum = 0.;
+        for (auto& voice : voices[index]) {
+            sum += voice.next();
+        }
+        return ears[index].push(sum);
+    }
+};
+
 class Mixer {
     static constexpr unsigned slots = voice_slots;
     Mode mode;
     Binaural ears;
     std::unique_ptr<PairSpace> seat_space;
+    std::unique_ptr<EchoSpace> echoes;
     Music music;
     std::array<Voice, slots> voices{};
     unsigned active{};
@@ -96,7 +121,15 @@ class Mixer {
         }
         const auto left = seat_space->ears[0].push(amounts[0]);
         const auto right = seat_space->ears[1].push(amounts[1]);
-        return {left.left + right.left, left.right + right.right};
+        Stereo mixed{left.left + right.left, left.right + right.right};
+        if (echoes) {
+            for (unsigned index = 0; index < 2; ++index) {
+                const auto echo = echoes->next(index);
+                mixed.left += echo.left;
+                mixed.right += echo.right;
+            }
+        }
+        return mixed;
     }
 
     void compact() noexcept {
@@ -122,6 +155,10 @@ class Mixer {
         }
         if (item.type == Kind::beat) {
             music.accent();
+            return;
+        }
+        if (item.type == Kind::strike_at && item.lane >= 2) {
+            echoes->trigger(item);
             return;
         }
         if (active >= slots) {
@@ -154,8 +191,9 @@ public:
     Head head;
     Queue events;
 
-    explicit Mixer(Mode selected, std::unique_ptr<PairSpace> spatial_pair = nullptr) noexcept
-        : mode(selected), seat_space(std::move(spatial_pair)) {
+    explicit Mixer(Mode selected, std::unique_ptr<PairSpace> spatial_pair = nullptr,
+                   std::unique_ptr<EchoSpace> reflection_space = nullptr) noexcept
+        : mode(selected), seat_space(std::move(spatial_pair)), echoes(std::move(reflection_space)) {
         Spatial center{};
         head.configure(center, {1.0, 0.0, 0.0}, 1.0, 0.0);
         ears.set(center);
@@ -164,7 +202,14 @@ public:
                 lane.set(center);
             }
         }
+        if (echoes) {
+            for (auto& lane : echoes->ears) {
+                lane.set(center);
+            }
+        }
     }
+
+    bool reflection_ready() const noexcept { return echoes != nullptr; }
 
     double read(unsigned index) const noexcept {
         const double fields[]{music.bpm(), music.current(), double(rejected), double(invalid), double(active)};
