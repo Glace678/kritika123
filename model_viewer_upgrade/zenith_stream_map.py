@@ -11,6 +11,7 @@ import re
 import struct
 
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical
+from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache
 from zenith_streamed_map import read_layout
 from zenith_explore_layout import center_mm
 import zenith_stream_mesh
@@ -40,9 +41,7 @@ class Selection:
     def load(self, slot):
         key, expected = self.maps[slot]
         result = read_layout(self.cache, key, expected, spatial=True, decorate=self.bind_meshes)
-        compiled = bind_effects(result, self.effects)
-        if compiled:
-            result["authoredEffects"] = compiled
+        bind_effects(result, self.effects, self.cache)
         bind_walk(result, self.walk)
         encoded = json_bytes(result)
         if len(encoded) > 4 * 1024 ** 2:
@@ -114,18 +113,37 @@ def json_bytes(value):
     return json.dumps(value, allow_nan=False, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def bind_effects(result, profiles):
+def cache_has(cache, resource):
+    with ResourceCache(cache) as reader:
+        try:
+            reader.index.locate(resource)
+        except KeyError:
+            return False
+    return True
+
+
+def bind_effects(result, profiles, cache):
     records = {row["index"]: row for row in result["environment"]}
-    compiled = []
+    compiled, suppressed = [], 0
+    identity = result["map"], result["sourceSha256"]
     for map_id, index, resource, kind, radius, strength in profiles:
-        if map_id != (result["map"], result["sourceSha256"]):
+        if map_id != identity:
             continue
         record = records.get(index)
         if record is None or record["resource"] != resource:
             raise ValueError("author effect does not match the verified emitter index and resource")
-        compiled.append(dict(index=index, resource=resource, position=record["position"],
-                             kind=kind, radius=radius, strength=strength))
-    return compiled
+        entry = dict(index=index, resource=resource, position=record["position"],
+                     kind=kind, radius=radius, strength=strength)
+        if kind == "missing-author-beacon":
+            if cache_has(cache, resource):
+                suppressed += 1
+                continue
+            entry["fallback"] = "absent-from-local-cache"
+        compiled.append(entry)
+    if compiled:
+        result["authoredEffects"] = compiled
+    if suppressed:
+        result["authorFallbackSuppressed"] = suppressed
 
 
 def unique_fields(items):
@@ -173,12 +191,14 @@ def effect_entry(row, maps):
         raise ValueError("author effect needs a pinned map and emitter")
     if not isinstance(resource, str) or resource != canonical(resource) or not resource.endswith(".effectinfo"):
         raise ValueError("invalid author effect resource key")
-    if kind not in ("warm-light", "water-splash"):
+    if kind not in ("warm-light", "water-splash", "missing-author-beacon"):
         raise ValueError("unrecognized author effect kind")
     if type(radius) not in (int, float) or not .1 <= radius <= 12:
         raise ValueError("author effect radius outside preview bounds")
     if type(strength) not in (int, float) or not .05 <= strength <= .8:
         raise ValueError("author effect strength outside preview bounds")
+    if kind == "missing-author-beacon" and (not resource.startswith("effect/author/") or radius > 3):
+        raise ValueError("Missing effect fallback is limited to bounded first-party markers")
     return map_id, index, resource, kind, radius, strength
 
 

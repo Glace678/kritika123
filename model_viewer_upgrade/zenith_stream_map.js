@@ -10,6 +10,12 @@ const canvas = document.querySelector("#stream-canvas");
 const ctx = canvas.getContext("2d");
 const view = document.querySelector("#stream-view");
 const mapSelect = document.querySelector("#stream-map");
+const preloadButton = document.querySelector("#stream-preload");
+const preloadClear = document.querySelector("#stream-preload-clear");
+const preloadStatus = document.querySelector("#stream-preload-status");
+const PRELOAD_MAX = 4 * 1024 ** 2;
+const PRELOAD_MS = 10000;
+let warmed = null;
 const item = document.querySelector("#stream-item");
 const status = document.querySelector("#stream-status");
 const position = document.querySelector("#stream-position");
@@ -792,12 +798,73 @@ function emitWater(entry, project, seconds) {
     }
 }
 
+function emitMissingBeacon(entry, project, seconds) {
+    const [x, y, z] = entry.position;
+    const ratio = .85 + .15 * Math.sin(seconds * 3);
+    const radius = entry.radius * ratio;
+    const top = project([x, y + radius * 1.6, z]);
+    const foot = project([x, y, z]);
+    const ring = [];
+    for (let index = 0; index < 16; index++) {
+        const angle = index * Math.PI / 8;
+        const point = [x + radius * Math.cos(angle), y, z + radius * Math.sin(angle)];
+        ring.push(project(point));
+    }
+    if (view.value === "perspective" && [...ring, top, foot].some(point => point[2] <= .01)) {
+        return;
+    }
+    ctx.strokeStyle = "rgba(243,83,255," + entry.strength + ")";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(ring[0][0], ring[0][1]);
+    for (const [px, py] of ring.slice(1)) {
+        ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.moveTo(foot[0], foot[1]);
+    ctx.lineTo(top[0], top[1]);
+    ctx.stroke();
+    ctx.fillStyle = "#f353ff";
+    ctx.beginPath();
+    ctx.arc(top[0], top[1], 3, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function bindPreviewEffects(doc) {
+    const effects = doc.authoredEffects ?? [];
+    const known = new Map(doc.environment.map(entry => [entry.index, entry]));
+    if (!Array.isArray(effects) || effects.length > 16 || effects.some(entry => {
+        const original = known.get(entry.index);
+        return !original || original.resource !== entry.resource ||
+            original.position.some((value, axis) => value !== entry.position[axis]) ||
+            !validPreviewKind(entry);
+    })) {
+        throw new Error("invalid author effects");
+    }
+    fxSwitch.disabled = !effects.length;
+    const suppressed = doc.authorFallbackSuppressed ?? 0;
+    fxStatus.textContent = effects.length + " 个作者特效绑定";
+    if (suppressed) {
+        fxStatus.textContent += " · " + suppressed + " 个信标未启用（缓存已有同名资源）";
+    }
+    return effects;
+}
+
+function validPreviewKind(entry) {
+    if (entry.kind === "missing-author-beacon") {
+        return entry.fallback === "absent-from-local-cache";
+    }
+    return ["warm-light", "water-splash"].includes(entry.kind);
+}
+
 function drawEffects(effects, project, seconds) {
     for (const entry of effects) {
         if (entry.kind === "warm-light") {
             emitLight(entry, project, seconds);
-        } else {
+        } else if (entry.kind === "water-splash") {
             emitWater(entry, project, seconds);
+        } else {
+            emitMissingBeacon(entry, project, seconds);
         }
     }
 }
@@ -946,6 +1013,7 @@ function resetScar() {
 }
 
 function clearView() {
+    preloadButton.disabled = true;
     redraw = null;
     stopWalk();
     walkProfile = null;
@@ -985,9 +1053,13 @@ function bindWalkPreview(doc, area) {
     walkProjection = walkProfile ? (() => projection(area)) : null;
 }
 
+function layoutIdentity(doc, [key, expected]) {
+    return doc?.schema === "zenith-streamed-map-layout-v1" && doc.installed === false &&
+        doc.map === key && doc.sourceSha256 === expected;
+}
+
 function show(doc, [key, expected]) {
-    if (doc.schema !== "zenith-streamed-map-layout-v1" || doc.installed !== false ||
-            doc.map !== key || doc.sourceSha256 !== expected) {
+    if (!layoutIdentity(doc, [key, expected])) {
         throw new Error("map layout schema");
     }
     const marks = pointsOf(doc);
@@ -1003,18 +1075,7 @@ function show(doc, [key, expected]) {
     }
     item.disabled = marks.length === 0;
     view.disabled = false;
-    const effects = doc.authoredEffects ?? [];
-    const known = new Map(doc.environment.map(entry => [entry.index, entry]));
-    if (!Array.isArray(effects) || effects.length > 16 || effects.some(entry => {
-        const original = known.get(entry.index);
-        return !original || original.resource !== entry.resource ||
-            original.position.some((value, axis) => value !== entry.position[axis]) ||
-            !["warm-light", "water-splash"].includes(entry.kind);
-    })) {
-        throw new Error("invalid author effects");
-    }
-    fxSwitch.disabled = !effects.length;
-    fxStatus.textContent = effects.length + " 个作者特效绑定";
+    const effects = bindPreviewEffects(doc);
     const meshes = doc.authoredMeshes ?? [];
     if (!Array.isArray(meshes) || meshes.length > 8 || meshes.some(mesh => !checkedMesh(mesh, doc.objects))) {
         throw new Error("invalid author meshes");
@@ -1056,6 +1117,7 @@ function show(doc, [key, expected]) {
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
         ` · 环境 ${doc.environment.length} · 覆盖 ${regions.length}`;
     status.dataset.sourceSha256 = doc.sourceSha256;
+    preloadButton.disabled = catalogue.length !== 2;
 }
 
 async function readJson(path) {
@@ -1066,16 +1128,90 @@ async function readJson(path) {
     return response.json();
 }
 
+function clearPreload(note = "") {
+    const last = warmed;
+    warmed = null;
+    if (last) {
+        last.controller.abort();
+        clearTimeout(last.timer);
+    }
+    preloadClear.disabled = true;
+    preloadButton.disabled = catalogue.length !== 2 || !status.dataset.sourceSha256;
+    preloadStatus.textContent = note;
+}
+
+async function fetchWarmLayout(entry) {
+    const request = {cache: "no-store", signal: entry.controller.signal};
+    const response = await fetch(`/zenith/stream-map/layout/${entry.slot}`, request);
+    const textLength = response.headers.get("Content-Length") ?? "";
+    const length = Number(textLength);
+    if (!response.ok || !/^[0-9]+$/.test(textLength) || length <= 0 || length > PRELOAD_MAX) {
+        throw new Error("preview snapshot size or verification");
+    }
+    const payload = await response.arrayBuffer();
+    if (payload.byteLength !== length) {
+        throw new Error("truncated preview snapshot");
+    }
+    return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(payload));
+}
+
+async function preloadOther() {
+    if (warmed || catalogue.length !== 2 || !status.dataset.sourceSha256) {
+        return;
+    }
+    const slot = 1 - Number(mapSelect.value);
+    const entry = {slot, identity: catalogue[slot], generation, controller: new AbortController(),
+        expires: performance.now() + PRELOAD_MS, timer: null, layout: null};
+    warmed = entry;
+    entry.timer = setTimeout(() => {
+        if (warmed === entry) {
+            clearPreload("预读快照已到期");
+        }
+    }, PRELOAD_MS);
+    preloadButton.disabled = true;
+    preloadClear.disabled = false;
+    preloadStatus.textContent = "正在预读另一地图（未激活）";
+    try {
+        const layout = await fetchWarmLayout(entry);
+        if (warmed !== entry || entry.generation !== generation) {
+            return;
+        }
+        if (!layoutIdentity(layout, entry.identity)) {
+            throw new Error("preview snapshot identity mismatch");
+        }
+        entry.layout = layout;
+        preloadStatus.textContent = "另一地图已校验；选择它可使用一次";
+    } catch {
+        if (warmed === entry) {
+            clearPreload("预读未通过；选择地图时正常校验");
+        }
+    }
+}
+
+function takePreload(slot, selected) {
+    let layout = null;
+    if (warmed && warmed.slot === slot && warmed.generation === generation &&
+            performance.now() < warmed.expires && layoutIdentity(warmed.layout, selected)) {
+        layout = warmed.layout;
+    }
+    clearPreload();
+    return layout;
+}
+
 async function selectMap() {
     const slot = Number(mapSelect.value);
     const selected = catalogue[slot];
+    const snapshot = takePreload(slot, selected);
     const current = ++generation;
     clearView();
     status.textContent = "正在从本机缓存读取";
     try {
-        const doc = await readJson(`/zenith/stream-map/layout/${slot}`);
+        const doc = snapshot ?? await readJson(`/zenith/stream-map/layout/${slot}`);
         if (current === generation) {
             show(doc, selected);
+            if (snapshot) {
+                preloadStatus.textContent = "已使用一次预读快照";
+            }
         }
     } catch {
         if (current === generation) {
@@ -1110,6 +1246,9 @@ document.addEventListener("visibilitychange", () => {
     }
 });
 window.addEventListener("pagehide", stopWalkSplash);
+preloadButton.addEventListener("click", preloadOther);
+preloadClear.addEventListener("click", () => clearPreload("预读已清除"));
+window.addEventListener("pagehide", () => clearPreload());
 mapSelect.addEventListener("change", selectMap);
 fxSwitch.addEventListener("change", toggleEffects);
 item.addEventListener("change", () => redraw?.());
