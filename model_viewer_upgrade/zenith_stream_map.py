@@ -88,9 +88,27 @@ def bind_author_walk(stream, modes, args, warp_warm=None):
     open_digest = modes["open"][2]["layoutSha256"] if "open" in modes else None
     wire = dict(sourceSha256=source_sha, closed=info["layoutSha256"], opened=open_digest,
                 cell=info["start"], xyzMm=info["xyzMm"])
+    wire["dualAscent"] = {mode: world_ascent(row[2].get("dualAscent"), expected)
+                          for mode, row in modes.items()}
     if warp_warm is not None:
         wire["warpWarm"] = warp_warm_target(stream, (key, map_sha), floor, modes, warp_warm)
     return replace(stream, walk=((key, map_sha), expected, wire))
+
+
+def ascent_center(cells, anchors):
+    corners = [anchors[f"author/walk/{cell}.modelinfo"] for cell in cells]
+    return [sum(axis) / len(corners) for axis in zip(*corners, strict=True)]
+
+
+def world_ascent(layer, anchors):
+    if not layer or not layer["edges"]:
+        return []
+    branches = []
+    for edge in layer["edges"]:
+        for branch in edge["branches"]:
+            points = [ascent_center(cell, anchors) for cell in branch["points"]]
+            branches.append(dict(points=points, endpoint=branch["endpoint"]))
+    return branches
 
 
 def to_map_meters(point):

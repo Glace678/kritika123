@@ -46,6 +46,8 @@ let residentMaterialBytes = 0;
 
 const walkPanel = document.querySelector("#stream-author-walk");
 const walkOpen = document.querySelector("#stream-walk-open");
+const ascentSwitch = document.querySelector("#stream-walk-ascent");
+let ascentBranches = [];
 const walkControls = document.querySelector("#stream-walk-directions");
 const walkStatus = document.querySelector("#stream-walk-status");
 const warpWarm = document.querySelector("#stream-warp-warm");
@@ -74,6 +76,9 @@ function stopWalk() {
     }
     walkBusy = false;
     walkActor = null;
+    ascentBranches = [];
+    ascentSwitch.checked = false;
+    ascentSwitch.disabled = true;
     walkOpen.checked = false;
     walkOpen.disabled = true;
     walkControls.hidden = true;
@@ -116,6 +121,8 @@ async function startWalk(mode) {
                 data.start !== walkProfile.cell || data.xyzMm.some((value, i) => value !== walkProfile.xyzMm[i])) {
             throw new Error("author walk map identity");
         }
+        ascentBranches = walkProfile.dualAscent?.[mode ? "open" : "closed"] ?? [];
+        ascentSwitch.disabled = ascentBranches.length === 0;
         splashSwitch.disabled = Object.keys(walkProfile.water).length === 0;
         warpWarm.disabled = !walkProfile.warpWarm;
         splashSwitch.checked = enabled && !splashSwitch.disabled;
@@ -159,6 +166,35 @@ async function requestStride(direction) {
             walkBusy = false;
         }
     }
+}
+
+function drawAscentBranch(project, branch) {
+    const points = branch.points.map(project);
+    if (view.value === "perspective" && points.some(point => point[2] <= .01)) {
+        return;
+    }
+    ctx.strokeStyle = "#00a2ab";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(...points[0].slice(0, 2));
+    for (const point of points.slice(1)) {
+        ctx.lineTo(...point.slice(0, 2));
+    }
+    ctx.stroke();
+    const [x, y] = points.at(-1);
+    ctx.fillStyle = branch.endpoint === "boundary" ? "#eef4fc" : "#df699e";
+    ctx.fillRect(x - 2, y - 2, 5, 5);
+}
+
+function drawWalkAscent(project) {
+    if (!ascentSwitch.checked) {
+        return;
+    }
+    ctx.save();
+    for (const branch of ascentBranches) {
+        drawAscentBranch(project, branch);
+    }
+    ctx.restore();
 }
 
 function drawWalkActor(project) {
@@ -1049,6 +1085,7 @@ function draw(marks, regions, area, effects, seconds) {
         marker(placed);
     }
     drawEffects(effects, project, seconds);
+    drawWalkAscent(project);
     drawWalkActor(project);
     const chosen = item.value === "" ? null : marks[Number(item.value)];
     position.textContent = "";
@@ -1421,6 +1458,7 @@ async function start() {
 
 document.querySelector("#stream-walk-start").addEventListener("click", () => startWalk(false));
 document.querySelector("#stream-walk-stop").addEventListener("click", stopWalk);
+ascentSwitch.addEventListener("change", () => redraw?.());
 walkOpen.addEventListener("change", () => startWalk(walkOpen.checked));
 walkControls.querySelectorAll("button").forEach(
     button => button.addEventListener("click", () => requestStride(button.value)));

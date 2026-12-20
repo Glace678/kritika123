@@ -177,6 +177,9 @@ class ArenaView:
         self.warning_bounds = None
         self.warning_camera = None
         self.msdf_captions = None
+        self.present_hz = 60
+        self.present_focused = window.focused()
+        self.pending_present = None
         self.ground_cue = False
         self.strike_caption = ""
         self.mount = None
@@ -269,16 +272,18 @@ class ArenaView:
             else:
                 self.msdf_captions.draw(item, SEAT_DIGITS[item["serial"] % 2], Rect)
 
-    def strike_points(self, snapshot, frame):
+    def observe_display_state(self, snapshot):
+        focused = self.window.focused()
+        if self.mount is not None and self.mount.active:
+            self.mount.observe(snapshot, focused)
+        if self.frame_data is not None:
+            self.frame_data.take(snapshot, focused)
         if snapshot["tick"] == 1:
             self.strike_caption = ""
-        if "strikeProbe" not in snapshot:
-            return
-        for row in snapshot["strikeProbe"]:
-            paint_strike(self, snapshot, frame, row)
-        if snapshot["strikeProbe"]:
+        if snapshot.get("strikeProbe"):
             outcomes = "/".join(row["outcome"] for row in snapshot["strikeProbe"])
             self.strike_caption = f" | Checked point t{snapshot['tick']}: {outcomes}"
+        return focused
 
     def clear(self):
         background = (17, 26, 39)
@@ -294,10 +299,23 @@ class ArenaView:
         on_main()
         if self.window.closed:
             return
+        active = self.observe_display_state(snapshot)
+        if self.present_hz == 30 and active == self.present_focused and snapshot["tick"] % 2:
+            self.pending_present = (snapshot, frame)
+            return
+        self.present_focused = active
+        self.pending_present = None
+        self.paint(snapshot, frame)
+
+    def flush(self):
+        if self.pending_present is not None and not self.window.closed:
+            snapshot, frame = self.pending_present
+            self.pending_present = None
+            self.paint(snapshot, frame)
+
+    def paint(self, snapshot, frame):
         colors = ((78, 204, 236), (251, 121, 104))
         actors = snapshot["actors"]
-        if self.mount is not None and self.mount.active:
-            self.mount.observe(snapshot, self.window.focused())
         hp = tuple(actor["fields"]["hp"] for actor in actors)
         # Native local Arena maxHp is 10000; never invent a second damage calculation.
         scores = snapshot["counts"]["scores"]
@@ -320,12 +338,12 @@ class ArenaView:
             self.box(x, 24, 280, 12, (40, 51, 64))
             self.box(x, 24, max(0, min(280, hp[seat] * 280 // 10000)), 12, color)
         self.damage_labels(frame)
-        self.strike_points(snapshot, frame)
+        for row in snapshot.get("strikeProbe", ()):
+            paint_strike(self, snapshot, frame, row)
         data_label = self.strike_caption
         if frame is not None and frame.get("hudSafeCrowded"):
             data_label += " | Damage labels temporarily hidden: frame crowded"
         if self.frame_data is not None:
-            self.frame_data.take(snapshot, self.window.focused())
             self.frame_data.draw(self)
             data_label += self.frame_data.caption()
         course = getattr(self.bot, "caption", None)
@@ -360,6 +378,8 @@ def arena_output(window):
     try:
         if window.arena_size is not None:
             set_letterbox(window, renderer)
-        yield ArenaView(window, renderer)
+        view = ArenaView(window, renderer)
+        yield view
+        view.flush()
     finally:
         window.lib.SDL_DestroyRenderer(renderer)

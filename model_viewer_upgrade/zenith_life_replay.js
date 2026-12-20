@@ -105,8 +105,14 @@ function showFork(record) {
   comparison = verifyFork(record);
   get('fork-picker').hidden = false;
   get('side').value = 'original';
-  get('source').value = '已导出本机对照 · 共同前缀 ' + record.verifiedPrefixTicks +
-    ' Tick · 原录像 SHA-256 ' + record.tapeSha256 + ' · 浏览器只核对格式';
+  if (record.sourceKind === 'live-branch-receipt') {
+    const last = comparison.original.frames.at(-1).tick;
+    get('source').value = '本机现场练习回执 · 共同前缀 ' + record.verifiedPrefixTicks +
+      ' Tick · 仅显示共同区间 ' + record.forkTick + '–' + last + ' · 浏览器只核对格式';
+  } else {
+    get('source').value = '已导出本机对照 · 共同前缀 ' + record.verifiedPrefixTicks +
+      ' Tick · 原录像 SHA-256 ' + record.tapeSha256 + ' · 浏览器只核对格式';
+  }
   get('divergence').disabled = difference() < 0;
   setFrames(comparison.original);
 }

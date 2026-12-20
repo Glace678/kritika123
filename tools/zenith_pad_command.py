@@ -214,7 +214,23 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
             break
 
 
+def present_rate(args):
+    setting = getattr(args, "arena_present_hz", None)
+    if setting in (None, 60):
+        return 60
+    conflict = ("save_tape", "judge_jar", "fork_tape", "branch_on_start")
+    warnings = ("defense_course", "practice_bot", "restart_on_start")
+    if (args.input is not None or not args.arena or args.device is None
+            or any(getattr(args, name, None) is not None for name in conflict)
+            or any(getattr(args, name, False) for name in warnings)):
+        raise ValueError("--arena-present-hz 30 requires ordinary unranked practice without bot warnings")
+    return setting
+
+
 def set_overlays(args, view, window, descriptor):
+    if present_rate(args) == 30:
+        view.present_hz = 30
+        descriptor["arenaPresentHz"] = 30
     if getattr(args, "show_mount_lean", False):
         view.mount = MountLean()
         descriptor["mountLean"] = "first-party sled visualization only"
@@ -382,6 +398,7 @@ def validate_msdf(args):
 
 
 def load_profile(args):
+    present_rate(args)
     validate_msdf(args)
     profile = read(args.profile, 4096)
     if not isinstance(profile, dict) or "uids" not in profile:
@@ -636,6 +653,8 @@ def camera_arguments(parser):
 
 
 def arena_arguments(parser):
+    parser.add_argument("--arena-present-hz", type=int, choices=(30, 60),
+                        help="optional 30 Hz SDL display; native input, combat and sound stay at 60 Hz")
     parser.add_argument("--arena", action="store_true",
                         help="show the actual local practice in a software SDL2 window")
     parser.add_argument("--arena-size", metavar="WIDTHxHEIGHT",
