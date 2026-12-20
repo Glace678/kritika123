@@ -290,10 +290,10 @@ def dispatch(api, data, args):
         from zenith_physics_sweep import sweep
 
         return sweep(api, data)
-    if args.operator == "duel-branch":
+    if args.operator in ("duel-branch", "duel-branch-view"):
         from zenith_duel_branch import branch
 
-        return branch(api, data)
+        return branch(api, data, view=args.operator == "duel-branch-view")
     if args.operator == "duel":
         return dispatch_duel(api, data, source, args, season)
     if args.operator == "map-water":
@@ -331,7 +331,7 @@ def run(args):
 def options(parser):
     modes = ("contact", "rotate", "water", "map-water", "water-zones", "duel", "slice", "slice-room")
     additional = ("blend", "spring", "trail", "sweep", "water-refresh", "camera", "shot", "labels", "cloth")
-    playable = ("replay", "scene-strike", "awakening-preview", "duel-branch")
+    playable = ("replay", "scene-strike", "awakening-preview", "duel-branch", "duel-branch-view")
     parser.add_argument("operator", choices=modes + additional + playable)
     parser.add_argument("--library", type=Path, required=True, help="path to your locally built physics library")
     parser.add_argument("--input", type=Path, help="UTF-8 JSON; default: standard input")

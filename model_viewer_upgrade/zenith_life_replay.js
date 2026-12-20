@@ -15,6 +15,7 @@ const GRID = [.27, .38, .50];
 const LIMIT = 384 * 1024;
 let data;
 let rounds;
+let comparison;
 let track;
 let stamps;
 let epoch = 0;
@@ -68,6 +69,51 @@ function verifyRounds(record) {
   }
   return record.rounds;
 }
+
+function verifyFork(record) {
+  const tick = record.forkTick;
+  requireView(record.rated === false && record.hz === 60 && Number.isInteger(tick) && tick >= 0 && tick < 5400);
+  const digests = [record.tapeSha256, record.acceptedSha256];
+  requireView(record.verifiedPrefixTicks === tick);
+  requireView(digests.every(value => typeof value === 'string' && SHA.test(value)));
+  const {original, branch} = record;
+  const count = original.frames.length;
+  requireView(count > 0 && count <= 601 && branch.frames.length === count);
+  for (const {frames} of [original, branch]) {
+    requireView(Array.isArray(frames) && frames[0].tick === Math.max(1, tick) && frames.at(-1).tick <= 5400);
+    verifyFrames(frames, true);
+    requireView(frames.every(frame => Number.isSafeInteger(frame.scores) && frame.scores >= 0));
+  }
+  requireView(!tick || original.frames[0].sha256 === branch.frames[0].sha256);
+  return record;
+}
+
+function compareAt(index) {
+  if (!comparison) {
+    return;
+  }
+  const before = comparison.original.frames[index];
+  const after = comparison.branch.frames[index];
+  const health = row => row.actors.map(actor => actor.hp).join(' / ');
+  const same = before.sha256 === after.sha256 ? '原生帧一致' : '原生帧不同';
+  get('compare-status').value = 'Tick ' + before.tick + ' · 原局 HP ' + health(before) +
+    ' · 分支 HP ' + health(after) + ' · ' + same;
+}
+
+function showFork(record) {
+  comparison = verifyFork(record);
+  get('fork-picker').hidden = false;
+  get('side').value = 'original';
+  get('source').value = '已导出本机对照 · 共同前缀 ' + record.verifiedPrefixTicks +
+    ' Tick · 原录像 SHA-256 ' + record.tapeSha256 + ' · 浏览器只核对格式';
+  get('divergence').disabled = difference() < 0;
+  setFrames(comparison.original);
+}
+
+function difference() {
+  return comparison.original.frames.findIndex((row, i) => row.sha256 !== comparison.branch.frames[i].sha256);
+}
+
 
 function add(a, b) {
   return a.map((n, i) => n + b[i]);
@@ -196,12 +242,13 @@ function render(index) {
   const details = actors.map((actor, i) =>
     '席 ' + (i + 1) + ' Δ' + (actor.breath * 1000).toFixed(1) + ' mm／' +
     '模拟心率 ' + Math.round(actor.heart) + '／权重 ' + actor.weight);
-  const health = rounds ? 'HP ' + frame.actors.map(actor => actor.hp).join(' / ') +
+  const health = (rounds || comparison) ? 'HP ' + frame.actors.map(actor => actor.hp).join(' / ') +
     ' · 事件 ' + frame.actors.map(actor => actor.event).join(' / ') + ' · ' : '';
   let brake = '';
   if (brakingOn) {
     brake = ' · 视觉减速前倾 ' + actors.map(actor => (actor.stopPitch * 180 / Math.PI).toFixed(2)).join(' / ') + '°';
   }
+  compareAt(index);
   get('report').value = 'Tick ' + frame.tick + ' · ' + health + details.join(' · ') + brake;
 }
 
@@ -225,6 +272,10 @@ async function load(file) {
   stop();
   data = null;
   rounds = null;
+  comparison = null;
+  get('fork-picker').hidden = true;
+  get('compare-status').value = '';
+  get('divergence').disabled = true;
   get('round-picker').hidden = true;
   get('round').replaceChildren();
   track = null;
@@ -238,7 +289,9 @@ async function load(file) {
     if (version !== epoch) {
       return;
     }
-    if (record.schema === 'zenith-local-round-view-v1') {
+    if (record.schema === 'zenith-local-fork-view-v1') {
+      showFork(record);
+    } else if (record.schema === 'zenith-local-round-view-v1') {
       rounds = verifyRounds(record);
       rounds.forEach((_, index) => get('round').add(new Option('第 ' + (index + 1) + ' 局', index)));
       get('round-picker').hidden = false;
@@ -257,14 +310,22 @@ async function load(file) {
   }
 }
 
-function setFrames(record) {
+function setFrames(record, index = 0) {
   stop();
   data = record;
   track = buildTrack(data.frames);
   stamps = trackStamps(data.frames);
   get('frame').max = String(data.frames.length - 1);
   freezeControls(false);
-  render(0);
+  if (comparison) {
+    for (const key of ['on', 'braking', 'trails', 'export']) {
+      const control = get(key);
+      if (control) {
+        control.disabled = true;
+      }
+    }
+  }
+  render(index);
 }
 
 function exportAuthorSelection() {
@@ -333,6 +394,18 @@ try {
     current();
   });
   get('round').addEventListener('change', () => setFrames(rounds[Number(get('round').value)]));
+  get('side').addEventListener('change', () => {
+    if (comparison) {
+      const selection = get('side').value === 'branch' ? comparison.branch : comparison.original;
+      setFrames(selection, Number(get('frame').value));
+    }
+  });
+  get('divergence').addEventListener('click', () => {
+    stop();
+    if (comparison) {
+      render(Math.max(0, difference()));
+    }
+  });
   get('on').addEventListener('change', current);
   get('braking').addEventListener('change', current);
   get('trails').addEventListener('change', current);

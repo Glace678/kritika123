@@ -11,7 +11,9 @@ from math import hypot
 from zenith_duel_caption_view import health, load_scene, score_changes, verified_digits
 from zenith_physics_camera import DuelCamera
 from zenith_physics_motion import spring
-from zenith_pad_projection import Perspective, dot, matches, scene_edges, visible_anchor, wire_pixels
+from zenith_pad_projection import (
+    Perspective, audio_obstruction, dot, matches, scene_edges, visible_anchor, wire_pixels,
+)
 
 STROKES = ("abcdef", "bc", "abdeg", "abcdg", "bcfg",
            "acdfg", "acdefg", "abc", "abcdefg", "abcdfg")
@@ -87,7 +89,7 @@ class LiveCamera:
         if self.safe_hud:
             self.camera.hud.use_camera_safe_area()
 
-    def listener(self, current, target):
+    def listener(self, current, target, occlusion=False):
         tick = current["tick"]
         if not self.window_ready() or not 1 <= tick <= len(self.camera.frames):
             return None
@@ -104,7 +106,10 @@ class LiveCamera:
         distance = hypot(*direction)
         if not .25 <= distance <= 90:
             return None
-        return dict(frame=0, op="scene", direction=direction, meters=distance, speed=0.0)
+        source = dict(frame=0, op="scene", direction=direction, meters=distance, speed=0.0)
+        if occlusion:
+            source["occluded"] = audio_obstruction(self.camera, projector, point)
+        return source
 
     def window_ready(self):
         return self.camera is not None and self.view.window.focused()

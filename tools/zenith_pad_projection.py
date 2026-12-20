@@ -133,3 +133,17 @@ def visible_anchor(camera, projector, actor):
                                            Triplet(*camera.locate(actor)), 0., probe)
     # A floor hit exactly at the actor's anchor is not an intervening wall.
     return result == 0 or (result == 1 and probe.fraction >= 1. - 1.e-7)
+
+
+
+def audio_obstruction(camera, projector, point):
+    probe = Probe()
+    result = camera.native.kpu_camera_cast(
+        camera.scene, Triplet(*projector.eye), Triplet(*point), 0., probe
+    )
+    if result == 0:
+        return False
+    if result != 1 or not 0. <= probe.fraction <= 1.:
+        return None
+    # A contact at the emitter is not an intervening reflector or wall.
+    return probe.fraction < 1. - 1.e-7

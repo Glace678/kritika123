@@ -91,12 +91,15 @@ def seek_round(api, data):
 
 
 class RoundTimeline:
-    def __init__(self):
+    def __init__(self, first=1):
         self.frames = []
+        self.first = first
 
     def __call__(self, tick, raw):
+        if tick < self.first:
+            return
         frame = decode(raw)
-        require(tick == len(self.frames) + 1 and frame["tick"] == tick, "noncontiguous native view")
+        require(tick == len(self.frames) + self.first and frame["tick"] == tick, "noncontiguous native view")
         actors = []
         for actor in frame["actors"]:
             fields = actor["fields"]

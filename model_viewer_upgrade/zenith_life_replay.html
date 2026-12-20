@@ -12,6 +12,13 @@ input[type=range]{width:min(90vw,800px)}
 原生只提供实际局部练习速度和动作标记。不开启时保留原姿态。</p>
 <label>选择本机导出 JSON <input id="life-file" type="file" accept=".json"></label>
 <label id="life-round-picker" hidden>本机练习局 <select id="life-round"></select></label>
+<div id="life-fork-picker" hidden>
+<label>本机分支对照 <select id="life-side"><option value="original">原局</option>
+<option value="branch">分支</option></select></label>
+<button id="life-divergence" disabled>跳到首个不同帧</button>
+<output id="life-compare-status" role="status"></output>
+<p>同一逻辑帧切换两局；本机不计分。请先使用 duel-branch-view 导出已复演的对照 JSON。</p>
+</div>
 <label>只在非战斗添加呼吸、视线 <input id="life-on" type="checkbox" disabled></label>
 <label>仅在非战斗添加原创减速前倾 <input id="life-braking" type="checkbox" disabled></label>
 <label>60 Hz 原始 Tick <input id="life-frame" type="range" min="0" max="0" value="0" disabled></label>

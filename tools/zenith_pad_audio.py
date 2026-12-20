@@ -92,7 +92,7 @@ def local_listener(actor):
 
 
 class LiveAudio:
-    def __init__(self, lib, mixer, report, pair=False):
+    def __init__(self, lib, mixer, report, pair=False, occlusion=False):
         self.lib = lib
         self.mixer = mixer
         self.report = report
@@ -100,6 +100,7 @@ class LiveAudio:
         self.started = False
         self.events = Events(mixer, None, "intel-eco")
         self.pair = pair
+        self.occlusion = occlusion
 
     def reset(self):
         if self.device:
@@ -117,16 +118,23 @@ class LiveAudio:
     def paired_hit(self, current, changes, camera):
         listeners = []
         if camera is not None:
-            listeners = [camera.listener(current, target) for target, _ in changes]
+            listeners = [camera.listener(current, target, self.occlusion) for target, _ in changes]
         camera_used = bool(listeners) and all(scene is not None for scene in listeners)
+        has_occlusion = (self.occlusion and camera_used
+                         and all(scene.get("occluded") is not None for scene in listeners))
         for index, (target, damage) in enumerate(changes):
             actor = current["actors"][target]
             # 同一帧只能使用同一个听者坐标系，不拼接实况与固定观察位。
             scene = local_listener(actor)
             if camera_used:
                 scene = listeners[index]
+            impulse = damage / 300.
+            if has_occlusion and scene["occluded"]:
+                # Strike::tune 使用 g(I)=.18 I/(2+I)，此解仅将 g 减半；不改方向、延迟或音高。
+                impulse = 2. * impulse / (4. + impulse)
+                self.report["occludedStrikes"] += 1
             ensure(self.mixer.kz_strike_at(target, *scene["direction"], scene["meters"], scene["speed"],
-                   0, damage / 300, actor["fields"]["combo"], 0), "native paired impact refused")
+                   0, impulse, actor["fields"]["combo"], 0), "native paired impact refused")
         if camera_used:
             self.report.setdefault("cameraHitTicks", []).append(current["tick"])
         self.report["pairedStrikes"] += len(changes)
@@ -192,10 +200,12 @@ class LiveAudio:
 
 @contextmanager
 def live_audio(lib, options, descriptor):
-    path, digest, name, pair = options
+    path, digest, name, pair, occlusion = options
     report = dict(device=name, queuedFrames=0, hitTicks=0, sharedBusSimultaneousTicks=0, maxQueuedBytesBound=0)
     if pair:
         report.update(pairedStrikes=0, pairedSimultaneousTicks=0)
+    if occlusion:
+        report["occludedStrikes"] = 0
     descriptor["liveAudio"] = report
     initialized = False
     audio = None
@@ -207,7 +217,7 @@ def live_audio(lib, options, descriptor):
         audio_api(lib)
         ensure(lib.SDL_InitSubSystem(AUDIO) == 0, "SDL audio initialization failed")
         initialized = True
-        audio = LiveAudio(lib, mixer, report, pair)
+        audio = LiveAudio(lib, mixer, report, pair, occlusion)
         audio.device = open_device(lib, name)
         report["driver"] = lib.SDL_GetCurrentAudioDriver().decode("ascii", errors="replace")
         lib.SDL_PauseAudioDevice(audio.device, 0)

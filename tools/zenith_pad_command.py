@@ -305,11 +305,14 @@ def opponent_profile(args):
 def audio_config(args):
     options = tuple(getattr(args, name, None) for name in ("audio_mixer", "audio_mixer_sha256", "audio_device"))
     pair = getattr(args, "audio_spatial_pair", False)
+    occlusion = getattr(args, "audio_authored_occlusion", False)
+    if occlusion and (not pair or camera_config(args) is None):
+        raise ValueError("authored audio occlusion requires paired audio and a pinned camera scene")
     if not pair and all(option is None for option in options):
         return None
     if args.input is not None or any(option is None for option in options):
         raise ValueError("live audio requires --device, --audio-device, --audio-mixer and --audio-mixer-sha256")
-    return (*options, pair)
+    return (*options, pair, occlusion)
 
 
 def complete_match(args, opponent):
@@ -449,6 +452,16 @@ def run(args):
         return 2
 
 
+def audio_arguments(parser):
+    parser.add_argument("--audio-device", help="opt in to one exact named SDL2 playback device")
+    parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
+    parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")
+    parser.add_argument("--audio-authored-occlusion", action="store_true",
+                        help="attenuate obstructed paired impacts using the pinned authored scene")
+    parser.add_argument("--audio-spatial-pair", action="store_true",
+                        help="optional local Linux dual-seat impact spatialization")
+
+
 def register(subparsers):
     parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
     parser.add_argument("--profile", required=True, type=Path)
@@ -464,11 +477,7 @@ def register(subparsers):
     source.add_argument("--device", type=int)
     parser.add_argument("--opponent-device", type=int, help="second local SDL2 controller index")
     parser.add_argument("--opponent-bindings", type=Path, help="second seat JSON array of sixteen local skill IDs")
-    parser.add_argument("--audio-device", help="opt in to one exact named SDL2 playback device")
-    parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
-    parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")
-    parser.add_argument("--audio-spatial-pair", action="store_true",
-                        help="optional local Linux dual-seat impact spatialization")
+    audio_arguments(parser)
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
     parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")
