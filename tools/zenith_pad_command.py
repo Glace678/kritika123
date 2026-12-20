@@ -423,6 +423,12 @@ def validate_ground_cue(args, camera):
 
 
 def convert(args):
+    if any(getattr(args, name, None) is not None for name in
+           ("fork_tape", "fork_tape_sha256", "fork_accepted_sha256", "fork_tick")):
+        from zenith_pad_live_fork import local_fork
+
+        people, skills, info = load_profile(args)
+        return local_fork(args, people, skills, info, course_neutral_epoch)
     camera = camera_config(args)
     validate_ground_cue(args, camera)
     ghost_source = ghost_options(args)
@@ -486,6 +492,10 @@ def run(args):
         data = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(data + "\n")
+        if result.get("schema") == "zenith-live-local-fork-v1":
+            print(json.dumps(dict(source="local-native-fork", tick=result["seed"]["tick"],
+                                  ticks=len(result["frames"]), interrupted=result["interrupted"])))
+            return 0
         print(json.dumps(dict(source=result["source"], ticks=len(result["frames"]),
                               conflicts=result["simultaneous_trigger_rejections"],
                               unprojected=len(result["unprojected_at_end"]))))
@@ -503,6 +513,13 @@ def audio_arguments(parser):
                         help="attenuate obstructed paired impacts using the pinned authored scene")
     parser.add_argument("--audio-spatial-pair", action="store_true",
                         help="optional local Linux dual-seat impact spatialization")
+
+
+def fork_arguments(parser):
+    parser.add_argument("--fork-tape", type=Path, help="verified local tape prefix; single-seat sandbox, unranked")
+    parser.add_argument("--fork-tape-sha256", help="pinned SHA-256 of --fork-tape")
+    parser.add_argument("--fork-accepted-sha256", help="pinned accepted digest of the original complete tape")
+    parser.add_argument("--fork-tick", type=int, help="last source tick included before fresh controller input")
 
 
 def register(subparsers):
@@ -538,6 +555,7 @@ def register(subparsers):
     parser.add_argument("--restart-on-start", action="store_true",
                         help="restart ordinary dual-controller arena or local defense course")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
+    fork_arguments(parser)
     parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
     parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
     parser.add_argument("--mount-switch", action="store_true",

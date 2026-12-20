@@ -3,6 +3,7 @@
 # 【线程模型与不变量】旧录像只读，新旧原生房间独立，分岔前每帧摘要必须一致。
 # 【安全修改指南】不写旧录像、天梯或账号；禁止把新练习结果转换为认证比分。
 from hashlib import sha256
+from pathlib import Path
 
 from zenith_physics import integer
 from zenith_physics_duel import controls, duel
@@ -26,22 +27,29 @@ def replacement(rows, limit):
     return result
 
 
+def checked_tape(path, tape_sha, accepted_sha):
+    require(path.is_file() and not path.is_symlink(), "expected an ordinary local tape file")
+    raw, source, accepted = read_tape(path)
+    require(sha256(raw).hexdigest() == tape_sha and accepted.hex() == accepted_sha,
+            "tape identity or accepted replay digest differs")
+    return raw, canonical(source), accepted
+
+
+def verified_history(api, source, accepted):
+    full = duel(api, source)
+    require(stream_hash(full) == accepted, "native full replay differs from accepted digest")
+    return full
+
+
 def branch(api, request, view=False):
     require(set(request) == {"tape", "tape_sha256", "accepted_sha256", "tick", "actions"},
             "expected tape, explicit digests, tick and new ordinary actions")
-    from pathlib import Path
-
     path = Path(request["tape"])
-    require(path.is_file() and not path.is_symlink(), "expected an ordinary local tape file")
-    raw, source, accepted = read_tape(path)
+    raw, source, accepted = checked_tape(path, request["tape_sha256"], request["accepted_sha256"])
     original = sha256(raw).hexdigest()
-    require(original == request["tape_sha256"] and accepted.hex() == request["accepted_sha256"],
-            "tape identity or accepted replay digest differs")
     tick = integer(request["tick"], 0, TICKS - 1)
     suffix = replacement(request["actions"], min(600, TICKS - tick))
-    source = canonical(source)
-    full = duel(api, source)
-    require(stream_hash(full) == accepted, "native full replay differs from accepted digest")
+    full = verified_history(api, source, accepted)
     branch_data = dict(uids=source["uids"], frames=source["frames"][:tick] + suffix)
     alternate = RoundTimeline(max(1, tick)) if view else None
     trial = duel(api, branch_data, observe=alternate)
