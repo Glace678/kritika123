@@ -22,4 +22,7 @@ label, output {display:block; margin:.5rem 0} input[type=range] {width:min(90vw,
 未获原版逐帧攻击 OBB 或受击胶囊，本记录不画相似物替代。</p>
 <canvas width="800" height="540" id="dojo-canvas" aria-label="只读道场三维线框"></canvas>
 <p>出招帧圆柱为本机瞬时相对判定范围，不是 OBB、人体胶囊或扫掠回溯。紫：范围，金：对手保护状态，蓝：该席本帧有得分事件。</p>
+<p>可用 --strike-recording 从复演通过的本机动作导出判定样本。
+黄为原生几何重叠，紫为未重叠。相对线段以历史样本末端施法者为参考，
+并非双方世界轨迹；零回溯只有检查点，不能画成扫掠。</p>
 <script type="module" src="/zenith-dojo.js"></script>

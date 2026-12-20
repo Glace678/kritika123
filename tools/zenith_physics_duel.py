@@ -106,7 +106,7 @@ def replay(native, room, frames, revisions, camera=None, *, observe=None):
     return dict(sha256_by_tick=hashes, last=decode(bytes(buffer)))
 
 
-def duel(api, data, path=None, *, observe=None):
+def duel(api, data, path=None, *, observe=None, observe_room=None):
     frames = data["frames"]
     if not isinstance(frames, list) or not 1 <= len(frames) <= 108000:
         raise ValueError("provide 1..108000 frames")
@@ -133,6 +133,10 @@ def duel(api, data, path=None, *, observe=None):
             camera = DuelCamera(native, data["camera"], path, len(frames))
         elif path:
             raise ValueError("--map in duel requires camera settings")
+        if observe_room is not None:
+            if observe is not None or revisions:
+                raise ValueError("room observation needs one canonical uncorrected input sequence")
+            observe = lambda tick, raw: observe_room(native, room, tick, raw)
         result = replay(native, room, frames, revisions, camera, observe=observe)
         if record:
             result["archive"] = collect(native, room, record)

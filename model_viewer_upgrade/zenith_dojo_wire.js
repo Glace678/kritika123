@@ -99,11 +99,29 @@ function projectPoint([px, py, pz], {x, z, scale}) {
     (.455 * side - .89 * depth) * scale * .27];
 }
 
-function projected(frame, radius, bounds, camera) {
+function observedSpan(lines, sample) {
+  const point = at => sample.anchor.map((value, i) =>
+    value + sample.relativeFrom[i] + at * (sample.relativeTo[i] - sample.relativeFrom[i]));
+  const color = sample.matched ? [.95, .72, .21] : [.80, .53, .95];
+  if (sample.first !== sample.last) {
+    line(lines, point(0), point(1), color);
+  }
+  const center = point(sample.closest ?? 0);
+  for (let axis = 0; axis < 3; ++axis) {
+    const first = center.map((v, i) => v - (i === axis ? .035 : 0));
+    const last = center.map((v, i) => v + (i === axis ? .035 : 0));
+    line(lines, first, last, color);
+  }
+}
+
+function projected(frame, radius, bounds, camera, strikes) {
   const lines = [];
   floor(lines, camera.x, camera.z, camera.range);
   frame.seats.forEach(seat => observedSeat(lines, seat, radius));
   frame.seats.forEach((seat, i) => castVolume(lines, seat, frame.seats[1 - i], bounds));
+  for (const strike of strikes) {
+    strike.samples.forEach(sample => observedSpan(lines, sample));
+  }
   const vertices = [];
   for (const [point, color] of lines) {
     vertices.push(...projectPoint(point, camera), ...color);
@@ -155,7 +173,7 @@ export class DojoWire {
     this.vao = gl.createVertexArray();
   }
 
-  draw(frame, radius, bounds, warning = false) {
+  draw(frame, radius, bounds, warning = false, strikes = []) {
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(.058, .091, .145, 1);
@@ -164,7 +182,7 @@ export class DojoWire {
       return;
     }
     const camera = framing(frame);
-    const raw = projected(frame, radius, bounds, camera);
+    const raw = projected(frame, radius, bounds, camera, strikes);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);

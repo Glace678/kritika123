@@ -5,6 +5,7 @@
 import {DojoWire} from '/zenith-dojo-wire.js';
 
 const MAX_FILE = 256 * 1024;
+const MAX_STRIKE_FILE = 2 * 1024 * 1024;
 const SHA = /^[0-9a-f]{64}$/;
 const field = id => document.getElementById('dojo-' + id);
 const toggle = field('overlay');
@@ -46,19 +47,51 @@ function verifyDefense(row) {
   requireRecord(result !== 'parried' || hpBefore === hpAfter);
 }
 
+function boundedVector(row, width, cap) {
+  return Array.isArray(row) && row.length === width &&
+    row.every(value => Number.isFinite(value) && Math.abs(value) <= cap);
+}
+
+function verifyInterval(value) {
+  requireRecord(value === null || (boundedVector(value, 2, 1) && value[0] >= 0 && value[0] <= value[1]));
+}
+
+function verifyStrike(frame) {
+  const strikes = frame.strikes;
+  requireRecord(Array.isArray(strikes) && strikes.length <= 2);
+  for (const strike of strikes) {
+    requireRecord(count(strike.caster, 1) && frame.seats[strike.caster].cast);
+    requireRecord(['hit', 'protected', 'miss', 'matched-no-score', 'unconfirmed'].includes(strike.outcome));
+    requireRecord(Array.isArray(strike.samples) && strike.samples.length <= 10);
+    strike.samples.forEach((row, offset) => {
+      requireRecord(row.last === frame.tick - offset && (row.first === row.last || row.first === row.last - 1));
+      for (const vector of [row.anchor, row.relativeFrom, row.relativeTo]) {
+        requireRecord(boundedVector(vector, 3, 32));
+      }
+      verifyInterval(row.vertical);
+      verifyInterval(row.horizontal);
+      const closest = row.closest;
+      requireRecord(closest === null || Number.isFinite(closest) && closest >= 0 && closest <= 1);
+      requireRecord(typeof row.matched === 'boolean' && typeof row.protected === 'boolean');
+    });
+  }
+}
+
 function checkRecord(raw) {
   const source = raw.source;
   const limits = raw.limits;
   const v2 = raw.schema === 'kritika-dojo-overlay-v2';
   const defense = raw.schema === 'kritika-dojo-overlay-defense-v1';
-  requireRecord((defense || v2 || raw.schema === 'kritika-dojo-overlay-v1') &&
+  const strikes = raw.schema === 'kritika-dojo-overlay-strikes-v1';
+  requireRecord((strikes || defense || v2 || raw.schema === 'kritika-dojo-overlay-v1') &&
     raw.scope === 'native offline arena playback only');
-  if (v2 || (defense && limits?.relativeCast !== undefined)) {
+  if (strikes || v2 || (defense && limits?.relativeCast !== undefined)) {
     requireRecord(Array.isArray(limits?.relativeCast) && limits.relativeCast.length === 2);
     requireRecord(limits.relativeCast.every(value => Number.isFinite(value) && value >= .1 && value <= 4));
   }
-  const kind = defense ? 'accepted-input-to-DUL1' : 'DLR1-to-DUL1';
-  const original = defense ? source?.recordingSha256 : source?.clipSha256;
+  const accepted = defense || strikes;
+  const kind = accepted ? 'accepted-input-to-DUL1' : 'DLR1-to-DUL1';
+  const original = accepted ? source?.recordingSha256 : source?.clipSha256;
   requireRecord(source?.kind === kind && source.hz === 60);
   requireRecord([original, source.nativeSha256, source.replaySha256].every(value => SHA.test(value)));
   requireRecord(limits?.contactRim === .38 && limits.hitObb === false && limits.hurtCapsule === false);
@@ -73,9 +106,12 @@ function checkRecord(raw) {
     }
     for (const seat of frame.seats) {
       verifySeat(seat);
-      if (v2 || defense) {
+      if (v2 || defense || strikes) {
         requireRecord(count(seat.armor, 60) && typeof seat.score === 'boolean');
       }
+    }
+    if (strikes) {
+      verifyStrike(frame);
     }
   });
   return raw;
@@ -122,6 +158,21 @@ function defenseText(row) {
   return ['本帧未确认受击或招架'];
 }
 
+function strikeText(strikes) {
+  const names = {hit: '命中', protected: '受保护', miss: '挥空', 'matched-no-score': '有重叠但无得分',
+    unconfirmed: '无可核对的样本'};
+  const interval = value => value ? '[' + value.map(number => number.toFixed(3)).join(', ') + ']' : '无';
+  return strikes.map(row => {
+    const found = row.samples.find(sample => sample.matched) || row.samples[0];
+    const span = found ? ' · 样本 ' + found.first + '→' + found.last + ' · 竖 ' + interval(found.vertical) +
+      ' 横 ' + interval(found.horizontal) : '';
+    const protection = row.samples.filter(sample => sample.protected).map(sample => sample.last);
+    const protectedAt = protection.length ? ' · 防护 Tick ' + protection.join('/') : '';
+    return '席 ' + (row.caster + 1) + ' ' + names[row.outcome] + ' [' + row.samples.length + ' 个样本]' +
+      span + protectedAt;
+  });
+}
+
 function render(index) {
   if (!data) {
     view?.draw(null);
@@ -134,14 +185,16 @@ function render(index) {
   const millis = (frame.tick / 60 * 1000).toFixed(3);
   const tag = toggle.checked ? '显示' : '关闭';
   const defenseRow = data.schema === 'kritika-dojo-overlay-defense-v1' ? frame.defense : null;
+  const strikes = data.schema === 'kritika-dojo-overlay-strikes-v1' ? frame.strikes : [];
   field('report').value = [
-    'Tick ' + frame.tick + ' · ' + millis + ' ms', ...poses, ...defenseText(defenseRow), '线框 ' + tag
+    'Tick ' + frame.tick + ' · ' + millis + ' ms', ...poses, ...defenseText(defenseRow), ...strikeText(strikes),
+    '线框 ' + tag
   ].join(' · ');
   if (toggle.checked) {
     const bounds = data.schema !== 'kritika-dojo-overlay-v1' && data.limits.relativeCast;
     const active = warning.checked &&
       data.windows.some(span => span.start <= frame.tick && frame.tick < span.tick);
-    view?.draw(frame, data.limits.contactRim, bounds, active);
+    view?.draw(frame, data.limits.contactRim, bounds, active, strikes);
   } else {
     view?.draw(null);
   }
@@ -157,8 +210,10 @@ async function load(file) {
   field('source').value = '';
   field('report').value = '正在读取本机记录；旧时间轴已清空。';
   try {
-    requireRecord(file && file.size > 0 && file.size <= MAX_FILE);
-    const verified = checkRecord(JSON.parse(await file.text()));
+    requireRecord(file && file.size > 0 && file.size <= MAX_STRIKE_FILE);
+    const raw = JSON.parse(await file.text());
+    requireRecord(raw.schema === 'kritika-dojo-overlay-strikes-v1' || file.size <= MAX_FILE);
+    const verified = checkRecord(raw);
     const windows = findWarnings(verified);
     if (version !== epoch) {
       return;
