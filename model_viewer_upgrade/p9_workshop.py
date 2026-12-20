@@ -212,7 +212,7 @@ def configured_readonly_views(args):
 
 def uses_workshop_sources(args):
     return (args.settlement_source or args.settlement_source_sha256 or args.boss_source
-            or args.equipment_preview or args.equipment_preview_compare)
+            or args.equipment_preview or args.equipment_preview_compare or args.equipment_preview_panel)
 
 
 def main():

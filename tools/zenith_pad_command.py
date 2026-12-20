@@ -177,8 +177,10 @@ def attach_practice_bot(args, window, view, native, descriptor, mounted):
     return bot
 
 
-def camera_metadata(descriptor, camera, wire):
+def camera_metadata(descriptor, camera, wire, hit_spring):
     descriptor["dualFocusSceneSha256"] = camera[1]
+    if hit_spring:
+        descriptor["cameraHitSpring"] = "confirmed hits alter native orbit before collision"
     if wire:
         descriptor["cameraSceneWire"] = "authored x-ray reference; native actor-anchor occlusion"
 
@@ -230,10 +232,12 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
                 events = ghost.play(events, window, descriptor)
             camera = camera_config(args)
             wire = getattr(args, "camera_scene_wire", False)
-            camera_scope = live_camera(view, native, camera, ticks, wire) if camera else nullcontext(None)
+            hit_spring = getattr(args, "camera_hit_spring", False)
+            camera_scope = (live_camera(view, native, camera, ticks, wire, hit_spring)
+                            if camera else nullcontext(None))
             with camera_scope as mounted:
                 if mounted is not None:
-                    camera_metadata(descriptor, camera, wire)
+                    camera_metadata(descriptor, camera, wire, hit_spring)
                     observer = None
                 style_view = view if getattr(args, "live_style", False) else None
                 bot = attach_practice_bot(args, window, view, native, descriptor, mounted)
@@ -317,7 +321,8 @@ def complete_match(args, opponent):
 def camera_config(args):
     scene = getattr(args, "camera_scene", None)
     digest = getattr(args, "camera_scene_sha256", None)
-    if scene is None and digest is None and not getattr(args, "camera_scene_wire", False):
+    effect = getattr(args, "camera_scene_wire", False) or getattr(args, "camera_hit_spring", False)
+    if scene is None and digest is None and not effect:
         return None
     if scene is None or digest is None or args.input is not None or not getattr(args, "arena", False):
         raise ValueError("camera scene requires --device, --arena, --camera-scene and --camera-scene-sha256")
@@ -459,6 +464,8 @@ def register(subparsers):
                         help="show the actual local practice in a software SDL2 window")
     parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
     parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
+    parser.add_argument("--camera-hit-spring", action="store_true",
+                        help="recoil from confirmed local hits through the collision-tested native camera")
     parser.add_argument("--camera-scene-wire", action="store_true",
                         help="show the pinned authored camera mesh as x-ray lines")
     parser.add_argument("--restart-on-start", action="store_true",

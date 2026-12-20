@@ -10,6 +10,7 @@ from math import hypot
 
 from zenith_duel_caption_view import health, load_scene, score_changes, verified_digits
 from zenith_physics_camera import DuelCamera
+from zenith_physics_motion import spring
 from zenith_pad_projection import Perspective, dot, matches, scene_edges, visible_anchor, wire_pixels
 
 STROKES = ("abcdef", "bc", "abdeg", "abcdg", "bcfg",
@@ -30,14 +31,39 @@ def glyph(view, sprite):
             view.box(left, top, right - left, bottom - top, DIGIT_COLOR)
 
 
+class HitSpring:
+    def __init__(self, window, native):
+        self.window = window
+        self.native = native
+        if not hasattr(native, "kpu_camera_spring"):
+            raise ValueError("native camera spring ABI unavailable")
+        self.clear()
+
+    def clear(self):
+        self.state = [0.] * 8
+        self.focus_epoch = self.window.focus_epoch
+
+    def advance(self, hits):
+        if not self.window.focused() or self.focus_epoch != self.window.focus_epoch:
+            self.clear()
+            return None
+        power = max((amount for _, amount in hits), default=0) / 600
+        step = spring(self.native, dict(state=self.state, kick=[-2.8 * power, 5.4 * power, 0., 0.],
+                                        seconds=1. / 60.))
+        self.state = step["state"]
+        pitch, arm = self.state[:2]
+        return max(-.08, min(.08, pitch)), max(-.16, min(.16, arm))
+
+
 class LiveCamera:
-    def __init__(self, view, native, scene, ticks, wire=False):
+    def __init__(self, view, native, scene, ticks, wire=False, hit_spring=False):
         self.view = view
         self.native = native
         self.scene = scene
         self.ticks = ticks
         self.wire = scene_edges(scene["positions"], scene["triangles"]) if wire else None
         self.camera = None
+        self.hit_spring = HitSpring(view.window, native) if hit_spring else None
         self.hits = {}
         self.restart()
 
@@ -50,6 +76,8 @@ class LiveCamera:
         # 在同一已校验几何上重建时间轴，不保留旧镜位、布局或命中缓存。
         self.close()
         self.hits.clear()
+        if self.hit_spring is not None:
+            self.hit_spring.clear()
         self.camera = DuelCamera(self.native, self.scene, None, self.ticks)
 
     def listener(self, current, target):
@@ -78,11 +106,15 @@ class LiveCamera:
         tick = current["tick"]
         if tick == 1:
             self.camera.hud.history[0] = (0, health(previous), ())
-        for seat, amount in score_changes(previous, current):
+        hits = score_changes(previous, current)
+        for seat, amount in hits:
             self.hits[2 * tick + seat] = dict(amount=amount, tick=tick)
         self.hits = {serial: hit for serial, hit in self.hits.items() if tick - hit["tick"] < 36}
-        self.camera.submit(tick, current)
+        orbit = self.hit_spring.advance(hits) if self.hit_spring is not None else None
+        self.camera.submit(tick, current, orbit=orbit)
         frame = self.camera.frames[tick - 1]
+        if frame["status"] != 1 and self.hit_spring is not None:
+            self.hit_spring.clear()
         verified_digits(frame["sprites"], self.hits)
         self.view.warning_camera = self.camera
         if self.wire is not None:
@@ -104,11 +136,11 @@ class LiveCamera:
 
 
 @contextmanager
-def live_camera(view, api, options, ticks, wire=False):
+def live_camera(view, api, options, ticks, wire=False, hit_spring=False):
     scene = load_scene(*options)
     scene["viewport"] = list(view.size())
     scene["aspect"] = scene["viewport"][0] / scene["viewport"][1]
-    camera = LiveCamera(view, api.library, scene, ticks, wire)
+    camera = LiveCamera(view, api.library, scene, ticks, wire, hit_spring)
     try:
         yield camera
     finally:

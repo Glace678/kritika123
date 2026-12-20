@@ -223,7 +223,7 @@ class DuelCamera:
     def locate(self, actor):
         return [v + offset for offset, v in zip(self.origin, world_xyz(actor["position"]))]
 
-    def submit(self, tick, snapshot):
+    def submit(self, tick, snapshot, *, orbit=None):
         prior = self.history[(tick - 1) % len(self.history)]
         if not prior or prior[0] != tick - 1 or snapshot["tick"] != tick:
             raise RuntimeError("camera correction outside saved timeline")
@@ -240,6 +240,10 @@ class DuelCamera:
             first, second = points
             height = max(first[1], second[1]) - self.origin[1]
         control = dict(self.options, first=first, second=second, seconds=1. / 60., air_height=height)
+        if orbit is not None:
+            pitch, arm = orbit
+            control["pitch"] = max(-1.5, min(1.5, control["pitch"] + pitch))
+            control["length"] = max(control["minimum"], min(control["maximum"], control["length"] + arm))
         status = self.native.kpu_camera_step(self.scene, parameters(control), pose, image)
         if status == -1:
             raise ValueError("invalid duel camera input")

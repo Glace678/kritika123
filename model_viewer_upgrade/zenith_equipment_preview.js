@@ -55,4 +55,38 @@ async function load() {
     }
 }
 
+const panelNames = {AttackPower: "攻击力", AttackSpeed: "攻击速度",
+    CriticalDamageRatePlusToMonster: "对怪物暴伤加成", CriticalRating: "暴击值", DamagePlusRate: "伤害加成"};
+
+function renderPanel(summary) {
+    const content = [];
+    for (const line of summary) {
+        const row = document.createElement("tr");
+        row.dataset.status = line.status;
+        const known = Object.hasOwn(panelNames, line.status);
+        const title = known ? panelNames[line.status] + " · " + line.status : line.status;
+        for (const value of [title, line.before, line.after, line.delta ?? "无法计算（有缺失）"]) {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+        }
+        content.push(row);
+    }
+    document.querySelector("#equipment-panel-rows").replaceChildren(...content);
+    document.querySelector("#equipment-panel-empty").hidden = summary.length !== 0;
+    document.querySelector("#equipment-panel").hidden = false;
+}
+
+async function loadPanel() {
+    try {
+        const response = await fetch("/zenith/equipment-preview/panel-data", {cache: "no-store"});
+        if (response.ok) {
+            renderPanel(await response.json());
+        }
+    } catch {
+        // Keep the independent section hidden; an unavailable panel does not hide the preset records.
+    }
+}
+
 load();
+loadPanel();

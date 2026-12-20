@@ -23,4 +23,15 @@
 <thead><tr><th scope="col">槽点</th><th scope="col">当前定义</th>
 <th scope="col">目标定义</th><th scope="col">预览动作</th></tr></thead>
 <tbody id="equipment-preview-rows"></tbody></table>
+<section id="equipment-panel" aria-labelledby="equipment-panel-title" hidden>
+<h2 id="equipment-panel-title">独立离线面板记录</h2>
+<p>前后值来自明确选择的单份面板对账文件，差值为后减前。
+没有与本页所选装备预设绑定，也不证明任何预设已经套用。</p>
+<p id="equipment-panel-empty" hidden>导出未报告面板属性变化。</p>
+<table>
+<thead><tr><th scope="col">属性</th><th scope="col">前</th><th scope="col">后</th><th scope="col">差值</th></tr></thead>
+<tbody id="equipment-panel-rows"></tbody>
+</table>
+</section>
+<p>可用 <code>--equipment-preview-panel TSV SHA256</code> 单独固定脱敏面板对账文件。</p>
 </main><script type="module" src="/zenith-equipment-preview.js"></script></body></html>
