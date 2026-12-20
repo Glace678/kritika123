@@ -7,6 +7,8 @@
 body {color: #e9f4ff; background: #112132; font: 16px system-ui; margin: 1.6rem; max-width: 960px}
 canvas {width: 100%; max-width: 840px; display: block; background: #101824; border: 1px solid #48657a}
 canvas[hidden] {display: none}
+.stream-stage {position: relative; max-width: 840px}
+#stream-splash-canvas {position: absolute; inset: 0; pointer-events: none; border-color: transparent; background: transparent}
 label, output {display: block; margin: .75rem 0}
 select {background: #203547; color: inherit; padding: .4rem; max-width: 100%}
 a {color: #8ae2ff}
@@ -23,7 +25,22 @@ a {color: #8ae2ff}
 <label>播放作者定义的暖光与水溅 <input id="stream-fx" type="checkbox" disabled></label>
 <output id="stream-fx-status"></output>
 <p>只渲染显式绑定到本机地图发射器的预览，不执行原版 .effectInfo 或规划补点。</p>
+<fieldset id="stream-author-walk" hidden>
+<legend>同图作者步行（明确绑定的格心）</legend>
+<button type="button" id="stream-walk-start">开始闭图步行</button>
+<button type="button" id="stream-walk-stop">退出步行</button>
+<label><input type="checkbox" id="stream-walk-open" disabled>启用同源内部开口（回到起点）</label>
+<div id="stream-walk-directions" hidden>
+<button type="button" value="N">北</button><button type="button" value="E">东</button>
+<button type="button" value="S">南</button><button type="button" value="W">西</button>
+</div>
+<label><input type="checkbox" id="stream-walk-splash" disabled>合法步入同图作者水区时显示水花</label>
+<output id="stream-walk-status" aria-live="polite"></output>
+</fieldset>
+<div class="stream-stage">
 <canvas id="stream-canvas" width="840" height="500" aria-label="实际地图布局与区域"></canvas>
+<canvas id="stream-splash-canvas" width="840" height="500" aria-hidden="true" hidden></canvas>
+</div>
 <label>显示作者静态网格 <input id="stream-mesh" type="checkbox" disabled></label>
 <output id="stream-dds-status" aria-live="polite"></output>
 <label>预演选定作者地面的 SDF 环形警示 <input id="stream-warning" type="checkbox" disabled></label>

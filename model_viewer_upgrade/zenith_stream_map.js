@@ -30,6 +30,213 @@ let probeCurrent = null;
 let meshSurface = null;
 const liveTextures = new Map();
 
+const walkPanel = document.querySelector("#stream-author-walk");
+const walkOpen = document.querySelector("#stream-walk-open");
+const walkControls = document.querySelector("#stream-walk-directions");
+const walkStatus = document.querySelector("#stream-walk-status");
+const splashSwitch = document.querySelector("#stream-walk-splash");
+const splashCanvas = document.querySelector("#stream-splash-canvas");
+let splashGpu = null;
+let splashFrame = null;
+let walkProjection = null;
+let walkProfile = null;
+let walkActor = null;
+let walkEpoch = 0;
+let walkBusy = false;
+
+function stopWalk() {
+    stopWalkSplash();
+    splashSwitch.checked = false;
+    splashSwitch.disabled = true;
+    walkEpoch++;
+    walkBusy = false;
+    walkActor = null;
+    walkOpen.checked = false;
+    walkOpen.disabled = true;
+    walkControls.hidden = true;
+    walkStatus.textContent = "";
+    delete walkStatus.dataset.cell;
+    redraw?.();
+}
+
+function showWalkActor(actor) {
+    walkActor = actor;
+    walkControls.hidden = false;
+    walkStatus.dataset.cell = actor.cell;
+    walkStatus.textContent = actor.status + " · XYZ mm [" + actor.xyzMm.join(", ") + "]";
+    redraw?.();
+}
+
+async function walkRequest(path) {
+    const response = await fetch("/zenith/author-walk" + path, {cache: "no-store"});
+    if (!response.ok) {
+        throw new Error("author walk unavailable");
+    }
+    return response.json();
+}
+
+async function startWalk(mode) {
+    const enabled = splashSwitch.checked;
+    stopWalk();
+    if (!walkProfile || (mode && !walkProfile.opened)) {
+        return;
+    }
+    const ticket = walkEpoch;
+    walkBusy = true;
+    try {
+        const data = await walkRequest(mode ? "/layout/open" : "/layout");
+        if (ticket !== walkEpoch) {
+            return;
+        }
+        const digest = mode ? walkProfile.opened : walkProfile.closed;
+        if (data.sourceSha256 !== walkProfile.sourceSha256 || data.layoutSha256 !== digest ||
+                data.start !== walkProfile.cell || data.xyzMm.some((value, i) => value !== walkProfile.xyzMm[i])) {
+            throw new Error("author walk map identity");
+        }
+        splashSwitch.disabled = Object.keys(walkProfile.water).length === 0;
+        splashSwitch.checked = enabled && !splashSwitch.disabled;
+        walkOpen.disabled = !walkProfile.opened;
+        walkOpen.checked = mode;
+        showWalkActor({cell: data.start, xyzMm: data.xyzMm, status: "ready"});
+    } catch {
+        if (ticket === walkEpoch) {
+            stopWalk();
+        }
+    } finally {
+        if (ticket === walkEpoch) {
+            walkBusy = false;
+        }
+    }
+}
+
+async function requestStride(direction) {
+    if (!walkActor || walkBusy) {
+        return;
+    }
+    stopWalkSplash();
+    const ticket = walkEpoch;
+    const before = walkActor;
+    const mode = walkOpen.checked ? "/open" : "";
+    walkBusy = true;
+    try {
+        const step = await walkRequest(`/step${mode}/${walkActor.cell}/${direction}`);
+        if (ticket === walkEpoch) {
+            showWalkActor(step);
+            triggerWalkSplash(before, step);
+        }
+    } catch {
+        if (ticket === walkEpoch) {
+            stopWalk();
+        }
+    } finally {
+        if (ticket === walkEpoch) {
+            walkBusy = false;
+        }
+    }
+}
+
+function drawWalkActor(project) {
+    if (!walkActor) {
+        return;
+    }
+    const [x, y, depth] = project(walkActor.xyzMm.map(value => value / 1000));
+    if (view.value === "perspective" && depth <= .01) {
+        return;
+    }
+    ctx.fillStyle = "#00f5b8";
+    ctx.strokeStyle = "#002f29";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, 8, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+}
+
+function startSplashGpu() {
+    const gl = splashCanvas.getContext("webgl2", {alpha: true, preserveDrawingBuffer: true});
+    if (!gl) {
+        return null;
+    }
+    const program = gl.createProgram();
+    const vertex = `#version 300 es
+layout(location=0) in vec3 point;
+out float opacity;
+void main(){gl_Position=vec4(point.xy,0.,1.);gl_PointSize=4.;opacity=point.z;}`;
+    const fragment = `#version 300 es
+precision mediump float;
+in float opacity;
+out vec4 color;
+void main(){if(length(gl_PointCoord-.5)>.5)discard;color=vec4(.17,.87,1.,opacity);}`;
+    gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertex));
+    gl.attachShader(program, shader(gl, gl.FRAGMENT_SHADER, fragment));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        return null;
+    }
+    const buffer = gl.createBuffer();
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.clearColor(0, 0, 0, 0);
+    return {gl, buffer};
+}
+
+function stopWalkSplash() {
+    if (splashFrame !== null) {
+        cancelAnimationFrame(splashFrame);
+    }
+    splashFrame = null;
+    splashCanvas.hidden = true;
+    if (splashGpu) {
+        const {gl} = splashGpu;
+        gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+}
+
+function drawSplash(entry, seconds) {
+    const project = walkProjection();
+    const points = [];
+    for (let i = 0; i < 20; i++) {
+        const [world, opacity] = waterParticle(entry, seconds, i);
+        const [x, y, depth] = project(world);
+        if (view.value !== "perspective" || depth > .01) {
+            points.push(2 * x / splashCanvas.width - 1, 1 - 2 * y / splashCanvas.height, opacity);
+        }
+    }
+    const {gl} = splashGpu;
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STREAM_DRAW);
+    gl.drawArrays(gl.POINTS, 0, points.length / 3);
+}
+
+function triggerWalkSplash(before, step) {
+    const water = walkProfile.water[step.cell];
+    if (!splashSwitch.checked || !water || walkProfile.water[before.cell] ||
+            step.status !== "moved" || step.pathMm.length !== 3 || !walkProjection) {
+        return;
+    }
+    splashGpu ??= startSplashGpu();
+    if (!splashGpu || splashGpu.gl.isContextLost()) {
+        splashSwitch.checked = false;
+        splashSwitch.disabled = true;
+        return;
+    }
+    const entry = {...water, position: step.xyzMm.map(value => value / 1000)};
+    const start = performance.now();
+    const animate = (now) => {
+        const seconds = (now - start) * .001;
+        if (seconds > .60 || !walkProjection || document.hidden) {
+            stopWalkSplash();
+            return;
+        }
+        drawSplash(entry, seconds);
+        splashFrame = requestAnimationFrame(animate);
+    };
+    splashCanvas.hidden = false;
+    splashFrame = requestAnimationFrame(animate);
+}
+
 function shader(gl, kind, source) {
     const item = gl.createShader(kind);
     gl.shaderSource(item, source);
@@ -561,20 +768,24 @@ function emitLight(entry, project, seconds) {
     ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
+function waterParticle(entry, seconds, i) {
+    const age = (seconds * .9 + i / 20) % 1;
+    const angle = i * 2.3999632;
+    const distance = age * entry.radius;
+    const [x, y, z] = entry.position;
+    const world = [x + Math.cos(angle) * distance, y + 2.8 * entry.radius * age * (1 - age),
+                   z + Math.sin(angle) * distance];
+    return [world, (1 - age) * entry.strength];
+}
+
 function emitWater(entry, project, seconds) {
-    const count = 20;
-    for (let i = 0; i < count; i++) {
-        const age = (seconds * .9 + i / count) % 1;
-        const angle = i * 2.3999632;
-        const distance = age * entry.radius;
-        const [x, y, z] = entry.position;
-        const world = [x + Math.cos(angle) * distance, y + 2.8 * entry.radius * age * (1 - age),
-                       z + Math.sin(angle) * distance];
+    for (let i = 0; i < 20; i++) {
+        const [world, opacity] = waterParticle(entry, seconds, i);
         const [a, b, depth] = project(world);
         if (view.value === "perspective" && depth <= .01) {
             continue;
         }
-        ctx.fillStyle = "rgba(44,222,255," + ((1 - age) * entry.strength) + ")";
+        ctx.fillStyle = "rgba(44,222,255," + opacity + ")";
         ctx.beginPath();
         ctx.arc(a, b, 1.8, 0, Math.PI * 2);
         ctx.fill();
@@ -609,6 +820,7 @@ function draw(marks, regions, area, effects, seconds) {
         marker(placed);
     }
     drawEffects(effects, project, seconds);
+    drawWalkActor(project);
     const chosen = item.value === "" ? null : marks[Number(item.value)];
     position.textContent = "";
     if (chosen) {
@@ -734,6 +946,11 @@ function resetScar() {
 }
 
 function clearView() {
+    redraw = null;
+    stopWalk();
+    walkProfile = null;
+    walkProjection = null;
+    walkPanel.hidden = true;
     reflectionSwitch.checked = false;
     reflectionSwitch.disabled = true;
     resetScar();
@@ -762,6 +979,12 @@ function clearView() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
+function bindWalkPreview(doc, area) {
+    walkProfile = doc.authorWalk ?? null;
+    walkPanel.hidden = !walkProfile;
+    walkProjection = walkProfile ? (() => projection(area)) : null;
+}
+
 function show(doc, [key, expected]) {
     if (doc.schema !== "zenith-streamed-map-layout-v1" || doc.installed !== false ||
             doc.map !== key || doc.sourceSha256 !== expected) {
@@ -774,6 +997,7 @@ function show(doc, [key, expected]) {
         throw new Error("coverage identity");
     }
     const area = bounds(marks, regions);
+    bindWalkPreview(doc, area);
     for (const [id, entry] of marks.entries()) {
         item.add(new Option(`${entry.kind} ${entry.index + 1} · ${entry.resource}`, id));
     }
@@ -874,6 +1098,18 @@ async function start() {
     }
 }
 
+document.querySelector("#stream-walk-start").addEventListener("click", () => startWalk(false));
+document.querySelector("#stream-walk-stop").addEventListener("click", stopWalk);
+walkOpen.addEventListener("change", () => startWalk(walkOpen.checked));
+walkControls.querySelectorAll("button").forEach(
+    button => button.addEventListener("click", () => requestStride(button.value)));
+splashSwitch.addEventListener("change", stopWalkSplash);
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+        stopWalkSplash();
+    }
+});
+window.addEventListener("pagehide", stopWalkSplash);
 mapSelect.addEventListener("change", selectMap);
 fxSwitch.addEventListener("change", toggleEffects);
 item.addEventListener("change", () => redraw?.());

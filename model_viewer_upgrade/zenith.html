@@ -37,10 +37,11 @@
 <p>左近级、右远级。地面检查点固定在世界坐标；移动相机改变两级深度图中心。</p></details>
 <label class="file">打开作者四级 LOD 包
 <input id="author-lod-file" type="file" accept=".zip" hidden></label>
-<label id="author-lod-control" hidden>作者 LOD <select id="author-lod-level">
+<div id="author-lod-control" hidden><label>作者 LOD <select id="author-lod-level">
 <option value="0">LOD 0 · 100%</option><option value="1">LOD 1 · 55%</option>
 <option value="2">LOD 2 · 28%</option><option value="3">LOD 3 · 12%</option>
-</select></label>
+</select></label><span> · </span><label><input id="author-lod-auto" type="checkbox">
+按镜头投影自动选择（仅透视）</label><output id="author-lod-camera"></output></div>
 <label class="file">打开本机 FE126 网格 <input id="mesh-file" type="file" accept=".Mesh,.mesh" hidden></label>
 <details>
 <summary>仅原始网格 · 作者材质槽染色</summary>

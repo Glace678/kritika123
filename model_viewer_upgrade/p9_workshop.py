@@ -193,6 +193,12 @@ def argument_parser():
     return parser
 
 
+def configure_workshop_maps(args):
+    stream = zenith_stream_map.configure(*zenith_stream_map.options(args))
+    author = zenith_author_walk.configure(args)
+    return zenith_stream_map.bind_author_walk(stream, author, args.stream_map_author_walk), author
+
+
 def main():
     parser = argument_parser()
     args = parser.parse_args()
@@ -213,7 +219,8 @@ def main():
         source_args = args.settlement_source or args.settlement_source_sha256 or args.boss_source
         workshop_args = args.port or args.recipe_catalog or args.recipe_catalog_sha256 or cut_args or source_args
         author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
-        if args.temporal_photo or workshop_args or author_walk_args or any(zenith_stream_map.options(args)):
+        if (args.temporal_photo or workshop_args or author_walk_args or args.stream_map_author_walk
+                or any(zenith_stream_map.options(args))):
             parser.error("Offline stills do not use the HTTP or temporal mode")
         from zenith.optics.tiled_photo import export, subject
 
@@ -234,8 +241,7 @@ def main():
         recipes = zenith_recipes.configure(args.recipe_catalog, args.recipe_catalog_sha256)
         settlement = zenith_recipes.configure_settlement(args.settlement_source, args.settlement_source_sha256)
         boss_source = zenith_recipes.configure_boss_source(args.boss_source)
-        stream_map = zenith_stream_map.configure(*zenith_stream_map.options(args))
-        author_walk = zenith_author_walk.configure(args)
+        stream_map, author_walk = configure_workshop_maps(args)
         cut = zenith_cut.configure(args.cut_library, args.cut_library_sha256, args.cut_mesh_sha256)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
         parser.error(str(error))

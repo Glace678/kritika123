@@ -31,6 +31,7 @@ ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
           "/zenith-life.js": ("life.js", "application/javascript"),
           "/zenith/scene-strike": ("zenith_scene.html", "text/html; charset=utf-8"),
           "/zenith-scene.js": ("zenith_scene.js", "application/javascript"),
+          "/zenith-lod-camera.js": ("zenith_lod_camera.js", "application/javascript"),
           "/zenith.js": ("zenith_view.js", "application/javascript"),
           "/zenith-ui.css": ("zenith_ui.css", "text/css; charset=utf-8"),
           "/zenith-optics.js": ("zenith_optics.js", "application/javascript"),
@@ -279,7 +280,10 @@ def author_lod(raw):
     scope, models, texture = load(raw)
     frame = reference_frame(models[0].positions)
     levels = [packed(model, frame) for model in models]
-    result = dict(source=levels[0], refined=None, lod=levels, lodScope=scope)
+    origin, span = frame
+    normalized = (models[0].positions - origin) / span
+    bounds = [normalized.min(axis=0).tolist(), normalized.max(axis=0).tolist()]
+    result = dict(source=levels[0], refined=None, lod=levels, lodScope=scope, lodBounds=bounds)
     if texture is not None:
         blob, size = texture
         result["lodTexture"] = dict(png=base64.b64encode(blob).decode("ascii"), size=size)

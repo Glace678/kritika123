@@ -3,7 +3,8 @@
 【线程模型与不变量】原工坊顺序处理请求；每次只解码一个地图，服务端不留布局快照。
 【安全修改指南】默认关闭；不接收客户端路径、不回源、不赋予通行权。失配不显示旧图。
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import hypot
 import json
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ import struct
 
 from kritika_client_toolkit.fast_streaming.chd_hash import canonical
 from zenith_streamed_map import read_layout
+from zenith_explore_layout import center_mm
 import zenith_stream_mesh
 
 
@@ -33,6 +35,7 @@ class Selection:
     maps: tuple
     effects: tuple = ()
     meshes: tuple = ()
+    walk: tuple | None = None
 
     def load(self, slot):
         key, expected = self.maps[slot]
@@ -40,6 +43,7 @@ class Selection:
         compiled = bind_effects(result, self.effects)
         if compiled:
             result["authoredEffects"] = compiled
+        bind_walk(result, self.walk)
         encoded = json_bytes(result)
         if len(encoded) > 4 * 1024 ** 2:
             raise ValueError("layout too large for the local browser")
@@ -47,6 +51,63 @@ class Selection:
 
     def bind_meshes(self, layout, view):
         zenith_stream_mesh.attach(layout, view, self.cache, self.meshes)
+
+
+def bind_author_walk(stream, modes, args):
+    if args is None:
+        return stream
+    key, map_sha, source_sha = args
+    if stream is None or (key, map_sha) not in stream.maps or not modes:
+        raise ValueError("Author walk needs an explicitly pinned cached map and layout")
+    floor, _, info = modes["closed"]
+    if "topology" not in info or source_sha != info["sourceSha256"]:
+        raise ValueError("Author walk needs the matching source topology SHA-256")
+    expected = {f"author/walk/{cell}.modelinfo": to_map_meters(center_mm(floor, cell))
+                for cell in floor.floors}
+    open_digest = modes["open"][2]["layoutSha256"] if "open" in modes else None
+    wire = dict(sourceSha256=source_sha, closed=info["layoutSha256"], opened=open_digest,
+                cell=info["start"], xyzMm=info["xyzMm"])
+    return replace(stream, walk=((key, map_sha), expected, wire))
+
+
+def to_map_meters(point):
+    values = tuple(value / 1000 for value in point)
+    return struct.unpack("<3f", struct.pack("<3f", *values))
+
+
+def bind_walk(layout, profile):
+    if profile is None:
+        return
+    key, expected, wire = profile
+    if key != (layout["map"], layout["sourceSha256"]):
+        return
+    anchored = {}
+    for row in layout["objects"]:
+        name = row["resource"]
+        if not name.startswith("author/walk/"):
+            continue
+        if name not in expected or name in anchored:
+            raise ValueError("Unknown or duplicate author walk marker")
+        anchored[name] = tuple(row["position"])
+    if anchored != expected:
+        raise ValueError("Cached author walk markers do not match the verified floor")
+    layout["authorWalk"] = dict(wire, water=wet_cells(anchored, layout.get("authoredEffects", ())))
+
+
+def wet_cells(anchors, effects):
+    pools = [effect for effect in effects if effect["kind"] == "water-splash"]
+    result = {}
+    for name, (x, y, z) in anchors.items():
+        matches = []
+        for effect in pools:
+            px, py, pz = effect["position"]
+            if y == py and hypot(x - px, z - pz) <= effect["radius"]:
+                matches.append(effect)
+        if len(matches) == 1:
+            pool = matches[0]
+            cell = name.rsplit("/", 1)[1].split(".", 1)[0]
+            result[cell] = dict(radius=pool["radius"], strength=pool["strength"])
+    return result
 
 
 def json_bytes(value):
@@ -122,6 +183,8 @@ def effect_entry(row, maps):
 
 
 def arguments(parser):
+    parser.add_argument("--stream-map-author-walk", nargs=3, metavar=("KEY", "MAP_SHA256", "SOURCE_SHA256"),
+                        help="require exact first-party map floor markers for an existing author walk")
     parser.add_argument("--stream-map-cache", type=Path, help="private local CHD cache")
     parser.add_argument("--stream-map-key", help="explicit canonical .exportedmap resource key")
     parser.add_argument("--stream-map-sha256", help="trusted original map SHA-256")

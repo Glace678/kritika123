@@ -9,12 +9,15 @@ import {compileProgram, linearColor, OKLAB_SHADER, previewPalette, ThinLens} fro
 import {geometryLighting, OpticsLayer, readOpticsSources} from '/zenith-render.js';
 import {PreviewFrameLoop, PreviewSparks} from '/zenith-frame-mpc.js';
 
+import {projectedLodPixels, lodWithHysteresis} from '/zenith-lod-camera.js';
 import {DemoMeshlets} from '/zenith-meshlet.js';
 import {bindShadow} from '/zenith-shadow.js';
 import {FacePass, prepareFace} from '/zenith-face-style.js';
 import {daylight, DAYLIGHT_SHADER, DAYLIGHT_UNIFORMS} from '/zenith-daylight.js';
 
 const byId = id => document.getElementById(id);
+const STUDIO_ORBIT = 1.6;
+const STUDIO_NEAR = .08;
 const STUDIO_UNIFORMS = ['useStudio', 'studioOffset', 'studioFocal'];
 const PREVIEW_UNIFORMS = ['rotation', 'meshShift', 'aspect', 'shell', 'applyDye',
   'dyes[0]', 'dyeSlot', 'dyeSlotTarget', 'authorTextureOn', 'authorTexture',
@@ -64,9 +67,9 @@ vec3 rotate(vec3 x) {
   return vec3(cs*pitch.x-sn*pitch.y, sn*pitch.x+cs*pitch.y, pitch.z);
 }
 vec4 perspectivePreview(vec3 vertex) {
-  const float near = 0.08;
+  const float near = ${STUDIO_NEAR};
   const float far = 12.0;
-  const float orbitRadius = 1.6;
+  const float orbitRadius = ${STUDIO_ORBIT};
   float depth = orbitRadius - vertex.z;
   float focalScale = studioFocal / 18.0;
   float clipZ = (far + near) / (far - near) * depth - 2.0 * far * near / (far - near);
@@ -494,10 +497,8 @@ class GeometryViewport {
       }
       return;
     }
-    const focal = Math.max(16, Math.min(135, Number(byId('studio-focal').value)));
-    const position = [Number(byId('studio-x').value), Number(byId('studio-y').value),
-      -Number(byId('studio-z').value)];
-    gl.uniform3fv(uniform.studioOffset, position);
+    const {offset, focal} = studioCamera(this);
+    gl.uniform3fv(uniform.studioOffset, offset);
     gl.uniform1f(uniform.studioFocal, focal);
     report.value = focal + ' mm · 构图模式（暂停预览景深、重建和网格簇剔除，原设置保留）';
   }
@@ -661,6 +662,43 @@ async function loadFaceForPose(data) {
     if (generation === state.generation && state.view === data) {
       setFaceForPose(null, error.message);
     }
+  }
+}
+
+function studioCamera(view) {
+  const focal = Math.max(16, Math.min(135, Number(byId('studio-focal').value)));
+  const offset = [Number(byId('studio-x').value), Number(byId('studio-y').value),
+    -Number(byId('studio-z').value)].map(Math.fround);
+  return {offset, focal, angles: view.rotationAngles(), orbit: STUDIO_ORBIT, near: STUDIO_NEAR};
+}
+
+function updateCameraLod() {
+  const enabled = byId('author-lod-auto');
+  const report = byId('author-lod-camera');
+  const selection = byId('author-lod-level');
+  if (!painter || !state.view?.lodBounds || !enabled.checked) {
+    report.value = '';
+    return false;
+  }
+  if (!byId('studio-camera').checked) {
+    report.value = '正交预览保留当前档。';
+    return false;
+  }
+  const {width, height} = painter.canvas;
+  const pixels = projectedLodPixels(state.view.lodBounds, studioCamera(painter), width, height);
+  const level = lodWithHysteresis(pixels, Number(selection.value));
+  report.value = Number.isFinite(pixels) ? Math.round(pixels) + ' px · 最大投影边' : '近裁面 · 保留最高档';
+  if (level === Number(selection.value)) {
+    return false;
+  }
+  selection.value = String(level);
+  renderMesh();
+  return true;
+}
+
+function cameraChanged() {
+  if (!updateCameraLod()) {
+    painter?.draw();
   }
 }
 
@@ -888,6 +926,8 @@ function accepted(data, bitmap = null) {
   state.view = data;
   byId('author-lod-control').hidden = !data.lod;
   byId('author-lod-level').value = '0';
+  byId('author-lod-auto').checked = false;
+  byId('author-lod-camera').value = '';
   byId('mesh-version').options[1].disabled = !data.refined;
   byId('mesh-version').value = data.refined ? 'refined' : 'source';
   renderMesh();
@@ -945,7 +985,12 @@ async function selectFile(event, lod = false) {
 function bindMeshFiles() {
   byId('mesh-file').addEventListener('change', selectFile);
   byId('author-lod-file').addEventListener('change', event => selectFile(event, true));
-  byId('author-lod-level').addEventListener('change', renderMesh);
+  byId('author-lod-level').addEventListener('change', () => {
+    byId('author-lod-auto').checked = false;
+    byId('author-lod-camera').value = '';
+    renderMesh();
+  });
+  byId('author-lod-auto').addEventListener('change', cameraChanged);
 }
 
 function stopClip() {
@@ -1630,10 +1675,10 @@ function controls() {
     'studio-camera', 'studio-focal', 'studio-x', 'studio-y', 'studio-z',
     'dof', 'focus', 'dye', 'dye1', 'dye2', 'dye3', 'mesh-face', 'mesh-face-angle'];
   for (const key of controls) {
-    byId(key).addEventListener('input', () => painter?.draw());
+    byId(key).addEventListener('input', cameraChanged);
   }
   for (const key of ['dye-transport', 'target1', 'target2', 'target3']) {
-    byId(key).addEventListener('input', () => painter?.draw());
+    byId(key).addEventListener('input', cameraChanged);
   }
   byId('optic-shift').addEventListener('input', () => painter?.draw());
   byId('optic-shift-mode').addEventListener('change', () => {
@@ -1656,7 +1701,7 @@ function controls() {
     const rotation = byId('rotation');
     const angle = Number(rotation.value) + event.movementX * .7;
     rotation.value = String(((angle + 540) % 360) - 180);
-    painter?.draw();
+    cameraChanged();
   });
 }
 
