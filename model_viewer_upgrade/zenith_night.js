@@ -3,6 +3,7 @@
 // 【线程模型与不变量】默认单次绘制，用户自主开启天气或日时钟才在可见页短步更新。
 // 【安全修改指南】原始发光体要保留亮度大于1；不能把预制圆图当做镜头验证。
 
+import {authoredWeather, percent} from '/zenith-authored-weather.js';
 import {ThinLens} from '/zenith-optics.js';
 import {daylight, photometry} from '/zenith-daylight.js';
 
@@ -172,25 +173,6 @@ function describeLighting(minute) {
   const sky = reading.zenithCctKelvin === null ? '超出估算域' : Math.round(reading.zenithCctKelvin) + ' K';
   return '模型照度 ' + Math.round(reading.diffuseLux) + ' lx · 天顶相关色温 ' + sky
     + ' · 窗灯 ' + reading.lampKelvin + ' K';
-}
-
-// 作者循环：与昼夜共用可见页时钟。雨滴先停，墙雾接着消散，湿路最后复干。
-function weatherRamp(seconds, from, until) {
-  const t = Math.max(0, Math.min(1, (seconds - from) / (until - from)));
-  return t * t * (3 - 2 * t);
-}
-
-function percent(value) {
-  return Math.round(value * 100) + '%';
-}
-
-function authoredWeather(elapsed) {
-  const seconds = elapsed % 12;
-  return {
-    rain: .85 * weatherRamp(seconds, 1, 3) * (1 - weatherRamp(seconds, 5, 6.5)),
-    mist: .75 * weatherRamp(seconds, 1.4, 4) * (1 - weatherRamp(seconds, 6, 8)),
-    wetness: .95 * weatherRamp(seconds, 1.7, 4.5) * (1 - weatherRamp(seconds, 6, 11)),
-  };
 }
 
 function liveStreetControls(fields, draw) {

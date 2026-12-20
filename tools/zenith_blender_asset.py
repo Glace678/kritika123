@@ -433,6 +433,21 @@ def batch_input(root, row, key):
     return root / path, digest
 
 
+def batch_bake(root, row):
+    if "normalBake" not in row:
+        return {}
+    source = row["normalBake"]
+    require(isinstance(source, dict) and set(source) == {"high", "size", "cage"},
+            "expected high, size and cage in normalBake")
+    require("normal" not in row, "choose normal or normalBake per asset")
+    high, digest = batch_input(root, source, "high")
+    require(high is not None, "normalBake requires a pinned high mesh")
+    size, cage = source["size"], source["cage"]
+    require(type(size) is int and size in (16, 32, 64, 128, 256), "unsupported bake size")
+    require(type(cage) in (float, int) and 0 < cage <= 1, "invalid bake cage")
+    return dict(bake_normal_from=high, bake_normal_sha256=digest, bake_size=size, bake_cage=cage)
+
+
 def batch_options(manifest, output):
     raw = data_file(manifest)
     require(len(raw) <= 64 * 1024, "batch manifest too large")
@@ -441,7 +456,7 @@ def batch_options(manifest, output):
     seen = set()
     entries = []
     for row in rows:
-        require(isinstance(row, dict) and set(row) <= {"id", "preserve_volume", *ASSET_FIELDS},
+        require(isinstance(row, dict) and set(row) <= {"id", "preserve_volume", "normalBake", *ASSET_FIELDS},
                 "unknown batch entry field")
         name = row.get("id")
         require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name),
@@ -453,6 +468,7 @@ def batch_options(manifest, output):
         options = dict(output=output / name, preserve_volume=preserve)
         for key in ASSET_FIELDS:
             options[key], options[key + "_sha256"] = batch_input(manifest.parent, row, key)
+        options.update(batch_bake(manifest.parent, row))
         entries.append((name, SimpleNamespace(**options)))
     return entries
 
@@ -471,7 +487,10 @@ def batch_export(opts):
     for name, entry in entries:
         report = export(entry)
         write_receipt(entry.output / "asset-receipt.json", report)
-        rows.append(dict(id=name, glbSha256=report["glbSha256"], blendSha256=report["blendSha256"]))
+        record = dict(id=name, glbSha256=report["glbSha256"], blendSha256=report["blendSha256"])
+        if "bakedNormal" in report:
+            record["bakedNormalSha256"] = report["bakedNormal"]["pngSha256"]
+        rows.append(record)
     write_receipt(output / "batch-receipt.json", dict(complete=True, assets=rows))
 
 
@@ -495,7 +514,7 @@ def main():
     if opts.batch:
         require(all(getattr(opts, field) is None
                     for field in ("bake_normal_from", "bake_normal_sha256", "bake_size", "bake_cage")),
-                "normal bake is currently supported for single asset only")
+                "put per-asset normalBake options in the batch manifest, not next to --batch")
         require(not opts.preserve_volume and not any(getattr(opts, key) for key in ASSET_FIELDS)
                 and not any(getattr(opts, key + "_sha256") for key in ASSET_FIELDS),
                 "put per-asset options in the manifest, not next to --batch")

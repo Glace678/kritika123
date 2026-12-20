@@ -3,6 +3,8 @@
 // 【线程模型与不变量】浏览器只持有当前快照；换图先清屏，过时响应不能恢复旧布局。
 // 【安全修改指南】禁止路径表单、HTML 注入与地图几何授权；标记本身不代表资产可运行。
 "use strict";
+import {authoredWeather, percent} from "/zenith-authored-weather.js";
+import {daylight, photometry} from "/zenith-daylight.js";
 
 const canvas = document.querySelector("#stream-canvas");
 const ctx = canvas.getContext("2d");
@@ -15,6 +17,8 @@ const fxSwitch = document.querySelector("#stream-fx");
 const fxStatus = document.querySelector("#stream-fx-status");
 const meshSwitch = document.querySelector("#stream-mesh");
 const warningSwitch = document.querySelector("#stream-warning");
+const climateSwitch = document.querySelector("#stream-climate");
+const climateStatus = document.querySelector("#stream-climate-status");
 const meshCanvas = document.querySelector("#stream-mesh-canvas");
 const meshColors = [[.98, .58, .22], [.24, .76, .99], [.65, .8, .35]];
 let meshSurface = null;
@@ -51,6 +55,10 @@ uniform sampler2D skin;
 uniform bool textured;
 uniform vec3 c;
 uniform bool warning;
+uniform bool climate;
+uniform vec3 sky;
+uniform vec3 weather;
+uniform float illuminance;
 out vec4 o;
 void main() {
     vec3 albedo = textured ? texture(skin,coordinates.xy / coordinates.z).rgb : c;
@@ -61,6 +69,11 @@ void main() {
         float aa = clamp(fwidth(ring), .002, .025);
         float alpha = 1.0-smoothstep(-aa,aa,ring);
         color = mix(albedo,vec3(1.,.08,.14),alpha);
+    }
+    if (climate && textured) {
+        vec3 diffuse = color * mix(.34,1.10,illuminance) * (1.0-.29*weather.z);
+        vec3 sheen = sky * weather.z * (.10 + .18*weather.x);
+        color = mix(diffuse + sheen, sky * .62, weather.y * .36);
     }
     o=vec4(color,1.);
 }`;
@@ -81,7 +94,11 @@ void main() {
     gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 40, 28);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(.063, .094, .141, 1);
-    return {gl, buffer, color: gl.getUniformLocation(program, "c"),
+    const climate = gl.getUniformLocation(program, "climate");
+    const sky = gl.getUniformLocation(program, "sky");
+    const weather = gl.getUniformLocation(program, "weather");
+    const illuminance = gl.getUniformLocation(program, "illuminance");
+    return {gl, buffer, climate, sky, weather, illuminance, color: gl.getUniformLocation(program, "c"),
         warning: gl.getUniformLocation(program, "warning"), textured: gl.getUniformLocation(program, "textured")};
 }
 
@@ -121,13 +138,14 @@ function meshTriangles(entry, project) {
     return new Float32Array(data);
 }
 
-function drawMeshes(meshes, project, marksMeshIndex) {
+function drawMeshes(meshes, project, marksMeshIndex, atmosphere) {
     if (!meshSwitch.checked || !meshes.length) {
         clearMeshes();
         return;
     }
     meshSurface ??= meshSetup();
     const {gl, buffer, color, warning, textured} = meshSurface;
+    bindClimate(meshSurface, atmosphere);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     for (const [index, entry] of meshes.entries()) {
@@ -142,6 +160,68 @@ function drawMeshes(meshes, project, marksMeshIndex) {
         gl.drawArrays(gl.TRIANGLES, 0, points.length / 10);
     }
     meshCanvas.hidden = false;
+}
+
+function bindClimate(target, atmosphere) {
+    const {gl, climate, sky, weather, illuminance} = target;
+    gl.uniform1i(climate, Number(atmosphere !== null));
+    if (atmosphere !== null) {
+        gl.uniform3fv(sky, atmosphere.tint);
+        gl.uniform3f(weather, atmosphere.rain, atmosphere.mist, atmosphere.wetness);
+        gl.uniform1f(illuminance, Math.min(1, atmosphere.lux / 28000));
+    }
+}
+
+let climateFrame = 0;
+let climateStep = null;
+let climateElapsed = 0;
+let climateMinute = -1;
+let climateLux = 0;
+
+function pauseClimate() {
+    cancelAnimationFrame(climateFrame);
+    climateFrame = 0;
+    climateStep = null;
+}
+
+function stopClimate() {
+    pauseClimate();
+    climateElapsed = 0;
+    climateMinute = -1;
+    climateStatus.textContent = "";
+}
+
+function atmosphere() {
+    if (!climateSwitch.checked) {
+        return null;
+    }
+    const cloud = authoredWeather(climateElapsed);
+    const minute = Math.floor(290 + 30 * climateElapsed) % 1440;
+    const sampleMinute = minute - minute % 15;
+    if (climateMinute !== sampleMinute) {
+        climateMinute = sampleMinute;
+        climateLux = photometry(sampleMinute).diffuseLux;
+    }
+    climateStatus.textContent = "降雨 " + percent(cloud.rain) + " · 雾 " + percent(cloud.mist)
+        + " · 湿润 " + percent(cloud.wetness) + " · 模型照度 " + Math.round(climateLux) + " lx";
+    return {...cloud, tint: daylight(minute).fog, lux: climateLux};
+}
+
+function resumeClimate() {
+    if (!climateFrame && climateSwitch.checked && !document.hidden) {
+        climateFrame = requestAnimationFrame(animateClimate);
+    }
+}
+
+function animateClimate(now) {
+    climateFrame = 0;
+    const delta = (now - (climateStep ?? now)) * .001;
+    if (climateStep === null || delta >= 1 / 15) {
+        climateElapsed += Math.min(.2, delta);
+        climateStep = now;
+        redrawMeshes?.();
+    }
+    resumeClimate();
 }
 
 // Only the current verified layout owns GPU textures; camera redraws reuse its objects.
@@ -400,6 +480,9 @@ let catalogue = [];
 
 function clearView() {
     clearMeshes();
+    stopClimate();
+    climateSwitch.checked = false;
+    climateSwitch.disabled = true;
     warningSwitch.checked = false;
     warningSwitch.disabled = true;
     meshSwitch.checked = false;
@@ -461,7 +544,12 @@ function show(doc, [key, expected]) {
         if (warningSwitch.disabled) {
             warningSwitch.checked = false;
         }
-        drawMeshes(meshes, projection(area), index);
+        climateSwitch.disabled = !meshSwitch.checked || !meshes.some(mesh => mesh.texture);
+        if (climateSwitch.disabled) {
+            climateSwitch.checked = false;
+            stopClimate();
+        }
+        drawMeshes(meshes, projection(area), index, atmosphere());
     };
     redraw();
     status.textContent = `${doc.map} · 模型 ${doc.objects.length}` +
@@ -519,4 +607,15 @@ view.addEventListener("change", () => {
     redraw?.();
     redrawMeshes?.();
 });
+climateSwitch.addEventListener("change", () => {
+    stopClimate();
+    redrawMeshes?.();
+    resumeClimate();
+});
+document.addEventListener("visibilitychange", () => {
+    pauseClimate();
+    resumeClimate();
+});
+window.addEventListener("pagehide", pauseClimate);
+window.addEventListener("pageshow", resumeClimate);
 start();
