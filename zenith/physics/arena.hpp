@@ -242,6 +242,30 @@ public:
         return true;
     }
 
+    // Read the exact segment visited by eligible(); scoring does not change position, Guard or Escape.
+    bool castSegment(unsigned seat, unsigned age, Frame *pair) const
+    {
+        const auto &cast = ring[current & (window - 1)];
+        const auto &source = seat == 0 ? cast.left : cast.right;
+        const unsigned lag = source.state[Lag];
+        if (seat > 1 || age > lag || (source.state[Event] & Cast) == 0)
+        {
+            return false;
+        }
+        for (unsigned offset = 0; offset <= age; offset++)
+        {
+            const auto &candidate = ring[(current - offset) & (window - 1)];
+            if ((candidate.left.state[Event] | candidate.right.state[Event]) & Escape)
+            {
+                return false;
+            }
+        }
+        const auto at = current - age;
+        pair[0] = ring[(at - (age < lag ? 1 : 0)) & (window - 1)];
+        pair[1] = ring[at & (window - 1)];
+        return true;
+    }
+
     unsigned history(std::uint64_t tick, std::uint8_t *dst, unsigned bytes)
     {
         if (tick > current || current - tick >= window || !dst || bytes < frameBytes)

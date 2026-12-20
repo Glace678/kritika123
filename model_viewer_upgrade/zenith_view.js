@@ -143,6 +143,7 @@ class GeometryViewport {
     const locations = PREVIEW_UNIFORMS.map(name => [name, gl.getUniformLocation(this.program, name)]);
     this.uniform = Object.fromEntries(locations);
     this.authorTexture = null;
+    this.pageSuspended = false;
     this.facePass = null;
     this.faceError = '';
     this.vao = gl.createVertexArray();
@@ -249,7 +250,26 @@ class GeometryViewport {
     }
   }
 
+  reclaimIdleOptics() {
+    if (this.detached || !byId('optic-idle-reclaim').checked) {
+      return false;
+    }
+    if (!this.pageSuspended && !document.hidden && state.scene === 'mesh') {
+      return false;
+    }
+    if (this.optics) {
+      this.optics.resetHistory();
+      this.optics.releaseScene();
+    }
+    this.canvas.dataset.temporalHistory = 'off';
+    byId('optic-report').value = '闲置光学附件已释放；回到三维视图时重建。';
+    return true;
+  }
+
   draw() {
+    if (this.reclaimIdleOptics()) {
+      return;
+    }
     const profile = byId('optic-profile');
     const studio = byId('studio-camera').checked;
     if (!this.detached) {
@@ -1329,6 +1349,7 @@ async function switchScene(scene) {
   byId('mesh-tab').setAttribute('aria-pressed', active.toString());
   byId('face-tab').setAttribute('aria-pressed', (!active).toString());
   painter?.frameLoop?.sync();
+  painter?.reclaimIdleOptics();
   if (active) {
     renderMesh();
     return;
@@ -1722,8 +1743,22 @@ function installFrameLoop(view) {
   document.addEventListener('visibilitychange', () => {
     view.optics?.resetHistory();
     view.frameLoop.sync();
+    if (byId('optic-idle-reclaim').checked && !view.reclaimIdleOptics()) {
+      view.draw();
+    }
   });
-  window.addEventListener('pagehide', () => view.frameLoop.stop());
+  window.addEventListener('pagehide', () => {
+    view.pageSuspended = true;
+    view.frameLoop.stop();
+    view.reclaimIdleOptics();
+  });
+  window.addEventListener('pageshow', () => {
+    view.pageSuspended = false;
+    if (byId('optic-idle-reclaim').checked && !view.reclaimIdleOptics()) {
+      view.frameLoop.sync();
+      view.draw();
+    }
+  });
   view.canvas.addEventListener('webglcontextlost', () => view.frameLoop.stop());
 }
 
@@ -1784,7 +1819,7 @@ function controls() {
     painter?.draw();
   });
   for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget',
-    'optic-orbit', 'optic-horizon']) {
+    'optic-orbit', 'optic-horizon', 'optic-idle-reclaim']) {
     byId(key).addEventListener('change', () => painter?.draw());
   }
   for (const key of ['azimuth', 'softness', 'field']) {

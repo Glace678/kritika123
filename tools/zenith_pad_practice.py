@@ -218,7 +218,7 @@ def live_rumble(rumble, feedback, seat, batch, report):
 
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
-    opponent=None, sound=None, complete=False, camera=None, style=None, bot=None
+    opponent=None, sound=None, complete=False, camera=None, style=None, bot=None, probe=None
 ):
     accept_defense = getattr(bot, "accepted", None)
     previous, _ = snapshot(native, handle, 0)
@@ -239,6 +239,10 @@ def play(
         if not native.kpu_duel_step(handle, word, other_word):
             raise ValueError(f"practice rejected frame {tick}")
         current, digest = snapshot(native, handle, tick)
+        if probe is not None:
+            current["strikeProbe"] = probe.read(handle, previous, current)
+            if current["strikeProbe"]:
+                report["strikeProbe"] = current["strikeProbe"]
         if accept_defense is not None:
             accept_defense(previous, current)
         report["tick"] = tick
@@ -277,7 +281,7 @@ def play(
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
     opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None,
-    shoulder=False
+    shoulder=False, probe=None
 ):
     from zenith_round_replay import SCHEMA, capture_round
 
@@ -294,7 +298,7 @@ def practice(
         with room(api.library, seats) as handle:
             data, restarting = play(api.library, handle, participant, source, feedback, rumble, observer,
                                     opponent=opponent, sound=sound, complete=complete, camera=camera,
-                                    style=style, bot=bot)
+                                    style=style, bot=bot, probe=probe)
         if not restarting:
             break
         if not restart or complete:

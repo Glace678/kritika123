@@ -30,6 +30,19 @@ KpuDuel *kpu_duel_create(uint64_t first, uint64_t second, uint32_t mode);
 int kpu_duel_step(KpuDuel *duel, uint32_t first, uint32_t second);
 int kpu_duel_correct(KpuDuel *duel, uint64_t tick, uint64_t uid, uint32_t input);
 uint32_t kpu_duel_history(KpuDuel *duel, uint64_t tick, uint8_t *dst, uint32_t bytes);
+#if !defined(_WIN32)
+// 本地只读检查：结束与起点相等表示原判定只看这一点。失败不写输出。
+typedef struct KpuDuelSpan
+{
+    uint64_t first_tick;
+    uint64_t last_tick;
+    double relative_from[3];
+    double relative_to[3];
+    double time[3]; // lo, hi, closest；只在 flags 的第一位为 1 时有效。
+    uint32_t flags; // 竖直相交=1，几何相交=2，本样本防护=4。
+} KpuDuelSpan;
+int kpu_duel_strike_span(const KpuDuel *duel, uint32_t seat, uint32_t age, KpuDuelSpan *out);
+#endif
 void kpu_duel_release(KpuDuel *duel);
 
 // 可选记录：仅开局前安装；并发读者必须在释放前退出。1..600 取末尾，0 取自动捕获的首个终局片段。

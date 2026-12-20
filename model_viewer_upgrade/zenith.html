@@ -152,6 +152,8 @@
 <label>光学渲染附件上限 <select id="optic-target-budget"><option value="0">不限（默认）</option>
 <option value="12">12 MiB</option><option value="24">24 MiB</option><option value="48">48 MiB</option></select></label>
 <p>仅限制光学 FBO 名义字节；不包括画布和其他纹理，非驱动显存读数。</p>
+<label>非三维视图或页面隐藏时释放光学附件 <input id="optic-idle-reclaim" type="checkbox"></label>
+<p>回到三维时重建；不会保留旧时序历史。不清理作者纹理或统计驱动显存。</p>
 <label>时序历史（默认仅静止视角） <input id="optic-temporal" type="checkbox"></label>
 <label>本机作者刚体平移重投影 <input id="optic-shift-mode" type="checkbox"></label>
 <label>刚体横移（归一化坐标） <input id="optic-shift" type="range" min="-.3" max=".3" step=".01" value="0"></label>

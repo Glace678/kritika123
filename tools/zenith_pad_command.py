@@ -24,6 +24,7 @@ from zenith_pad_page import select_page
 from zenith_pad_practice import RESTART, practice
 from zenith_pad_rumble import rumble_output
 from zenith_pad_sdl import open_device, poll_devices, runtime
+from zenith_pad_strike_probe import StrikeProbe
 from zenith_pad_window import arena_output, capture_seats, screen
 from zenith_physics import bind, integer
 from zenith_physics_duel import owners
@@ -381,6 +382,9 @@ def convert(args):
     people, skills, info = load_profile(args)
     second = opponent_profile(args)
     complete = complete_match(args, second)
+    strike_probe = getattr(args, "strike_probe", False)
+    if strike_probe and (complete or args.input is not None or not args.arena or ghost_source is not None):
+        raise ValueError("--strike-probe needs a live ordinary local --arena")
     if getattr(args, "adaptive_bot", False) and not getattr(args, "practice_bot", False):
         raise ValueError("adaptive movement requires --practice-bot")
     if getattr(args, "practice_tactics", False):
@@ -408,6 +412,7 @@ def convert(args):
         check_restart(args, second, complete)
     config = settings(args)
     table = bind(args.library)
+    probe = StrikeProbe(table.library) if strike_probe else None
     ghost = None
     if ghost_source is not None:
         loader, arguments = ghost_source
@@ -416,7 +421,7 @@ def convert(args):
         events, descriptor, rumble, observer, sound, camera, style_view, bot = bundle
         result = practice(table, people, skills, events, config, rumble, observer,
                           opponent_skills=second, sound=sound, complete=complete, camera=camera,
-                          restart=restart, style_view=style_view, bot=bot, shoulder=shoulder)
+                          restart=restart, style_view=style_view, bot=bot, shoulder=shoulder, probe=probe)
     result["source"] = descriptor
     result["page"] = info
     if complete:
@@ -489,6 +494,7 @@ def register(subparsers):
     parser.add_argument("--practice-tactics", action="store_true",
                         help="let the local bot guard in response to past visible casts")
     parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
+    parser.add_argument("--strike-probe", action="store_true", help="show actual local zero-lag strike checks")
     parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
     parser.add_argument("--parry-shoulder", action="store_true", help="opt in to right-shoulder local parry")
     parser.add_argument("--ghost-round", type=Path, help="verified complete local ordinary round export")

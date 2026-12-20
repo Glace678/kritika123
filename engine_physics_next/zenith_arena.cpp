@@ -122,6 +122,44 @@ extern "C" uint32_t kpu_duel_history(KpuDuel *duel, uint64_t tick, uint8_t *dst,
     return duel->room.history(tick, dst, bytes);
 }
 
+#if !defined(_WIN32)
+namespace
+{
+void relativeToCaster(const zenith::duel::Frame &frame, unsigned seat, double *xyz)
+{
+    const auto &source = seat == 0 ? frame.left : frame.right;
+    const auto &target = seat == 0 ? frame.right : frame.left;
+    xyz[0] = target.x - source.x;
+    xyz[1] = target.y - source.y;
+    xyz[2] = target.z - source.z;
+}
+} // namespace
+
+extern "C" int kpu_duel_strike_span(const KpuDuel *duel, uint32_t seat, uint32_t age, KpuDuelSpan *out)
+{
+    const ControlWord ieee;
+    zenith::duel::Frame pair[2];
+    if (!duel || !out || !duel->room.castSegment(seat, age, pair))
+    {
+        return 0;
+    }
+    KpuDuelSpan view{};
+    view.first_tick = pair[0].tick;
+    view.last_tick = pair[1].tick;
+    relativeToCaster(pair[0], seat, view.relative_from);
+    relativeToCaster(pair[1], seat, view.relative_to);
+    const auto span = zenith::duel::measureOverlap(pair[0], pair[1]);
+    view.time[0] = span.lo;
+    view.time[1] = span.hi;
+    view.time[2] = span.at;
+    const auto &target = seat == 0 ? pair[1].right : pair[1].left;
+    view.flags = static_cast<unsigned>(span.vertical)
+        | (static_cast<unsigned>(span.matched) << 1) | (static_cast<unsigned>(target.protectedNow()) << 2);
+    *out = view;
+    return 1;
+}
+#endif
+
 extern "C" void kpu_duel_release(KpuDuel *duel)
 {
     if (duel)

@@ -222,7 +222,16 @@ inline void move(Frame &frame, unsigned mode)
 inline constexpr double HitRadius = 1.8;
 inline constexpr double HitHalfHeight = 1.4;
 
-inline bool overlap(const Frame &start, const Frame &end)
+struct OverlapSpan
+{
+    double lo = 0;
+    double hi = 1;
+    double at = 0;
+    bool vertical = false;
+    bool matched = false;
+};
+
+inline OverlapSpan measureOverlap(const Frame &start, const Frame &end)
 {
     const double h = start.right.y - start.left.y;
     const double dh = (end.right.y - end.left.y) - h;
@@ -236,12 +245,12 @@ inline bool overlap(const Frame &start, const Frame &end)
         hi = std::min(hi, std::max(enter, leave));
         if (lo > hi)
         {
-            return false;
+            return {lo, hi};
         }
     }
     else if (std::abs(h) > HitHalfHeight)
     {
-        return false;
+        return {};
     }
     double x = start.right.x - start.left.x;
     double z = start.right.z - start.left.z;
@@ -252,6 +261,11 @@ inline bool overlap(const Frame &start, const Frame &end)
     const double at = std::min(hi, std::max(lo, nearest));
     x += at * dx;
     z += at * dz;
-    return x * x + z * z <= HitRadius * HitRadius;
+    return {lo, hi, at, true, x * x + z * z <= HitRadius * HitRadius};
+}
+
+inline bool overlap(const Frame &start, const Frame &end)
+{
+    return measureOverlap(start, end).matched;
 }
 } // namespace zenith::duel

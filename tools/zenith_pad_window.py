@@ -11,6 +11,7 @@ from zenith_duel_axes import world_xyz
 from zenith_pad_camera import glyph
 from zenith_pad_ground_cue import draw as draw_ground_cue
 from zenith_pad_projection import edges, visible_edges
+from zenith_pad_strike_probe import paint_strike
 from zenith_pad_sdl import bind, Disconnected, on_main, poll_devices
 
 VIDEO = 0x20
@@ -154,6 +155,7 @@ class ArenaView:
         self.warning_bounds = None
         self.warning_camera = None
         self.ground_cue = False
+        self.strike_caption = ""
         self.mount = None
 
     def color(self, rgb):
@@ -235,6 +237,17 @@ class ArenaView:
         self.box(398, 36, 4, 3, (255, 243, 189))
         return True
 
+    def strike_points(self, snapshot, frame):
+        if snapshot["tick"] == 1:
+            self.strike_caption = ""
+        if "strikeProbe" not in snapshot:
+            return
+        for row in snapshot["strikeProbe"]:
+            paint_strike(self, snapshot, frame, row)
+        if snapshot["strikeProbe"]:
+            outcomes = "/".join(row["outcome"] for row in snapshot["strikeProbe"])
+            self.strike_caption = f" | Checked point t{snapshot['tick']}: {outcomes}"
+
     def draw(self, snapshot, frame=None):
         on_main()
         if self.window.closed:
@@ -268,11 +281,12 @@ class ArenaView:
         if frame is not None:
             for item in frame["sprites"]:
                 glyph(self, item)
-        data_label = ""
+        self.strike_points(snapshot, frame)
+        data_label = self.strike_caption
         if self.frame_data is not None:
             self.frame_data.take(snapshot, self.window.focused())
             self.frame_data.draw(self)
-            data_label = self.frame_data.caption()
+            data_label += self.frame_data.caption()
         course = getattr(self.bot, "caption", None)
         if course is not None:
             data_label += course()
