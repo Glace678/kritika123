@@ -118,16 +118,32 @@ def course_neutral_epoch(device, window, descriptor):
     return None
 
 
-def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
-    devices = (device, opponent) if opponent is not None else (device,)
-    mount_switch = getattr(window, "mount_switch", None)
-    restart = StartEdges(devices) if descriptor.get("restartOnStart") else None
-    if descriptor.get("parryShoulder", False):
-        for seat in devices:
-            seat.parry_enabled = True
-    initial = start_seats(devices, window)
-    complete = descriptor.get("complete_local_match", False)
-    total = 0
+def released_branch_controls(devices, window, restart, descriptor):
+    try:
+        batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
+    except Disconnected:
+        descriptor["stopped"] = "controller-disconnected-or-remapped"
+        return None
+    if any(event[-1] for batch in batches for event in batch[1:-1]) or any(restart.held):
+        return None
+    return batches
+
+
+def branch_interrupted(branch, window, descriptor):
+    if not branch or (not window.focus_lost and window.focused() and "stopped" not in descriptor):
+        return False
+    descriptor.setdefault("stopped", "branch-focus-lost")
+    return True
+
+
+def start_branch(descriptor, branch, fresh, index):
+    if not branch or not fresh or index < branch or "branchTriggered" in descriptor:
+        return False
+    descriptor["branchTriggered"] = True
+    return True
+
+
+def scheduled_frames(ticks):
     start = time.perf_counter_ns()
     for index in range(ticks):
         scheduled = start + index * 1_000_000_000 // 60
@@ -136,6 +152,22 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
             time.sleep(remaining / 1e9)
         if time.perf_counter_ns() - scheduled > 250_000_000:
             raise RuntimeError("practice clock overrun")
+        yield index
+
+
+def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
+    devices = (device, opponent) if opponent is not None else (device,)
+    mount_switch = getattr(window, "mount_switch", None)
+    branch = descriptor.get("branchOnStart")
+    restart = StartEdges(devices) if descriptor.get("restartOnStart") or branch else None
+    handoff = False
+    if descriptor.get("parryShoulder", False):
+        for seat in devices:
+            seat.parry_enabled = True
+    initial = start_seats(devices, window)
+    complete = descriptor.get("complete_local_match", False)
+    total = 0
+    for index in scheduled_frames(ticks):
         changes = capture_seats(window, devices, descriptor)
         if complete and (window.focus_lost or not window.focused() or "stopped" in descriptor):
             raise ValueError("local practice interrupted: no tape or score")
@@ -152,9 +184,20 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
             focused = window.focused() and not window.focus_lost and "stopped" not in descriptor
             down = focused and bool(device.lib.SDL_GameControllerGetButton(device.handle, LEFT_STICK))
             mount_switch.toggle_button(down, focused)
+        if branch_interrupted(branch, window, descriptor):
+            break
+        if handoff:
+            batches = released_branch_controls(devices, window, restart, descriptor)
+            if batches is None:
+                continue
+            handoff = False
         if restart is not None:
             batches, fresh = restart.filter(batches)
-            if fresh and index and window.focused() and "stopped" not in descriptor:
+            if start_branch(descriptor, branch, fresh, index):
+                handoff = True
+                yield RESTART, 0
+                continue
+            if not branch and fresh and index and window.focused() and "stopped" not in descriptor:
                 batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
                 if hasattr(window, "frame_data"):
                     window.frame_data.clear()
@@ -231,6 +274,9 @@ def live_descriptor(args, version, complete):
         descriptor["complete_local_match"] = True
     if getattr(args, "restart_on_start", False):
         descriptor["restartOnStart"] = True
+    branch = getattr(args, "branch_on_start", None)
+    if branch is not None:
+        descriptor["branchOnStart"] = branch
     return descriptor
 
 
@@ -525,14 +571,25 @@ def convert(args):
     return result
 
 
+def select_mode(args):
+    if getattr(args, "branch_on_start", None) is not None:
+        from zenith_pad_live_branch import live_branch
+
+        return live_branch(args)
+    return convert(args)
+
+
 def run(args):
     try:
         if args.output.exists() or args.output.is_symlink():
             raise ValueError("use an unused output path")
-        result = convert(args)
+        result = select_mode(args)
         data = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(data + "\n")
+        if result.get("schema") == "zenith-live-same-window-branch-v1":
+            print(json.dumps(dict(source="local-native-branch", branched=result["branch"] is not None)))
+            return 0
         if result.get("schema") == "zenith-live-local-fork-v1":
             print(json.dumps(dict(source="local-native-fork", tick=result["seed"]["tick"],
                                   ticks=len(result["frames"]), interrupted=result["interrupted"])))
@@ -611,6 +668,8 @@ def register(subparsers):
                         help="restart local dual-controller, defense course or ordinary ghost round")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
     fork_arguments(parser)
+    parser.add_argument("--branch-on-start", type=int, metavar="TICK",
+                        help="unranked dual arena: press Start to branch once from this accepted tick")
     parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
     parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
     parser.add_argument("--mount-switch", action="store_true",

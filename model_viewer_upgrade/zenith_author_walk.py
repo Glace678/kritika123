@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from zenith_floor_dual import ascending
 from zenith_floor_topology import MAX_VERTICES, boundary_indices, cubical, morse
 from zenith_explore_layout import (
     center_mm, decode_tabs, encode_tabs, load, projected, stride, verified_graph, wall_map,
@@ -70,10 +71,11 @@ def topology_marks(floor, graph, source):
 
 def basin_forest(floor, graph):
     if len(floor.floors) > MAX_VERTICES:
-        return None, None
+        return None, None, None
     edges = {(cell, target) for cell, others in graph.items() for target in others if cell < target}
     cells = cubical(floor, edges)
-    pairs, critical = morse(cells, boundary_indices(cells))
+    boundaries = boundary_indices(cells)
+    pairs, critical = morse(cells, boundaries)
     following = {}
     for low, high in pairs:
         vertex, edge = cells[low], cells[high]
@@ -88,7 +90,8 @@ def basin_forest(floor, graph):
         following[source] = dest
     roots = {cells[index].corners[0] for index in critical if cells[index].dimension == 0}
     saddles = [cells[index].corners for index in critical if cells[index].dimension == 1]
-    return following, separatrices(saddles, following, roots, graph)
+    down = separatrices(saddles, following, roots, graph)
+    return following, down, ascending(cells, boundaries, pairs, critical)
 
 
 def descent(start, following):
@@ -154,7 +157,7 @@ def paired_selection(data, source_path, source_sha, stage, sector, origin, enabl
         floor, graph, info, _ = selection(decode_tabs(encoded), digest, stage, sector, origin)
         info["topology"] = topology_marks(floor, graph, source)
         info["canOpen"] = "open" in pairs
-        following, info["separatrix"] = basin_forest(floor, graph)
+        following, info["separatrix"], info["dualAscent"] = basin_forest(floor, graph)
         info["canBasin"] = following is not None
         result[mode] = floor, graph, info, following
     return result

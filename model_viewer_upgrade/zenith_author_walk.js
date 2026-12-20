@@ -19,6 +19,9 @@ const basinReport = document.querySelector("#walk-basin-report");
 const separatrixToggle = document.querySelector("#walk-separatrix");
 const separatrixOptions = document.querySelector("#walk-separatrix-options");
 const separatrixReport = document.querySelector("#walk-separatrix-report");
+const ascentToggle = document.querySelector("#walk-ascent");
+const ascentOptions = document.querySelector("#walk-ascent-options");
+const ascentReport = document.querySelector("#walk-ascent-report");
 const colors = {gate:"#a72237", warp:"#833eac", drop:"#1e2731", "interior-visual":"#bb5618"};
 let mode = "";
 let world = null;
@@ -52,6 +55,9 @@ function clear() {
     separatrixToggle.checked = false;
     separatrixOptions.hidden = true;
     separatrixReport.value = "";
+    ascentToggle.checked = false;
+    ascentOptions.hidden = true;
+    ascentReport.value = "";
     delete status.dataset.cell;
     delete status.dataset.layout;
 }
@@ -138,6 +144,51 @@ function drawSeparatrices() {
     separatrixReport.value = "有两个不同临界根的临界边 " + layer.total + " · 显示 " + layer.edges.length;
 }
 
+function dualPoint(cells) {
+    const x = cells.reduce((sum, cell) => sum + cell % world.width + .5, 0);
+    const y = cells.reduce((sum, cell) => sum + Math.floor(cell / world.width) + .5, 0);
+    return [x * canvas.width / (world.width * cells.length),
+        y * canvas.height / (world.height * cells.length)];
+}
+
+function drawAscentBranch(branch) {
+    const route = branch.points.map(dualPoint);
+    pixels.strokeStyle = "#00a2ab";
+    pixels.lineWidth = 4;
+    pixels.beginPath();
+    pixels.moveTo(...route[0]);
+    for (const point of route.slice(1)) {
+        pixels.lineTo(...point);
+    }
+    pixels.stroke();
+    const [x, y] = route.at(-1);
+    pixels.fillStyle = branch.endpoint === "critical-face" ? "#df699e" : "#eef4fc";
+    pixels.fillRect(x - 3, y - 3, 6, 6);
+}
+
+function drawAscent() {
+    const layer = world.dualAscent;
+    if (!layer || !ascentToggle.checked) {
+        ascentReport.value = "";
+        return;
+    }
+    let maxima = 0;
+    let boundaries = 0;
+    for (const {branches, boundarySides} of layer.edges) {
+        boundaries += boundarySides;
+        for (const branch of branches) {
+            drawAscentBranch(branch);
+            if (branch.endpoint === "critical-face") {
+                ++maxima;
+            } else {
+                ++boundaries;
+            }
+        }
+    }
+    ascentReport.value = "临界边 " + layer.total + "（显示 " + layer.edges.length + "） · 临界面终点 "
+        + maxima + "／边界终点或缺侧 " + boundaries;
+}
+
 function draw(result) {
     pixels.clearRect(0, 0, canvas.width, canvas.height);
     for (const cell of world.cells) {
@@ -150,6 +201,7 @@ function draw(result) {
         tile(basin.root, "#3159ad");
     }
     drawSeparatrices();
+    drawAscent();
     tile(actor, "#16a077");
     drawTopology();
     status.dataset.cell = actor;
@@ -202,6 +254,7 @@ async function start(requested = "") {
             topologyOptions.hidden = !layout.canOpen;
             basinOptions.hidden = !layout.canBasin;
             separatrixOptions.hidden = !layout.separatrix;
+            ascentOptions.hidden = !layout.dualAscent;
             topologyToggle.checked = mode === "/open";
             actor = layout.start;
             directions.hidden = false;
@@ -246,6 +299,11 @@ topologyToggle.addEventListener("change", () => start(topologyToggle.checked ? "
 document.querySelector("#stop").addEventListener("click", clear);
 basinToggle.addEventListener("change", requestBasin);
 separatrixToggle.addEventListener("change", () => {
+    if (world) {
+        repaintBasin();
+    }
+});
+ascentToggle.addEventListener("change", () => {
     if (world) {
         repaintBasin();
     }

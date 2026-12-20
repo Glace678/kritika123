@@ -21,7 +21,13 @@
 <label><input type="checkbox" id="walk-separatrix">显示到两个不同临界点的下降支路</label>
 <output id="walk-separatrix-report" role="status"></output>
 <p>金色是离散临界边；两色线只沿已核验通道。等高格以格号定序，不是地形坡度。
-没有验证上升支路，也不改变通行。</p>
+下降层不改变通行。</p>
+</div>
+<div id="walk-ascent-options" hidden>
+<label><input type="checkbox" id="walk-ascent">显示二维方格的对偶上升支路</label>
+<output id="walk-ascent-report" role="status"></output>
+<p>青线连接原方格中心及匹配边；粉终点为临界面，浅灰终点为边界。
+“上升”指对偶梯度方向，不指坡度或垂直高度，不改变通行。</p>
 </div>
 <canvas id="walk" width="640" height="360" aria-label="当前位置"></canvas>
 <p><a href="/zenith">工坊</a></p>

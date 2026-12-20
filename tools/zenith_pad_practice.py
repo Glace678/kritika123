@@ -226,15 +226,18 @@ def practice_opponent(bot, opponent, previous, pad, tick, word, other, report):
 
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
-    opponent=None, sound=None, complete=False, camera=None, style=None, bot=None, probe=None
+    opponent=None, sound=None, complete=False, camera=None, style=None, bot=None, probe=None, prefix=None
 ):
     accept_defense = getattr(bot, "accepted", None)
-    previous, _ = snapshot(native, handle, 0)
+    checkpoint = prefix
+    if checkpoint is None:
+        checkpoint = snapshot(native, handle, 0)
+    previous, _ = checkpoint
     observations = []
     frames = []
     digests = []
     restarting = False
-    for tick, (batch, other) in enumerate(sources, 1):
+    for tick, (batch, other) in enumerate(sources, previous["tick"] + 1):
         if batch is RESTART:
             restarting = True
             break
@@ -272,7 +275,7 @@ def play(
         digests.append(digest)
         frames.append([word, other_word])
         previous = current
-    if not frames:
+    if not frames and prefix is None:
         raise ValueError("empty practice stream")
     result = dict(frames=frames, sha256_by_tick=digests, observations=observations, last=previous)
     if style is not None:
