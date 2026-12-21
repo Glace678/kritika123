@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>六位房码卡</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <p><a href="/zenith">返回工坊</a></p>
+    <h1>六位房码卡</h1>
+    <p>复制给已有角色会话使用，不会替你登录、自动入场或向陌生地址连接。</p>
+    <label
+      >朋友发来的 6 位房码
+      <input
+        id="code"
+        autocomplete="off"
+        maxlength="6"
+        autocapitalize="characters"
+        spellcheck="false"
+    /></label>
+    <button id="copy" disabled>复制入队命令</button>
+    <p><output id="state" aria-live="polite">请填写 6 位房间码。</output></p>
+    <p>
+      真正的准备灯和延迟以服务端返回为准；没有测量时显示“?”，不能把回环延迟写成跨地域延迟。
+    </p>
+  </main>
+  <script src="room.js"></script>
+</html>

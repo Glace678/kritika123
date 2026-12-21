@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 from contextlib import ExitStack
+import p18_room_link
 import p18_motion_view
 import p18_acoustic_view
 import p18_replay_view
@@ -71,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_motion_view.get(self):
+        if p18_room_link.get(self) or p18_motion_view.get(self):
             return
         if p18_acoustic_view.get(self) or p18_replay_view.get(self):
             return

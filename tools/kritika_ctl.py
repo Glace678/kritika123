@@ -11,6 +11,7 @@ import sqlite3
 import sys
 
 from common import p18_files, p18_language
+from common.p18_save_vault import register as save_command
 from common.p18_motion_room import register as motion_command
 from common.p18_acoustic_command import register as acoustic_command
 from common.p18_build_book import register as build_book_command
@@ -76,6 +77,7 @@ def main():
     build_book_command(commands)
     acoustic_command(commands)
     motion_command(commands)
+    save_command(commands)
     map_render_command(commands)
     froxel_command(commands)
     radiance_command(commands)
