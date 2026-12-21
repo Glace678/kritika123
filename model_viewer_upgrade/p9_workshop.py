@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+import p18_viseme_view
 import p18_sixway_view
 import p18_sparring_host
 import p18_sparring_routes
@@ -38,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, data, kind, status=200, download=None):
+    def reply(self, data, kind, status=200, download=None, extra_headers=()):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -51,6 +52,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         if download is not None:
             self.send_header("Content-Disposition", 'attachment; filename="' + download + '"')
+        for name, value in extra_headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -64,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_sixway_view.get(self) or p18_sparring_routes.get(self):
+        if p18_viseme_view.get(self) or p18_sixway_view.get(self) or p18_sparring_routes.get(self):
             return
         if p18_workshop_tuning.get(self) or p18_touch_practice.get(self):
             return
@@ -216,6 +219,7 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_viseme_view.options(parser)
     p18_sixway_view.options(parser)
     p18_sparring_host.options(parser)
     p18_workshop_tuning.options(parser)
@@ -296,6 +300,7 @@ def main():
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
     with app:
         try:
+            app.p18_voice = p18_viseme_view.configure(args.p18_viseme_preview)
             app.p18_sixway = p18_sixway_view.configure(args.p18_sixway_atlas)
             app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
         except (OSError, ValueError, RuntimeError, KeyError) as error:

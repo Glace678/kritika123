@@ -15,6 +15,7 @@ from common.p18_pet_expedition import register as pet_command
 from common.p18_npc_codex import register as npc_command
 from common.p18_render_schedule import register as map_render_command
 from common.p18_froxel_render import register as froxel_command
+from common.p18_viseme_bake import register as viseme_command
 from common.p18_sixway_render import register as sixway_command
 from common.p18_radiance_render import register as radiance_command
 from common.p18_asset_commands import asset_commands
@@ -69,6 +70,7 @@ def main():
     froxel_command(commands)
     radiance_command(commands)
     sixway_command(commands)
+    viseme_command(commands)
     args = parser.parse_args()
     try:
         result = args.run(args)
