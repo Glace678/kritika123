@@ -247,7 +247,7 @@ internal static partial class Program
             {
                 try
                 {
-                    tray = CreateTray(baseDir);
+                    tray = CreateTray(baseDir, gameProc);
                 }
                 catch (InvalidOperationException)
                 {

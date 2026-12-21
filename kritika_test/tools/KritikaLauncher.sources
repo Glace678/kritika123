@@ -30,3 +30,4 @@ Launcher/WindowsPowerPolicy.cs
 Launcher/XmlConfigPatcher.cs
 Launcher/PlayerVideoChoices.cs
 Launcher/PlayerSettingsWindow.cs
+Launcher/InGameSettingsAccess.cs

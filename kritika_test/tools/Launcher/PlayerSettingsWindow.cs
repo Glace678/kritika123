@@ -57,6 +57,7 @@ internal sealed class PlayerSettingsWindow : Form
         var save = new Button { Text = "保存", AutoSize = true };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
         save.Click += Save;
+        cancel.Click += delegate { Close(); };
         int row = grid.RowCount++;
         grid.Controls.Add(save, 0, row);
         grid.Controls.Add(cancel, 1, row);
@@ -91,6 +92,7 @@ internal sealed class PlayerSettingsWindow : Form
         {
             PlayerVideoChoices.Write(root, selected);
             DialogResult = DialogResult.OK;
+            Close();
         }
         catch (IOException error) { MessageBox.Show(this, error.Message, "保存失败"); }
         catch (UnauthorizedAccessException error) { MessageBox.Show(this, error.Message, "保存失败"); }

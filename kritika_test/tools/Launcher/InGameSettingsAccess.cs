@@ -1,0 +1,162 @@
+// 【职责】玩家主动开启后，在自己启动的游戏窗口前打开独立的原生设置窗。
+// 【入口】启动器托盘勾选，然后在游戏内按 Ctrl+Shift+F10；默认不注册热键、不显示窗口。
+// 【边界】不用注入、输入钩子或读取游戏进程。离开游戏前台即释放注册；选择下次启动才应用。
+// 【复核】Win11 窗口/无边框下检查焦点、占键提示、取消和关闭游戏后释放。
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using System.Xml;
+
+namespace KritikaOfflineLauncher
+{
+internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
+{
+    private const int HotKeyId = 19;
+    private const int HotKeyMessage = 0x0312;
+    private readonly Process game;
+    private readonly NotifyIcon tray;
+    private readonly string root;
+    private readonly ToolStripMenuItem toggle;
+    private readonly Timer poll = new Timer();
+    private PlayerSettingsWindow window;
+    private bool registered;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr handle, int id, uint modifiers, uint key);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr handle, int id);
+
+    internal static void Attach(NotifyIcon tray, Process game, string root)
+    {
+        var access = new InGameSettingsAccess(tray, game, root);
+        tray.Disposed += delegate { access.Dispose(); };
+    }
+
+    private InGameSettingsAccess(NotifyIcon icon, Process launchedGame, string directory)
+    {
+        tray = icon;
+        game = launchedGame;
+        root = directory;
+        toggle = new ToolStripMenuItem("游戏内打开画面设置：Ctrl+Shift+F10（本次启用）");
+        toggle.CheckOnClick = true;
+        toggle.CheckedChanged += delegate { SetEnabled(); };
+        tray.ContextMenuStrip.Items.Add(toggle);
+        poll.Interval = 250;
+        poll.Tick += delegate { TrackFocus(); };
+    }
+
+    private void SetEnabled()
+    {
+        poll.Enabled = toggle.Checked;
+        if (!toggle.Checked)
+        {
+            ReleaseKey();
+            return;
+        }
+        if (Handle == IntPtr.Zero)
+        {
+            var parameters = new CreateParams();
+            parameters.Parent = new IntPtr(-3); // HWND_MESSAGE: receives just its registered chord
+            CreateHandle(parameters);
+        }
+        TrackFocus();
+    }
+
+    private bool GameInFront()
+    {
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        uint owner;
+        if (foreground == IntPtr.Zero || game.HasExited)
+        {
+            return false;
+        }
+        NativeMethods.GetWindowThreadProcessId(foreground, out owner);
+        return owner == (uint)game.Id;
+    }
+
+    private void TrackFocus()
+    {
+        if (!GameInFront())
+        {
+            ReleaseKey();
+            return;
+        }
+        if (registered)
+        {
+            return;
+        }
+        registered = RegisterHotKey(Handle, HotKeyId, 0x0002 | 0x0004, (uint)Keys.F10);
+        if (!registered)
+        {
+            toggle.Checked = false;
+            tray.ShowBalloonTip(2500, "热键不可用", "系统未分配该组合键；仍可使用托盘画面设置。", ToolTipIcon.Info);
+        }
+    }
+
+    private void ReleaseKey()
+    {
+        if (registered)
+        {
+            UnregisterHotKey(Handle, HotKeyId);
+            registered = false;
+        }
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId && GameInFront())
+        {
+            OpenWindow();
+            return;
+        }
+        base.WndProc(ref message);
+    }
+
+    private void OpenWindow()
+    {
+        try
+        {
+            if (window == null || window.IsDisposed)
+            {
+                window = new PlayerSettingsWindow(root);
+                window.ShowInTaskbar = false;
+                window.StartPosition = FormStartPosition.CenterScreen;
+                window.Show(new GameOwner(NativeMethods.GetForegroundWindow()));
+            }
+            window.Activate();
+        }
+        catch (IOException error) { Warn(error); }
+        catch (UnauthorizedAccessException error) { Warn(error); }
+        catch (FormatException error) { Warn(error); }
+        catch (XmlException error) { Warn(error); }
+    }
+
+    private void Warn(Exception error)
+    {
+        tray.ShowBalloonTip(2500, "未能打开画面设置", error.Message, ToolTipIcon.Warning);
+    }
+
+    public void Dispose()
+    {
+        poll.Dispose();
+        ReleaseKey();
+        if (window != null)
+        {
+            window.Dispose();
+        }
+        if (Handle != IntPtr.Zero)
+        {
+            DestroyHandle();
+        }
+    }
+
+    private sealed class GameOwner : IWin32Window
+    {
+        public IntPtr Handle { get; private set; }
+        public GameOwner(IntPtr handle) { Handle = handle; }
+    }
+}
+}
