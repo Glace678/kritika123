@@ -114,9 +114,10 @@ def install_package(game_root, package, expected, backups, apply=False):
 
 
 def validated_assets(package, meta):
-    from .p18_stock_assets import permitted_stock
     allowed = {"shaders/" + n + "." + ext for n in PASSES for ext in ("dxil", "spv", "msl")}
     if meta["kind"] in {"stock-resource-workset", "stock-faithful-catalog-v2"}:
+        from .p18_stock_assets import permitted_stock
+
         allowed = permitted_stock(complete=meta["kind"] == "stock-faithful-catalog-v2")
     elif meta["kind"] != "authored-shader-outputs":
         raise ValueError("unsupported data-only package kind")

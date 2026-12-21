@@ -31,8 +31,16 @@ def digest(path):
         return hashlib.file_digest(raw, "sha256").hexdigest()
 
 
+def linklike(path):
+    if path.is_symlink():
+        return True
+    if os.name != "nt" or not path.exists():
+        return False
+    return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def regular(path):
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    if linklike(path) or (path.exists() and not path.is_file()):
         raise ValueError("expected a normal file: " + path.name)
     return digest(path) if path.exists() else None
 
@@ -43,7 +51,7 @@ def destination(root, name):
     target = root
     for part in PurePosixPath(name).parts:
         target = target / part
-        if target.is_symlink():
+        if linklike(target):
             raise ValueError("symlink in destination: " + name)
     return target
 
@@ -80,10 +88,10 @@ def journal(folder, state):
 
 def root_check(root):
     root = Path(root)
-    if root.is_symlink() or not root.is_dir():
+    if linklike(root) or not root.is_dir():
         raise ValueError("game root must be an existing ordinary directory")
     root = root.resolve()
-    if not (root / "kritika_test").is_dir() or (root / "kritika_test").is_symlink():
+    if not (root / "kritika_test").is_dir() or linklike(root / "kritika_test"):
         raise ValueError("expected the directory which contains the original kritika_test folder")
     return root
 
@@ -158,6 +166,26 @@ def validate_restore(root, folder, state):
             raise ValueError("original backup changed: " + name)
 
 
+def allowed_parents(rows):
+    parents = set()
+    for row in rows:
+        for p in PurePosixPath(row["path"]).parents:
+            if len(p.parts) > 1:
+                parents.add(p.as_posix())
+    return parents
+
+
+def remove_empty_new_dirs(root, state):
+    allowed = allowed_parents(state["files"])
+    claimed = set(state.get("new_dirs", []))
+    if not claimed.issubset(allowed):
+        raise ValueError("backup contains an unrelated directory")
+    for name in sorted(claimed, key=lambda p: (-p.count("/"), p)):
+        path = root / name
+        if path.is_dir() and not linklike(path) and next(path.iterdir(), None) is None:
+            path.rmdir()
+
+
 def restore_locked(root, folder, state):
     validate_restore(root, folder, state)
     for row in reversed(state["files"]):
@@ -170,6 +198,7 @@ def restore_locked(root, folder, state):
             put(destination(folder / "original", row["path"]), target)
         if regular(target) != row["before"]:
             raise OSError("restore verification failed: " + row["path"])
+    remove_empty_new_dirs(root, state)
     state["status"] = "restored"
     journal(folder, state)
 
@@ -194,6 +223,7 @@ def install(game_root, backups, sources, apply=False, expected=None):
         rows = prepare(root, sources, expected)
         folder = new_backup(root, backups, rows)
         state = {"version": 1, "status": "prepared", "root": str(root), "files": rows}
+        state["new_dirs"] = sorted(p for p in allowed_parents(rows) if not (root / p).exists())
         journal(folder, state)
         try:
             install_rows(root, sources, rows)

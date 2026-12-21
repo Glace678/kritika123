@@ -19,7 +19,9 @@ BASES = {
     "client": "baf830a6d78d61e7dc578cee14247126fbe04c6c",
     "server": "0aabe0998a99464988816b4735070836d23e06c5",
 }
-CASES = tuple(f"P18-G{i:02d}" for i in range(1, 61)) + tuple(f"S{i:02d}" for i in range(1, 76))
+CASES = tuple(f"P18-G{i:02d}" for i in range(1, 61)) + tuple(
+    f"S{i:02d}" for i in range(1, 76)
+)
 PHYSICAL = (
     {"P18-G36", "P18-G56", "S69"}
     | {f"P18-G{i}" for i in range(49, 53)}
@@ -82,7 +84,8 @@ def run_lint(args):
         with new_stage(args.output) as output:
             report = output / "P18_SCRIPT_INVENTORY.json"
             report.write_text(
-                json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
             )
         return result
     with new_stage(args.output) as output:
@@ -124,14 +127,24 @@ def audit_case(evidence, run, key):
     outcome = row.get("outcome")
     if outcome in ("blocked", "failed", "not_run"):
         return {"id": key, "outcome": outcome, "reason": row.get("reason", "")}
-    if outcome != "passed" or not row.get("method") or not row.get("observed"):
+    if (
+        outcome not in ("passed", "partial")
+        or not row.get("method")
+        or not row.get("observed")
+    ):
         raise ValueError("case lacks a measured observation and method")
     kind = row.get("kind")
-    if kind not in PLATFORMS or (key in PHYSICAL and kind != "physical"):
+    if kind not in PLATFORMS or (
+        outcome == "passed" and key in PHYSICAL and kind != "physical"
+    ):
         raise ValueError("evidence environment cannot support this claim")
     if kind == "physical" and not (row.get("device") and row.get("os")):
         raise ValueError("physical result lacks the exact device and OS")
-    return prove_artifacts(evidence, key, row)
+    result = prove_artifacts(evidence, key, row)
+    if outcome == "partial":
+        result["outcome"] = "reported_partial_evidence_intact"
+        result["reason"] = row.get("reason", "")
+    return result
 
 
 def prove_artifacts(evidence, key, row):
@@ -140,7 +153,9 @@ def prove_artifacts(evidence, key, row):
         raise ValueError("no independent case output or too many artifacts")
     for item in files:
         proper = evidence_file(evidence, item["path"])
-        if proper.stat().st_size == 0 or not re.fullmatch("[0-9a-f]{64}", item["sha256"]):
+        if proper.stat().st_size == 0 or not re.fullmatch(
+            "[0-9a-f]{64}", item["sha256"]
+        ):
             raise ValueError("empty output or invalid digest")
         if digest(proper) != item["sha256"]:
             raise ValueError("raw artifact changed: " + item["path"])
@@ -180,7 +195,9 @@ def verify(args):
     run = read_json(evidence, "P18_RUN.json")
     heads = {k: git(v, "rev-parse", "HEAD") for k, v in roots.items()}
     if not run.get("run_id") or run.get("heads") != heads:
-        raise ValueError("evidence for a different revision is not a final acceptance run")
+        raise ValueError(
+            "evidence for a different revision is not a final acceptance run"
+        )
     with new_stage(args.output) as output:
         lint = lint_reports(roots, output)
         records = batch_results(evidence, run)
@@ -209,11 +226,15 @@ def verify(args):
 
 
 def qa_commands(commands):
-    lint = commands.add_parser("lint-all", help="串行运行两仓真实 AST 门禁；有违规就非零退出")
+    lint = commands.add_parser(
+        "lint-all", help="串行运行两仓真实 AST 门禁；有违规就非零退出"
+    )
     lint.add_argument("--server-root", type=Path, required=True)
     lint.add_argument("--output", type=Path, required=True)
     lint.add_argument(
-        "--inventory-only", action="store_true", help="只盘点两仓 Git 脚本，不执行 AST 或终验"
+        "--inventory-only",
+        action="store_true",
+        help="只盘点两仓 Git 脚本，不执行 AST 或终验",
     )
     lint.set_defaults(run=run_lint)
     check = commands.add_parser(
