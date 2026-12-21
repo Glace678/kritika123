@@ -68,3 +68,4 @@ include prop_section.mk
 include pose_timebox.mk
 
 include shore_world.mk
+include camera_gallery.mk
