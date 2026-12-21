@@ -28,13 +28,13 @@ def blob_sources(root, pairs):
         if not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid):
             raise ValueError("invalid Git source object")
         by_oid.setdefault(oid, []).append(os.fsdecode(path))
-    with subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE) as git:
+    with subprocess.Popen(
+        ["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as git:
         try:
             for oid, paths in by_oid.items():
                 data = read_blob(git, oid)
-                for path in paths:
-                    result[path] = data
+                result.update(dict.fromkeys(paths, data))
         finally:
             git.stdin.close()
         if git.wait():
@@ -68,7 +68,9 @@ def pinned(root, ref, languages):
 
 
 def checked_index(root, languages):
-    skipped = {entry[2:] for entry in records(root, "ls-files", "-t", "-z") if entry.startswith(b"S ")}
+    skipped = {
+        entry[2:] for entry in records(root, "ls-files", "-t", "-z") if entry.startswith(b"S ")
+    }
     files, missing = {}, []
     for entry in records(root, "ls-files", "--stage", "-z"):
         meta, name = entry.split(b"\t", 1)
@@ -89,7 +91,10 @@ def checked_index(root, languages):
 def working(root, languages):
     if (root / ".git").exists():
         files = checked_index(root, languages)
-        paths = (root / os.fsdecode(n) for n in records(root, "ls-files", "--others", "--exclude-standard", "-z"))
+        paths = (
+            root / os.fsdecode(n)
+            for n in records(root, "ls-files", "--others", "--exclude-standard", "-z")
+        )
     else:
         files = {}
         paths = root.rglob("*")

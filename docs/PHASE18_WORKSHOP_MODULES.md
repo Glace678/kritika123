@@ -18,3 +18,5 @@ Linux x86_64；Debian 签名软件源 Chromium Headless 156.0.8078.159；使用�
 旧网格页请求 14 个 JS，拆分后 27 个；旧地图页 5 个，拆分后 16 个。新入口全部 HTTP 200，无页面异常。模块增加了本机 HTTP 的请求数，没有把代码可维护性改动包装成性能提升。
 
 同环境复核：`python tools/p18_workshop_parity.py --chromium <本机浏览器可执行文件> --output <新结果.json>`；可加 `--compare <旧结果.json>`。不同浏览器、驱动及物理 GPU 可能产生不同像素，不将此指纹作跨平台真机阈值。没有验证 iOS、Windows 独显、真实游戏进程、外接触觉、帧率和发热。
+
+复核时可额外指定 `--frames <尚不存在的目录>` 保存四张 PNG。私有检查点的 `P18_EVIDENCE.tar` 带逐文件 SHA-256。PNG 压缩字节摘要用于完整性，表中列的是解码 RGB 像素摘要，两者不可互换。

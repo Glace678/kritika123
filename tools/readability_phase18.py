@@ -3,13 +3,22 @@
 # 【线程模型与不变量】每次审计独立持有索引；注释、字符串里的符号不算运算符。
 # 【安全修改指南】添加规则先用最短的真反例，不缩小现有文件范围。
 """Source-level checks which complement the language-specific grammar visitors."""
+
 from collections import Counter, defaultdict
 import ast
 import re
 
 CONDITIONAL = {"conditional_expression", "ternary_expression"}
 BROAD = re.compile(r"\b(Exception|Throwable|BaseException|Error)\b|\.\.\.")
-DEFAULTS = {"return", "returnnull", "returnfalse", "return0", 'return""', "returndefault", "returnundefined"}
+DEFAULTS = {
+    "return",
+    "returnnull",
+    "returnfalse",
+    "return0",
+    'return""',
+    "returndefault",
+    "returnundefined",
+}
 
 
 def walk(root):
@@ -29,7 +38,9 @@ def statements(block):
 def catches_default(node, language):
     block = node.child_by_field_name("body")
     if block is None:
-        block = next((x for x in node.named_children if x.type in {"block", "compound_statement"}), None)
+        block = next(
+            (x for x in node.named_children if x.type in {"block", "compound_statement"}), None
+        )
     if block is None:
         return False
     children = statements(block)
@@ -37,7 +48,7 @@ def catches_default(node, language):
         return True
     if len(children) != 1 or children[0].type != "return_statement":
         return False
-    sig = node.text[:block.start_byte-node.start_byte].decode()
+    sig = node.text[: block.start_byte - node.start_byte].decode()
     broad = language == "javascript" or BROAD.search(sig) or re.fullmatch(r"\s*catch\s*", sig)
     ret = re.sub(r"[\s;]", "", children[0].text.decode())
     return bool(broad and ret in DEFAULTS)
@@ -95,30 +106,34 @@ def names_in_base(node):
 
 class EmptyInterfaces:
     """Only report uniquely named empty interfaces, never ambiguous cross-file types."""
+
     def __init__(self):
         self.declared = defaultdict(list)
         self.impl = defaultdict(set)
 
     def collect(self, path, language, tree):
-        if language not in {"java","c_sharp"}:
+        if language not in {"java", "c_sharp"}:
             return
         for node in walk(tree.root_node):
             name = name_of(node.child_by_field_name("name"))
             if node.type == "interface_declaration":
                 empty = not statements(node.child_by_field_name("body"))
-                self.declared[language,name].append((path,node.start_point.row + 1,empty))
-            if node.type != "class_declaration":
+                self.declared[language, name].append((path, node.start_point.row + 1, empty))
+            if node.type == "class_declaration":
+                self.add_implementations(path, language, node)
+
+    def add_implementations(self, path, language, node):
+        for base in node.named_children:
+            if base.type not in {"super_interfaces", "base_list"}:
                 continue
-            for base in node.named_children:
-                if base.type in {"super_interfaces","base_list"}:
-                    for parent in names_in_base(base):
-                        self.impl[language,parent].add((path,node.start_byte))
+            for parent in names_in_base(base):
+                self.impl[language, parent].add((path, node.start_byte))
 
     def report(self, output):
         for key, declarations in self.declared.items():
             if len(declarations) != 1 or len(self.impl[key]) != 1:
                 continue
-            path,row,empty = declarations[0]
+            path, row, empty = declarations[0]
             if empty:
                 output[path]["single_impl_wrapper_interfaces"].append(row)
 

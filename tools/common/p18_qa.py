@@ -3,6 +3,7 @@
 【线程模型与不变量】不并发编译，不执行证据文档里的命令；模拟、静态与实机分列。
 【安全修改指南】摘要只能证明字节一致，不能代替外部设备测试或把历史/自报成绩变成本轮实测。
 """
+
 from collections import Counter
 import json
 from pathlib import Path, PurePosixPath
@@ -14,9 +15,16 @@ from .p18_files import digest
 from .p18_shaders import new_stage
 
 CLIENT = Path(__file__).resolve().parents[2]
-BASES = {"client": "baf830a6d78d61e7dc578cee14247126fbe04c6c", "server": "0aabe0998a99464988816b4735070836d23e06c5"}
+BASES = {
+    "client": "baf830a6d78d61e7dc578cee14247126fbe04c6c",
+    "server": "0aabe0998a99464988816b4735070836d23e06c5",
+}
 CASES = tuple(f"P18-G{i:02d}" for i in range(1, 61)) + tuple(f"S{i:02d}" for i in range(1, 76))
-PHYSICAL = {"P18-G36", "P18-G56", "S69"} | {f"P18-G{i}" for i in range(49, 53)} | {f"S{i}" for i in range(62, 67)}
+PHYSICAL = (
+    {"P18-G36", "P18-G56", "S69"}
+    | {f"P18-G{i}" for i in range(49, 53)}
+    | {f"S{i}" for i in range(62, 67)}
+)
 PLATFORMS = {"physical", "simulator", "cross-build", "static", "local-runtime"}
 
 
@@ -39,13 +47,29 @@ def lint_reports(roots, output):
     results = {}
     for side, root in roots.items():
         target = output / (side + "-readability.json")
-        command = [sys.executable, str(CLIENT / "tools" / "readability_lint.py"),
-                   "--root", str(root), "--base", BASES[side], "--output", str(target)]
+        command = [
+            sys.executable,
+            str(CLIENT / "tools" / "readability_lint.py"),
+            "--root",
+            str(root),
+            "--base",
+            BASES[side],
+            "--output",
+            str(target),
+        ]
         ret = subprocess.run(command, capture_output=True, text=True)
         if not target.is_file():
             detail = (ret.stderr or ret.stdout).strip().splitlines()
-            raise ValueError(side + " linter did not produce a report: " + (detail[-1] if detail else "no output"))
-        results[side] = {"exit_code": ret.returncode, "report": target.name, "sha256": digest(target)}
+            raise ValueError(
+                side
+                + " linter did not produce a report: "
+                + (detail[-1] if detail else "no output")
+            )
+        results[side] = {
+            "exit_code": ret.returncode,
+            "report": target.name,
+            "sha256": digest(target),
+        }
     return results
 
 
@@ -53,8 +77,11 @@ def run_lint(args):
     roots = checkouts(args.server_root)
     with new_stage(args.output) as output:
         results = lint_reports(roots, output)
-    return {"scope": "both repositories, tracked source and working changes", "reports": results,
-            "exit_code": int(any(row["exit_code"] for row in results.values()))}
+    return {
+        "scope": "both repositories, tracked source and working changes",
+        "reports": results,
+        "exit_code": int(any(row["exit_code"] for row in results.values())),
+    }
 
 
 def evidence_file(root, name):
@@ -69,7 +96,7 @@ def evidence_file(root, name):
 
 def read_json(root, name):
     file = evidence_file(root, name)
-    if file.stat().st_size > 2 * 1024 ** 2:
+    if file.stat().st_size > 2 * 1024**2:
         raise ValueError("evidence JSON too large")
     return json.loads(file.read_text(encoding="utf-8"))
 
@@ -78,7 +105,11 @@ def audit_case(evidence, run, key):
     if not (evidence / "cases" / (key + ".json")).exists():
         return {"id": key, "outcome": "not_run"}
     row = read_json(evidence, "cases/" + key + ".json")
-    if row.get("id") != key or row.get("run_id") != run["run_id"] or row.get("heads") != run["heads"]:
+    if (
+        row.get("id") != key
+        or row.get("run_id") != run["run_id"]
+        or row.get("heads") != run["heads"]
+    ):
         raise ValueError("case belongs to a different build or run")
     outcome = row.get("outcome")
     if outcome in ("blocked", "failed", "not_run"):
@@ -103,7 +134,12 @@ def prove_artifacts(evidence, key, row):
             raise ValueError("empty output or invalid digest")
         if digest(proper) != item["sha256"]:
             raise ValueError("raw artifact changed: " + item["path"])
-    return {"id": key, "outcome": "reported_pass_evidence_intact", "kind": row["kind"], "files": len(files)}
+    return {
+        "id": key,
+        "outcome": "reported_pass_evidence_intact",
+        "kind": row["kind"],
+        "files": len(files),
+    }
 
 
 def batch_results(evidence, run):
@@ -119,10 +155,16 @@ def batch_results(evidence, run):
 
 def verify(args):
     if args.plan:
-        return {"status": "plan_only_not_run", "gate_ids": CASES[:60], "scenario_ids": CASES[60:],
-                "source": "Phase 18 brief chapters 19 and 34"}
+        return {
+            "status": "plan_only_not_run",
+            "gate_ids": CASES[:60],
+            "scenario_ids": CASES[60:],
+            "source": "Phase 18 brief chapters 19 and 34",
+        }
     if not all((args.server_root, args.evidence, args.output)):
-        raise ValueError("supply --server-root, --evidence and a new --output; --plan runs no gates")
+        raise ValueError(
+            "supply --server-root, --evidence and a new --output; --plan runs no gates"
+        )
     roots = checkouts(args.server_root)
     evidence = args.evidence.resolve(strict=True)
     run = read_json(evidence, "P18_RUN.json")
@@ -133,11 +175,27 @@ def verify(args):
         lint = lint_reports(roots, output)
         records = batch_results(evidence, run)
         totals = dict(Counter(r["outcome"] for r in records))
-        okay = totals.get("reported_pass_evidence_intact", 0) == 135 and not any(v["exit_code"] for v in lint.values())
-        report = {"run_id": run["run_id"], "heads": heads, "lint": lint, "counts": totals, "cases": records,
-                  "exit_code": int(not okay), "scope": "local lint executed; submitted device/scene evidence audited, not recreated"}
-        (output / "P18_VERIFICATION.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {"counts": totals, "lint": lint, "exit_code": report["exit_code"], "scope": report["scope"]}
+        okay = totals.get("reported_pass_evidence_intact", 0) == 135 and not any(
+            v["exit_code"] for v in lint.values()
+        )
+        report = {
+            "run_id": run["run_id"],
+            "heads": heads,
+            "lint": lint,
+            "counts": totals,
+            "cases": records,
+            "exit_code": int(not okay),
+            "scope": "local lint executed; submitted device/scene evidence audited, not recreated",
+        }
+        (output / "P18_VERIFICATION.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    return {
+        "counts": totals,
+        "lint": lint,
+        "exit_code": report["exit_code"],
+        "scope": report["scope"],
+    }
 
 
 def qa_commands(commands):
@@ -145,7 +203,9 @@ def qa_commands(commands):
     lint.add_argument("--server-root", type=Path, required=True)
     lint.add_argument("--output", type=Path, required=True)
     lint.set_defaults(run=run_lint)
-    check = commands.add_parser("verify-all", help="阶段三执行双仓 AST，核对 60+75 项实际记录及原始证据")
+    check = commands.add_parser(
+        "verify-all", help="阶段三执行双仓 AST，核对 60+75 项实际记录及原始证据"
+    )
     check.add_argument("--plan", action="store_true")
     check.add_argument("--server-root", type=Path)
     check.add_argument("--evidence", type=Path)
