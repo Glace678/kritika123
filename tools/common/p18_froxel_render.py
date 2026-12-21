@@ -7,10 +7,8 @@
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import struct
-import subprocess
 import tempfile
 from . import p18_froxel_scene as scenes
 from .p18_shaders import new_stage
@@ -59,41 +57,10 @@ def inputs(args):
 
 
 def execute(files, name, material, shape, constants, tmp):
-    import numpy as np
+    from .p18_vulkan_planes import draw
 
-    width, height = shape
-    pixels = width * height
-    raw = tmp / (name + "-input.raw")
-    out = tmp / (name + "-output.raw")
-    zeros = np.zeros((pixels, 4), dtype="<f4")
-    with raw.open("wb") as target:
-        for plane in material:
-            data = np.asarray(plane, dtype="<f4").reshape(-1, 4)
-            if len(data) > pixels:
-                raise ValueError("plane exceeds data atlas")
-            data.tofile(target)
-            zeros[: pixels - len(data)].tofile(target)
-        for _ in range(5 - len(material)):
-            zeros.tofile(target)
-        target.write(constants)
-    args = [
-        files["runner"],
-        str(width),
-        str(height),
-        files["vertex"],
-        files[name],
-        raw,
-        out,
-        {"inject": "FroxelInject", "resolve": "FroxelResolve"}[name],
-    ]
-    env = dict(os.environ, VK_ICD_FILENAMES=str(files["icd"]), VK_DRIVER_FILES=str(files["icd"]))
-    job = subprocess.run(args, capture_output=True, text=True, env=env, timeout=12)
-    if job.returncode:
-        raise ValueError("software Vulkan pass failed: " + job.stderr[-260:])
-    result = np.fromfile(out, dtype="<f4").reshape(pixels, 4)
-    if not np.isfinite(result).all():
-        raise ValueError("non-finite Vulkan readback")
-    return result, job.stderr.strip()
+    entry = {"inject": "FroxelInject", "resolve": "FroxelResolve"}[name]
+    return draw(files, files[name], entry, material, shape, constants, tmp, name)
 
 
 def frame(data, preset, files, folder):

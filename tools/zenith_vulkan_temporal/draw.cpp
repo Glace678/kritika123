@@ -414,7 +414,8 @@ int main(int argc, char** argv) {
             throw std::runtime_error("width height vertex.spv temporal.spv input.raw output.raw");
         }
         std::string entry = argc == 8 ? argv[7] : "TemporalMain";
-        if (entry != "TemporalMain" && entry != "FroxelInject" && entry != "FroxelResolve") {
+        if (entry != "TemporalMain" && entry != "FroxelInject" && entry != "FroxelResolve"
+                && entry != "RadianceCascade" && entry != "RadianceCollapse") {
             throw std::runtime_error("Unsupported authored fragment entry");
         }
         const unsigned long limit = entry == "TemporalMain" ? 512 : 1024;

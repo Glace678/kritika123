@@ -14,6 +14,7 @@ from common import p18_files, p18_language
 from common.p18_npc_codex import register as npc_command
 from common.p18_render_schedule import register as map_render_command
 from common.p18_froxel_render import register as froxel_command
+from common.p18_radiance_render import register as radiance_command
 from common.p18_asset_commands import asset_commands
 from common.p18_qa import qa_commands
 from common.p18_quest_codex import commands as quest_commands
@@ -61,6 +62,7 @@ def main():
     npc_command(commands)
     map_render_command(commands)
     froxel_command(commands)
+    radiance_command(commands)
     args = parser.parse_args()
     try:
         result = args.run(args)

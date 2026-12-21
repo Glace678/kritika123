@@ -22,3 +22,16 @@
 ## 复用命令
 
 先运行 `tools/kritika_ctl.py codex-map-render --help` 选原版候选，输出到新的私有 JSON。用受信 DXC 编译 `FroxelInject` 与 `FroxelResolve`、已有 `Fullscreen` 顶点并明确指定本地 CPU ICD；真正执行入口 `tools/kritika_ctl.py render-froxel --help`。两个仓库的运维入口一致。独立对照脚本是 `tools/p18_froxel_smoke.py`。参数及照明积分的背景可参见 [Frostbite 作者的 SIGGRAPH 体积光课程](https://advances.realtimerendering.com/s2015/index.html)；本实现仅对本文列出的实际两遍负责。
+
+
+## 五层平面辐射度级联与一次真实漫反射
+
+`zenith/optics/radiance_cascades.hlsl` 的两个片元入口在同一 **SwiftShader Device (Subzero)** 上实际执行。输入是显式的平面线性自发光/占据、RGB 反照率，可使用调用者的两个浮点 NPZ 平面；本次为自有灯体、彩色挡板和完全封闭的隔间，**不是原版冰窟或人物技能效果**。原版日期表可随带来源，不作为光照系数。
+
+- 软件实跑 64×32；5 层的探针格从近到远为 32×16、16×8、8×4、4×2、2×1，每格方向数依次 4、16、64、256、1024。每层真正产生 2,048 条辐射/透射区间，从远到近用 `L近 + T近 × L远` 合并。连接相邻探针与区间端点时查遮挡，网格射线同时跨过真正相交的角点，不用固定大步跳过薄墙。
+- 第一遍求直接入射场；第二遍从面邻空气取第一遍入射场，用每通道反照率生成一次附加漫反射，再逐层传播。两次各五个级联、一次像素投影，共 12 遍真正的 Vulkan 片元。中间读回是独立验证程序的代价，不是 1.4 ms 级游戏内 GPU 路径。
+- 创作测试的空旷处直接光峰值 0.70005；绿色表面相邻空气的绿色反弹净增最高 0.061324，比红色通道多 0.058307。完全封闭隔间的直接光峰值和含反弹峰值均为 0。**这些结论只针对该场景，不保证所有场景无漏光。**
+- 独立高角度几何参考：35 个无障碍采样点，各向原场发出 512 条细步直接光线，与本实现直接光 RMS 差 **0.057317**，全黑基线误差 0.130368，最大单点差 **0.197499**。这有可量化近似误差，并非“精确光追”。1.987 秒的一次烟测含全部 12 遍和独立参考，不能拆解为真实 GPU 每帧耗时。
+- 两个新入口均编有 DXIL、通过验证的 SPIR-V 和 MSL 源；仅 Vulkan 真跑。无 DirectX/Metal 实机，无 3D 深度世界/实际原版技能和 GPU 帧预算结果。对应的 G36–G38 仍未盖章。
+
+使用 `tools/kritika_ctl.py render-radiance --help`；`off` 不开 GPU，`balanced/high/ultra` 选 3/4/5 层，`--bounces 0|1` 决定是否额外求漫反射。输出目录必须为新目录，保留 `direct.npy`、`linear.npy`、`frame.png`、`report.json`。源算法背景：[Alexander Sannikov 的 Radiance Cascades 原论文](https://github.com/Raikiri/RadianceCascadesPaper/blob/main/RadianceCascades.tex)；本工程的空间维数、阻挡连接与验证限制以本文为准。

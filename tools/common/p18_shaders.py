@@ -19,6 +19,8 @@ PASSES = {
     "spatial": ("spatial_pixels.hlsl", "SpatialMain"),
     "froxel-inject": ("froxel_godrays.hlsl", "FroxelInject"),
     "froxel-resolve": ("froxel_godrays.hlsl", "FroxelResolve"),
+    "radiance-interval": ("radiance_cascades.hlsl", "RadianceCascade"),
+    "radiance-collapse": ("radiance_cascades.hlsl", "RadianceCollapse"),
 }
 INDEX = "P18_ASSETS.json"
 
