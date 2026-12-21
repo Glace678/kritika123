@@ -113,10 +113,22 @@ internal sealed class PlayerSettingsWindow : Form
             var doc = ProfileSettings.ReadXml(path, 4 * 1024 * 1024);
             return doc.DocumentElement == null ? null : ProfileSettings.Child(doc.DocumentElement, "Option", false);
         }
-        catch (IOException error) { note = "暂时无法读取声音配置：" + error.Message; }
-        catch (UnauthorizedAccessException error) { note = "无权读取声音配置：" + error.Message; }
-        catch (XmlException error) { note = "声音配置并非完整 XML：" + error.Message; }
-        catch (FormatException error) { note = "无法识别声音配置：" + error.Message; }
+        catch (IOException error)
+        {
+            note = "暂时无法读取声音配置：" + error.Message;
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            note = "无权读取声音配置：" + error.Message;
+        }
+        catch (XmlException error)
+        {
+            note = "声音配置并非完整 XML：" + error.Message;
+        }
+        catch (FormatException error)
+        {
+            note = "无法识别声音配置：" + error.Message;
+        }
         return null;
     }
 

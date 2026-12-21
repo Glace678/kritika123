@@ -182,7 +182,9 @@ extern "C" int kz_pcm(const float* input, float* out, unsigned frames, int chann
         return 0;
     }
     callback(input, out, frames, channels, 2);
-    if (acoustic && mono) { acoustic->process(out, frames); }
+    if (acoustic && mono) {
+        acoustic->process(out, frames);
+    }
     return 1;
 }
 
