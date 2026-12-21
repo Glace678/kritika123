@@ -3,6 +3,7 @@
 // 【线程模型与不变量】本机世界与 Arena 限制在拥有线程；ABI、字宽和释放顺序须一致。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改符号或布局要核对 C 声明与 FFM 描述符，使用 JDK21 预览编译验证。
 import static java.lang.foreign.ValueLayout.*;
+
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.ByteBuffer;
@@ -16,11 +17,18 @@ public final class NativePhysicsBridge {
   private final SymbolLookup symbols;
   private final MethodHandle create, step, valid, live, release, metric;
 
-  private static final MemoryLayout SHARD_VIEW = MemoryLayout.structLayout(
-      JAVA_INT, JAVA_INT, JAVA_INT, JAVA_FLOAT, MemoryLayout.sequenceLayout(11, JAVA_DOUBLE),
-      MemoryLayout.sequenceLayout(64 * 3, JAVA_DOUBLE), MemoryLayout.sequenceLayout(128 * 3, JAVA_INT));
-  private static final MemoryLayout SWING_FRAME = MemoryLayout.structLayout(
-      MemoryLayout.sequenceLayout(6, JAVA_INT), MemoryLayout.sequenceLayout(20, JAVA_DOUBLE));
+  private static final MemoryLayout SHARD_VIEW =
+      MemoryLayout.structLayout(
+          JAVA_INT,
+          JAVA_INT,
+          JAVA_INT,
+          JAVA_FLOAT,
+          MemoryLayout.sequenceLayout(11, JAVA_DOUBLE),
+          MemoryLayout.sequenceLayout(64 * 3, JAVA_DOUBLE),
+          MemoryLayout.sequenceLayout(128 * 3, JAVA_INT));
+  private static final MemoryLayout SWING_FRAME =
+      MemoryLayout.structLayout(
+          MemoryLayout.sequenceLayout(6, JAVA_INT), MemoryLayout.sequenceLayout(20, JAVA_DOUBLE));
   private static final FunctionDescriptor SHARD_CALL =
       FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
 
@@ -134,8 +142,8 @@ public final class NativePhysicsBridge {
     System.out.flush();
   }
 
-  private int firstFractureTick(MemorySegment room, MemorySegment view, int bytes, MethodHandle shard)
-      throws Throwable {
+  private int firstFractureTick(
+      MemorySegment room, MemorySegment view, int bytes, MethodHandle shard) throws Throwable {
     for (int elapsed = 0; elapsed < 180; elapsed++) {
       if ((int) shard.invokeExact(room, 0, view, bytes) != 0) {
         throw new IllegalStateException("fracture published before its native tick");
@@ -192,10 +200,14 @@ public final class NativePhysicsBridge {
 
   private byte[] sceneFrames(Arena life, MemorySegment room, ByteBuffer input, int count)
       throws Throwable {
-    MethodHandle bindPillar = fn("room_bind_pillar", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-    MethodHandle drive = fn(
-        "room_drive_swing", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE));
-    MethodHandle read = fn("room_read_swing", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+    MethodHandle bindPillar =
+        fn("room_bind_pillar", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    MethodHandle drive =
+        fn(
+            "room_drive_swing",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE));
+    MethodHandle read =
+        fn("room_read_swing", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
     MemorySegment first = life.allocate(MemoryLayout.sequenceLayout(3, JAVA_DOUBLE));
     MemorySegment second = life.allocate(MemoryLayout.sequenceLayout(3, JAVA_DOUBLE));
     if ((int) bindPillar.invokeExact(room, vector(first, input), vector(second, input)) != 1) {
@@ -204,8 +216,12 @@ public final class NativePhysicsBridge {
     MemorySegment frame = life.allocate(SWING_FRAME);
     int frameSize = (int) SWING_FRAME.byteSize();
     int shardSize = (int) SHARD_VIEW.byteSize();
-    ByteBuffer result = ByteBuffer.allocate(12 + frameSize * count + 32 * shardSize)
-        .order(ByteOrder.LITTLE_ENDIAN).putInt(count).putInt(0).putInt(shardSize);
+    ByteBuffer result =
+        ByteBuffer.allocate(12 + frameSize * count + 32 * shardSize)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(count)
+            .putInt(0)
+            .putInt(shardSize);
     for (int i = 0; i < count; i++) {
       sceneStep(room, input, drive, first, second);
       if ((int) read.invokeExact(room, frame, frameSize) != 1) {
@@ -222,13 +238,19 @@ public final class NativePhysicsBridge {
     return java.util.Arrays.copyOf(result.array(), result.position());
   }
 
-  private void sceneStep(MemorySegment room, ByteBuffer input, MethodHandle drive,
-      MemorySegment first, MemorySegment second) throws Throwable {
+  private void sceneStep(
+      MemorySegment room,
+      ByteBuffer input,
+      MethodHandle drive,
+      MemorySegment first,
+      MemorySegment second)
+      throws Throwable {
     int move = input.getInt();
     vector(first, input);
     vector(second, input);
     double strength = input.getDouble();
-    if (move < 0 || move > 1
+    if (move < 0
+        || move > 1
         || (move == 1 && (int) drive.invokeExact(room, first, second, strength) != 1)) {
       throw new IllegalArgumentException("authored scene frame rejected");
     }
@@ -249,14 +271,68 @@ public final class NativePhysicsBridge {
     }
   }
 
+  // 只读自有连续帧视图。没有缓冲区复制或游戏进程句柄；原库入口保持原样。
+  private static MethodHandle shoreFn(SymbolLookup lib, String name, FunctionDescriptor type) {
+    return Linker.nativeLinker().downcallHandle(lib.find("kw2_" + name).orElseThrow(), type);
+  }
+
+  private static void shore(Arena life, Path path, int frames) throws Throwable {
+    if (frames < 1 || frames > 600) throw new IllegalArgumentException("1..600 shore frames");
+    var lib = SymbolLookup.libraryLookup(path.toAbsolutePath(), life);
+    var make = shoreFn(lib, "create", FunctionDescriptor.of(ADDRESS, JAVA_INT));
+    var free = shoreFn(lib, "destroy", FunctionDescriptor.ofVoid(ADDRESS));
+    var read = shoreFn(lib, "view", FunctionDescriptor.of(ADDRESS, ADDRESS));
+    var bytes = shoreFn(lib, "view_bytes", FunctionDescriptor.of(JAVA_INT));
+    var control =
+        shoreFn(
+            lib,
+            "control",
+            FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_INT));
+    var step = shoreFn(lib, "step", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE));
+    MemorySegment world = (MemorySegment) make.invokeExact(1);
+    if (world.equals(MemorySegment.NULL)) throw new IllegalStateException("shore creation failed");
+    try {
+      MemorySegment p = (MemorySegment) read.invokeExact(world);
+      int size = (int) bytes.invokeExact();
+      MemorySegment live = p.reinterpret(size, life, null);
+      double mass = live.get(JAVA_DOUBLE, 32 + 4 * 8);
+      int before = live.get(JAVA_INT, 0);
+      int ready = (int) control.invokeExact(world, .9, 0., 1, 1);
+      if (ready != 1) throw new IllegalStateException("control refused");
+      for (int i = 0; i < frames; i++) {
+        int ok = (int) step.invokeExact(world, 1. / 60.);
+        if (ok != 1) throw new IllegalStateException("shore step failed: " + i);
+      }
+      MemorySegment after = (MemorySegment) read.invokeExact(world);
+      if (after.address() != p.address() || live.get(JAVA_INT, 0) != frames || before != 0)
+        throw new IllegalStateException("address or live tick changed unexpectedly");
+      System.out.printf(
+          Locale.ROOT,
+          "{\"before\":%d,\"after\":%d,\"same_address\":true,\"bytes\":%d,\"mass_before\":%.17g,\"mass_after\":%.17g,\"x\":%.17g}%n",
+          before,
+          live.get(JAVA_INT, 0),
+          size,
+          mass,
+          live.get(JAVA_DOUBLE, 64),
+          live.get(JAVA_DOUBLE, 32));
+    } finally {
+      free.invokeExact(world);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
     try (Arena life = Arena.ofConfined()) {
+      if (args.length == 3 && args[0].equals("--shore-world")) {
+        shore(life, Path.of(args[1]), Integer.parseUnsignedInt(args[2]));
+        return;
+      }
       if (args.length == 2 && args[0].equals("--scene-strike")) {
         new NativePhysicsBridge(life, Path.of(args[1])).scene(life, sceneInput());
         return;
       }
       if (args.length == 3 && args[0].equals("--fracture")) {
-        new NativePhysicsBridge(life, Path.of(args[1])).fracture(life, Integer.parseUnsignedInt(args[2]));
+        new NativePhysicsBridge(life, Path.of(args[1]))
+            .fracture(life, Integer.parseUnsignedInt(args[2]));
         return;
       }
       new NativePhysicsBridge(

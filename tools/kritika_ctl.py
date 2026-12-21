@@ -10,6 +10,7 @@ from pathlib import Path
 from common.p18_section_command import command as section_command
 from common.p18_foot_command import command as foot_command
 from common.p18_economy_lab import command as economy_command
+from common.p18_shore_room import command as shore_command
 import sqlite3
 import sys
 
@@ -86,6 +87,7 @@ def main():
     section_command(commands)
     foot_command(commands)
     economy_command(commands)
+    shore_command(commands)
     save_command(commands)
     accessible_command(commands)
     display_audit_command(commands)

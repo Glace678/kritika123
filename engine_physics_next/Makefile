@@ -66,3 +66,5 @@ include motion_match.mk
 include prop_section.mk
 
 include pose_timebox.mk
+
+include shore_world.mk

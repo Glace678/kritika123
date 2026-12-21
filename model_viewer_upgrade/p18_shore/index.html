@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>滨水材料展</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <small>材料观察所 · P05</small>
+      <h1>滨水材料展</h1>
+      <p>
+        沿芦苇岸边走几步，观察水的反推、湿衣摆、软木接扣和泥脚印。所有图形都来自同一个本机物理世界。
+      </p>
+    </header>
+    <canvas
+      id="scene"
+      width="840"
+      height="460"
+      aria-label="原生计算的水深、软木位置、布料和印迹的俯视展景"
+    ></canvas>
+    <section>
+      <button data-k="walk">沿岸走</button
+      ><button data-k="turn">转向岸边</button
+      ><button data-k="breeze">起微风</button>
+      <button data-k="lift">提软木一角</button
+      ><button data-k="still">静候</button
+      ><button data-k="dry">干岸对照</button>
+      <button data-k="pool">重置水池</button>
+    </section>
+    <p id="read" role="status">正在读取展景…</p>
+    <a href="/zenith/">回到工坊</a>
+  </main>
+  <script src="room.js"></script>
+</html>
