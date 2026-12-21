@@ -1,5 +1,5 @@
-"""【模块职责】把经核真的八张明文业务表构建为不改原件的可索引资源集。
-【上游入口与下游输出】共用服务端 stock catalog 读取器；输出八份原字节、SQLite 树索引和数据包摘要。
+"""【模块职责】把经核实的八张业务表、原始注册表与全部动作索引构建为私有资源集。
+【上游入口与下游输出】共用服务端 stock catalog 读取器；输出十份原字节、保序 SQLite 索引和数据包摘要。
 【线程模型与不变量】限量流式读一个授权快照；按原表名、父子顺序、属性入库，不覆盖原版路径。
 【安全修改指南】不读受保护资源，不推测残缺表，不把结构化 item 数当作玩法已验收。
 """
@@ -8,6 +8,7 @@ import json
 from pathlib import Path, PurePosixPath
 import sqlite3
 import importlib.util
+from . import p18_native_catalog
 
 SOURCE = "514cbc0d1e2f2347dc1dffcf790d01a58aba9f1e6673eec71faba9d8a2b0747b"
 REGISTRY = "f945c5e7502c987f01f3d60ecde2911667728c14ba41bee1e7014e4b03aaeb3e"
@@ -23,8 +24,10 @@ FILES = {
 }
 
 
-def permitted_stock():
+def permitted_stock(complete=True):
     names = {"stock/" + PurePosixPath(path).name for path, _ in FILES.values()}
+    if complete:
+        names.update("stock/" + n for n in p18_native_catalog.NAMES)
     return names | {"stock/p18_stock_index.sqlite"}
 
 
@@ -33,7 +36,7 @@ def reader(server_root):
     if not helper.is_file():
         raise ValueError("expected the paired Phase 18 server checkout with p18_stock_catalog.py")
     if helper.is_symlink() or hashlib.sha256(helper.read_bytes()).hexdigest() != (
-        "6445d783fa00106aa61411c607a1d978d7222867e6d277514235ab9f9fa6f380"
+        "78b7850a0654343eaa744e5b1a6941c42347af67f519b0ee9aab6eec12cfd765"
     ):
         raise ValueError("paired reader differs from the reviewed source; update its pin after review")
     spec = importlib.util.spec_from_file_location("phase18_reviewed_stock", helper)
@@ -47,7 +50,7 @@ def approved_source(path, helpers):
         raw = source.read(helpers.MAX_COMPRESSED + 1)
     if len(raw) > helpers.MAX_COMPRESSED or helpers.checksum(raw) != SOURCE:
         raise ValueError("not the declared clear runtime snapshot; original files were not touched")
-    _, selected = helpers.read_snapshot(raw)
+    _, selected = helpers.read_snapshot(raw, include_action_index=True)
     if helpers.checksum(selected[helpers.REGISTRY]) != REGISTRY:
         raise ValueError("runtime registry did not match")
     listed = set(helpers.registry(selected[helpers.REGISTRY]))
@@ -102,6 +105,8 @@ def make_index(folder, selected, listed, helpers):
     try:
         schema(db)
         paths = [add_table(db, folder, key, selected, listed, helpers) for key in sorted(FILES)]
+        native_files, native_counts = p18_native_catalog.insert_original(db, folder, selected, helpers)
+        paths.extend(native_files)
         db.commit()
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("new stock index did not pass SQLite integrity check")
@@ -109,16 +114,24 @@ def make_index(folder, selected, listed, helpers):
         items = db.execute("SELECT sum(items) FROM sheets").fetchone()[0]
     finally:
         db.close()
-    return paths + [file], count, items
+    return paths + [file], count, items, native_counts
 
 
-def build(server_root, archive, output):
+def build(server_root, archive, output, compare_legacy=False):
     from .p18_shaders import new_stage, index
     helpers = reader(server_root)
     selected, listed = approved_source(archive, helpers)
     with new_stage(output) as stage:
         folder = stage / "stock"
         folder.mkdir()
-        paths, count, items = make_index(folder, selected, listed, helpers)
-        result = index(stage, paths, "stock-resource-workset")
-    return dict(result, output=str(output), original_tables=len(FILES), structural_items=items, indexed_nodes=count)
+        paths, count, items, native = make_index(folder, selected, listed, helpers)
+        result = index(stage, paths, "stock-faithful-catalog-v2")
+    result.update(output=str(output), original_tables=len(FILES), structural_items=items,
+                  indexed_nodes=count, native_catalog=native)
+    if compare_legacy:
+        data = Path(__file__).resolve().parents[2] / "kritika_test/fast_overlay_turbo/Database"
+        result["legacy_action_lists"] = {
+            name: p18_native_catalog.legacy_counts(selected[helpers.ACTION_INDEX], (data / name).read_bytes(), helpers)
+            for name in ("ActionCommandList_Turbo.xml", "OverrideCommandList_Turbo.xml")
+        }
+    return result

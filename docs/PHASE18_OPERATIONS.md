@@ -22,3 +22,5 @@
 
 ## verify-all 证据契约
 证据目录的 `P18_RUN.json` 必须含 `run_id` 及实际双特性分支提交 `heads: {client, server}`；每项在 `cases/<编号>.json` 包含同一轮次、提交、outcome。通过记录另附 kind（physical/simulator/cross-build/static/local-runtime）、method、observed 和 artifacts 数组（证据根内部相对 path 及 SHA-256）；实体记录必含 device、os。固定硬件/触觉项目拒绝用静态或模拟证据冒充。自动比对只证明提供的原始文件与记录相符，不能替代尚未执行的原机测量或协议/玩家回归。
+
+原版索引后续：默认 build-turbo 现在输出 `stock-faithful-catalog-v2` 的 11 件独立资源，包含原样完整 DBList/ActionList 与保序 SQLite。旧九件的记录仅属于前一格式。详见 [动作索引证据](PHASE18_NATIVE_ACTION_INDEX.md)。

@@ -110,8 +110,8 @@ def install_package(game_root, package, expected, backups, apply=False):
 def validated_assets(package, meta):
     from .p18_stock_assets import permitted_stock
     allowed = {"shaders/" + n + "." + ext for n in PASSES for ext in ("dxil", "spv", "msl")}
-    if meta["kind"] == "stock-resource-workset":
-        allowed = permitted_stock()
+    if meta["kind"] in {"stock-resource-workset", "stock-faithful-catalog-v2"}:
+        allowed = permitted_stock(complete=meta["kind"] == "stock-faithful-catalog-v2")
     elif meta["kind"] != "authored-shader-outputs":
         raise ValueError("unsupported data-only package kind")
     sources = {}
@@ -125,4 +125,6 @@ def validated_assets(package, meta):
         if p18_files.digest(path) != row["sha256"]:
             raise ValueError("asset checksum changed: " + key)
         sources[key] = path
+    if meta["kind"] == "stock-faithful-catalog-v2" and set(sources) != allowed:
+        raise ValueError("full original registry, action source, eight stock tables and index are required")
     return {"kritika_test/p18_assets/" + key: path for key, path in sources.items()}

@@ -8,7 +8,7 @@ from . import p18_shaders, p18_stock_assets
 
 
 def stock(args):
-    return p18_stock_assets.build(args.server_root, args.stock_runtime, args.output)
+    return p18_stock_assets.build(args.server_root, args.stock_runtime, args.output, args.compare_legacy_actions)
 
 
 def shaders(args):
@@ -38,6 +38,7 @@ def asset_commands(commands):
     build.add_argument("--server-root", required=True, type=Path)
     build.add_argument("--stock-runtime", required=True, type=Path)
     build.add_argument("--output", required=True, type=Path)
+    build.add_argument("--compare-legacy-actions", action="store_true", help="只读比较两份旧索引的数据覆盖，不执行旧工具")
     build.set_defaults(run=stock)
 
     bake = commands.add_parser("bake-shaders", help="把项目 HLSL 真实烘焙为 DXIL / SPIR-V / MSL 源码")

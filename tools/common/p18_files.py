@@ -21,7 +21,7 @@ RESOURCE = re.compile(
     r"resource/Common/Database/FontConfig_" + LANG + r"\.txt)|"
     r"kritika_test/p18_assets/(?:shaders/[A-Za-z0-9_-]+\.(?:dxil|spv|msl)|"
     r"stock/(?:ArmorGaugeInfo|ToughnessGaugeInfo|StageCorrectSettingInfo|RoleCombatInfo|"
-    r"EnhanceFailRewardInfo|InheritEnhanceInfo|PracticeStageInfo|AvatarDyePaletteInfo)\.xml|"
+    r"EnhanceFailRewardInfo|InheritEnhanceInfo|PracticeStageInfo|AvatarDyePaletteInfo|DBList|ActionList)\.xml|"
     r"stock/p18_stock_index\.sqlite))"
 )
 
