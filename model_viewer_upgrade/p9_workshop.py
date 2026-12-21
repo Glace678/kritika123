@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 from contextlib import ExitStack
+import p18_prop_view
 import p18_accessible_view
 import p18_room_link
 import p18_motion_view
@@ -73,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_accessible_view.get(self):
+        if p18_prop_view.get(self) or p18_accessible_view.get(self):
             return
         if p18_room_link.get(self) or p18_motion_view.get(self):
             return
@@ -236,6 +237,7 @@ def argument_parser():
                         help="Approved local static FE126 digest")
     p18_accessible_view.options(parser)
     p18_motion_view.options(parser)
+    p18_prop_view.options(parser)
     p18_acoustic_view.options(parser)
     p18_replay_view.options(parser)
     p18_viseme_view.options(parser)
@@ -321,6 +323,7 @@ def main():
         try:
             app.p18_display = p18_accessible_view.Lab(args.p18_display) if args.p18_display else None
             p18_motion_view.attach(app, args.p18_motion)
+            p18_prop_view.attach(app, args.p18_prop)
             app.p18_acoustics = p18_acoustic_view.Lab(args.p18_acoustics) if args.p18_acoustics else None
             app.p18_replay=p18_replay_view.configure(args.p18_replay)
             if app.p18_replay is not None:

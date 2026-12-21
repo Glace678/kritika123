@@ -291,7 +291,8 @@ struct Cover
         return true;
     }
 
-    bool close(Loop &next)
+    template <class Convex>
+    bool close(Loop &next, Convex convex)
     {
         if (!trace(next) || !assignHoles())
         {
@@ -300,6 +301,10 @@ struct Cover
         for (const auto &domain : contours)
         {
             if (domain.twiceArea < 0)
+            {
+                continue;
+            }
+            if (domain.holes.empty() && convex(domain.ids))
             {
                 continue;
             }

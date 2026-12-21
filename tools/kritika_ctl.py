@@ -7,6 +7,7 @@
 import argparse
 import json
 from pathlib import Path
+from common.p18_section_command import command as section_command
 import sqlite3
 import sys
 
@@ -80,6 +81,7 @@ def main():
     build_book_command(commands)
     acoustic_command(commands)
     motion_command(commands)
+    section_command(commands)
     save_command(commands)
     accessible_command(commands)
     display_audit_command(commands)

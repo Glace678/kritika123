@@ -1,0 +1,70 @@
+:root {
+  color-scheme: dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  background: #111a24;
+  color: #f1ece2;
+}
+* {
+  box-sizing: border-box;
+}
+main {
+  max-width: 960px;
+  margin: auto;
+  padding: 30px 24px;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+small {
+  color: #dcb080;
+  letter-spacing: 0.18em;
+}
+h1 {
+  font: 600 clamp(2rem, 5vw, 3.3rem) / 1.2 system-ui;
+  margin: 0.25em 0;
+}
+a {
+  color: #a0d6e6;
+}
+canvas {
+  width: 100%;
+  height: auto;
+  background: #172838;
+  border: 1px solid #4d6572;
+  border-radius: 14px;
+  touch-action: pan-y;
+}
+section {
+  display: flex;
+  gap: 1.4rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #46535a;
+  padding: 14px 0;
+}
+label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+}
+label input,
+select {
+  grid-column: 1/-1;
+  min-width: 135px;
+}
+input {
+  accent-color: #f2a164;
+}
+.sub {
+  color: #b1c3c9;
+  font-size: 0.9rem;
+}
+output {
+  color: #e5b282;
+}
+#status {
+  min-height: 2.4em;
+}

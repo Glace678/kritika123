@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>孔洞与截面 · 原创几何工坊</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <div>
+        <small>AETHER WORKSHOP / STUDY 06</small>
+        <h1>剖开一块展板。</h1>
+      </div>
+      <a href="/zenith">返回工坊 ↗</a>
+    </header>
+    <p>
+      这块独立制作的展板上有两个通孔、一个凹口。移动剖面，看看红铜色盖面是否保留真正的孔。
+    </p>
+    <canvas
+      width="880"
+      height="438"
+      id="view"
+      aria-label="两个带孔非凸道具实体的剖面爆炸图"
+    ></canvas>
+    <section>
+      <label
+        >剖面倾角 <output id="angle-read">15°</output
+        ><input
+          id="angle"
+          type="range"
+          min="-35"
+          max="35"
+          value="15"
+          step="1" /></label
+      ><label
+        >连续分段<select id="depth">
+          <option value="1">一次</option>
+          <option value="2">两次</option>
+          <option value="3">三次</option>
+        </select></label
+      ><label
+        >显示时间 <output id="cool-read">0.5 s</output
+        ><input id="cool" type="range" min="0" max="5" step=".1" value=".5"
+      /></label>
+    </section>
+    <p id="status" role="status">等待已绑定的本机截面库。</p>
+    <p class="sub">
+      拖动视图调整倾角，或使用键盘滑块。橙色网纹取自盖面自身
+      UV；时间滑块只改变静态冷却颜色。只显示自有几何，不改变任何游戏判定。
+    </p>
+  </main>
+  <script type="module" src="room.js"></script>
+</html>
