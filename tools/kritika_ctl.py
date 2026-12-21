@@ -14,6 +14,7 @@ from common import p18_files, p18_language
 from common.p18_asset_commands import asset_commands
 from common.p18_qa import qa_commands
 from common.p18_quest_codex import commands as quest_commands
+from common.p18_quest_item_audit import register as quest_item_command
 
 
 def language(args):
@@ -53,6 +54,7 @@ def main():
     asset_commands(commands)
     qa_commands(commands)
     quest_commands(commands)
+    quest_item_command(commands)
     args = parser.parse_args()
     try:
         result = args.run(args)
