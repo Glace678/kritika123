@@ -17,6 +17,8 @@ PASSES = {
     "cel": ("cel_pixels.hlsl", "CelMain"), "film": ("cel_pixels.hlsl", "FilmMain"),
     "shadow": ("shadow_pixels.hlsl", "ShadowMain"), "tensor": ("spatial_pixels.hlsl", "TensorMain"),
     "spatial": ("spatial_pixels.hlsl", "SpatialMain"),
+    "froxel-inject": ("froxel_godrays.hlsl", "FroxelInject"),
+    "froxel-resolve": ("froxel_godrays.hlsl", "FroxelResolve"),
 }
 INDEX = "P18_ASSETS.json"
 

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 constexpr VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
@@ -180,12 +181,12 @@ public:
         ok(vkCreateRenderPass(device, &ci, nullptr, &result));
         return result;
     }
-    VkPipeline pipeline(VkRenderPass rp, VkPipelineLayout layout, const char* vs, const char* fs) {
+    VkPipeline pipeline(VkRenderPass rp, VkPipelineLayout layout, const char* vs, const char* fs, const char* entry) {
         std::array<VkPipelineShaderStageCreateInfo, 2> ds{};
         ds[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
                  VK_SHADER_STAGE_VERTEX_BIT, module(vs), "Fullscreen", nullptr};
         ds[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-                 VK_SHADER_STAGE_FRAGMENT_BIT, module(fs), "TemporalMain", nullptr};
+                 VK_SHADER_STAGE_FRAGMENT_BIT, module(fs), entry, nullptr};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -307,7 +308,7 @@ public:
         vkDestroyImage(device, i.handle, nullptr);
         vkFreeMemory(device, i.memory, nullptr);
     }
-    void run(char** argv) {
+    void run(char** argv, const char* entry) {
         size_t bytes = size_t(w) * h * 16;
         auto transfer = buffer(bytes * 5, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         auto output = buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
@@ -332,7 +333,7 @@ public:
         ok(vkCreatePipelineLayout(device, &li, nullptr, &layout));
         auto rp = pass();
         auto fb = framebuffer(rp, target);
-        auto active = pipeline(rp, layout, argv[3], argv[4]);
+        auto active = pipeline(rp, layout, argv[3], argv[4], entry);
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = family;
         VkCommandPool pool{};
@@ -409,15 +410,20 @@ public:
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 7) {
+        if (argc != 7 && argc != 8) {
             throw std::runtime_error("width height vertex.spv temporal.spv input.raw output.raw");
         }
+        std::string entry = argc == 8 ? argv[7] : "TemporalMain";
+        if (entry != "TemporalMain" && entry != "FroxelInject" && entry != "FroxelResolve") {
+            throw std::runtime_error("Unsupported authored fragment entry");
+        }
+        const unsigned long limit = entry == "TemporalMain" ? 512 : 1024;
         auto w = std::stoul(argv[1]);
         auto h = std::stoul(argv[2]);
-        if (!w || !h || w > 512 || h > 512) {
+        if (!w || !h || w > limit || h > limit) {
             throw std::runtime_error("Wrong dimensions");
         }
-        Draw(w, h).run(argv);
+        Draw(w, h).run(argv, entry.c_str());
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
         return 1;
