@@ -64,7 +64,8 @@ def start(raw):
 
 
 class Host:
-    def __init__(self, command):
+    def __init__(self, command, encoding="ascii"):
+        self.encoding = encoding
         self.work = tempfile.TemporaryDirectory(prefix="p18-practice-")
         self.lock = Lock()
         self.queue = Queue(maxsize=2)
@@ -112,7 +113,7 @@ class Host:
         with self.lock:
             if self.closed or self.proc.poll() is not None:
                 raise RuntimeError("local dojo is not running")
-            self.proc.stdin.write((line + "\n").encode("ascii"))
+            self.proc.stdin.write((line + "\n").encode(self.encoding))
             self.proc.stdin.flush()
             try:
                 reply = self.queue.get(timeout=3)

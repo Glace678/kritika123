@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 from contextlib import ExitStack
+import p18_timebox_view
 import p18_prop_view
 import p18_accessible_view
 import p18_room_link
@@ -74,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_prop_view.get(self) or p18_accessible_view.get(self):
+        if p18_timebox_view.get(self) or p18_prop_view.get(self) or p18_accessible_view.get(self):
             return
         if p18_room_link.get(self) or p18_motion_view.get(self):
             return
@@ -107,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_error(403)
-        if p18_sparring_routes.post(self):
+        if p18_timebox_view.post(self) or p18_sparring_routes.post(self):
             return
         if zenith_cut.post(self) or zenith_shutter.post(self) or zenith_geometry.post(self):
             return
@@ -150,6 +151,9 @@ class WorkshopServer(HTTPServer):
             motion = getattr(self, "p18_motion", None)
             if motion is not None:
                 motion.close()
+            timebox = getattr(self, "p18_timebox", None)
+            if timebox is not None:
+                timebox.close()
             host = getattr(self, "p18_sparring", None)
             if host is not None:
                 host.close()
@@ -238,6 +242,7 @@ def argument_parser():
     p18_accessible_view.options(parser)
     p18_motion_view.options(parser)
     p18_prop_view.options(parser)
+    p18_timebox_view.options(parser)
     p18_acoustic_view.options(parser)
     p18_replay_view.options(parser)
     p18_viseme_view.options(parser)
@@ -324,6 +329,7 @@ def main():
             app.p18_display = p18_accessible_view.Lab(args.p18_display) if args.p18_display else None
             p18_motion_view.attach(app, args.p18_motion)
             p18_prop_view.attach(app, args.p18_prop)
+            p18_timebox_view.attach(app,args.p18_timebox,args.p18_foot)
             app.p18_acoustics = p18_acoustic_view.Lab(args.p18_acoustics) if args.p18_acoustics else None
             app.p18_replay=p18_replay_view.configure(args.p18_replay)
             if app.p18_replay is not None:

@@ -64,3 +64,5 @@ include authored_scene.mk
 include motion_match.mk
 
 include prop_section.mk
+
+include pose_timebox.mk
