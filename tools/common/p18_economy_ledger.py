@@ -1,4 +1,7 @@
-"""独立合成经济模型。普通公式只提供标价、费用、金币掉落的固定输入观测。绝不接入角色或交易服。"""
+"""【职责】模拟独立合成市场，不改玩家金币、原版掉落或玩家交易。
+【输入】原版基准给出标价、费用与掉落观测；测试也可显式供应自建样本。
+【账本】固定时序独立结算强化与拆解；每笔只能从当前余额扣除一次。
+【复核】逐日余额守恒、单笔可支付、超额不能透支，以及压力场景独立统计。"""
 
 from math import ceil, sqrt
 
@@ -37,6 +40,20 @@ def trade(wallets, stock, day, good, catalog):
     return spends
 
 
+def service_cost(balance, row, actor, day):
+    """Commands are independent. A declined upgrade must not cancel an affordable dismantle."""
+    paid = 0
+    if (actor + day) % 5 == 0:
+        upgrade = ceil(row["enhance"])
+        if upgrade <= balance:
+            paid = upgrade
+    if (2 * actor + day) % 7 == 0:
+        dismantle = ceil(row["dismantle"])
+        if dismantle <= balance - paid:
+            paid += dismantle
+    return paid
+
+
 def cash_flows(wallets, table, day, rewards, payout):
     awarded = dropped = sold = sunk = 0
     for i in range(len(wallets)):
@@ -47,13 +64,7 @@ def cash_flows(wallets, table, day, rewards, payout):
         # 一个合成人物在六个作者指定日各领一次；不是每日重复发放。
         quest = rewards.get(day, 0)
         wallets[i] += gold + vendor + quest
-        fee = 0
-        if (i + day) % 5 == 0:
-            fee += ceil(row["enhance"])
-        if (2 * i + day) % 7 == 0:
-            fee += ceil(row["dismantle"])
-        if fee > wallets[i]:
-            fee = 0
+        fee = service_cost(wallets[i], row, i, day)
         wallets[i] -= fee
         awarded += quest
         dropped += gold
