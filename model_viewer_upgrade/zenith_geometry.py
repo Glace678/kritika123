@@ -47,6 +47,16 @@ ASSETS = {"/zenith/night": ("zenith_night.html", "text/html; charset=utf-8"),
           "/zenith-daylight.js": ("zenith_daylight.js", "application/javascript"),
           "/zenith-meshlet.js": ("zenith_meshlet.js", "application/javascript"),
           "/zenith-shadow.js": ("zenith_shadow.js", "application/javascript")}
+PHASE18_VIEW_PARTS = (
+    "camera", "dyes", "faces", "feedback", "motion",
+    "optics_pass", "photo", "scenes", "session", "shaders",
+    "surface_pass", "viewport", "wire",
+)
+ASSETS.update({
+    "/zenith-view-" + part.replace("_", "-") + ".js":
+        ("zenith_view_" + part + ".js", "application/javascript; charset=utf-8")
+    for part in PHASE18_VIEW_PARTS
+})
 OPTICS_ROOT = ROOT.parent / "zenith" / "optics"
 BODY_LIMIT = 4_194_304
 VERTEX_LIMIT = 12_000

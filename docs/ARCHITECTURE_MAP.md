@@ -16,3 +16,5 @@
 - 启动顺序与原有 CLI：`kritika_test/tools/KritikaLauncher.cs`。Win32 接口在 `Launcher/Win32Interop.cs`，适配器在 `Launcher/HardwareProbe.cs`，热控在 `Launcher/ThermalGovernor.cs`，本地服归属与停止规则在 `Launcher/ServerBootstrap.cs` 和 `Launcher/ServerControl.cs`。
 - GM 入口：`gm_app/KritikaGM.cs`。连接和授权在 `gm_app/GM/GmApiClient.cs`，主窗布局在 `GmMainForm.cs`，事件读取在 `GmEventStream.cs`，练习表在 `GmPracticePanel.cs`。
 - 四个构建/校验入口都使用同级 `KritikaLauncher.sources` 或 `KritikaGM.sources`。添加源码时只改对应清单；部署相关的启动器源码还需更新 `overlay.sha256`。
+
+**找工坊画面：**从 `model_viewer_upgrade/zenith_view.js` 进按钮事件，镜头看 `zenith_view_camera.js`，视口数据上传看 `zenith_view_viewport.js`，画面合成看 `zenith_view_optics_pass.js` / `zenith_view_surface_pass.js`。地图入口 `zenith_stream_map.js`，选图及预读看 `zenith_stream_catalog.js`，坐标看 `zenith_stream_project.js`，地图画面看 `zenith_stream_display.js`。Python 服务只允许两份固定模块清单。四个真实浏览器帧的前后对照见 `PHASE18_WORKSHOP_MODULES.md`。

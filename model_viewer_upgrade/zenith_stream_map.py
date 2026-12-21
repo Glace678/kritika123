@@ -28,6 +28,16 @@ ASSETS = {
     PAGE: ("zenith_stream_map.html", "text/html; charset=utf-8"),
     "/zenith-stream-map.js": ("zenith_stream_map.js", "application/javascript; charset=utf-8"),
 }
+PHASE18_STREAM_PARTS = (
+    "catalog", "climate", "display", "effects", "ground",
+    "material", "mesh", "project", "session", "splash",
+    "walk",
+)
+ASSETS.update({
+    "/zenith-stream-" + part.replace("_", "-") + ".js":
+        ("zenith_stream_" + part + ".js", "application/javascript; charset=utf-8")
+    for part in PHASE18_STREAM_PARTS
+})
 JSON = "application/json; charset=utf-8"
 LOAD_ERRORS = (ValueError, OSError, LookupError, RuntimeError, OverflowError, struct.error, RecursionError)
 
