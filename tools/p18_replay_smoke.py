@@ -1,0 +1,115 @@
+"""【模块职责】对 Java 生成的新录像做独立跨语言还原、冷跳转和隔离收藏轮换验证。
+【上下游】两种明确来源的自有 KD2、生成时观察指纹和新目录；只保存汇总。
+【不变量】四人五分钟是可复现负载，不是四人原版团本；道场是 20 Hz、未测字段保持空。
+【修改指南】分开压缩体积、冷跳转和整段遍历用时；台式云 CPU 不能证明老手机性能。
+"""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from statistics import median
+import struct
+from time import perf_counter
+from common.p18_replay_reader import Replay, digest, UNKNOWN
+from common import p18_replay_library as lib
+
+
+def fixture(folder):
+    p = folder / "squad.kd2"
+    source = (folder / "fixture-source.sha256").read_text().strip()
+    with Replay(p, digest(p)) as r:
+        assert (r.frames, r.rate, r.actors, len(r.entries)) == (9000, 30, 4, 60)
+        measured = hashlib.sha256()
+        for i in range(r.frames):
+            for actor in r.frame(i):
+                measured.update(struct.pack(">11i", *actor))
+        assert measured.hexdigest() == source
+        cold = []
+        for tick in (0, 149, 150, 1376, 4499, 4521, 7371, 8999):
+            r.cache.clear()
+            start = perf_counter()
+            sample = r.frame(tick)
+            ms = (perf_counter() - start) * 1000
+            cold.append([tick, round(ms, 4), len(sample)])
+        return dict(
+            r.metadata(),
+            canonical_int32_sha256=source,
+            checked_integers=9000 * 4 * 11,
+            cold_seek_ms=cold,
+            median_cold_seek_ms=round(median(x[1] for x in cold), 4),
+            max_cold_seek_ms=max(x[1] for x in cold),
+        )
+
+
+def dojo(folder):
+    p = folder / "dojo.kd2"
+    src = (folder / "dojo-source.sha256").read_text().strip()
+    with Replay(p, digest(p)) as r:
+        assert (r.frames, r.rate, r.actors, len(r.entries)) == (160, 20, 2, 2)
+        h = hashlib.sha256()
+        damage, guard, warnings = 0, 0, 0
+        for i in range(r.frames):
+            vals = r.frame(i)
+            for a in vals:
+                h.update(struct.pack(">4i", a[0], a[1], a[2], a[5]))
+                assert all(a[q] == UNKNOWN for q in (3, 4, 6, 7, 10))
+            damage += int(vals[0][8] > 0)
+            guard += int(bool(vals[0][9] & 1))
+            warnings += int(bool(vals[1][9] & 4))
+        assert h.hexdigest() == src and guard > 0 and damage > 0 and warnings > 0
+        return dict(
+            r.metadata(),
+            canonical_position_hp_sha256=src,
+            unknown_channels=[3, 4, 6, 7, 10],
+            player_damage_frames=damage,
+            player_guard_frames=guard,
+            npc_warning_frames=warnings,
+        )
+
+
+def history(folder):
+    d = folder / "history.sqlite"
+    lib.init(d)
+    small = folder / "eight.kd2"
+    expected = digest(small)
+    lib.add(d, "s00", small, expected, 0)
+    lib.pin(d, "s00", True)
+    for i in range(1, 52):
+        lib.add(d, f"s{i:02}", small, expected, i)
+    entries = lib.catalogue(d)
+    ids = {r["match_id"] for r in entries}
+    assert len(entries) == 51 and "s00" in ids and "s01" not in ids and "s51" in ids
+    replay = lib.add(d, "s51", small, expected, 99)
+    assert not replay["inserted"] and lib.catalogue(d) == entries
+    output = folder / "exported.kd2"
+    receipt = lib.extract(d, "s00", output)
+    assert small.read_bytes() == output.read_bytes()
+    return {
+        "inserted": 52,
+        "retained": len(entries),
+        "pinned_retained": 1,
+        "recent_unpinned": 50,
+        "oldest_unpinned_removed": "s01",
+        "original_source_retained": small.is_file(),
+        "duplicate_changed_history": False,
+        "export_sha256": receipt["sha256"],
+    }
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--folder", required=True, type=Path)
+    p.add_argument("--evidence", required=True, type=Path)
+    a = p.parse_args()
+    start = perf_counter()
+    data = {
+        "controlled_four_track": fixture(a.folder),
+        "actual_dojo_owner": dojo(a.folder),
+        "private_history": history(a.folder),
+        "production_raid_or_arena_recorded": False,
+    }
+    data["reader_library_smoke_seconds"] = round(perf_counter() - start, 3)
+    with a.evidence.open("x") as out:
+        out.write(json.dumps(data, indent=2) + "\n")
+    print(json.dumps(data))

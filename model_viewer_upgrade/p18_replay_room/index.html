@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>对局复盘室</title><link rel="stylesheet" href="style.css"></head><body><main>
+<header><a href="/zenith">← 穹极观察室</a><p class="kicker">MATCH FILM  /  KD2</p><h1>对局复盘室</h1><p id="metadata">尚未选择本机录像。</p></header>
+<canvas id="arena" width="760" height="300" tabindex="0" aria-label="匿名空间轨迹，可用键盘和拖动探索"></canvas>
+<div class="toolbar"><button id="play" disabled>播放</button><button id="back" disabled>上一帧</button><button id="next" disabled>下一帧</button>
+<label>倍速 <select id="speed"><option>.25</option><option>.5</option><option selected>1</option><option>2</option><option>4</option></select></label>
+<label>镜头 <select id="mode"><option value="auto">自动追焦</option><option value="pov">跟随 POV</option><option value="free">自由镜头</option></select></label><label>轨道 <select id="track"></select></label></div>
+<label class="scrub">录像时间 <input id="seek" type="range" value="0" step="1" min="0" max="0" disabled><output id="clock">0:00</output></label>
+<div class="panels"><section><h2>受击标记</h2><p>点击回到受击前 3 秒。</p><div id="marks"></div></section>
+<section><h2>观测数据</h2><canvas id="chart" width="360" height="70" aria-label="每秒已归因输出曲线"></canvas><p id="metrics"></p></section></div>
+<p id="status" role="status"></p><p class="help">自由镜头：WASD 平移、Q/E 升降、Z/X 横滚；拖动旋转。这里只画录像中存在的匿名轨迹，不是原场景模型。</p>
+</main><script type="module" src="room.js"></script></body></html>

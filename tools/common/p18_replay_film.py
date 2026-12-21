@@ -1,0 +1,222 @@
+"""【模块职责】按真实 KD2 时间轴在目标像素尺寸直接画矢量观战镜头，通过标准 FFmpeg 导出静音 MP4。
+【上下游】主动选定的本工程录像、输出尺寸、原时间范围；提供 1080p/4K、60 fps 演示片。
+【不变量】无原版模型和声音时始终标为战术可视化，不拿放大截图、伪造配乐或演员片段充数。
+【修改指南】固定两线程，帧时刻来自源频率；自动挑峰不等于有完整原版导演轨。
+"""
+
+import json
+from math import cos, sin, pi
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from .p18_replay_director import analyse, shot
+from .p18_replay_reader import Replay, UNKNOWN, digest
+
+COLORS = ("57E2C4", "FF9272", "8CB6FF", "FFCF65", "C9A1FF", "87D59B")
+HEADER = """[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Main,DejaVu Sans,{font},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+"""
+
+
+def stamp(s):
+    n = int(round(s * 100))
+    return f"{n // 360000}:{n // 6000 % 60:02}:{n // 100 % 60:02}.{n % 100:02}"
+
+
+def rgb(code):
+    return code[4:6] + code[2:4] + code[:2]
+
+
+def event(start, end, level, body):
+    return f"Dialogue: {level},{stamp(start)},{stamp(end)},Main,,0,0,0,,{body}\n"
+
+
+def polygon(points, col):
+    coords = " ".join(f"{round(x)} {round(y)}" for x, y in points)
+    xy = coords.split(" ", 2)
+    return (
+        "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\c&H"
+        + rgb(col)
+        + "&}m "
+        + xy[0]
+        + " "
+        + xy[1]
+        + " l "
+        + xy[2]
+        + "{\\p0}"
+    )
+
+
+def box(x, y, w, h, c):
+    return polygon(((x, y), (x + w, y), (x + w, y + h), (x, y + h)), c)
+
+
+def label(x, y, size, col, text):
+    return (
+        "{\\an7\\pos("
+        + str(round(x))
+        + ","
+        + str(round(y))
+        + ")\\fs"
+        + str(round(size))
+        + "\\c&H"
+        + rgb(col)
+        + "&}"
+        + text
+    )
+
+
+def base(w, h, source, sec):
+    out = []
+    for k in range(1, 14):
+        x = w * k / 14
+        out.append(event(0, sec, 0, box(x, h * 0.20, 2, h * 0.62, "283547")))
+    for k in range(1, 9):
+        y = h * (0.20 + 0.62 * k / 9)
+        out.append(event(0, sec, 0, box(w * 0.05, y, w * 0.90, 2, "263548")))
+    out.append(event(0, sec, 1, label(w * 0.05, h * 0.05, h * 0.036, "E7F4F1", "KRITIKA   /   MATCH FILM")))
+    out.append(
+        event(
+            0,
+            sec,
+            1,
+            label(w * 0.05, h * 0.105, h * 0.018, "8FA7B9", "ANONYMOUS TELEMETRY   /   " + source.upper()),
+        )
+    )
+    out.append(event(0, sec, 1, box(w * 0.05, h * 0.86, w * 0.90, 3, "3D5268")))
+    return out
+
+
+def project(a, center, u, w, h, scale):
+    yaw = -0.28 + 0.56 * u
+    x = (a[0] - center[0]) / 1000
+    z = (a[2] - center[1]) / 1000
+    height = 0 if a[1] == UNKNOWN else a[1] / 1000
+    dx = x * cos(yaw) - z * sin(yaw)
+    dz = x * sin(yaw) + z * cos(yaw)
+    return w * 0.5 + dx * scale, h * 0.53 + dz * scale * 0.58 - height * scale * 0.24
+
+
+def track(i, row, xy, start, end, w, h, focus):
+    x, y = xy
+    radius = h * (0.025 if i == focus else 0.018)
+    col = COLORS[i % len(COLORS)]
+    pts = [(x + radius * cos(k * pi / 3), y + radius * sin(k * pi / 3)) for k in range(6)]
+    forms = [polygon(pts, col), label(x + radius * 1.4, y - radius, h * 0.018, "EBF6F5", str(i + 1))]
+    if row[8] > 0:
+        forms.append(label(x + radius, y - 3 * radius, h * 0.023, "FF775E", "-" + str(row[8])))
+    return [event(start, end, 3, v) for v in forms]
+
+
+def drawing(r, stats, start, pick, sec, w, h):
+    n = round(sec * 60)
+    out = base(w, h, r.source, sec)
+    center = r.frame(min(r.frames - 1, max(0, pick["tick"])))[pick["track"]]
+    focus = (center[0], center[2])
+    scale = h * 0.105
+    for j in range(n):
+        a = j / 60
+        b = (j + 1) / 60
+        t = (j + 0.5) / n
+        blend = t**3 * (10 - 15 * t + 6 * t * t)
+        tick = min(r.frames - 1, int((start + a) * r.rate))
+        for i, row in enumerate(r.frame(tick)):
+            if row[0] != UNKNOWN and row[2] != UNKNOWN:
+                out.extend(
+                    track(i, row, project(row, focus, blend, w, h, scale), a, b, w, h, pick["track"])
+                )
+        out.append(event(a, b, 4, box(w * 0.05, h * 0.86, w * 0.90 * (j + 1) / n, h * 0.005, "57E2C4")))
+        out.append(
+            event(
+                a,
+                b,
+                4,
+                label(w * 0.05, h * 0.89, h * 0.021, "BDD5D7", f"SOURCE FRAME {tick:05}   /   {r.rate} Hz"),
+            )
+        )
+    return HEADER.format(w=w, h=h, font=round(h * 0.025)) + "".join(out)
+
+
+def encode(stage, work, w, h, n):
+    sink = shutil.which("ffmpeg")
+    if not sink:
+        raise ValueError("standard FFmpeg with libass and libx264 required")
+    cmd = [
+        sink,
+        "-nostdin",
+        "-v",
+        "error",
+        "-filter_threads",
+        "1",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=0x111A28:s={w}x{h}:r=60",
+        "-vf",
+        "ass=scene.ass",
+        "-frames:v",
+        str(n),
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        "-movflags",
+        "+faststart",
+        str(stage),
+    ]
+    subprocess.run(cmd, cwd=work, capture_output=True, check=True, timeout=120)
+
+
+def export(path, expected, target, height, seconds):
+    dst = Path(target).absolute()
+    if (
+        height not in (1080, 2160)
+        or not 0.25 <= seconds <= 30
+        or dst.exists()
+        or dst.suffix.lower() != ".mp4"
+    ):
+        raise ValueError("new 1080p/4K MP4 and 0.25–30 seconds required")
+    w = height * 16 // 9
+    with Replay(path, expected) as r:
+        stats = analyse(r)
+        if r.frames / r.rate < seconds:
+            raise ValueError("requested length exceeds observed recording")
+        start, pick = shot(stats, r.rate, r.frames, seconds)
+        ass = drawing(r, stats, start, pick, seconds, w, height)
+        source = r.source
+    with tempfile.TemporaryDirectory(dir=dst.parent) as work:
+        work = Path(work)
+        (work / "scene.ass").write_text(ass, encoding="utf-8")
+        stage = work / "film.mp4"
+        encode(stage, work, w, height, round(seconds * 60))
+        os.link(stage, dst)
+    return {
+        "sha256": digest(dst),
+        "bytes": dst.stat().st_size,
+        "width": w,
+        "height": height,
+        "fps": 60,
+        "frames": round(seconds * 60),
+        "source": source,
+        "start_seconds": start,
+        "focus": pick,
+        "sound": "silent; no authorized source audio in this trace",
+        "original_models": False,
+    }

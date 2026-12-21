@@ -15,6 +15,7 @@ from common.p18_pet_expedition import register as pet_command
 from common.p18_npc_codex import register as npc_command
 from common.p18_render_schedule import register as map_render_command
 from common.p18_froxel_render import register as froxel_command
+from common.p18_replay_library import register as replay_command
 from common.p18_garden_codex import register as garden_command
 from common.p18_viseme_bake import register as viseme_command
 from common.p18_sixway_render import register as sixway_command
@@ -68,6 +69,7 @@ def main():
     npc_command(commands)
     pet_command(commands)
     garden_command(commands)
+    replay_command(commands)
     map_render_command(commands)
     froxel_command(commands)
     radiance_command(commands)

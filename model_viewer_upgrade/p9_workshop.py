@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+from contextlib import ExitStack
+import p18_replay_view
 import p18_viseme_view
 import p18_sixway_view
 import p18_sparring_host
@@ -67,6 +69,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
+        if p18_replay_view.get(self):
+            return
         if p18_viseme_view.get(self) or p18_sixway_view.get(self) or p18_sparring_routes.get(self):
             return
         if p18_workshop_tuning.get(self) or p18_touch_practice.get(self):
@@ -219,6 +223,7 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_replay_view.options(parser)
     p18_viseme_view.options(parser)
     p18_sixway_view.options(parser)
     p18_sparring_host.options(parser)
@@ -298,8 +303,11 @@ def main():
     app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
                  stream_map=stream_map, author_walk=author_walk, jewel=jewel,
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
-    with app:
+    with app, ExitStack() as replay_resources:
         try:
+            app.p18_replay=p18_replay_view.configure(args.p18_replay)
+            if app.p18_replay is not None:
+                replay_resources.callback(app.p18_replay[0].close)
             app.p18_voice = p18_viseme_view.configure(args.p18_viseme_preview)
             app.p18_sixway = p18_sixway_view.configure(args.p18_sixway_atlas)
             app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
