@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>扇区图册 · 苍穹工坊</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <p>苍穹工坊 / 只读资料室</p>
+      <h1>扇区图册</h1>
+      <p>看原文怎么连门，不把地图引用当成可玩的关卡。</p>
+    </header>
+    <section class="card">
+      <h2>主城天色采样</h2>
+      <canvas
+        id="sky"
+        width="560"
+        height="96"
+        aria-label="本项目 P14 主城时钟的示意天色，不是原版场景"
+      ></canvas
+      ><label
+        >时钟样本
+        <input id="clock" type="range" min="0" max="95" value="48" /></label
+      ><output id="weather" aria-live="polite"></output>
+    </section>
+    <section class="card">
+      <h2>选择原文</h2>
+      <p id="totals"></p>
+      <label
+        >检索名称或来源
+        <input id="filter" type="search" autocomplete="off" /></label
+      ><label
+        >关卡来源行
+        <select id="stage"></select></label
+      ><label
+        >扇区
+        <select id="sector"></select
+      ></label>
+      <p id="source"></p>
+    </section>
+    <section class="card">
+      <h2>扇区平面示意</h2>
+      <p>
+        实线只连原文相邻点，圆点是原文门位置，不推断闭合边、地面高度、水域或可通行区。
+      </p>
+      <svg id="drawing" role="img" aria-label="原文扇区点与门"></svg>
+      <p id="detail" aria-live="polite"></p>
+      <div id="links"></div>
+    </section>
+    <p id="status" role="status"></p>
+  </main>
+  <script type="module" src="room.js"></script>
+</html>

@@ -1,4 +1,4 @@
-# Phase 18｜双云备份核验流水（至第 47 份）
+# Phase 18｜双云备份核验流水（至第 48 份）
 
 记录实际远端回读完成时间（UTC），不是文件名的准备时间。北京时间为 UTC+8。每一行先核对两仓指定特性头，再从 Drive 下载完整归档、目录内状态清单和上层滚动清单。两处清单逐字节相同；归档外部字节与 SHA-256 如下。归档为 Git 固定基线上的项目增量与白名单证据，不是原版游戏全量冷备。两次回读间隔最大 1025.961 秒；第 25 份起只在成功回读后将本目录、名称/身份和历史摘要都吻合的最旧项目快照移入可恢复回收站，核后保留 24 份。流水不收录个人云盘 ID 或下载链接。
 
@@ -53,3 +53,4 @@
 |45|2026-12-21T13:08:30.041610+00:00|`p18_ckpt_20261221_1308.tar.zst` / 5,195,152|`a563b0a02dfecee110c34201195da2572e978b253f5bb7acb3c76d376f0c6ef6`|`383a446022334d365e73b27eddc0938aeedea93ead2666b509b2e956ea5265d3`|[3485ee1052](https://github.com/Glace678/kritika_zero/commit/3485ee105234f184ecef669b96de427125d48d56) / [c6cd586023](https://github.com/Glace678/kritika123/commit/c6cd586023235218a5ab3479e92761a36c1f61c6)|
 |46|2026-12-21T13:24:32.324172+00:00|`p18_ckpt_20261221_1324.tar.zst` / 5,308,612|`f9e3f015a268c6a41c0935c6f77254403c48f01fdf7bb3ae7100a6e3d52bed11`|`239cce6d7194e978a4cfba0e4a0758e1292e76d9524e52b22b6e831994811507`|[5dd5fea48e](https://github.com/Glace678/kritika_zero/commit/5dd5fea48e6c0b918ba9cb2c1e6082830840352a) / [e1d6a05d16](https://github.com/Glace678/kritika123/commit/e1d6a05d1666df17f352e52362d678f14cba338c)|
 |47|2026-12-21T13:36:14.218639+00:00|`p18_ckpt_20261221_1335.tar.zst` / 5,659,669|`a2368a06eab3a2e33aad9e2d2d50d220232e4c6b1aa32c9780184d44cd97f201`|`edf4219b63632881416b047bcb65c9da13941480b1b62133759369a3554c2b11`|[3bc58b0963](https://github.com/Glace678/kritika_zero/commit/3bc58b096312071ba52ee0cf6b11fa1e2e63cc9b) / [5dd29aaf71](https://github.com/Glace678/kritika123/commit/5dd29aaf713e41dcf7b09c4f2d883ab63219a41d)|
+|48|2026-12-21T13:50:36.006137+00:00|`p18_ckpt_20261221_1349.tar.zst` / 5,689,018|`bec3482812d0f6347d417ca75797cf04f688cb07091c8bd1e1ef11e0333bc37c`|`ec6232d3f2f498bd72ac60d57cd3b44696871c7c7cd83437a33e61b18d8e3e04`|[ca983b41e8](https://github.com/Glace678/kritika_zero/commit/ca983b41e8737a56b59b63440dfbe2ed7c93a89a) / [466f247b3c](https://github.com/Glace678/kritika123/commit/466f247b3ce84172e10440c9937e74f0c8119ec5)|

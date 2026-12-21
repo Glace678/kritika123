@@ -12,6 +12,7 @@ from common.p18_foot_command import command as foot_command
 from common.p18_economy_lab import command as economy_command
 from common.p18_shore_room import command as shore_command
 from common.p18_stage_command import command as stage_stream_command
+from common.p18_atlas_command import command as atlas_command
 import sqlite3
 import sys
 
@@ -90,6 +91,7 @@ def main():
     economy_command(commands)
     shore_command(commands)
     stage_stream_command(commands)
+    atlas_command(commands)
     save_command(commands)
     accessible_command(commands)
     display_audit_command(commands)

@@ -18,6 +18,7 @@ from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 from contextlib import ExitStack
 import p18_shore_view
+import p18_stage_atlas_view
 import p18_timebox_view
 import p18_prop_view
 import p18_accessible_view
@@ -76,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_shore_view.get(self):
+        if p18_shore_view.get(self) or p18_stage_atlas_view.get(self):
             return
         if p18_timebox_view.get(self) or p18_prop_view.get(self) or p18_accessible_view.get(self):
             return
@@ -248,6 +249,7 @@ def argument_parser():
     p18_motion_view.options(parser)
     p18_prop_view.options(parser)
     p18_shore_view.options(parser)
+    p18_stage_atlas_view.options(parser)
     p18_timebox_view.options(parser)
     p18_acoustic_view.options(parser)
     p18_replay_view.options(parser)
@@ -334,6 +336,7 @@ def main():
         try:
             app.p18_display = p18_accessible_view.Lab(args.p18_display) if args.p18_display else None
             p18_shore_view.attach(app,args.p18_shore)
+            p18_stage_atlas_view.attach(app,args.p18_stage_atlas)
             if args.p18_shore:
                 replay_resources.callback(app.p18_shore.close)
             p18_motion_view.attach(app, args.p18_motion)
