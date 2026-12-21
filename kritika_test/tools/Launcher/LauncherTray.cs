@@ -63,6 +63,7 @@ internal static partial class Program
         tray.Text = "疾风之刃本地启动器：下次启动档位";
         tray.Icon = SystemIcons.Application;
         tray.ContextMenuStrip = new ContextMenuStrip();
+        tray.ContextMenuStrip.Items.Add("画面与帧率设置…", null, delegate { OpenPlayerSettings(root); });
         tray.ContextMenuStrip.Items.Add("下次启动：保留原设置", null,
                                         delegate
                                         {

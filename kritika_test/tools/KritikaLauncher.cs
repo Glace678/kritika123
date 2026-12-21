@@ -41,6 +41,13 @@ internal static partial class Program
                 return ThermalMonitor.FrameReport(args[1], args[2]);
             }
 
+            if (args.Length == 1 && args[0] == "--settings")
+            {
+                Application.EnableVisualStyles();
+                OpenPlayerSettings(baseDir);
+                return 0;
+            }
+
             LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
             if (flags.P6Health)
             {

@@ -145,7 +145,7 @@ internal static partial class Program
         XmlDocument doc = LoadOrRecoverOptionXml(path, out forceWrite);
         XmlElement opt = OptionTree(doc);
         forceWrite |= RepairOptionResolution(opt, flags, boundW, boundH, workW, workH);
-        forceWrite |= profile.ApplyOption(opt, flags, matchedFps);
+        forceWrite |= profile.ApplyOption(opt, flags, matchedFps, Path.GetDirectoryName(path));
         if (forceWrite)
         {
             WriteUtf16LeXml(path, doc);

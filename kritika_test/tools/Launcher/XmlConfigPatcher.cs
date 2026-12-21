@@ -136,7 +136,7 @@ internal sealed partial class ProfileSettings
         return true;
     }
 
-    public bool ApplyOption(XmlElement target, LaunchOptions flags, int? matchedFps)
+    public bool ApplyOption(XmlElement target, LaunchOptions flags, int? matchedFps, string root)
     {
         bool changed = false;
         if (Option != null)
@@ -153,6 +153,8 @@ internal sealed partial class ProfileSettings
             changed |= SetOption(target, "ForegroundMaxFrameRate", "float",
                                  matchedFps.Value.ToString(CultureInfo.InvariantCulture));
         }
+
+        changed |= PlayerVideoChoices.Apply(root, target);
 
         if (flags.Fps != null)
         {
