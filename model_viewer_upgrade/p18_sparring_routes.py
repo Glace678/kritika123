@@ -5,6 +5,8 @@
 """
 
 import json
+import re
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "p18_sparring"
@@ -14,6 +16,8 @@ ASSETS = {
     "style.css": ("style.css", "text/css; charset=utf-8"),
     "arena.js": ("arena.js", "application/javascript"),
     "paint.js": ("paint.js", "application/javascript"),
+    "perf_hud.js": ("perf_hud.js", "application/javascript"),
+    "perf_meter.js": ("perf_meter.js", "application/javascript"),
 }
 LEVELS = {10, 40, 70}
 MODES = {"stock-observe", "authored-practice"}
@@ -28,7 +32,20 @@ def get(handler):
     if not handler.path.startswith(BASE):
         return False
     key = handler.path[len(BASE) :]
-    if key == "state":
+    probe = re.fullmatch(r"perf-probe/([1-9][0-9]{0,8})", key)
+    if probe:
+        received = time.monotonic_ns() / 1e6
+        answer(handler, {"sequence": int(probe[1]), "received_ms": received, "sending_ms": time.monotonic_ns() / 1e6})
+    elif key == "owner-perf":
+        host = getattr(handler.server, "p18_sparring", None)
+        if host is None:
+            answer(handler, {"source": "unavailable"})
+        else:
+            try:
+                answer(handler, host.call("perf"))
+            except (ValueError, RuntimeError, OSError):
+                answer(handler, {"source": "unavailable"}, 503)
+    elif key == "state":
         state(handler)
     elif key in ASSETS:
         name, mime = ASSETS[key]

@@ -11,6 +11,7 @@ import sqlite3
 import sys
 
 from common import p18_files, p18_language
+from common.p18_perf_net import register as perf_command
 from common.p18_flash_meter import register as display_audit_command
 from common.p18_accessible_render import register as accessible_command
 from common.p18_save_vault import register as save_command
@@ -82,6 +83,7 @@ def main():
     save_command(commands)
     accessible_command(commands)
     display_audit_command(commands)
+    perf_command(commands)
     map_render_command(commands)
     froxel_command(commands)
     radiance_command(commands)

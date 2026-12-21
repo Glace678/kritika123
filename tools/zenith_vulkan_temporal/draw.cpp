@@ -4,6 +4,7 @@
  * 【安全修改指南】仅运行自编译着色器；保留五张真实图片、片元入口和跨后端逐像素对账。
  */
 #include <vulkan/vulkan_core.h>
+#include "p18_pass_timer.hpp"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -38,7 +39,8 @@ public:
     VkQueue queue{};
     uint32_t family{};
     uint32_t w, h;
-    Draw(uint32_t width, uint32_t height): w(width), h(height) { init(); }
+    P18PassTimer timer{};
+    Draw(uint32_t width, uint32_t height, bool timing=false): w(width), h(height) { timer.requested=timing; init(); }
     void init() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion = VK_API_VERSION_1_0;
@@ -80,6 +82,7 @@ public:
         di.pQueueCreateInfos = &qi;
         ok(vkCreateDevice(physical, &di, nullptr, &device));
         vkGetDeviceQueue(device, family, 0, &queue);
+        timer.open(device, physical, families[family].timestampValidBits);
     }
     VkDeviceMemory allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags) {
         VkPhysicalDeviceMemoryProperties mp{};
@@ -284,11 +287,13 @@ public:
         bi.renderPass = rp;
         bi.framebuffer = fb;
         bi.renderArea.extent = {w, h};
+        timer.begin(cmd);
         vkCmdBeginRenderPass(cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRenderPass(cmd);
+        timer.end(cmd);
     }
     void submit(VkCommandBuffer cmd) {
         ok(vkEndCommandBuffer(cmd));
@@ -297,6 +302,7 @@ public:
         si.pCommandBuffers = &cmd;
         ok(vkQueueSubmit(queue, 1, &si, nullptr));
         ok(vkQueueWaitIdle(queue));
+        timer.print();
     }
     void destroy(Buffer b) {
         vkUnmapMemory(device, b.memory);
@@ -400,6 +406,7 @@ public:
     }
     ~Draw() {
         if (device) {
+            timer.close();
             vkDestroyDevice(device, nullptr);
         }
         if (instance) {
@@ -410,10 +417,11 @@ public:
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 7 && argc != 8) {
+        const bool timing = argc == 9 && std::string(argv[8]) == "--timing";
+        if (argc != 7 && argc != 8 && !timing) {
             throw std::runtime_error("width height vertex.spv temporal.spv input.raw output.raw");
         }
-        std::string entry = argc == 8 ? argv[7] : "TemporalMain";
+        std::string entry = argc >= 8 ? argv[7] : "TemporalMain";
         if (entry != "TemporalMain" && entry != "FroxelInject" && entry != "FroxelResolve"
                 && entry != "RadianceCascade" && entry != "RadianceCollapse"
                 && entry != "SixWayShade" && entry != "SixWayResolve" && entry != "AccessibilityResolve") {
@@ -425,7 +433,7 @@ int main(int argc, char** argv) {
         if (!w || !h || w > limit || h > limit) {
             throw std::runtime_error("Wrong dimensions");
         }
-        Draw(w, h).run(argv, entry.c_str());
+        Draw(w, h, timing).run(argv, entry.c_str());
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
         return 1;

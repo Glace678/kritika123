@@ -3,6 +3,7 @@
  * 【不变量】输入丢焦要松开，浏览器不决定伤害或推进战斗；默认不发声。
  * 【修改指南】手势改变前检查组合按键和指针取消，不往界面插入原始 HTML。 */
 import { draw, Cues } from "./paint.js";
+import { performanceHud } from "./perf_hud.js";
 const el = (id) => document.getElementById(id);
 const canvas = el("arena"),
   cues = new Cues(),
@@ -15,6 +16,7 @@ let room = null,
   started = false,
   lastCue = "",
   pending = Promise.resolve();
+const perf = performanceHud(canvas, draw);
 const arrows = {
   ArrowUp: [0, -1],
   KeyW: [0, -1],
@@ -62,7 +64,10 @@ function input(data) {
   if (!room) {
     return;
   }
+  const trackGuard = data.op === "guard" && room.player_guard !== data.on;
+  const at = performance.now(), requestEpoch = epoch;
   send(data).then((result) => {
+    if (trackGuard && epoch === requestEpoch && result.accepted !== false) perf.guard(data.on, at, performance.now());
     if (result.accepted === false) {
       el("cue").textContent = "当前动作未受理：等前摇、距离或冷却允许再试。";
     }
@@ -83,7 +88,7 @@ function render(r) {
   canvas.dataset.playerZ = String(r.player_position[2]);
   canvas.dataset.playerGuard = String(r.player_guard);
   canvas.dataset.playerHp = String(r.practice_player_hp);
-  draw(canvas, r);
+  perf.submit(r);
   cues.recent(r, sound);
   canvas.dataset.chimes = String(cues.played);
   const e = r.events[r.events.length - 1];

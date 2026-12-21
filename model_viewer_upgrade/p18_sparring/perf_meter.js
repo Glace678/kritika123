@@ -1,0 +1,203 @@
+/* 【职责】120 帧热环、60 次请求窗口及至多 60 秒聚合；不记录键值或身份。
+ * 【上下游】毫秒单调时钟、真实提交与应用探针→本机诊断。网络抖动按 RFC 3550 §6.4.1。
+ * 【不变量】HTTP 请求失败不是 IP/UDP 丢包；无物理来源的量为 null，不从 FPS 猜 GPU。
+ * 【修改指南】不可把下一次 rAF 当成扫描输出或把单次系统时钟差当成晶振漂移。 */
+export class Ring {
+  constructor(n) {
+    this.values = new Float64Array(n);
+    this.next = 0;
+    this.length = 0;
+  }
+  push(v) {
+    if (!Number.isFinite(v)) return;
+    this.values[this.next] = v;
+    this.next = (this.next + 1) % this.values.length;
+    this.length = Math.min(this.length + 1, this.values.length);
+  }
+  chronological() {
+    const a = [];
+    for (let i = 0; i < this.length; i++)
+      a.push(
+        this.values[
+          (this.next - this.length + i + this.values.length) %
+            this.values.length
+        ],
+      );
+    return a;
+  }
+  sorted() {
+    return this.chronological().sort((a, b) => a - b);
+  }
+  quantile(q) {
+    const v = this.sorted();
+    if (!v.length) return null;
+    return v[Math.max(0, Math.ceil(q * v.length) - 1)];
+  }
+}
+class Minutes {
+  constructor() {
+    this.seconds = new Int32Array(60).fill(-1);
+    this.frames = new Uint32Array(60);
+    this.draws = new Uint32Array(60);
+    this.cpu = new Float64Array(60);
+    this.delta = new Float64Array(60);
+  }
+  add(t, frame, draw, cpu, delta) {
+    const sec = Math.floor(t / 1000),
+      idx = sec % 60;
+    if (this.seconds[idx] !== sec) {
+      this.seconds[idx] = sec;
+      this.frames[idx] = 0;
+      this.draws[idx] = 0;
+      this.cpu[idx] = 0;
+      this.delta[idx] = 0;
+    }
+    this.frames[idx] += frame;
+    this.draws[idx] += draw;
+    this.cpu[idx] += cpu;
+    this.delta[idx] += delta;
+  }
+  export(now) {
+    const end = Math.floor(now / 1000),
+      rows = [];
+    for (let j = Math.max(0, end - 59); j <= end; j++) {
+      const i = j % 60;
+      if (this.seconds[i] !== j) continue;
+      rows.push({
+        relative_second: j - end,
+        raf_intervals: this.frames[i],
+        dojo_draws: this.draws[i],
+        mean_raf_interval_ms: this.frames[i]
+          ? this.delta[i] / this.frames[i]
+          : null,
+        mean_draw_cpu_ms: this.draws[i] ? this.cpu[i] / this.draws[i] : null,
+      });
+    }
+    return rows;
+  }
+}
+export class Probes {
+  constructor() {
+    this.answers = new Ring(60);
+    this.rtt = new Ring(60);
+    this.lastTransit = null;
+    this.jitter = 0;
+    this.best = null;
+    this.offset = null;
+    this.drift = null;
+  }
+  fail() {
+    this.answers.push(0);
+  }
+  accept(t0, t1, t2, t3) {
+    if (![t0, t1, t2, t3].every(Number.isFinite) || t2 < t1 || t3 < t0)
+      return false;
+    const delay = Math.max(0, t3 - t0 - (t2 - t1)),
+      arrivalTransit = t3 - t2,
+      middle = (t0 + t3) * 0.5;
+    this.answers.push(1);
+    this.rtt.push(delay);
+    if (this.lastTransit !== null)
+      this.jitter +=
+        (Math.abs(arrivalTransit - this.lastTransit) - this.jitter) / 16;
+    this.lastTransit = arrivalTransit;
+    this.offset = (t1 - t0 + (t2 - t3)) * 0.5;
+    if (
+      this.best !== null &&
+      middle - this.best.t >= 5000 &&
+      delay <= this.best.rtt + 3
+    )
+      this.drift =
+        ((this.offset - this.best.ms) * 1e6) / (middle - this.best.t);
+    if (this.best === null || middle - this.best.t >= 60000)
+      this.best = { t: middle, rtt: delay, ms: this.offset };
+    return true;
+  }
+  data() {
+    const a = this.answers.chronological();
+    const miss = a.reduce((s, v) => s + 1 - v, 0);
+    return {
+      probe_samples: a.length,
+      http_failure_fraction: a.length ? miss / a.length : null,
+      median_rtt_ms: this.rtt.quantile(0.5),
+      interarrival_jitter_ms: this.rtt.length > 1 ? this.jitter : null,
+      clock_offset_change_ms:
+        this.best && this.offset !== null ? this.offset - this.best.ms : null,
+      clock_rate_estimate_ppm: this.drift,
+      wire_packet_loss: null,
+      scope: "same-origin loopback HTTP; no wire loss inference",
+    };
+  }
+}
+export class Meter {
+  constructor() {
+    this.raf = new Ring(120);
+    this.draws = new Ring(120);
+    this.hud = new Ring(120);
+    this.input = new Ring(60);
+    this.acks = new Ring(60);
+    this.net = new Probes();
+    this.minute = new Minutes();
+    this.last = null;
+    this.replaced = 0;
+    this.drawn = 0;
+    this.armed = null;
+    this.owner = null;
+  }
+  frame(t) {
+    if (this.last !== null) {
+      const v = t - this.last;
+      if (v > 0 && v < 1000) {
+        this.raf.push(v);
+        this.minute.add(t, 1, 0, 0, v);
+      }
+    }
+    this.last = t;
+  }
+  draw(t, cpu, state) {
+    if (state.perf_owner) this.owner = state.perf_owner;
+    this.draws.push(cpu);
+    this.minute.add(t, 0, 1, cpu, 0);
+    this.drawn++;
+    if (this.armed && Boolean(state.player_guard) === this.armed.on) {
+      this.input.push(t - this.armed.at);
+      this.armed = null;
+    }
+  }
+  guardApplied(on, at, ack) {
+    this.acks.push(ack - at);
+    this.armed = { on, at };
+  }
+  current() {
+    const f = this.raf.chronological(),
+      p99 = this.raf.quantile(0.99),
+      sum = f.reduce((a, b) => a + b, 0);
+    return {
+      source: "independent local practice telemetry",
+      maximum_retention_seconds: 60,
+      raf_fps: sum > 0 ? (1000 * f.length) / sum : null,
+      raf_1pct_low_fps: p99 > 0 ? 1000 / p99 : null,
+      frame_intervals_collected: f.length,
+      dojo_draws: this.drawn,
+      cpu_draw_p50_ms: this.draws.quantile(0.5),
+      hud_update_p50_ms: this.hud.quantile(0.5),
+      hud_update_p95_ms: this.hud.quantile(0.95),
+      guard_command_ack_p50_ms: this.acks.quantile(0.5),
+      guard_ack_state_to_canvas_submit_p50_ms: this.input.quantile(0.5),
+      input_metric_origin:
+        "local accepted guard action dispatch until matching guard state painted to Canvas2D; not photons",
+      authoritative_owner: this.owner,
+      snapshot_queue_max: 1,
+      replaced_stale_snapshots: this.replaced,
+      net: this.net.data(),
+      gpu_frame_ms: null,
+      gpu_frame_reason: "Canvas2D does not expose timing for this scene",
+      vram_bytes: null,
+      temperature_c: null,
+      physical_input_to_photon_ms: null,
+    };
+  }
+  snapshot(now) {
+    return { ...this.current(), observed_seconds: this.minute.export(now) };
+  }
+}
