@@ -10,6 +10,7 @@ using System.Xml;
 
 internal sealed class PlayerOptionsProof
 {
+    private readonly Assembly launcherAssembly;
     private readonly MethodInfo write, apply;
     private readonly string root;
     private readonly string[] names = { "MasterVolume", "EffectVolume", "StreamVolume", "UiVolume", "AmbienceVolume" };
@@ -17,7 +18,8 @@ internal sealed class PlayerOptionsProof
     private PlayerOptionsProof(string launcher, string directory)
     {
         root = directory;
-        var owner = Assembly.LoadFrom(launcher).GetType("KritikaOfflineLauncher.PlayerVideoChoices", true);
+        launcherAssembly = Assembly.LoadFrom(launcher);
+        var owner = launcherAssembly.GetType("KritikaOfflineLauncher.PlayerVideoChoices", true);
         var flags = BindingFlags.NonPublic | BindingFlags.Static;
         write = owner.GetMethod("Write", flags);
         apply = owner.GetMethod("Apply", flags);
@@ -76,11 +78,35 @@ internal sealed class PlayerOptionsProof
         }
     }
 
+    private void BaselineAndCommandLine(string directory)
+    {
+        var choices = new Dictionary<string, string> { { "MasterVolume", "0" }, { "ForegroundMaxFrameRate", "165" } };
+        write.Invoke(null, new object[] { root, choices });
+        var flagsType = launcherAssembly.GetType("KritikaOfflineLauncher.LaunchOptions", true);
+        var profileType = launcherAssembly.GetType("KritikaOfflineLauncher.ProfileSettings", true);
+        var flags = Activator.CreateInstance(flagsType, true);
+        var profile = Activator.CreateInstance(profileType, true);
+        var method = profileType.GetMethod("ApplyOption");
+        var doc = new XmlDocument();
+        doc.Load(Path.Combine(directory, "DefaultLow.xml"));
+        var option = doc.DocumentElement["Option"];
+        string before = option.OuterXml;
+        flagsType.GetField("Profile").SetValue(flags, "baseline");
+        Need(!(bool)method.Invoke(profile, new object[] { option, flags, null, root })
+             && before == option.OuterXml, "baseline changed by saved preferences");
+        flagsType.GetField("Profile").SetValue(flags, "existing");
+        flagsType.GetField("Fps").SetValue(flags, "120");
+        Need((bool)method.Invoke(profile, new object[] { option, flags, null, root }), "explicit change absent");
+        Need(option["ForegroundMaxFrameRate"].GetAttribute("value") == "120", "command line lost precedence");
+        Need(option["Audio"]["volume"]["MasterVolume"].GetAttribute("value") == "0", "saved volume lost");
+    }
+
     public static void Main(string[] args)
     {
         var proof = new PlayerOptionsProof(args[0], args[1]);
         proof.Profiles(args[2]);
         proof.MissingVolume();
-        Console.WriteLine("PASS five volume channels in all three presets, repeat, unknown, absent and ambiguous");
+        proof.BaselineAndCommandLine(args[2]);
+        Console.WriteLine("PASS five volume channels in all three presets, repeat, unknown, absent, ambiguous, clean baseline and CLI order");
     }
 }

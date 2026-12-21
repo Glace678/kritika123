@@ -154,7 +154,10 @@ internal sealed partial class ProfileSettings
                                  matchedFps.Value.ToString(CultureInfo.InvariantCulture));
         }
 
-        changed |= PlayerVideoChoices.Apply(root, target);
+        if (flags.Profile != LaunchOptions.Baseline)
+        {
+            changed |= PlayerVideoChoices.Apply(root, target);
+        }
 
         if (flags.Fps != null)
         {
