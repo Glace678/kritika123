@@ -7,11 +7,13 @@
 import argparse
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 from common import p18_files, p18_language
 from common.p18_asset_commands import asset_commands
 from common.p18_qa import qa_commands
+from common.p18_quest_codex import commands as quest_commands
 
 
 def language(args):
@@ -50,10 +52,11 @@ def main():
     language_commands(commands)
     asset_commands(commands)
     qa_commands(commands)
+    quest_commands(commands)
     args = parser.parse_args()
     try:
         result = args.run(args)
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(f"{args.command}: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
