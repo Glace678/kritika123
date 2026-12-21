@@ -42,12 +42,16 @@ export class Ring {
     this.length = active + 1;
     this.total += v;
   }
+  forEachChronological(visit) {
+    let slot = (this.next - this.length + this.values.length) % this.values.length;
+    for (let index = 0; index < this.length; index++) {
+      visit(this.values[slot], index);
+      slot = (slot + 1) % this.values.length;
+    }
+  }
   chronological() {
     const values = new Array(this.length);
-    const start = (this.next - this.length + this.values.length) % this.values.length;
-    for (let i = 0; i < this.length; i++) {
-      values[i] = this.values[(start + i) % this.values.length];
-    }
+    this.forEachChronological((value, index) => { values[index] = value; });
     return values;
   }
   sorted() {
@@ -214,6 +218,7 @@ export class Meter {
       frame_intervals_collected: frames,
       dojo_draws: this.drawn,
       cpu_draw_p50_ms: this.draws.quantile(0.5),
+      hud_update_samples: this.hud.length,
       hud_update_p50_ms: this.hud.quantile(0.5),
       hud_update_p95_ms: this.hud.quantile(0.95),
       guard_command_ack_p50_ms: this.acks.quantile(0.5),

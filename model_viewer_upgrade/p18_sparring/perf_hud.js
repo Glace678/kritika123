@@ -65,22 +65,22 @@ function extended(s) {
     " ms · GPU/显存/温度/按键到光子：未测"
   );
 }
-function graph(g, values) {
+function graph(g, history) {
   if (!g) {
     return;
   }
   g.clearRect(0, 0, 120, 20);
   g.strokeStyle = "#80d9bd";
   g.beginPath();
-  for (let i = 0; i < values.length; i++) {
-    const y = 19 - Math.min(18, values[i] / 3);
+  history.forEachChronological((value, i) => {
+    const y = 19 - Math.min(18, value / 3);
     if (i === 0) {
       g.moveTo(i, y);
     }
     else {
       g.lineTo(i, y);
     }
-  }
+  });
   g.stroke();
 }
 function saveReport(s, format) {
@@ -201,7 +201,7 @@ class PerformanceHud {
     this.line(0, simple(s));
     if (this.level >= 2) {
       this.line(1, detailed(s));
-      graph(this.graphContext, this.m.raf.chronological());
+      graph(this.graphContext, this.m.raf);
     }
     if (this.level === 3) {
       this.line(2, extended(s));

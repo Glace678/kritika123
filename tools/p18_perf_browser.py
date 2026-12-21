@@ -16,7 +16,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test(page, base, folder):
+def test(page, base, folder, steady_seconds=0):
     page.goto(base + "/zenith", wait_until="domcontentloaded")
     page.get_by_role("link", name="实时道场").click()
     page.locator("#begin:not([disabled])").wait_for()
@@ -29,6 +29,9 @@ def test(page, base, folder):
         page.keyboard.press("F9")
         page.locator("#perf-hud[data-level='" + str(i) + "']").wait_for()
     page.locator("#perf-line").filter(has_text=re.compile(r"RTT [0-9]")).wait_for()
+    if steady_seconds:
+        # Deliberate observation period with the normal 20 Hz owner and visible HUD. No samples are reset.
+        page.wait_for_timeout(steady_seconds * 1000)
     page.keyboard.down("g")
     try:
         page.locator("#arena[data-player-guard='true']").wait_for()
@@ -125,7 +128,8 @@ def main(a):
                     viewport={"width": 900, "height": 780}, accept_downloads=True
                 )
                 page.set_default_timeout(2400)
-                result = test(page, url, a.folder)
+                result = test(page, url, a.folder, a.steady_seconds)
+                result["steady_seconds"] = a.steady_seconds
                 result["chromium"] = b.version
                 (a.folder / "practice-ui-before-operator.json").write_text(
                     json.dumps(result, ensure_ascii=False, indent=2)
@@ -151,4 +155,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     for k in ("java", "jar", "lib", "npc", "chromium", "folder", "test-classes"):
         ap.add_argument("--" + k, required=True, type=Path)
+    ap.add_argument("--steady-seconds", type=int, choices=range(61), default=0, metavar="0..60",
+                    help="可选持续观察期；默认保留原来的短流程和全部度量")
     main(ap.parse_args())
