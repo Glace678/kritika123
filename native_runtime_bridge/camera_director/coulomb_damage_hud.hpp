@@ -229,10 +229,8 @@ struct Layout
         return false;
     }
 
-    bool forces()
+    bool distinctSerials()
     {
-        const double radius = std::max(maximum.x, maximum.y) * 2.5;
-        const double size = maximum.y * maximum.y;
         // 标记低六位只作快筛；相同槽仍须逐字核查完整序号。
         Bits seen = Bits{1} << (local[0].serial % 64);
         for (int i = 1; i < count; ++i)
@@ -244,7 +242,6 @@ struct Layout
             }
             seen |= slot;
         }
-        compute(radius * radius, .36 * size, .04 * size);
         return true;
     }
 
@@ -302,27 +299,61 @@ struct Layout
         return false;
     }
 
+    // Dense clusters end up on a collision-free grid. Avoid calculating 2,016 pair forces
+    // just to discard almost all of the candidate positions. Sparse layouts retain the old solver.
+    bool dense() const
+    {
+        if (count < 12) {
+            return false;
+        }
+        Point low = glyphs[0].at - glyphs[0].half;
+        Point high = glyphs[0].at + glyphs[0].half;
+        double area = 0.;
+        for (int i = 0; i < count; ++i) {
+            const auto &g = glyphs[i];
+            low.x = std::min(low.x, g.at.x - g.half.x);
+            low.y = std::min(low.y, g.at.y - g.half.y);
+            high.x = std::max(high.x, g.at.x + g.half.x);
+            high.y = std::max(high.y, g.at.y + g.half.y);
+            area += 4. * g.half.x * g.half.y;
+        }
+        return area > .55 * (high.x - low.x) * (high.y - low.y);
+    }
+
+    void project(Slots &slots)
+    {
+        for (int i = 0; i < count; ++i) {
+            slots.project(glyphs[i]);
+        }
+    }
+
     bool adjust()
     {
         if (maximum.x > viewport.x || maximum.y > viewport.y)
         {
             return false;
         }
-        for (int i = 0; i < count; ++i)
-        {
+        Slots slots;
+        bool grid = dense() && slots.setup(viewport, maximum, count);
+        if (!grid) {
+            const double radius = std::max(maximum.x, maximum.y) * 2.5;
+            const double size = maximum.y * maximum.y;
+            compute(radius * radius, .36 * size, .04 * size);
+        }
+        for (int i = 0; i < count; ++i) {
             glyphs[i].confine(viewport, maximum.x);
+        }
+        if (grid) {
+            project(slots);
+            return true;
         }
         if (overlaps())
         {
-            Slots slots;
             if (!slots.setup(viewport, maximum, count))
             {
                 return false;
             }
-            for (int i = 0; i < count; ++i)
-            {
-                slots.project(glyphs[i]);
-            }
+            project(slots);
         }
         return true;
     }

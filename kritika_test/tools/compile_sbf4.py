@@ -271,59 +271,108 @@ def compile_xml_bytes(raw: bytes, is_action: bool = False) -> bytes:
     _write_index(root_node, data)
     return bytes(data)
 
-def _compile_one(args: tuple[str, str]) -> tuple[str, int, int, str]:
-    src_s, dst_s = args
-    src, dst = Path(src_s), Path(dst_s)
-    is_action = "\\action\\" in src_s.lower() or "/action/" in src_s.lower()
+def compile_file(src: Path, dst: Path) -> tuple[int, int]:
+    """Compile first, then replace a distinct destination atomically."""
+    import tempfile
+    if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
+        raise ValueError("source and output must be distinct")
+    raw = src.read_bytes()
+    out = compile_xml_bytes(raw, is_action="action" in {p.casefold() for p in src.resolve().parts})
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
     try:
-        out = compile_xml_bytes(src.read_bytes(), is_action=is_action)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(out)
-        return (src.name, src.stat().st_size, len(out), "")
-    except Exception as ex:
-        return (src.name, 0, 0, str(ex))
+        with tempfile.NamedTemporaryFile(dir=dst.parent, prefix=".sbf4-", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(out)
+        os.replace(temporary, dst)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return len(raw), len(out)
+
+
+# The three retail reader failures have no matching loose XML in this project.
+# Automatic overlays must keep the pinned Win11 plain-XML behaviour until verified.
+KEEP_XML = {
+    "dblist.xml", "dropruleinfos.xml", "actionlist.xml", "actioncommandlist.xml", "overridecommandlist.xml",
+    "class/warrior.xml", "npclist/99_testnpc/testnpc.xml", "stage/pop/pop_advent_st03.xml",
+}
+
+
+def batch_inputs(source: Path, destination: Path):
+    source, destination = source.resolve(), destination.resolve()
+    if not source.is_dir():
+        raise ValueError(f"source database directory not found: {source}")
+    if source == destination or source in destination.parents or destination in source.parents:
+        raise ValueError("source and output directories must be disjoint")
+    result = []
+    for path in sorted(source.rglob("*")):
+        if not path.is_file() or path.suffix.casefold() != ".xml":
+            continue
+        relative = path.relative_to(source)
+        output = destination / relative
+        if relative.as_posix().casefold() in KEEP_XML:
+            if output.exists():
+                raise ValueError(f"plain XML must remain active; move the previous override: {relative}")
+            continue
+        if relative.parts[0].casefold() == "action" or path.stat().st_size >= 32768:
+            result.append((path, output))
+    return result
+
+
+def compile_job(paths):
+    src, dst = paths
+    try:
+        size, compiled = compile_file(src, dst)
+        return size, compiled, None
+    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
+        return 0, 0, f"{src}: {error}"
+
+
+def run_batch(source: Path, destination: Path, workers: int) -> int:
+    from concurrent.futures import ProcessPoolExecutor
+    import sys
+    inputs = batch_inputs(source, destination)
+    ok = failed = raw_bytes = compiled_bytes = 0
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for source_size, result_size, error in pool.map(compile_job, inputs, chunksize=8):
+            if error:
+                print(error, file=sys.stderr)
+                failed += 1
+                continue
+            ok += 1
+            raw_bytes += source_size
+            compiled_bytes += result_size
+    print(f"Batch SBF4: ok={ok}, errors={failed}, {raw_bytes} -> {compiled_bytes} bytes")
+    return int(failed != 0)
+
+
+def main() -> int:
+    import argparse
+    import sys
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--batch", action="store_true")
+    parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
+    parser.add_argument("source", nargs="?", type=Path)
+    parser.add_argument("destination", nargs="?", type=Path)
+    args = parser.parse_args()
+    if bool(args.source) != bool(args.destination):
+        parser.error("supply both source and destination")
+    game = Path(__file__).resolve().parents[2]
+    try:
+        if args.batch:
+            source = args.source or game / "Resource/Common/Database"
+            dest = args.destination or game / "kritika_test/fast_overlay_turbo/Database"
+            return run_batch(source, dest, args.jobs)
+        if args.source is None:
+            parser.error("supply source and destination XML paths")
+        source_size, result_size = compile_file(args.source, args.destination)
+    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"Compiled {args.source.name}: {source_size:,} -> {result_size:,} bytes")
+    return 0
+
 
 if __name__ == "__main__":
-    import concurrent.futures, sys, time
-    if len(sys.argv) >= 2 and sys.argv[1] == "--batch":
-        t0 = time.perf_counter()
-        res_db = Path(r"e:\疾风之刃\Resource\Common\Database")
-        out_db = Path(r"e:\疾风之刃\kritika_test\fast_overlay_turbo\Database")
-        skip_rel = {
-            "dblist.xml", "dropruleinfos.xml", "actionlist.xml",
-            "actioncommandlist.xml", "overridecommandlist.xml",
-        }
-        jobs: list[tuple[str, str]] = []
-        # 1) All Action/*.xml
-        for p in sorted((res_db / "Action").rglob("*.xml")):
-            rel = p.relative_to(res_db)
-            jobs.append((str(p), str(out_db / rel)))
-        # 2) All non-Action XMLs >= 32 KB raw (covers Item, Projectile, NpcList, Stage, Quest, Buff, root)
-        others = sorted(
-            [p for p in res_db.rglob("*.xml")
-             if p.relative_to(res_db).parts[0].lower() != "action"
-             and p.relative_to(res_db).as_posix().lower() not in skip_rel
-             and p.stat().st_size >= 32768],
-            key=lambda p: -p.stat().st_size,
-        )
-        for p in others:
-            rel = p.relative_to(res_db)
-            jobs.append((str(p), str(out_db / rel)))
-        ok = skip = in_b = out_b = 0
-        errs: list[str] = []
-        with concurrent.futures.ProcessPoolExecutor(max_workers=min(12, os.cpu_count() or 4)) as ex:
-            for name, ib, ob, err in ex.map(_compile_one, jobs, chunksize=16):
-                if err:
-                    skip += 1
-                    if len(errs) < 12: errs.append(f"{name}: {err}")
-                else:
-                    ok += 1; in_b += ib; out_b += ob
-        dt = time.perf_counter() - t0
-        print(f"Batch SBF4 done in {dt:.2f}s: ok={ok}, kept_xml={skip}, {in_b/1e6:.1f} MB -> {out_b/1e6:.1f} MB")
-        for e in errs: print("  kept_xml:", e)
-    else:
-        src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-        out = compile_xml_bytes(src.read_bytes())
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(out)
-        print(f"Compiled {src.name}: {src.stat().st_size:,} -> {len(out):,} bytes (magic={out[:4].hex()})")
+    raise SystemExit(main())

@@ -5,33 +5,59 @@
 export class Ring {
   constructor(n) {
     this.values = new Float64Array(n);
+    this.order = new Float64Array(n);
     this.next = 0;
     this.length = 0;
+    this.total = 0;
+  }
+  lower(value, length) {
+    let low = 0, high = length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.order[mid] < value) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
   }
   push(v) {
-    if (!Number.isFinite(v)) return;
+    if (!Number.isFinite(v)) {
+      return;
+    }
+    let active = this.length;
+    if (active === this.values.length) {
+      const old = this.values[this.next];
+      const remove = this.lower(old, active);
+      this.order.copyWithin(remove, remove + 1, active);
+      this.total -= old;
+      active--;
+    }
+    const insert = this.lower(v, active);
+    this.order.copyWithin(insert + 1, insert, active);
+    this.order[insert] = v;
     this.values[this.next] = v;
     this.next = (this.next + 1) % this.values.length;
-    this.length = Math.min(this.length + 1, this.values.length);
+    this.length = active + 1;
+    this.total += v;
   }
   chronological() {
-    const a = [];
-    for (let i = 0; i < this.length; i++)
-      a.push(
-        this.values[
-          (this.next - this.length + i + this.values.length) %
-            this.values.length
-        ],
-      );
-    return a;
+    const values = new Array(this.length);
+    const start = (this.next - this.length + this.values.length) % this.values.length;
+    for (let i = 0; i < this.length; i++) {
+      values[i] = this.values[(start + i) % this.values.length];
+    }
+    return values;
   }
   sorted() {
-    return this.chronological().sort((a, b) => a - b);
+    return Array.from(this.order.subarray(0, this.length));
   }
   quantile(q) {
-    const v = this.sorted();
-    if (!v.length) return null;
-    return v[Math.max(0, Math.ceil(q * v.length) - 1)];
+    if (!this.length) {
+      return null;
+    }
+    return this.order[Math.max(0, Math.ceil(q * this.length) - 1)];
   }
 }
 class Minutes {
@@ -114,11 +140,11 @@ export class Probes {
     return true;
   }
   data() {
-    const a = this.answers.chronological();
-    const miss = a.reduce((s, v) => s + 1 - v, 0);
+    const count = this.answers.length;
+    const miss = count - this.answers.total;
     return {
-      probe_samples: a.length,
-      http_failure_fraction: a.length ? miss / a.length : null,
+      probe_samples: count,
+      http_failure_fraction: count ? miss / count : null,
       median_rtt_ms: this.rtt.quantile(0.5),
       interarrival_jitter_ms: this.rtt.length > 1 ? this.jitter : null,
       clock_offset_change_ms:
@@ -169,15 +195,15 @@ export class Meter {
     this.armed = { on, at };
   }
   current() {
-    const f = this.raf.chronological(),
-      p99 = this.raf.quantile(0.99),
-      sum = f.reduce((a, b) => a + b, 0);
+    const frames = this.raf.length;
+    const p99 = this.raf.quantile(0.99);
+    const sum = this.raf.total;
     return {
       source: "independent local practice telemetry",
       maximum_retention_seconds: 60,
-      raf_fps: sum > 0 ? (1000 * f.length) / sum : null,
+      raf_fps: sum > 0 ? (1000 * frames) / sum : null,
       raf_1pct_low_fps: p99 > 0 ? 1000 / p99 : null,
-      frame_intervals_collected: f.length,
+      frame_intervals_collected: frames,
       dojo_draws: this.drawn,
       cpu_draw_p50_ms: this.draws.quantile(0.5),
       hud_update_p50_ms: this.hud.quantile(0.5),

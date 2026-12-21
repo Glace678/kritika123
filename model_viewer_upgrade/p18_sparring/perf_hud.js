@@ -60,8 +60,7 @@ function extended(s) {
     " ms · GPU/显存/温度/按键到光子：未测"
   );
 }
-function graph(values) {
-  const g = by("perf-graph").getContext("2d");
+function graph(g, values) {
   if (!g) return;
   g.clearRect(0, 0, 120, 20);
   g.strokeStyle = "#80d9bd";
@@ -98,6 +97,9 @@ class PerformanceHud {
     this.canvas = canvas;
     this.paint = paint;
     this.m = new Meter();
+    this.lines = ["perf-line", "perf-detail", "perf-extended"].map(by);
+    this.lastLines = [null, null, null];
+    this.graphContext = by("perf-graph").getContext("2d");
     this.level = 0;
     this.stamp = 0;
     this.probeId = 0;
@@ -161,15 +163,23 @@ class PerformanceHud {
       this.probing = false;
     }
   }
+  line(index, text) {
+    if (this.lastLines[index] !== text) {
+      this.lines[index].textContent = text;
+      this.lastLines[index] = text;
+    }
+  }
   paintHud(now) {
     const begin = performance.now(),
       s = this.m.current();
-    by("perf-line").textContent = simple(s);
+    this.line(0, simple(s));
     if (this.level >= 2) {
-      by("perf-detail").textContent = detailed(s);
-      graph(this.m.raf.chronological());
+      this.line(1, detailed(s));
+      graph(this.graphContext, this.m.raf.chronological());
     }
-    if (this.level === 3) by("perf-extended").textContent = extended(s);
+    if (this.level === 3) {
+      this.line(2, extended(s));
+    }
     this.m.hud.push(performance.now() - begin);
   }
   observe(now) {
