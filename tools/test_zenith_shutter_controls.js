@@ -21,16 +21,19 @@ function documentFixture() {
     }
     return values.get(id);
   }
-  return {getElementById};
+  return {getElementById, addEventListener() {}};
 }
 
 function loadControls(document, fetch) {
   const file = path.join(__dirname, '..', 'model_viewer_upgrade', 'zenith_view.js');
   const source = fs.readFileSync(file, 'utf8')
-    .replace(/^import .*;\n/gm, '')
-    .replace(/\nstart\(\);\s*$/, '\n');
+    .replace(/^import .*;\r?\n/gm, '')
+    .replace(/\r?\nstart\(\);\s*$/, '\n');
   const context = vm.createContext({
-    document, fetch, setTimeout: resolve => resolve(), OKLAB_SHADER: '',
+    document, fetch, window: {addEventListener() {}}, setTimeout: resolve => resolve(),
+    OKLAB_SHADER: '', DAYLIGHT_SHADER: '', DAYLIGHT_UNIFORMS: [], bindShadow: () => ({}),
+    PreviewFrameLoop: class { constructor() {} }, PreviewSparks: class { constructor() {} },
+    DemoMeshlets: class { constructor() {} }, FacePass: class { constructor() {} },
   });
   const bootstrap = source + '\ncontrols();\nglobalThis.motionState = state;';
   vm.runInContext(bootstrap, context);
