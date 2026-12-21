@@ -13,12 +13,23 @@ internal sealed class VideoChoice
 {
     internal readonly string Key, Label, Type;
     internal readonly string[] Values;
+    internal readonly bool IsVolume;
     internal VideoChoice(string key, string label, string type, params string[] values)
+        : this(key, label, type, false, values) {}
+
+    private VideoChoice(string key, string label, string type, bool volume, string[] values)
     {
+        IsVolume = volume;
         Key = key;
         Label = label;
         Type = type;
         Values = values;
+    }
+
+    internal static VideoChoice Volume(string key, string label)
+    {
+        return new VideoChoice(key, label, "float", true,
+            new string[] { "0", "0.25", "0.5", "0.6", "0.75", "0.8", "1" });
     }
 }
 
@@ -33,7 +44,12 @@ internal static class PlayerVideoChoices
         new VideoChoice("EffectPerformance", "特效档位", "uint32", "0", "1", "2"),
         new VideoChoice("FXAAEnable", "快速抗锯齿", "uint32", "0", "1"),
         new VideoChoice("ShadowRendering", "阴影", "uint32", "0", "1"),
-        new VideoChoice("BlurEffect", "模糊效果", "uint32", "0", "1")
+        new VideoChoice("BlurEffect", "模糊效果", "uint32", "0", "1"),
+        VideoChoice.Volume("MasterVolume", "总音量"),
+        VideoChoice.Volume("EffectVolume", "音效音量"),
+        VideoChoice.Volume("StreamVolume", "背景音量（流式）"),
+        VideoChoice.Volume("UiVolume", "界面音量"),
+        VideoChoice.Volume("AmbienceVolume", "环境音量")
     };
 
     private static string FileName(string root)
@@ -92,6 +108,49 @@ internal static class PlayerVideoChoices
         Program.WritePlayerChoiceXml(FileName(root), doc);
     }
 
+    // Sound options are nested stock fields. Never manufacture an Audio tree on unrecognised versions.
+    private static XmlElement TypedChild(XmlElement parent, string name, string type)
+    {
+        if (parent == null)
+        {
+            return null;
+        }
+        XmlElement found = null;
+        foreach (XmlNode node in parent.ChildNodes)
+        {
+            var child = node as XmlElement;
+            if (child == null || child.Name != name)
+            {
+                continue;
+            }
+            if (found != null || child.GetAttribute("type") != type)
+            {
+                return null;
+            }
+            found = child;
+        }
+        return found;
+    }
+
+    internal static XmlElement VolumeNode(XmlElement options, string name)
+    {
+        var audio = TypedChild(options, "Audio", "AudioOption");
+        var volume = TypedChild(audio, "volume", "VolumeInfo");
+        var scalar = TypedChild(volume, name, "float");
+        return scalar != null && scalar.HasAttribute("value") && !scalar.HasChildNodes ? scalar : null;
+    }
+
+    private static bool SetVolume(XmlElement options, VideoChoice field, string value)
+    {
+        var scalar = VolumeNode(options, field.Key);
+        if (scalar == null || scalar.GetAttribute("value") == value)
+        {
+            return false;
+        }
+        scalar.SetAttribute("value", value);
+        return true;
+    }
+
     internal static bool Apply(string root, XmlElement options)
     {
         var choices = Read(root);
@@ -101,7 +160,8 @@ internal static class PlayerVideoChoices
             string value;
             if (choices.TryGetValue(field.Key, out value))
             {
-                changed |= ProfileSettings.SetOption(options, field.Key, field.Type, value);
+                changed |= field.IsVolume ? SetVolume(options, field, value)
+                    : ProfileSettings.SetOption(options, field.Key, field.Type, value);
             }
         }
         return changed;

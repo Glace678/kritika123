@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Globalization;
 using System.Windows.Forms;
 using System.Xml;
 namespace KritikaOfflineLauncher
@@ -48,7 +49,7 @@ internal sealed class PlayerSettingsWindow : Form
     internal PlayerSettingsWindow(string directory)
     {
         root = directory;
-        Text = "疾风之刃 · 画面与帧率";
+        Text = "疾风之刃 · 画面、帧率与声音";
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -56,12 +57,23 @@ internal sealed class PlayerSettingsWindow : Form
         MaximizeBox = false;
         MinimizeBox = false;
         var grid = new TableLayoutPanel { ColumnCount = 2, Padding = new Padding(12), AutoSize = true };
+        var tabs = new TabControl { Width = 350, Height = 285 };
+        var video = AddTab(tabs, "画面与帧率");
+        var audio = AddTab(tabs, "声音");
+        string audioNote;
+        XmlElement options = ReadAudioOptions(root, out audioNote);
         var values = PlayerVideoChoices.Read(root);
         foreach (var field in PlayerVideoChoices.Fields)
         {
-            AddChoice(grid, field, values);
+            var target = field.IsVolume ? audio : video;
+            bool enabled = !field.IsVolume || PlayerVideoChoices.VolumeNode(options, field.Key) != null;
+            AddChoice(target, field, values, enabled);
         }
-        var note = new Label { Text = "下次启动生效。0/1 表示关闭/开启；数值档沿用原版定义。", AutoSize = true };
+        audio.Controls.Add(new Label { Text = audioNote, AutoSize = true }, 0, audio.RowCount++);
+        audio.SetColumnSpan(audio.Controls[audio.Controls.Count - 1], 2);
+        grid.Controls.Add(tabs, 0, grid.RowCount++);
+        grid.SetColumnSpan(tabs, 2);
+        var note = new Label { Text = "下次启动生效。未选择的字段保持原样。", AutoSize = true };
         grid.Controls.Add(note, 0, grid.RowCount++);
         grid.SetColumnSpan(note, 2);
         var save = new Button { Text = "保存", AutoSize = true };
@@ -79,15 +91,56 @@ internal sealed class PlayerSettingsWindow : Form
         Controls.Add(grid);
     }
 
-    private void AddChoice(TableLayoutPanel grid, VideoChoice field, IDictionary<string, string> values)
+    private static TableLayoutPanel AddTab(TabControl tabs, string name)
+    {
+        var page = new TabPage(name) { AutoScroll = true };
+        var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Padding = new Padding(6) };
+        page.Controls.Add(grid);
+        tabs.TabPages.Add(page);
+        return grid;
+    }
+
+    private static XmlElement ReadAudioOptions(string directory, out string note)
+    {
+        note = "仅读取现有音量项；灰色表示当前原文件没有此项。";
+        string path = Path.Combine(directory, "option.xml");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+        try
+        {
+            var doc = ProfileSettings.ReadXml(path, 4 * 1024 * 1024);
+            return doc.DocumentElement == null ? null : ProfileSettings.Child(doc.DocumentElement, "Option", false);
+        }
+        catch (IOException error) { note = "暂时无法读取声音配置：" + error.Message; }
+        catch (UnauthorizedAccessException error) { note = "无权读取声音配置：" + error.Message; }
+        catch (XmlException error) { note = "声音配置并非完整 XML：" + error.Message; }
+        catch (FormatException error) { note = "无法识别声音配置：" + error.Message; }
+        return null;
+    }
+
+    private void AddChoice(TableLayoutPanel grid, VideoChoice field, IDictionary<string, string> values, bool enabled)
     {
         int row = grid.RowCount++;
         var name = new Label { Text = field.Label, AutoSize = true, Anchor = AnchorStyles.Left };
         var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 184 };
         box.Items.Add(Inherit);
-        box.Items.AddRange(field.Values);
+        if (field.IsVolume)
+        {
+            foreach (string value in field.Values)
+            {
+                decimal percent = decimal.Parse(value, CultureInfo.InvariantCulture) * 100m;
+                box.Items.Add(percent.ToString("0", CultureInfo.InvariantCulture) + "%");
+            }
+        }
+        else
+        {
+            box.Items.AddRange(field.Values);
+        }
+        box.Enabled = enabled;
         string stored;
-        box.SelectedItem = values.TryGetValue(field.Key, out stored) ? stored : Inherit;
+        box.SelectedIndex = values.TryGetValue(field.Key, out stored) ? Array.IndexOf(field.Values, stored) + 1 : 0;
         selectors.Add(field.Key, box);
         grid.Controls.Add(name, 0, row);
         grid.Controls.Add(box, 1, row);
@@ -96,11 +149,12 @@ internal sealed class PlayerSettingsWindow : Form
     private void Save(object sender, EventArgs args)
     {
         var selected = new Dictionary<string, string>();
-        foreach (var choice in selectors)
+        foreach (var field in PlayerVideoChoices.Fields)
         {
-            if (choice.Value.SelectedIndex > 0)
+            int index = selectors[field.Key].SelectedIndex;
+            if (index > 0)
             {
-                selected.Add(choice.Key, (string)choice.Value.SelectedItem);
+                selected.Add(field.Key, field.Values[index - 1]);
             }
         }
         try
