@@ -11,6 +11,7 @@ import sqlite3
 import sys
 
 from common import p18_files, p18_language
+from common.p18_build_book import register as build_book_command
 from common.p18_pet_expedition import register as pet_command
 from common.p18_npc_codex import register as npc_command
 from common.p18_render_schedule import register as map_render_command
@@ -70,6 +71,7 @@ def main():
     pet_command(commands)
     garden_command(commands)
     replay_command(commands)
+    build_book_command(commands)
     map_render_command(commands)
     froxel_command(commands)
     radiance_command(commands)
