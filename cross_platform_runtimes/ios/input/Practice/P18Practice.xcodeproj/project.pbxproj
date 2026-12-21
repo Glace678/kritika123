@@ -1,0 +1,26 @@
+// !$*UTF8*$!
+{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+000000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+00000000000000000000000B = { isa = PBXBuildFile; fileRef = 000000000000000000000001; };
+000000000000000000000002 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeAssets.swift; sourceTree = "<group>"; };
+00000000000000000000000C = { isa = PBXBuildFile; fileRef = 000000000000000000000002; };
+000000000000000000000003 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PracticeView.swift; sourceTree = "<group>"; };
+00000000000000000000000D = { isa = PBXBuildFile; fileRef = 000000000000000000000003; };
+000000000000000000000004 = { isa = PBXFileReference; lastKnownFileType = folder; name = touch_practice; path = ../../../mobile/touch_practice; sourceTree = "<group>"; };
+000000000000000000000005 = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+000000000000000000000006 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = P18Practice.app; sourceTree = BUILT_PRODUCTS_DIR; };
+00000000000000000000000E = { isa = PBXBuildFile; fileRef = 000000000000000000000004; };
+000000000000000000000014 = { isa = PBXGroup; children = (000000000000000000000001,000000000000000000000002,000000000000000000000003,000000000000000000000004,000000000000000000000005,000000000000000000000015,); sourceTree = "<group>"; };
+000000000000000000000015 = { isa = PBXGroup; children = (000000000000000000000006,); name = Products; sourceTree = "<group>"; };
+00000000000000000000001E = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000B,00000000000000000000000C,00000000000000000000000D,); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000001F = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000E,); runOnlyForDeploymentPostprocessing = 0; };
+000000000000000000000020 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+000000000000000000000028 = { isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000003D; buildPhases = (00000000000000000000001E,000000000000000000000020,00000000000000000000001F,); buildRules = (); dependencies = (); name = P18Practice; productName = P18Practice; productReference = 000000000000000000000006; productType = "com.apple.product-type.application"; };
+000000000000000000000029 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1500; }; buildConfigurationList = 00000000000000000000003C; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh_CN; hasScannedForEncodings = 0; knownRegions = (zh_CN,Base,); mainGroup = 000000000000000000000014; productRefGroup = 000000000000000000000015; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000028,); };
+000000000000000000000032 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 12.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; }; };
+000000000000000000000034 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = P18Practice; PRODUCT_BUNDLE_IDENTIFIER = org.jfzr.p18.practice; INFOPLIST_FILE = Info.plist; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; }; };
+000000000000000000000033 = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 12.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; }; };
+000000000000000000000035 = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_NAME = P18Practice; PRODUCT_BUNDLE_IDENTIFIER = org.jfzr.p18.practice; INFOPLIST_FILE = Info.plist; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; }; };
+00000000000000000000003C = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000032,000000000000000000000033,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+00000000000000000000003D = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000034,000000000000000000000035,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+}; rootObject = 000000000000000000000029; }

@@ -1,0 +1,22 @@
+/* 职责：可单手浏览的本机练习面板。上游：原生安全区或浏览器视口。下游：SVG 只接收本面板内的触摸。修改：保留系统边缘与控件间隔。 */
+* { box-sizing:border-box }
+:root { color-scheme:dark; font:16px system-ui,sans-serif; background:#0a1422; color:#eff5f8 }
+body { margin:0; padding:8px; padding: max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)) }
+main { max-width:1180px; margin:auto }
+header,.readout,#options { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 12px }
+header { padding:2px 2px 8px }
+small { color:#85d6c1; font-size:.63rem; letter-spacing:.17em }
+h1 { font-size:clamp(1.08rem,3.1vw,1.9rem); margin:1px 0 }
+label,button,select { font:inherit; font-size:.85rem }
+label { min-height:32px; display:inline-flex; align-items:center; gap:4px }
+button,select { color:inherit; background:#183448; border:1px solid #547b87; border-radius:.38rem; padding:5px 7px }
+button:focus-visible,select:focus-visible { outline:2px solid #c6fff1 }
+#pad { display:block; width:100%; height:clamp(260px,65vh,620px); border-radius:14px; overflow:hidden; background:#102434; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent }
+#pad text { pointer-events:none; font:14px system-ui,sans-serif; text-anchor:middle; dominant-baseline:middle; fill:#edf9f7 }
+#pad .fine { font-size:11px; fill:#92b6bb }
+.readout { min-height:34px; color:#b9fae2; font-size:.88rem }
+p { margin:3px 0; color:#c0cdd1; font-size:.82rem; line-height:1.4 }
+@media (orientation:landscape) and (max-height:500px) {
+ #pad { height:calc(100vh - 98px); min-height:218px }
+ header { padding-bottom:3px } p { font-size:.68rem } .readout { min-height:22px } small { display:none }
+}

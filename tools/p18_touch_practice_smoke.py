@@ -1,0 +1,144 @@
+"""【模块职责】一次真实回环浏览器触控冒烟；无真机、GPU、游戏或外部数据。
+【上下游】独立启动工坊与已安装的沙箱 Chromium，发浏览器触摸事件，输出 JSON。
+【不变量】拒绝非回环请求；原始客户端不启动，日志仅含合成面板信号。
+【安全修改指南】只验证可观察状态；不要以仿真数据声称 iOS、温控或原版游戏验收通过。
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from time import monotonic
+from playwright.sync_api import sync_playwright
+
+
+class Touch:
+    def __init__(self, page):
+        self.page = page
+        self.cdp = page.context.new_cdp_session(page)
+
+    def point(self, name):
+        circle = self.page.locator('[data-key="' + name + '"]')
+        r = circle.bounding_box()
+        return r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+
+    def packet(self, phase, points=()):
+        data = [{"id": ident, "x": xy[0], "y": xy[1]} for ident, xy in points]
+        self.cdp.send("Input.dispatchTouchEvent", {"type": phase, "touchPoints": data})
+
+    def run(self, name, delta=None, duration=0):
+        p = self.point(name)
+        self.packet("touchStart", [(19, p)])
+        if duration:
+            self.page.wait_for_timeout(duration)
+        if delta:
+            self.packet("touchMove", [(19, (p[0] + delta[0], p[1] + delta[1]))])
+        self.packet("touchEnd")
+
+    def event(self):
+        return json.loads(self.page.locator("#feed").get_attribute("data-detail"))
+
+
+def session(page):
+    t = Touch(page)
+    t.run("dodge"); assert t.event()["kind"] == "dodge"
+    t.run("lock"); assert t.event()["enabled"]
+    t.run("ex"); assert t.event()["kind"] == "lock"
+    t.run("ex", (-50, 0), 275); assert t.event()["kind"] == "ex"
+    t.run("wheel", (-55, -18))
+    aimed = t.event(); assert aimed["kind"] == "skill" and aimed["slot"] == 1
+    w, cancel = t.point("wheel"), t.point("cancel")
+    t.run("wheel", (cancel[0] - w[0], cancel[1] - w[1]))
+    assert t.event()["kind"] == "skill-cancel"
+    return t, aimed
+
+
+def multi_and_hold(t):
+    page = t.page
+    rect = page.locator("#pad").bounding_box()
+    stick = rect["x"] + rect["width"] * .22, rect["y"] + rect["height"] * .72
+    guard = t.point("guard")
+    t.packet("touchStart", [(4, stick), (27, guard)])
+    altered = (stick[0] + 40, stick[1])
+    t.packet("touchMove", [(4, altered), (27, guard)])
+    assert t.event()["kind"] == "guard-on"
+    axis = page.locator("#axes").inner_text(); assert "0.87,0.00" in axis
+    t.packet("touchCancel"); assert t.event()["kind"] == "guard-off"
+    assert "0.00,0.00" in page.locator("#axes").inner_text()
+    a = t.point("attack"); t.packet("touchStart", [(39, a)])
+    first = t.event()["serial"]; page.wait_for_timeout(380)
+    repeated = t.event()["serial"]; assert repeated > first
+    t.packet("touchEnd"); page.wait_for_timeout(325)
+    assert t.event()["serial"] == repeated
+    return {"axis_before_cancel": axis, "held_attack_requests": repeated-first+1}
+
+
+def mirrored(t):
+    page = t.page
+    page.locator("#fingers").select_option("4")
+    page.locator("#left").check()
+    t.run("wheel", (55, -18)); assert t.event()["slot"] == 1
+    before = t.point("ex")
+    page.locator("#edit").click();t.run("ex", (0, 60));page.locator("#edit").click()
+    after = t.point("ex"); assert abs(after[1] - before[1] - 60) < 2
+    page.reload(wait_until="domcontentloaded");page.locator("#fingers").select_option("4");page.locator("#left").check()
+    saved = t.point("ex"); assert abs(saved[1] - after[1]) < 2
+    page.locator("#defaults").click(); baseline=t.point("ex");assert abs(baseline[1] - before[1]) < 2
+    rect = page.locator("#pad").bounding_box()
+    start = rect["x"]+rect["width"]*.51, rect["y"]+rect["height"]*.51
+    t.packet("touchStart", [(83,start)]);t.packet("touchMove", [(83,(start[0]+15,start[1]+11))]);t.packet("touchEnd")
+    looked = page.locator("#axes").get_attribute("data-look");assert looked and looked != "0.000,0.000"
+    return {"mirrored_slot": 1, "saved_move_pixels": round(saved[1]-before[1]), "slide_look": looked}
+
+
+def check(pw, args, origin):
+    browser = pw.chromium.launch(executable_path=str(args.chromium),chromium_sandbox=True,headless=True,
+        args=["--disable-background-networking","--disable-component-update","--use-angle=swiftshader"])
+    try:
+        context=browser.new_context(viewport={"width":840,"height":425},is_mobile=True,has_touch=True)
+        page=context.new_page()
+        failures=[];seen={}
+        page.on("pageerror",lambda e:failures.append(str(e)))
+        page.on("response",lambda r: seen.update({r.url.removeprefix(origin):r.status}))
+        page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
+        link="/zenith/touch-practice/"
+        page.goto(origin+link,wait_until="load",timeout=4500)
+        t,aim=session(page); result={**multi_and_hold(t),**mirrored(t)}
+        assert not failures, failures
+        for n in ("layout.js","gestures.js","paint.js","practice.js","style.css"):
+            assert seen[link+n]==200
+        assert page.request.get(origin+link+"not-allowed.txt").status == 404
+        assert page.request.get(origin+link,headers={"Origin":"https://example.invalid"}).status == 403
+        return dict(result,scope="Chromium synthetic touch; no physical device or game",aim=aim,
+            browser=browser.version,viewport=[840,425],local_assets=5,errors=failures)
+    finally: browser.close()
+
+
+def main():
+    ap=argparse.ArgumentParser();ap.add_argument("--chromium",type=Path,required=True)
+    ap.add_argument("--output",type=Path,required=True);args=ap.parse_args()
+    script=Path(__file__).resolve().parents[1] / "model_viewer_upgrade" / "p9_workshop.py"
+    env=dict(os.environ,PYTHONPATH=str(script.parent.parent)+os.pathsep+str(script.parent))
+    start=monotonic()
+    srv=subprocess.Popen([sys.executable,"-u",str(script),"--port","0"],env=env,
+        stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    try:
+        origin=None
+        for line in srv.stdout:
+            m=re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)",line)
+            if m: origin=m.group(1);break
+        if not origin: raise RuntimeError("local workshop failed to start")
+        with sync_playwright() as pw: result=check(pw,args,origin)
+        result["wall_seconds"]=round(monotonic()-start,2)
+        args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+        print(json.dumps(result,ensure_ascii=False))
+    finally:
+        srv.terminate()
+        try: srv.wait(timeout=2)
+        except subprocess.TimeoutExpired: srv.kill();srv.wait()
+
+
+if __name__ == "__main__":
+    main()
