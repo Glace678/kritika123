@@ -55,6 +55,9 @@ def command(a):
 def register(commands):
     p = commands.add_parser("acoustics", help="本机自有声源的墙体、绕射、早反射与 10–300 Hz 触觉")
     s = p.add_subparsers(dest="operation", required=True)
+    from .p18_job_pipeline import add_rays
+
+    add_rays(s)
     q = s.add_parser("stock")
     q.add_argument("--archive", type=Path, required=True)
     q.add_argument("--sha256", required=True)
