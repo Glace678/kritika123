@@ -32,3 +32,5 @@
 **硬件策略：** `tune-hardware` 亦可显式提供 `--phase18-facts/--phase18-tier/--emit-phase18-plan`。16 个声明目标、真实本机缓存执行与 0 台实体硬件测量请分开阅读：[设备目标和证据](PHASE18_DEVICE_TARGETS.md)。
 
 第 16 个命令 `render-sixway`：从非原版教学场推一步压力投影，生成可控光向的工坊图集和软件 Vulkan 图。见 [六向烟光工作台](PHASE18_SIXWAY_FLOW.md)。
+
+第 17 个命令 `pet-expedition` 只列原版远征、门槛、原始奖励行和两份可选私有原表；不会写角色数据或奖励。见 [宠物远征](PHASE18_PET_EXPEDITION.md)。

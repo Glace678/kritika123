@@ -11,6 +11,7 @@ import sqlite3
 import sys
 
 from common import p18_files, p18_language
+from common.p18_pet_expedition import register as pet_command
 from common.p18_npc_codex import register as npc_command
 from common.p18_render_schedule import register as map_render_command
 from common.p18_froxel_render import register as froxel_command
@@ -61,6 +62,7 @@ def main():
     quest_commands(commands)
     quest_item_command(commands)
     npc_command(commands)
+    pet_command(commands)
     map_render_command(commands)
     froxel_command(commands)
     radiance_command(commands)
