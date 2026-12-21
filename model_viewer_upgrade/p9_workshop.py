@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 from contextlib import ExitStack
+import p18_motion_view
 import p18_acoustic_view
 import p18_replay_view
 import p18_viseme_view
@@ -70,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
+        if p18_motion_view.get(self):
+            return
         if p18_acoustic_view.get(self) or p18_replay_view.get(self):
             return
         if p18_viseme_view.get(self) or p18_sixway_view.get(self) or p18_sparring_routes.get(self):
@@ -139,6 +142,9 @@ class WorkshopServer(HTTPServer):
         try:
             self.close_captures()
         finally:
+            motion = getattr(self, "p18_motion", None)
+            if motion is not None:
+                motion.close()
             host = getattr(self, "p18_sparring", None)
             if host is not None:
                 host.close()
@@ -224,6 +230,7 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_motion_view.options(parser)
     p18_acoustic_view.options(parser)
     p18_replay_view.options(parser)
     p18_viseme_view.options(parser)
@@ -307,6 +314,7 @@ def main():
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
     with app, ExitStack() as replay_resources:
         try:
+            p18_motion_view.attach(app, args.p18_motion)
             app.p18_acoustics = p18_acoustic_view.Lab(args.p18_acoustics) if args.p18_acoustics else None
             app.p18_replay=p18_replay_view.configure(args.p18_replay)
             if app.p18_replay is not None:

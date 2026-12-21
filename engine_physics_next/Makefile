@@ -60,3 +60,5 @@ projection_check: $(PROJECTION_TEST) water_projection.hpp $(HDR)
 	"$(OUT)/water_scalar"
 
 include authored_scene.mk
+
+include motion_match.mk
