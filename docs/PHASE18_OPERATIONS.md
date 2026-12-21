@@ -34,3 +34,5 @@
 第 16 个命令 `render-sixway`：从非原版教学场推一步压力投影，生成可控光向的工坊图集和软件 Vulkan 图。见 [六向烟光工作台](PHASE18_SIXWAY_FLOW.md)。
 
 第 17 个命令 `pet-expedition` 只列原版远征、门槛、原始奖励行和两份可选私有原表；不会写角色数据或奖励。见 [宠物远征](PHASE18_PET_EXPEDITION.md)。
+
+第 18 个顶层命令 `quest heal`：依据同一角色已有一次性主线完成回执，在新的私有副本补缺失历史，源文件、奖励和资格不动；须另给原图和两份独立摘要。见 [角色历史恢复](PHASE18_QUEST_HISTORY_RECOVERY.md)。

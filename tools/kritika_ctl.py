@@ -19,6 +19,7 @@ from common.p18_sixway_render import register as sixway_command
 from common.p18_radiance_render import register as radiance_command
 from common.p18_asset_commands import asset_commands
 from common.p18_qa import qa_commands
+from common.p18_quest_history_repair import register as quest_history_command
 from common.p18_quest_codex import commands as quest_commands
 from common.p18_quest_item_audit import register as quest_item_command
 
@@ -60,6 +61,7 @@ def main():
     asset_commands(commands)
     qa_commands(commands)
     quest_commands(commands)
+    quest_history_command(commands)
     quest_item_command(commands)
     npc_command(commands)
     pet_command(commands)
