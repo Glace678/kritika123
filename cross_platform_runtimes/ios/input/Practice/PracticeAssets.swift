@@ -10,7 +10,8 @@ final class PracticeAssets: NSObject, WKURLSchemeHandler {
     private let allowed = [
         "index.html": "text/html", "style.css": "text/css",
         "layout.js": "application/javascript", "gestures.js": "application/javascript",
-        "paint.js": "application/javascript", "practice.js": "application/javascript"
+        "paint.js": "application/javascript", "practice.js": "application/javascript",
+        "tier-data.js": "application/javascript", "host.js": "application/javascript"
     ]
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, task.request.httpMethod == "GET" else {

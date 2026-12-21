@@ -4,7 +4,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' p18practice://local; style-src 'self' p18practice://local; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>弧庭 · 触控练习室</title><link rel="stylesheet" href="style.css">
 <script defer src="layout.js"></script><script defer src="gestures.js"></script>
-<script defer src="paint.js"></script><script defer src="practice.js"></script></head>
+<script defer src="paint.js"></script><script defer src="practice.js"></script>
+<script defer src="tier-data.js"></script><script defer src="host.js"></script></head>
 <body><main>
 <header><div><small>PHASE 18 / INPUT LAB</small><h1>弧庭 · 触控练习室</h1></div>
 <div id="options"><label>模板<select id="fingers"><option value="2">双指</option>
@@ -17,4 +18,10 @@
 <g id="base"></g><g id="targets"></g><g id="cursor"></g></svg>
 <div class="readout"><output id="feed" aria-live="polite">待命</output><output id="axes">移动 0,0</output></div>
 <p>摇杆可浮动。按住技能向内滑选择，移到“取消”再松手可撤回。觉醒须按住再内滑。连斩只按练习室回执续发；不连接游戏、不改原版判定。</p>
+<details><summary>本机能力与练习预算 · <output id="policy-label">未识别</output></summary>
+<label>练习目标 <select id="tier-select"><option value="">自动（不猜硬件）</option>
+<option>T07</option><option>T08</option><option>T09</option><option>T10</option><option>T11</option>
+<option>T12</option><option>T13</option><option>T14</option></select></label>
+<p>下方仅列本应用宿主公开接口报告的能力；桌面网页无原生报告。手选不代表设备识别或性能实测。</p>
+<textarea id="host-output" rows="5" readonly aria-label="可复制的本机能力 JSON">未收到原生能力。</textarea></details>
 </main></body></html>

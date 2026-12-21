@@ -15,7 +15,7 @@
 - **触觉**默认关闭。主动选择后才发送三种固定提示；Android 走定向消息端口与系统反馈，iOS 只接受来自当前自有主帧的枚举并用 UIKit 反馈。没有对任何实体马达强度或 Taptic/LRA 兼容性作测量。
 - SVG 静止时无常驻动画循环。连续摇杆移动时才逐帧绘制，按需进行触觉或视角更新；这条代码级做法不等于已测温度、功耗、内存上限或延迟。
 
-## 证据：分清网页、Android 构建与 Apple 静态检查
+## 历史 v0.1 证据：分清网页、Android 构建与 Apple 静态检查
 
 | 实际环境 | 结果 | 不证明什么 |
 | --- | --- | --- |
@@ -30,3 +30,19 @@
 - iOS 工程仅使用 UIKit/WebKit 的正常接口，以 safeAreaLayoutGuide 布局并限定资源，不会拦截或处理其他应用的输入。检查器 `tools/p18_apple_project_check.py` 对应 `openstep-parser==2.0.3`、`tree-sitter-swift==0.7.4`，不代替 Apple SDK。
 - 浏览器冒烟 `tools/p18_touch_practice_smoke.py --chromium /path/to/chromium --output /path/to/new.json`。需要 Playwright 及不会关闭浏览器沙箱的运行环境。
 - 官方接口/工具来源：[Android WebView](https://developer.android.com/reference/android/webkit/WebView)、[Google R8/D8 8.3.37](https://r8.googlesource.com/r8/+/refs/tags/8.3.37)、[UIKit 安全区域](https://developer.apple.com/documentation/uikit/uiview/safeareainsets)、[WebKit 私有方案处理器](https://developer.apple.com/documentation/webkit/wkurlschemehandler)。
+
+
+## v0.2：系统能力接入、节拍实作与第二个独立 APK
+
+“设备／绘制”栏可以保持自动，也可显式选择移动档 T07–T14。Android 通过公开 API 获取已报告的 GLES/Vulkan 版本、当前刷新率、系统低电量与可用 RAM；API 29+ 接收热状态变化、API 31+ 读 SoC 标签。旧设备没有数据就显示未知：不读设备唯一标识、不联外、不打开游戏。iOS 源使用当前 Metal 设备与 GPU family、系统热状态、低电量通知和屏幕刷新能力；只有 Xcode 和实机能验证这些分支。两端都把自有面板允许读取的能力送往同源页面，本项目不把设备状态上传到服务端。
+
+与只写配置文件不同，练习区的绘制循环实际消费档位的帧帽；降频只限制新的 SVG 绘制，不丢弃指针输入。共享预算 JS 由同一份 16 档 XML 生成，构建前核对文本。未向原版进程注入，没有更改战斗结算、系统亮度或系统热策略。
+
+| v0.2 验证类别 | 证据及边界 |
+| --- | --- |
+| Android/Linux 交叉构建 | API 34，min 23 / target 34、JDK 21、D8 8.3.37；4 个 Java 源得到 10 个类，DEX 14,528 B，8 个网页资源逐字复核；APK **33,732 B**，SHA-256 `55d69b146c0ce2b8a89560dae0516b68c5dd2519d0aa9c4fcea86cc42e9f3867`。无权限、真实临时调试 v2 签名和 ZIP 对齐均独立验证。此包使用新的临时密钥，不承诺覆盖安装 v0.1；没有在 Android 模拟器或设备上安装。 |
+| Chromium 156.0.8078.159 / Linux 软件绘制 | 一次 6.53 秒、840×425 合成触控。T07–T14 的 8 组合成公开能力，浏览器与 XML/Python 策略四个可观察字段一致；未知“788”未乱选。合成 Apple4 严重热压将面板设成 30 Hz 上限；实测 800.9 ms 内发生 11 次 SVG 更新，同时摇杆仍读到 `0.87,0.00`。另验旧八类手势、7 个子资源 HTTP 200、未知请求 404、跨源 403、无脚本错误。该次更新数不是实机 FPS 或热数据。 |
+| Apple/Linux 静态 | 23 个工程对象、同一 scheme、3 个 Swift 语法树、8 个共享文件。未用 Apple SDK 类型检查、未生成 IPA、未签名，无实体/模拟器。 |
+| 设备、温度与功耗 | 0 台设备；无屏幕亮度、持稳 FPS、能耗、延迟、真机触觉或 Jetsam 结论。 |
+
+参考：[AOSP API 34 公开平台 JAR](https://android.googlesource.com/platform/prebuilts/sdk/+/refs/heads/main/34/public/android.jar)、[Android Build.SOC_MODEL](https://developer.android.com/reference/android/os/Build#SOC_MODEL)、[系统热状态](https://developer.android.com/reference/android/os/PowerManager)、[Apple ProcessInfo](https://developer.apple.com/documentation/foundation/processinfo)。

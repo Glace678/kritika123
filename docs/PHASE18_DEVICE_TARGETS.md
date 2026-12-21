@@ -42,3 +42,8 @@
 - [Qualcomm 778G 产品页](https://www.qualcomm.com/smartphones/products/7-series/snapdragon-778g-5g-mobile-platform)明确列出 778G。附件中的“788”没有核到同名官方条目，留作未验证标签，**不是**断言该芯片不存在。手选 T11 只能测试策略。
 - [Google 的 Tensor G5 介绍](https://blog.google/products-and-platforms/devices/pixel/tensor-g5-pixel-10/)确认处理器所属系列，本工具不据此臆测 GPU。前到后排序提示要求同时提供 PowerVR 渲染器标签，不承诺“零着色开销”。
 - [Android PowerManager](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroom(int)) 的 thermal headroom 是热包络估计，并不是摄氏度。当前仅消费明确给出的状态，不把预测换算成壳温；未知传感器保持未知。
+
+
+### 移动练习面板 v0.2 的实际消费边界
+
+安卓和 iOS 的自有离线面板现提供能力桥与手选档；前者在 API 34 真实编译，后者只有工程和语法检查。Linux Chromium 用 8 组**合成**原生事件命中 T07–T14，对应上限为 60/90/60/90/60/60/120/120 Hz；真正限制的是练习面板的 SVG 绘制，不是游戏帧率。细节和包散列见 [触控练习证据](PHASE18_TOUCH_PRACTICE.md)。[Qualcomm 778G 平台简报的料号](https://www.qualcomm.com/content/dam/qcomm-martech/dm-assets/documents/Snapdragon-778G-5G-Product-Brief.pdf)与 [AOSP gs101 的系统型号](https://android.googlesource.com/device/google/gs101/+/refs/tags/android-14.0.0_r64/device-common.mk)可帮助理解真实系统标签为什么不总是营销名。未知标签继续允许用户手选但不自动确认为某型号。

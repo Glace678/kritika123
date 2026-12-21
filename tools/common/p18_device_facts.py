@@ -82,10 +82,12 @@ def android(facts):
         return "T07", "older Kirin family"
     if "maleoon" in gpu or re.fullmatch("(hisilicon)?kirin(9000[a-z]*|9010[a-z]*|9020[a-z]*)", soc):
         return "T08", "reported newer Kirin or Maleoon, not a driver capability claim"
-    if re.fullmatch("(google)?tensorg[1-4]", soc):
+    if re.fullmatch("(google)?tensor(g[1-4])?", soc):
         return "T09", "reported Tensor generation 1–4"
     if re.fullmatch("(google)?tensorg5", soc):
         return "T10", "reported Tensor G5; no GPU inferred"
+    if soc in {"sm7325", "sm7315", "sm7325ae"}:
+        return "T11", "documented Qualcomm 778G-family part number"
     if re.fullmatch("(qualcomm)?snapdragon(660|730g|765g|778g)(5g)?", soc):
         return "T11", "listed Snapdragon model"
     if re.match(r"(qualcomm)?snapdragon8(s?gen|elite)", soc) or re.fullmatch(

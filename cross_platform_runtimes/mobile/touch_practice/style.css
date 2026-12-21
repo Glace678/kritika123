@@ -20,3 +20,4 @@ p { margin:3px 0; color:#c0cdd1; font-size:.82rem; line-height:1.4 }
  #pad { height:calc(100vh - 98px); min-height:218px }
  header { padding-bottom:3px } p { font-size:.68rem } .readout { min-height:22px } small { display:none }
 }
+details { margin-top:6px; color:#bed7da } summary { cursor:pointer } textarea { display:block; width:100%; background:#102434; color:#d7f7ee; border:1px solid #477078; border-radius:6px }

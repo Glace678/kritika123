@@ -12,7 +12,7 @@ ASSETS = {
     "index.html": ("index.html", "text/html; charset=utf-8"),
     "style.css": ("style.css", "text/css; charset=utf-8"),
     **{name + ".js": (name + ".js", "application/javascript; charset=utf-8")
-       for name in ("layout", "gestures", "paint", "practice")},
+       for name in ("layout", "gestures", "paint", "practice", "tier-data", "host")},
 }
 
 
