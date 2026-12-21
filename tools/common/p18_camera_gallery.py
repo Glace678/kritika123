@@ -4,12 +4,14 @@
 【安全修改指南】失败的取景保持失败，影视构图不作原游戏通行、性能或权限证据。
 """
 
+from datetime import datetime, timezone
 import hashlib
 import json
 from math import isfinite
 from pathlib import Path
 import re
 import subprocess
+import sys
 from .p18_shaders import new_stage
 
 ASSETS = Path(__file__).resolve().parents[2] / "model_viewer_upgrade/p18_camera_gallery"
@@ -125,6 +127,22 @@ def run(a):
     }
 
 
+def studio_still(args):
+    """Export one real calibration PNG; do not confuse it with the three-grid QA trial."""
+    directory = args.directory.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    target = directory / ("studio-" + stamp + ".png")
+    workshop = ASSETS.parent / "p9_workshop.py"
+    process = subprocess.run([sys.executable, "-B", str(workshop), "--photo8k", str(target),
+                              "--photo-calibration"], capture_output=True, text=True, cwd=ASSETS.parents[1])
+    if process.returncode:
+        detail = process.stderr.strip().splitlines()
+        raise ValueError(detail[-1] if detail else "8K 样片导出失败")
+    result = json.loads(process.stdout)
+    return {**result, "output": str(target), "bytes": target.stat().st_size}
+
+
 def command(c):
     p = c.add_parser(
         "camera-gallery", help="生成无联网的可互动双焦点摄影展厅，只用自建几何"
@@ -133,3 +151,6 @@ def command(c):
     p.add_argument("--program-sha", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.set_defaults(run=run)
+    still = c.add_parser("studio-still", help="导出一张独立 8K 校准样片，不启动游戏或覆盖旧照片")
+    still.add_argument("--directory", type=Path, required=True)
+    still.set_defaults(run=studio_still)
