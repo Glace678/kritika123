@@ -1,0 +1,10 @@
+KritikaGM.cs
+GM/GmApiClient.cs
+GM/GmCommandCatalog.cs
+GM/GmCommandDialog.cs
+GM/GmDataViews.cs
+GM/GmEventStream.cs
+GM/GmMainForm.cs
+GM/GmPracticePanel.cs
+GM/GmTelemetryPlot.cs
+GM/GmViewDiagnostics.cs

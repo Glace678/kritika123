@@ -34,10 +34,12 @@ try {
     } finally {
         [void][IconCleanup]::DestroyIcon($h)
     }
+    $sourceList = Join-Path $PSScriptRoot 'KritikaGM.sources'
+    $sources = @(Get-Content -LiteralPath $sourceList | ForEach-Object { Join-Path $PSScriptRoot $_ })
     $refs = @('/r:System.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', `
         '/r:System.Web.Extensions.dll')
     & $compiler /nologo /codepage:65001 /target:winexe /platform:x86 /warnaserror /optimize+ "/out:$Output" `
-        "/win32icon:$ico" "/win32manifest:$PSScriptRoot\KritikaGM.manifest" @refs "$PSScriptRoot\KritikaGM.cs"
+        "/win32icon:$ico" "/win32manifest:$PSScriptRoot\KritikaGM.manifest" @refs @sources
     if ($LASTEXITCODE) {
         throw 'KritikaGM build failed'
     }
