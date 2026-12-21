@@ -19,6 +19,8 @@ PASSES = {
     "spatial": ("spatial_pixels.hlsl", "SpatialMain"),
     "froxel-inject": ("froxel_godrays.hlsl", "FroxelInject"),
     "froxel-resolve": ("froxel_godrays.hlsl", "FroxelResolve"),
+    "sixway-shade": ("six_way_vfx.hlsl", "SixWayShade"),
+    "sixway-resolve": ("six_way_vfx.hlsl", "SixWayResolve"),
     "radiance-interval": ("radiance_cascades.hlsl", "RadianceCascade"),
     "radiance-collapse": ("radiance_cascades.hlsl", "RadianceCollapse"),
 }

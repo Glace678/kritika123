@@ -415,7 +415,8 @@ int main(int argc, char** argv) {
         }
         std::string entry = argc == 8 ? argv[7] : "TemporalMain";
         if (entry != "TemporalMain" && entry != "FroxelInject" && entry != "FroxelResolve"
-                && entry != "RadianceCascade" && entry != "RadianceCollapse") {
+                && entry != "RadianceCascade" && entry != "RadianceCollapse"
+                && entry != "SixWayShade" && entry != "SixWayResolve") {
             throw std::runtime_error("Unsupported authored fragment entry");
         }
         const unsigned long limit = entry == "TemporalMain" ? 512 : 1024;

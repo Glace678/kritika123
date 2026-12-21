@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>六向烟光工作台</title><link rel="stylesheet" href="style.css"></head>
+<body><main><p><a href="/zenith">返回穹极观察室</a></p><h1>六向烟光工作台</h1>
+<p>转动光源，看同一团烟背光时如何变暗。每个像素来自真实三维密度烘焙；这里不改变技能伤害、命中和原始帧窗。</p>
+<canvas id="frame" width="64" height="48" role="img" aria-label="依当前光源重照的烟雾卡片"></canvas>
+<fieldset disabled id="controls"><legend>主光方向</legend>
+<label>方位 <input id="yaw" type="range" min="-180" max="180" value="38"> <output id="degrees">38°</output></label>
+<label>高度 <input id="pitch" type="range" min="-85" max="85" value="25"> <output id="elevation">25°</output></label>
+<div><button type="button" id="front">前光</button> <button type="button" id="back">逆光</button>
+<label><input type="checkbox" id="wall" checked> 显示遮挡和软交界</label></div></fieldset>
+<p id="status" role="status">等待本机的六向光图…</p><p class="note">交互工作台使用 8 位预览，离线 Vulkan 验证使用独立的浮点纹理。原版游戏、实体显卡与手机均不在本页运行。</p>
+</main><script type="module" src="viewer.js"></script></body></html>

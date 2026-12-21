@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+import p18_sixway_view
 import p18_sparring_host
 import p18_sparring_routes
 import p18_touch_practice
@@ -63,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_sparring_routes.get(self):
+        if p18_sixway_view.get(self) or p18_sparring_routes.get(self):
             return
         if p18_workshop_tuning.get(self) or p18_touch_practice.get(self):
             return
@@ -215,6 +216,7 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_sixway_view.options(parser)
     p18_sparring_host.options(parser)
     p18_workshop_tuning.options(parser)
     return parser
@@ -294,6 +296,7 @@ def main():
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
     with app:
         try:
+            app.p18_sixway = p18_sixway_view.configure(args.p18_sixway_atlas)
             app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             parser.error(str(error))

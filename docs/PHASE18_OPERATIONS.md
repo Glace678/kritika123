@@ -30,3 +30,5 @@
 **任务编年史：** `codex` 实读已烘焙的明文前置图，`heal-quest-cache` 只在新的文件中复原已验证同源索引，`codex-items` 分开核对已注册明文道具定义与原生命名字典的 ID。三者均为离线管理入口，不为角色通关或发奖励。参数见各子命令的 `--help`。
 
 **硬件策略：** `tune-hardware` 亦可显式提供 `--phase18-facts/--phase18-tier/--emit-phase18-plan`。16 个声明目标、真实本机缓存执行与 0 台实体硬件测量请分开阅读：[设备目标和证据](PHASE18_DEVICE_TARGETS.md)。
+
+第 16 个命令 `render-sixway`：从非原版教学场推一步压力投影，生成可控光向的工坊图集和软件 Vulkan 图。见 [六向烟光工作台](PHASE18_SIXWAY_FLOW.md)。
