@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+import p18_sparring_host
+import p18_sparring_routes
 import p18_touch_practice
 import p18_workshop_tuning
 import zenith_dojo
@@ -61,6 +63,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
+        if p18_sparring_routes.get(self):
+            return
         if p18_workshop_tuning.get(self) or p18_touch_practice.get(self):
             return
         if zenith_author_walk.get(self):
@@ -86,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_error(403)
+        if p18_sparring_routes.post(self):
+            return
         if zenith_cut.post(self) or zenith_shutter.post(self) or zenith_geometry.post(self):
             return
         if self.path not in ("/audit", "/export"):
@@ -121,6 +127,14 @@ class Handler(BaseHTTPRequestHandler):
 
 class WorkshopServer(HTTPServer):
     def server_close(self):
+        try:
+            self.close_captures()
+        finally:
+            host = getattr(self, "p18_sparring", None)
+            if host is not None:
+                host.close()
+
+    def close_captures(self):
         try:
             shutter = getattr(self, "shutter", None)
             if shutter is not None:
@@ -201,6 +215,7 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_sparring_host.options(parser)
     p18_workshop_tuning.options(parser)
     return parser
 
@@ -278,6 +293,10 @@ def main():
                  stream_map=stream_map, author_walk=author_walk, jewel=jewel,
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
     with app:
+        try:
+            app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
+        except (OSError, ValueError, RuntimeError, KeyError) as error:
+            parser.error(str(error))
         app.p18_budget = p18_budget
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)

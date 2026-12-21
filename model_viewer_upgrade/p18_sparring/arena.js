@@ -1,0 +1,303 @@
+/* 【模块职责】用回环工坊中的真实 Java 道场控制玩家、显示标记和教学反馈。
+ * 【上下游】触屏或键盘输入只产生白名单教学指令；GET 快照读取服务器独立时钟。
+ * 【不变量】输入丢焦要松开，浏览器不决定伤害或推进战斗；默认不发声。
+ * 【修改指南】手势改变前检查组合按键和指针取消，不往界面插入原始 HTML。 */
+import { draw, Cues } from "./paint.js";
+const el = (id) => document.getElementById(id);
+const canvas = el("arena"),
+  cues = new Cues(),
+  held = new Map();
+let room = null,
+  enabled = false,
+  sound = false,
+  opening = false,
+  epoch = 0,
+  started = false,
+  lastCue = "",
+  pending = Promise.resolve();
+const arrows = {
+  ArrowUp: [0, -1],
+  KeyW: [0, -1],
+  ArrowLeft: [-1, 0],
+  KeyA: [-1, 0],
+  ArrowDown: [0, 1],
+  KeyS: [0, 1],
+  ArrowRight: [1, 0],
+  KeyD: [1, 0]
+};
+const reasons = {
+  authored_hit: "教学命中",
+  dodge: "闪避成功",
+  guard: "格挡成功",
+  left_marked_area: "已离开标记",
+  outside_distance: "距离不足",
+  occluded: "墙体阻挡",
+  unverified_stock_window_no_damage: "无原版帧证据：不扣血",
+  authored_guard_break: "打断成功",
+  down: "本轮教学结束"
+};
+async function reply(url, init) {
+  const response = await fetch(url, init);
+  const data = await response.json();
+  if (!response.ok) {
+    throw Error(data.error || "本机道场暂不可用");
+  }
+  return data;
+}
+function send(data) {
+  const job = () =>
+    reply("control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+  const next = pending.then(job, job);
+  pending = next.catch(report);
+  return next;
+}
+function report(err) {
+  el("status").textContent = String(err.message || "回环工坊未响应");
+}
+function input(data) {
+  if (!room) {
+    return;
+  }
+  send(data).then((result) => {
+    if (result.accepted === false) {
+      el("cue").textContent = "当前动作未受理：等前摇、距离或冷却允许再试。";
+    }
+  }, report);
+}
+function render(r) {
+  room = r;
+  started = true;
+  canvas.dataset.mode = r.mode;
+  canvas.dataset.level = String(r.level);
+  el("hp").textContent = "教学 HP · " + r.practice_player_hp;
+  el("tick").textContent = "第 " + r.tick + " 拍";
+  el("clock").textContent = "20 Hz · 错过 " + String(r.missed_wall_slots || 0) + " 个时隙";
+  el("wall").checked = Boolean(r.wall);
+  canvas.dataset.wall = String(r.wall);
+  el("guard").setAttribute("aria-pressed", String(r.player_guard));
+  canvas.dataset.playerX = String(r.player_position[0]);
+  canvas.dataset.playerZ = String(r.player_position[2]);
+  canvas.dataset.playerGuard = String(r.player_guard);
+  canvas.dataset.playerHp = String(r.practice_player_hp);
+  draw(canvas, r);
+  cues.recent(r, sound);
+  canvas.dataset.chimes = String(cues.played);
+  const e = r.events[r.events.length - 1];
+  if (!e) {
+    return;
+  }
+  const key = e.serial + ":" + e.tick + ":" + e.kind;
+  if (lastCue === key) {
+    return;
+  }
+  lastCue = key;
+  if (e.kind === "telegraph") {
+    el("cue").textContent = "⚠ " + e.serial + " 号抬手；到第 " + e.due + " 拍才判定。";
+  } else {
+    el("cue").textContent = (reasons[e.why] || e.why) + " · " + e.hp_before + " → " + e.hp_after;
+  }
+  canvas.dataset.lastOutcome = e.why;
+  const resolved = r.events.filter((row) => row.kind !== "telegraph");
+  if (resolved.length) {
+    canvas.dataset.lastResolved = resolved[resolved.length - 1].why;
+  }
+}
+async function poll() {
+  if (opening) {
+    return;
+  }
+  const version = epoch;
+  try {
+    const d = await reply("state");
+    if (version !== epoch) {
+      return;
+    }
+    enabled = Boolean(d.enabled);
+    el("begin").disabled = !enabled;
+    if (!enabled) {
+      el("status").textContent = "静态说明可读。启动工坊时传入 --p18-dojo 和本地已核验构建，才会运行教学房。";
+      return;
+    }
+    if (d.room) {
+      render(d.room);
+      el("status").textContent = "已连接私有道场。观察模式不会扣血，教学模式只改本房 HP。";
+    } else if (!started) {
+      el("status").textContent = "道场已就绪，选好等级后开始新课。";
+    }
+  } catch (error) {
+    report(error);
+  }
+}
+async function loop() {
+  if (!document.hidden) {
+    await poll();
+  }
+  window.setTimeout(loop, 90);
+}
+function direction() {
+  let x = 0,
+    z = 0;
+  for (const v of held.values()) {
+    x += v[0];
+    z += v[1];
+  }
+  input({ op: "walk", x: Math.sign(x), z: Math.sign(z) });
+}
+function release() {
+  if (!room) {
+    return;
+  }
+  held.clear();
+  direction();
+  input({ op: "guard", on: false });
+}
+function begin() {
+  if (!enabled) {
+    return;
+  }
+  epoch++;
+  opening = true;
+  started = false;
+  room = null;
+  held.clear();
+  lastCue = "";
+  cues.reset();
+  delete canvas.dataset.lastOutcome;
+  delete canvas.dataset.lastResolved;
+  delete canvas.dataset.lastRingTick;
+  const payload = {
+    op: "lesson",
+    level: Number(el("level").value),
+    mode: el("mode").value,
+    group: el("group").value
+  };
+  send(payload)
+    .then((x) => {
+      render(x.accepted);
+      el("cue").textContent = "本轮已开始。观察编号和金色预警圈。";
+    }, report)
+    .finally(() => {
+      opening = false;
+    });
+}
+function tapButton(node, down, up) {
+  const active = new Set();
+  node.addEventListener("pointerdown", (e) => {
+    if (!room) {
+      return;
+    }
+    e.preventDefault();
+    node.setPointerCapture(e.pointerId);
+    active.add(e.pointerId);
+    down(e.pointerId);
+  });
+  function finish(e) {
+    if (!active.delete(e.pointerId)) {
+      return;
+    }
+    up(e.pointerId, active.size);
+  }
+  node.addEventListener("pointerup", finish);
+  node.addEventListener("pointercancel", finish);
+  node.addEventListener("lostpointercapture", finish);
+}
+function manual() {
+  for (const node of document.querySelectorAll("[data-walk]")) {
+    const v = node.dataset.walk.split(",").map(Number);
+    tapButton(
+      node,
+      (id) => {
+        held.set("touch" + id, v);
+        direction();
+      },
+      (id) => {
+        held.delete("touch" + id);
+        direction();
+      }
+    );
+  }
+  tapButton(
+    el("guard"),
+    () => input({ op: "guard", on: true }),
+    (_id, count) => {
+      if (!count) {
+        input({ op: "guard", on: false });
+      }
+    }
+  );
+  el("left").onclick = () => input({ op: "dodge", side: "left" });
+  el("right").onclick = () => input({ op: "dodge", side: "right" });
+  el("counter").onclick = counter;
+  el("wall").onchange = () => input({ op: "wall", on: el("wall").checked });
+}
+function counter() {
+  if (!room) {
+    return;
+  }
+  const marked = room.npcs.find((m) => m.warning_due_tick >= room.tick);
+  input({ op: "counter", serial: marked ? marked.serial : 1 });
+}
+function keyboard(e, isDown) {
+  if (!room || /SELECT|INPUT|TEXTAREA/.test(e.target.tagName)) {
+    return;
+  }
+  const code = e.code;
+  if (arrows[code]) {
+    e.preventDefault();
+    if (e.repeat) {
+      return;
+    }
+    if (isDown) {
+      held.set(code, arrows[code]);
+    } else {
+      held.delete(code);
+    }
+    direction();
+    return;
+  }
+  if (!["KeyG", "KeyQ", "KeyE", "Space"].includes(code)) {
+    return;
+  }
+  e.preventDefault();
+  if (e.repeat) {
+    return;
+  }
+  if (code === "KeyG") {
+    input({ op: "guard", on: isDown });
+    return;
+  }
+  if (!isDown) {
+    return;
+  }
+  if (code === "Space") {
+    counter();
+  } else {
+    input({ op: "dodge", side: code === "KeyQ" ? "left" : "right" });
+  }
+}
+async function audio() {
+  try {
+    sound = !sound && (await cues.enable());
+    el("sound").setAttribute("aria-pressed", String(sound));
+    el("sound").textContent = sound ? "关闭提示音" : "开启提示音";
+  } catch (error) {
+    sound = false;
+    report(error);
+  }
+}
+el("begin").onclick = begin;
+el("sound").onclick = audio;
+manual();
+window.addEventListener("keydown", (e) => keyboard(e, true));
+window.addEventListener("keyup", (e) => keyboard(e, false));
+window.addEventListener("blur", release);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    release();
+  }
+});
+loop();
