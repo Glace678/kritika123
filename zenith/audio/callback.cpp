@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】在独立进程验证单声道、立体声和解绑，Win32 必须核对 stdcall 参数个数。不要把混音后总线反解成单声源。
 
 #include "bus.hpp"
+#include "p18_acoustic_bus.hpp"
 #include <optional>
 #include <new>
 
@@ -18,6 +19,7 @@ using ReadPcm = void (*)(const float*, float*, std::uint32_t, int, int);
 using Registrar = void (*)(ReadPcm);
 #endif
 std::optional<Mixer> bus;
+std::optional<zenith::acoustic18::RoomBus> acoustic;
 Registrar attached{};
 Mode selected = Mode::pass;
 
@@ -44,6 +46,7 @@ extern "C" int kz_start(unsigned mode, unsigned rate) noexcept {
     if (attached || rate != sample_rate || mode > unsigned(Mode::music)) {
         return 0;
     }
+    acoustic.reset();
     selected = static_cast<Mode>(mode);
     bus.emplace(selected);
     return 1;
@@ -63,6 +66,7 @@ extern "C" void kz_stop() noexcept {
         attached(nullptr);
         attached = nullptr;
     }
+    acoustic.reset();
     bus.reset();
     selected = Mode::pass;
 }
@@ -178,7 +182,57 @@ extern "C" int kz_pcm(const float* input, float* out, unsigned frames, int chann
         return 0;
     }
     callback(input, out, frames, channels, 2);
+    if (acoustic && mono) { acoustic->process(out, frames); }
     return 1;
+}
+
+// 新接口仅用于同一所有者串行调用的普通独立单声源流。提交网格前先停流；不可在音频回调内求几何。
+#if defined(_WIN32)
+#define P18_SOUND_ABI __stdcall
+#else
+#define P18_SOUND_ABI
+#endif
+extern "C" int P18_SOUND_ABI kz_p18_mesh(const double* xyz, unsigned vertices,
+                                         const std::uint32_t* faces, unsigned triangles) noexcept {
+    if (!bus || attached || selected != Mode::source) {
+        return 0;
+    }
+    acoustic.emplace();
+    if (!acoustic->geometry(xyz, vertices, faces, triangles)) {
+        acoustic.reset();
+        return 0;
+    }
+    return 1;
+}
+extern "C" int P18_SOUND_ABI kz_p18_scene(const double* source, const double* ear, double yaw,
+                                          unsigned rays, double aperture) noexcept {
+    if (!acoustic || !source || !ear || !std::isfinite(yaw)) {
+        return 0;
+    }
+    using zenith::acoustic18::V;
+    V p{source[0], source[1], source[2]}, q{ear[0], ear[1], ear[2]};
+    auto previous = acoustic->result;
+    if (!acoustic->scene(p, q, rays, aperture)) {
+        return 0;
+    }
+    auto r = acoustic->result;
+    double c = std::cos(yaw), s = std::sin(yaw);
+    if (!kz_scene(c * r.direction.x + s * r.direction.y, -s * r.direction.x + c * r.direction.y,
+                  r.direction.z, r.direct, 0.)) {
+        acoustic->result = previous;
+        return 0;
+    }
+    return 1;
+}
+extern "C" int P18_SOUND_ABI kz_p18_intensity(double value) noexcept {
+    if (!acoustic || !(value >= 0. && value <= 1.)) {
+        return 0;
+    }
+    acoustic->intensity = value;
+    return 1;
+}
+extern "C" int P18_SOUND_ABI kz_p18_read(double* out, unsigned count) noexcept {
+    return acoustic && acoustic->snapshot(out, count);
 }
 
 #if !defined(_WIN32)

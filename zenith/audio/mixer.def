@@ -7,3 +7,7 @@ EXPORTS
     kz_read
     kz_stop
     kz_pcm
+    kz_p18_mesh
+    kz_p18_scene
+    kz_p18_intensity
+    kz_p18_read

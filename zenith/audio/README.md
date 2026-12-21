@@ -154,3 +154,7 @@ HP 变化和计分总量均一致的命中。最终汇合 48 kHz PCM，仍限制
 两路实际方向，与独立坐标换算完全一致，混音峰值队列 4,352 字节。
 实际运行没有自然触发单路方向缺失，因此固定观察位整组回退只做了
 源码核对。未使用原版 FMOD、实体扬声器或 Windows。
+
+## Phase 18：自有单声源声学与触觉
+
+增加 `kz_p18_mesh/scene/intensity/read`；新 32 位 API 使用 stdcall，旧 ABI 保持。见[三平台构建、信号和有限范围](../../docs/PHASE18_ACOUSTIC_ROOM.md)。

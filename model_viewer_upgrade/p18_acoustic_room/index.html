@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>回声走廊 · Kritika 工坊</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <a href="/zenith">← 工坊</a>
+    <div class="kicker">P18 / SPACE &amp; SOUND</div>
+    <h1>回声走廊</h1>
+    <p class="lede">
+      同一段教学音，换一堵墙就不同。所有试听都是本机原生混音器输出，不是预设几段不同音效。
+    </p>
+    <section>
+      <label
+        >声学场景
+        <select id="scene">
+          <option value="open">无遮挡</option>
+          <option value="stone">石墙背后</option>
+          <option value="wood">木门背后</option>
+          <option value="metal">金属屏背后</option>
+          <option value="water">水幕背后</option>
+          <option value="corner">墙角半遮挡</option>
+          <option value="clear">移出墙角</option>
+          <option value="reflection">墙前初次回声</option>
+          <option value="above">上方声源</option>
+          <option value="below">下方声源</option>
+        </select></label
+      >
+      <button id="play" disabled>重新试听</button><button id="stop">停止</button
+      ><audio id="audio" controls preload="auto"></audio>
+      <output id="geometry" aria-live="polite">正在准备本机声场…</output
+      ><canvas
+        id="plot"
+        width="720"
+        height="166"
+        aria-label="三条实际播放音频的触觉包络图"
+      ></canvas>
+    </section>
+    <section>
+      <label
+        >手柄触觉（默认关闭）
+        <input id="strength" type="range" min="0" max="100" value="0" /><output
+          id="pct"
+          >0%</output
+        ></label
+      >
+      <p id="device">未启用马达；无手柄时仍可查看频谱。</p>
+      <small
+        >低 10–60 Hz / 中 60–160 Hz / 高 160–300
+        Hz。曲线是音频的测量，不代表你的硬件已经振动。降低音量再戴耳机试听。</small
+      >
+    </section>
+    <p id="status" role="status"></p>
+  </main>
+  <script src="room.js" type="module"></script>
+</html>

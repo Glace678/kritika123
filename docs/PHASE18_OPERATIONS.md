@@ -48,3 +48,7 @@
 ### 第 22 个明确子命令：build-book
 
 用原目录明文和独立摘要生成非玩家攻略真值库，原包缺失的 31 张道具表不补造。[32 职业、命令及验收](PHASE18_BUILD_GUIDES.md)。
+
+### 第 23 个明确子命令：acoustics
+
+`stock` 审计原注册而不打开声库，`render` 从独立单声源生成真实 WAV 和频谱。见 [回声走廊使用及量测](PHASE18_ACOUSTIC_ROOM.md)。
