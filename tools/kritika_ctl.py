@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""【模块职责】统一执行 Kritika 双仓工程与原生资源运维。写入玩家目录必须显式选择 --apply。
+【上游入口与下游输出】子命令保留脚本退出码；预览和已核验的操作返回 JSON。
+【线程模型与不变量】内部工作至多两条并行，写入同一游戏目录时独占；绝不改 main、登录或客户端保护。
+【安全修改指南】新子命令接到真实处理函数；不得用一个预览结果替代安装、游戏启动或真机验收。
+"""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from common import p18_files, p18_language
+
+
+def language(args):
+    if args.verify_only:
+        return p18_language.validate(args.archive, args.locale)
+    if args.game_root is None or (args.apply and args.backup_root is None):
+        raise ValueError("switch-lang requires --game-root and, for --apply, a separate --backup-root")
+    return p18_language.switch(args.game_root, args.archive, args.locale, args.backup_root, args.apply)
+
+
+def restore(args):
+    return p18_files.rollback(args.game_root, args.backup, args.apply)
+
+
+def language_commands(commands):
+    lang = commands.add_parser("switch-lang", help="验证语言 ZIP；预览或切换原生语言，先保存冷备")
+    lang.add_argument("--locale", required=True, choices=sorted(p18_language.manifest()))
+    lang.add_argument("--archive", type=Path, required=True)
+    lang.add_argument("--game-root", type=Path)
+    lang.add_argument("--backup-root", type=Path)
+    choice = lang.add_mutually_exclusive_group()
+    choice.add_argument("--verify-only", action="store_true")
+    choice.add_argument("--apply", action="store_true")
+    lang.set_defaults(run=language)
+
+    rollback = commands.add_parser("rollback", help="核对一份独立冷备；拒绝覆盖玩家后来的编辑")
+    rollback.add_argument("--game-root", type=Path, required=True)
+    rollback.add_argument("--backup", type=Path, required=True)
+    rollback.add_argument("--apply", action="store_true")
+    rollback.set_defaults(run=restore)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    language_commands(commands)
+    args = parser.parse_args()
+    try:
+        result = args.run(args)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"{args.command}: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
