@@ -1,9 +1,9 @@
-/*
- * 【模块职责】自有 Android 视图的真实事件入口，捕获历史移动、指针变化、系统取消、焦点和安全边界变化。
+/* 【模块职责】自有 Android 视图的真实事件入口，捕获历史移动、指针变化、系统取消、焦点和安全边界变化。
  * 【上游入口与下游输出】宿主通过 attach 置于自有 ViewGroup 顶层；在同一个 UI 线程消费 controller 中的动作和连续状态。
  * 【线程模型与不变量】不缓存 MotionEvent，不读其它应用输入。窗口隐藏、旋转、失焦和拆卸均取消；绘制与命中共用布局。
  * 【安全修改指南（供人类与轻量 AI 阅读）】改 Android 接口后用真实平台 android.jar 编译，并在最低 API 和当前设备上测多点、异形屏、马达。
  */
+
 package org.jfzr.touch;
 
 import android.annotation.SuppressLint;
