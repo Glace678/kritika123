@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from common.p18_section_command import command as section_command
 from common.p18_foot_command import command as foot_command
+from common.p18_economy_lab import command as economy_command
 import sqlite3
 import sys
 
@@ -84,6 +85,7 @@ def main():
     motion_command(commands)
     section_command(commands)
     foot_command(commands)
+    economy_command(commands)
     save_command(commands)
     accessible_command(commands)
     display_audit_command(commands)
