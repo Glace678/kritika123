@@ -142,7 +142,9 @@ struct Layer
         {
             return 0.;
         }
-        return (surface(b ? i + stride : i) - surface(a ? i - stride : i)) / ((a + b) * spacing);
+        const int right = b ? i + stride : i;
+        const int left = a ? i - stride : i;
+        return (surface(right) - surface(left)) / ((a + b) * spacing);
     }
 
     void sample(int i, KpuFootExchange &out) const

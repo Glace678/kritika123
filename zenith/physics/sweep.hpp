@@ -106,7 +106,9 @@ inline std::array<Vector, 8> boxVertices(Vector half)
     std::array<Vector, 8> values;
     for (int i = 0; i < 8; ++i)
     {
-        values[i] = {i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z};
+        values[i] = {i & 1 ? half.x : -half.x,
+                     i & 2 ? half.y : -half.y,
+                     i & 4 ? half.z : -half.z};
     }
     return values;
 }

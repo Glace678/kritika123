@@ -56,6 +56,8 @@ def sweep(api, data):
         raise ValueError("unresolved sweep" if status == -1 else "invalid hull")
     return dict(
         contact=bool(status), fraction=out.fraction, time=out.fraction * seconds, advances=out.advances,
-        gjk=out.gjk, normal=out.normal[:] if status else None, point=out.point[:] if status else None,
+        gjk=out.gjk,
+        normal=out.normal[:] if status else None,
+        point=out.point[:] if status else None,
         lower=out.lower, upper=out.upper,
     )

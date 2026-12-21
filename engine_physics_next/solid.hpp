@@ -117,7 +117,10 @@ struct Solid
             out.count = 8;
             for (int k = 0; k < 8; k++)
             {
-                out.xyz[k] = p[i] + (k & 1 ? x : -x) + (k & 2 ? y : -y) + (k & 4 ? z : -z);
+                const auto offsetX = k & 1 ? x : -x;
+                const auto offsetY = k & 2 ? y : -y;
+                const auto offsetZ = k & 4 ? z : -z;
+                out.xyz[k] = p[i] + offsetX + offsetY + offsetZ;
             }
         }
         else

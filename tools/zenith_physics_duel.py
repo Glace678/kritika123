@@ -59,7 +59,9 @@ def owners(data):
 def controls(x, z, buttons, rtt_ms, interpolation_ms):
     ix = integer(x, -1, 1)
     iz = integer(z, -1, 1)
-    axes = (2 if ix == -1 else ix) | ((2 if iz == -1 else iz) << 2)
+    packed_x = 2 if ix == -1 else ix
+    packed_z = 2 if iz == -1 else iz
+    axes = packed_x | (packed_z << 2)
     time = (integer(rtt_ms, 0, 2000) << 8) | (integer(interpolation_ms, 0, 100) << 19)
     return axes | (integer(buttons, 0, 15) << 4) | time
 

@@ -105,8 +105,10 @@ struct Orient
 
 inline Triple turn(Orient q)
 {
-    Pack sign{q.scalar[0] < 0. ? -1. : 1., q.scalar[1] < 0. ? -1. : 1.,
-              q.scalar[2] < 0. ? -1. : 1., q.scalar[3] < 0. ? -1. : 1.};
+    Pack sign{q.scalar[0] < 0. ? -1. : 1.,
+              q.scalar[1] < 0. ? -1. : 1.,
+              q.scalar[2] < 0. ? -1. : 1.,
+              q.scalar[3] < 0. ? -1. : 1.};
     const auto v = q.axis * sign;
     const Pack x = v.dot(v);
     Pack k = fill(63. / 2816.);

@@ -45,6 +45,14 @@ def orig_rows(source):
     return paths
 
 
+def resolution(count):
+    if count == 0:
+        return "missing"
+    if count == 1:
+        return "unique"
+    return "ambiguous"
+
+
 def db_proof(a):
     direct = orig_rows(a.source)
     with open_atlas(a.atlas) as db:
@@ -67,13 +75,7 @@ def db_proof(a):
                     states["unlinked_positioned_gate"] += not gate["destinations"]
                     for d in gate["destinations"]:
                         count = len(d["matching_sector_rows"])
-                        states[
-                            "unique"
-                            if count == 1
-                            else "ambiguous"
-                            if count
-                            else "missing"
-                        ] += 1
+                        states[resolution(count)] += 1
                         states["different_stage"] += d["stage"] != row["stage_label"]
                         if (
                             row["stage_label"] == "Action01_St01"

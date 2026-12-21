@@ -146,8 +146,12 @@ inline void impulse(Frame &frame, double nx, double nz, double mass)
 {
     auto &a = frame.left;
     auto &b = frame.right;
-    const double dx = (b.held() ? 0.0 : b.vx) - (a.held() ? 0.0 : a.vx);
-    const double dz = (b.held() ? 0.0 : b.vz) - (a.held() ? 0.0 : a.vz);
+    const double rightX = b.held() ? 0.0 : b.vx;
+    const double leftX = a.held() ? 0.0 : a.vx;
+    const double rightZ = b.held() ? 0.0 : b.vz;
+    const double leftZ = a.held() ? 0.0 : a.vz;
+    const double dx = rightX - leftX;
+    const double dz = rightZ - leftZ;
     const double normal = dx * nx + dz * nz;
     const double slip = dz * nx - dx * nz;
     const auto delta = physics::contactSweep({normal, slip, 0}, {}, mass, .42);

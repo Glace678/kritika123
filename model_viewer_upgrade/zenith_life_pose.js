@@ -129,7 +129,8 @@ export function buildTrack(frames) {
 export function visual(actor, frame, enabled, brakingOn = false) {
   const weight = enabled && !actor.combat ? 1 : 0;
   return {position: actor.position, heading: frame.heading, weight, heart: frame.heart,
-    breath: weight ? frame.breath : 0, q: weight ? frame.q : Q0,
+    breath: weight ? frame.breath : 0,
+    q: weight ? frame.q : Q0,
     stopPitch: brakingOn && !actor.combat ? frame.stopPitch : 0};
 }
 

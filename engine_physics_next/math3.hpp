@@ -72,7 +72,9 @@ inline V high(V a, V b)
 }
 inline V along(int i, float v = 1.f)
 {
-    return {i == 0 ? v : 0.f, i == 1 ? v : 0.f, i == 2 ? v : 0.f};
+    return {i == 0 ? v : 0.f,
+            i == 1 ? v : 0.f,
+            i == 2 ? v : 0.f};
 }
 inline bool finite(V a)
 {

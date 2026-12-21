@@ -30,7 +30,9 @@ struct Mannequin
                                   {0, -.385f, 0}};
     void seed(int i)
     {
-        bone[0].p = {6.4f + (i % 2 ? 1.6f : -1.6f), .82f, 6.4f + (i / 2 ? 1.6f : -1.6f)};
+        const float xOffset = i % 2 ? 1.6f : -1.6f;
+        const float zOffset = i / 2 ? 1.6f : -1.6f;
+        bone[0].p = {6.4f + xOffset, .82f, 6.4f + zOffset};
         for (int j = 1; j < J; ++j)
         {
             bone[j].p = bone[parent[j]].p + rest[j];

@@ -13,7 +13,7 @@ struct Marks {
   uint32_t count{};
   static int pixel(double v) { return static_cast<int>(std::floor(v * cells)); }
   static int slot(int x, int z) {
-    return (unsigned(x) & 255u) + 256 * (unsigned(z) & 255u);
+    return (static_cast<unsigned>(x) & 255u) + 256 * (static_cast<unsigned>(z) & 255u);
   }
   void center(double x, double z) {
     const int nx = pixel(x) - 128, nz = pixel(z) - 128;
@@ -28,19 +28,23 @@ struct Marks {
   }
   void clearX(int nx) {
     const int lo = std::min(nx, x0) + (nx > x0 ? side : 0);
-    for (int x = lo; x < lo + std::abs(nx - x0); ++x)
-      for (int z = z0; z < z0 + side; ++z)
+    for (int x = lo; x < lo + std::abs(nx - x0); ++x) {
+      for (int z = z0; z < z0 + side; ++z) {
         depth[slot(x, z)] = 0;
+      }
+    }
   }
   void clearZ(int nx, int nz) {
     const int lo = std::min(nz, z0) + (nz > z0 ? side : 0);
-    for (int z = lo; z < lo + std::abs(nz - z0); ++z)
-      for (int x = nx; x < nx + side; ++x)
+    for (int z = lo; z < lo + std::abs(nz - z0); ++z) {
+      for (int x = nx; x < nx + side; ++x) {
         depth[slot(x, z)] = 0;
+      }
+    }
   }
   void stamp(double x, double z, double strength) {
     const int ix = pixel(x), iz = pixel(z);
-    for (int b = -4; b <= 4; ++b)
+    for (int b = -4; b <= 4; ++b) {
       for (int a = -3; a <= 3; ++a) {
         const double w = 1. - a * a / 8. - b * b / 18.;
         if (w > 0) {
@@ -48,12 +52,14 @@ struct Marks {
           h = std::max(h, float(w * strength));
         }
       }
+    }
     ++count;
   }
   float at(double x, double z) const {
     const int i = pixel(x), j = pixel(z);
-    if (i < x0 || j < z0 || i >= x0 + side || j >= z0 + side)
+    if (i < x0 || j < z0 || i >= x0 + side || j >= z0 + side) {
       return 0;
+    }
     return depth[slot(i, j)];
   }
 };

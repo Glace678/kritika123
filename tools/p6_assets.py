@@ -234,7 +234,8 @@ def asset_switch_plan(root, pack, backup, rows, restore):
             continue
         if current != r["after" if restore else "before"]:
             raise ValueError("user changed " + r["path"])
-        plan.append((p, old if restore else new, new if restore else old))
+        target, previous = (old, new) if restore else (new, old)
+        plan.append((p, target, previous))
     return plan
 
 

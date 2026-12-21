@@ -71,7 +71,8 @@ function paint() {
     const sy = v[1][1] - v[0][1],
       sx = v[1][0] - v[0][0];
     const facing = sx * (v[2][1] - v[0][1]) - sy * (v[2][0] - v[0][0]) < 0;
-    g.fillStyle = cap ? tint(t, corner) : facing ? "#548397" : "#345868";
+    const surfaceColor = facing ? "#548397" : "#345868";
+    g.fillStyle = cap ? tint(t, corner) : surfaceColor;
     g.fill();
     g.strokeStyle = cap ? "#8d674a" : "#355b69";
     g.lineWidth = 0.5;

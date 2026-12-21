@@ -406,8 +406,9 @@ def gltf_primitive(mesh, part, palette, mapping, buffer, derived):
         attrs["JOINTS_0"] = a(ji, 4, "H", 5123, "VEC4", 34962)
         attrs["WEIGHTS_0"] = a(wi, 4, "f", 5126, "VEC4", 34962)
     wide = len(ordered) > 65536
+    index_format, component_type = ("I", 5125) if wide else ("H", 5123)
     indices = a(
-        [(vmap[v],) for v in part], 1, "I" if wide else "H", 5125 if wide else 5123, "SCALAR", 34963
+        [(vmap[v],) for v in part], 1, index_format, component_type, "SCALAR", 34963
     )
     return {"attributes": attrs, "indices": indices, "extras": {"native_joint_palette": palette}}
 
