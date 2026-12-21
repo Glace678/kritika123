@@ -17,8 +17,9 @@ double follow(double old, double goal, double dt, double tau) {
 }
 } // namespace
 extern "C" void kzg_cues_start(KzgCues *s, uint32_t seed) {
-  if (!s)
+  if (!s) {
     return;
+  }
   *s = {};
   s->rng = seed ? seed : 1;
   s->last = -2;
@@ -26,8 +27,9 @@ extern "C" void kzg_cues_start(KzgCues *s, uint32_t seed) {
 }
 extern "C" int kzg_cues_step(KzgCues *s, double dt, double bpm, double yaw) {
   if (!s || !s->rng || !std::isfinite(dt) || !std::isfinite(bpm) ||
-      !std::isfinite(yaw) || dt <= 0 || dt > .1 || bpm < 65 || bpm > 165)
+      !std::isfinite(yaw) || dt <= 0 || dt > .1 || bpm < 65 || bpm > 165) {
     return 0;
+  }
   s->t += dt;
   s->phase += dt * (.18 + (bpm - 65) * .0038) * 6.283185307179586;
   s->breath =

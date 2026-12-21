@@ -13,8 +13,12 @@ function line(points, color, dash) {
   g.setLineDash(dash);
   g.beginPath();
   points.map(xy).forEach(([x, y], i) => {
-    if (i === 0) g.moveTo(x, y);
-    else g.lineTo(x, y);
+    if (i === 0) {
+      g.moveTo(x, y);
+    }
+    else {
+      g.lineTo(x, y);
+    }
   });
   g.stroke();
   g.setLineDash([]);
@@ -32,14 +36,18 @@ function layer(p, color) {
 let revision = 0;
 async function request(key) {
   const r = await fetch(key);
-  if (!r.ok) throw Error("未绑定两段已核准的本地步态");
+  if (!r.ok) {
+    throw Error("未绑定两段已核准的本地步态");
+  }
   return r.json();
 }
 async function draw() {
   const seq = ++revision;
   try {
     const d = await request(`frame/${one("mode").value}/${one("row").value}`);
-    if (seq !== revision) return;
+    if (seq !== revision) {
+      return;
+    }
     g.clearRect(0, 0, plot.width, plot.height);
     line(
       [

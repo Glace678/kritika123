@@ -12,12 +12,13 @@ struct Basin {
   bool filled;
   double x = 5., z = 5.9, vx{}, vz{}, reaction{};
   explicit Basin(bool wet) : filled(wet) {
-    for (int j = 0; j < n; ++j)
+    for (int j = 0; j < n; ++j) {
       for (int i = 0; i < n; ++i) {
         auto &c = cells[j * n + i];
         c.bed = .10 + .055 * std::cos(.24 * i) * std::sin(.31 * j);
         c.h = filled ? top - c.bed : 0.;
       }
+    }
   }
   static int cell(double pos) {
     return std::clamp(int(std::floor(pos / dx)), 0, n - 1);

@@ -107,11 +107,17 @@ internal static partial class Program
             {
                 uint wpid;
                 NativeMethods.GetWindowThreadProcessId(hWnd, out wpid);
-                if (wpid != (uint)pid) return true;
+                if (wpid != (uint)pid)
+                {
+                    return true;
+                }
                 NativeMethods.RECT rc;
                 bool bigEnough = NativeMethods.GetWindowRect(hWnd, out rc) &&
                     (rc.Right - rc.Left) >= 640 && (rc.Bottom - rc.Top) >= 400;
-                if (!bigEnough) return true;
+                if (!bigEnough)
+                {
+                    return true;
+                }
                 found = hWnd;
                 return false;
             }, IntPtr.Zero);
@@ -120,7 +126,10 @@ internal static partial class Program
 
         private static void RevealAndFocusWindow(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return;
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
             uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW;
             NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOW);
             NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
@@ -131,12 +140,18 @@ internal static partial class Program
 
         private static bool ServerLogContainsSince(string logPath, long startOffset, string marker)
         {
-            if (!File.Exists(logPath)) return false;
+            if (!File.Exists(logPath))
+            {
+                return false;
+            }
             try
             {
                 using (FileStream fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    if (fs.Length <= startOffset) return false;
+                    if (fs.Length <= startOffset)
+                    {
+                        return false;
+                    }
                     fs.Seek(startOffset, SeekOrigin.Begin);
                     using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
                     {
@@ -152,8 +167,14 @@ internal static partial class Program
 
         private string BootStatusText(bool shown, long channelListAtMs)
         {
-            if (channelListAtMs >= 0) return "正在渲染频道选择界面";
-            if (shown) return "正在载入大厅与登录频道";
+            if (channelListAtMs >= 0)
+            {
+                return "正在渲染频道选择界面";
+            }
+            if (shown)
+            {
+                return "正在载入大厅与登录频道";
+            }
             return "正在极速加载《疾风之刃》客户端资源";
         }
 
@@ -176,7 +197,10 @@ internal static partial class Program
                     if (!shown && TryDetectGameWindow(ref gameHwnd, ref cloaked, ref revealHardDeadline))
                     {
                         shown = true;
-                        if (!cloaked) break;
+                        if (!cloaked)
+                        {
+                            break;
+                        }
                     }
                     if (cloaked && TryRevealWhenReady(gameHwnd, srvLogPath, srvLogStart,
                         ref channelListAtMs, revealHardDeadline))
@@ -195,9 +219,15 @@ internal static partial class Program
             }
             finally
             {
-                if (cloaked && gameHwnd != IntPtr.Zero) RevealAndFocusWindow(gameHwnd);
+                if (cloaked && gameHwnd != IntPtr.Zero)
+                {
+                    RevealAndFocusWindow(gameHwnd);
+                }
             }
-            if (!shown && !gameProc.HasExited) trace.Mark("window_timeout");
+            if (!shown && !gameProc.HasExited)
+            {
+                trace.Mark("window_timeout");
+            }
             return shown;
         }
 
@@ -205,12 +235,18 @@ internal static partial class Program
         {
             if (isRemote)
             {
-                if (!VisibleClientWindow(gameProc)) return false;
+                if (!VisibleClientWindow(gameProc))
+                {
+                    return false;
+                }
                 trace.Mark("window_visible");
                 return true;
             }
             gameHwnd = FindProcessGameWindow(gameProc.Id);
-            if (gameHwnd == IntPtr.Zero) return false;
+            if (gameHwnd == IntPtr.Zero)
+            {
+                return false;
+            }
             trace.Mark("window_created_hidden");
             cloaked = true;
             revealHardDeadline = trace.Milliseconds + 25000;
@@ -227,7 +263,10 @@ internal static partial class Program
                 trace.Status(splash, "正在渲染频道选择界面...");
             }
             bool uiReady = channelListAtMs >= 0 && trace.Milliseconds - channelListAtMs >= 1100;
-            if (!uiReady && trace.Milliseconds < revealHardDeadline) return false;
+            if (!uiReady && trace.Milliseconds < revealHardDeadline)
+            {
+                return false;
+            }
             RevealAndFocusWindow(gameHwnd);
             trace.Mark("channel_ui_revealed");
             return true;

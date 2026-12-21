@@ -43,7 +43,9 @@ function sample(mu, az, hr, deg, weather, tint) {
     azSun = ((hr - 6) * tau) / 24;
   const night = [0.018, 0.03, 0.067],
     dusk = cap((sy + 0.13) / 0.24);
-  if (dusk === 0) return night;
+  if (dusk === 0) {
+    return night;
+  }
   const c = params(haze[weather]),
     y = Math.max(0, sy),
     a = Math.acos(cap(y));
@@ -69,7 +71,7 @@ export function paint(canvas, row) {
     cw = canvas.width,
     ch = canvas.height;
   const img = ctx.createImageData(cw, ch);
-  for (let y = 0; y < ch; y++)
+  for (let y = 0; y < ch; y++) {
     for (let x = 0; x < cw; x++) {
       const v = sample(
           1 - (y + 0.5) / ch,
@@ -80,10 +82,12 @@ export function paint(canvas, row) {
           rgb,
         ),
         off = (y * cw + x) * 4;
-      for (let k = 0; k < 3; k++)
+      for (let k = 0; k < 3; k++) {
         img.data[off + k] = Math.round(255 * cap(v[k]) ** (1 / 2.2));
+      }
       img.data[off + 3] = 255;
     }
+  }
   ctx.putImageData(img, 0, 0);
   return (
     hr.toFixed(2) +

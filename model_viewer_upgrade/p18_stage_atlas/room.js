@@ -19,7 +19,9 @@ function say(t) {
 }
 async function load(part) {
   const res = await fetch(part, { cache: "no-store" });
-  if (!res.ok) throw Error("未绑定这份本地图册或找不到来源行");
+  if (!res.ok) {
+    throw Error("未绑定这份本地图册或找不到来源行");
+  }
   return res.json();
 }
 function options(el, list, label) {
@@ -36,7 +38,9 @@ function tagged(r) {
 }
 function node(type, attr) {
   const n = document.createElementNS("http://www.w3.org/2000/svg", type);
-  for (const [k, v] of Object.entries(attr)) n.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attr)) {
+    n.setAttribute(k, String(v));
+  }
   return n;
 }
 function draw(r) {
@@ -132,13 +136,17 @@ function show(r) {
 async function goSector(id) {
   const token = ++version,
     r = await load("sector/" + id);
-  if (token !== version) return;
+  if (token !== version) {
+    return;
+  }
   if (String(r.stage) !== fields.stage.value) {
     fields.filter.value = "";
     fill(rows);
     fields.stage.value = r.stage;
     const s = await load("stage/" + r.stage);
-    if (token !== version) return;
+    if (token !== version) {
+      return;
+    }
     options(fields.sector, s.sectors, (x) => x.label);
   }
   fields.sector.value = r.id;
@@ -157,9 +165,13 @@ async function chooseStage() {
     return;
   }
   const s = await load("stage/" + id);
-  if (token !== version) return;
+  if (token !== version) {
+    return;
+  }
   options(fields.sector, s.sectors, (x) => x.label);
-  if (s.sectors.length) await goSector(s.sectors[0].id);
+  if (s.sectors.length) {
+    await goSector(s.sectors[0].id);
+  }
 }
 function fill(list) {
   options(fields.stage, list, tagged);

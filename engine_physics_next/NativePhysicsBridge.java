@@ -277,7 +277,9 @@ public final class NativePhysicsBridge {
   }
 
   private static void shore(Arena life, Path path, int frames) throws Throwable {
-    if (frames < 1 || frames > 600) throw new IllegalArgumentException("1..600 shore frames");
+    if (frames < 1 || frames > 600) {
+      throw new IllegalArgumentException("1..600 shore frames");
+    }
     var lib = SymbolLookup.libraryLookup(path.toAbsolutePath(), life);
     var make = shoreFn(lib, "create", FunctionDescriptor.of(ADDRESS, JAVA_INT));
     var free = shoreFn(lib, "destroy", FunctionDescriptor.ofVoid(ADDRESS));
@@ -290,7 +292,9 @@ public final class NativePhysicsBridge {
             FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_INT));
     var step = shoreFn(lib, "step", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE));
     MemorySegment world = (MemorySegment) make.invokeExact(1);
-    if (world.equals(MemorySegment.NULL)) throw new IllegalStateException("shore creation failed");
+    if (world.equals(MemorySegment.NULL)) {
+      throw new IllegalStateException("shore creation failed");
+    }
     try {
       MemorySegment p = (MemorySegment) read.invokeExact(world);
       int size = (int) bytes.invokeExact();
@@ -298,14 +302,19 @@ public final class NativePhysicsBridge {
       double mass = live.get(JAVA_DOUBLE, 32 + 4 * 8);
       int before = live.get(JAVA_INT, 0);
       int ready = (int) control.invokeExact(world, .9, 0., 1, 1);
-      if (ready != 1) throw new IllegalStateException("control refused");
+      if (ready != 1) {
+        throw new IllegalStateException("control refused");
+      }
       for (int i = 0; i < frames; i++) {
         int ok = (int) step.invokeExact(world, 1. / 60.);
-        if (ok != 1) throw new IllegalStateException("shore step failed: " + i);
+        if (ok != 1) {
+          throw new IllegalStateException("shore step failed: " + i);
+        }
       }
       MemorySegment after = (MemorySegment) read.invokeExact(world);
-      if (after.address() != p.address() || live.get(JAVA_INT, 0) != frames || before != 0)
+      if (after.address() != p.address() || live.get(JAVA_INT, 0) != frames || before != 0) {
         throw new IllegalStateException("address or live tick changed unexpectedly");
+      }
       System.out.printf(
           Locale.ROOT,
           "{\"before\":%d,\"after\":%d,\"same_address\":true,\"bytes\":%d,\"mass_before\":%.17g,\"mass_after\":%.17g,\"x\":%.17g}%n",

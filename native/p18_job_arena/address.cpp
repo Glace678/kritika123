@@ -26,7 +26,9 @@ using U = std::uint64_t;
 #ifndef _WIN32
 U self_rss() {
     FILE* f = std::fopen("/proc/self/statm", "r");
-    if (!f) return 0;
+    if (!f) {
+      return 0;
+    }
     unsigned long long ignored = 0, pages = 0;
     int n = std::fscanf(f, "%llu %llu", &ignored, &pages);
     std::fclose(f);
@@ -35,26 +37,35 @@ U self_rss() {
 #endif
 }  // namespace
 extern "C" int p18_jobs_address(P18Address* o) {
-    if (!o || o->bytes != sizeof(*o)) return 0;
+    if (!o || o->bytes != sizeof(*o)) {
+      return 0;
+    }
     *o = {sizeof(*o), sizeof(void*) * 8, 0, UINT32_MAX, 0, 0, 0};
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS m{};
     m.cb = sizeof(m);
-    if (GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof(m))) o->working_set = m.WorkingSetSize;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof(m))) {
+      o->working_set = m.WorkingSetSize;
+    }
     auto* exe = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
     auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(exe);
     auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(exe + dos->e_lfanew);
-    if (dos->e_magic == IMAGE_DOS_SIGNATURE && nt->Signature == IMAGE_NT_SIGNATURE)
-        o->executable_laa = (nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0;
+    if (dos->e_magic == IMAGE_DOS_SIGNATURE && nt->Signature == IMAGE_NT_SIGNATURE) {
+      o->executable_laa = (nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0;
+    }
     SYSTEM_INFO info{};
     GetSystemInfo(&info);
     U at = reinterpret_cast<uintptr_t>(info.lpMinimumApplicationAddress);
     U end = U(reinterpret_cast<uintptr_t>(info.lpMaximumApplicationAddress)) + 1;
     while (at < end) {
         MEMORY_BASIC_INFORMATION x{};
-        if (!VirtualQuery(reinterpret_cast<void*>(static_cast<uintptr_t>(at)), &x, sizeof(x))) return 1;
+        if (!VirtualQuery(reinterpret_cast<void*>(static_cast<uintptr_t>(at)), &x, sizeof(x))) {
+          return 1;
+        }
         U next = std::min(end, U(reinterpret_cast<uintptr_t>(x.BaseAddress)) + U(x.RegionSize));
-        if (next <= at) return 1;
+        if (next <= at) {
+          return 1;
+        }
         if (x.State == MEM_FREE) {
             o->largest_free = std::max(o->largest_free, next - at);
             o->total_free += next - at;
@@ -68,35 +79,47 @@ extern "C" int p18_jobs_address(P18Address* o) {
     return 1;
 }
 extern "C" int p18_jobs_topology(P18Topology* o) {
-    if (!o || o->bytes != sizeof(*o)) return 0;
+    if (!o || o->bytes != sizeof(*o)) {
+      return 0;
+    }
     *o = {sizeof(*o), 0, 0, 0, 1};
 #ifdef _WIN32
     alignas(8) unsigned char data[64 * 1024];
     DWORD used = sizeof data;
     if (!GetLogicalProcessorInformationEx(
             RelationProcessorCore, reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(data),
-            &used))
-        return 1;
+            &used)) {
+      return 1;
+    }
     bool seen[256]{};
     for (DWORD i = 0; i < used;) {
         auto* x = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(data + i);
-        if (!x->Size || x->Size > used - i) return 1;
+        if (!x->Size || x->Size > used - i) {
+          return 1;
+        }
         ++o->physical;
         unsigned e = x->Processor.EfficiencyClass;
         if (!seen[e]) {
             seen[e] = true;
             ++o->efficiency_classes;
         }
-        for (unsigned g = 0; g < x->Processor.GroupCount; g++)
-            o->logical += __builtin_popcountll(x->Processor.GroupMask[g].Mask);
+        for (unsigned g = 0; g < x->Processor.GroupCount; g++) {
+          o->logical += __builtin_popcountll(x->Processor.GroupMask[g].Mask);
+        }
         i += x->Size;
     }
-    if (o->physical >= 3) o->quota_lanes = 2;
+    if (o->physical >= 3) {
+      o->quota_lanes = 2;
+    }
 #else
     cpu_set_t allowed;
     CPU_ZERO(&allowed);
-    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) o->logical = CPU_COUNT(&allowed);
-    if (o->logical >= 3) o->quota_lanes = 2;
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) {
+      o->logical = CPU_COUNT(&allowed);
+    }
+    if (o->logical >= 3) {
+      o->quota_lanes = 2;
+    }
 #endif
     return 1;
 }

@@ -24,7 +24,9 @@ struct Surface {
 };
 void paint(Surface& s, P18Pulse p) {
     s.event = p;
-    for (unsigned i = 0; i < s.colour.size(); i++) s.colour[i] = 0xff203044u + (i % 13u) * 0x100u;
+    for (unsigned i = 0; i < s.colour.size(); i++) {
+      s.colour[i] = 0xff203044u + (i % 13u) * 0x100u;
+    }
     s.colour[128 + (p.serial % 32u)] =
         0xffb7daca;  // a small neutral marker only; no full-screen flashes
 }
@@ -36,13 +38,17 @@ struct Result {
 };
 Result run(bool jit) {
     void* q = p18_pulse_create();
-    if (!q) std::exit(2);
+    if (!q) {
+      std::exit(2);
+    }
     const uint64_t origin = now() + 3000000;
     std::thread source([&] {
         for (unsigned i = 0; i < cycles; i++) {
             until(origin + i * period + period / 2);
             P18Pulse e{now(), i + 1, 1};
-            if (!p18_pulse_push(q, e)) std::exit(3);
+            if (!p18_pulse_push(q, e)) {
+              std::exit(3);
+            }
         }
     });
     std::array<Surface, 2> fifo{};
@@ -55,10 +61,14 @@ Result run(bool jit) {
     for (unsigned i = 0; i < cycles + 4; i++) {
         uint64_t start = origin + i * period;
         double wait = 0;
-        if (jit) wait = p18_frame_wait_ms(period / 1e6, cost, 1.0);
+        if (jit) {
+          wait = p18_frame_wait_ms(period / 1e6, cost, 1.0);
+        }
         until(start + uint64_t(wait * 1e6));
         P18Pulse pulse{};
-        while (p18_pulse_pop(q, &pulse)) latest = pulse;
+        while (p18_pulse_pop(q, &pulse)) {
+          latest = pulse;
+        }
         auto t = now();
         Surface& new_frame = fifo[i % 2];
         paint(new_frame, latest);
@@ -68,9 +78,13 @@ Result run(bool jit) {
         total += observed;
         until(start + period);
         auto presented = now();
-        if (presented > start + period + 1000000) late++;
+        if (presented > start + period + 1000000) {
+          late++;
+        }
         unsigned selected = i % 2;
-        if (!jit) selected = (i + 1) % 2;
+        if (!jit) {
+          selected = (i + 1) % 2;
+        }
         auto& frame = fifo[selected];
         const auto e = frame.event;
         pixels ^= frame.colour[128 + (e.serial % 32u)] + i;
@@ -82,7 +96,9 @@ Result run(bool jit) {
     source.join();
     auto drops = p18_pulse_drops(q);
     p18_pulse_destroy(q);
-    if (!count) std::exit(4);
+    if (!count) {
+      std::exit(4);
+    }
     std::sort(delays.begin(), delays.begin() + count);
     return {delays[(count - 1) / 2],
             delays[unsigned(std::ceil(count * .95)) - 1],

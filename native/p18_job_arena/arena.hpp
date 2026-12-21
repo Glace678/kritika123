@@ -24,9 +24,13 @@ class FrameArena {
     void* get(std::size_t n) noexcept {
         auto& b = banks[active];
         const auto at = (b.used + 63) & ~std::size_t(63);
-        if (!n || n > capacity - at) return nullptr;
+        if (!n || n > capacity - at) {
+          return nullptr;
+        }
         b.used = at + n;
-        if (b.used > high) high = b.used;
+        if (b.used > high) {
+          high = b.used;
+        }
         return b.data.data() + at;
     }
     std::size_t water() const noexcept { return high; }

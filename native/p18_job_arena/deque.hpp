@@ -16,7 +16,9 @@ class Deque {
    public:
     bool push(std::uint32_t id) noexcept {
         const auto b = bottom.load(std::memory_order_relaxed);
-        if (b - top.load(std::memory_order_acquire) >= capacity) return false;
+        if (b - top.load(std::memory_order_acquire) >= capacity) {
+          return false;
+        }
         entry[b & (capacity - 1)].store(id, std::memory_order_relaxed);
         bottom.store(b + 1, std::memory_order_release);
         return true;
@@ -31,7 +33,9 @@ class Deque {
             return false;
         }
         id = entry[b & (capacity - 1)].load(std::memory_order_relaxed);
-        if (t < b) return true;
+        if (t < b) {
+          return true;
+        }
         bool won =
             top.compare_exchange_strong(t, t + 1, std::memory_order_seq_cst, std::memory_order_relaxed);
         bottom.store(b + 1, std::memory_order_relaxed);
@@ -40,7 +44,9 @@ class Deque {
     bool steal(std::uint32_t& id) noexcept {
         auto t = top.load(std::memory_order_acquire);
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        if (t >= bottom.load(std::memory_order_acquire)) return false;
+        if (t >= bottom.load(std::memory_order_acquire)) {
+          return false;
+        }
         id = entry[t & (capacity - 1)].load(std::memory_order_relaxed);
         return top.compare_exchange_strong(t, t + 1, std::memory_order_seq_cst,
                                            std::memory_order_relaxed);

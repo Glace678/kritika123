@@ -29,25 +29,30 @@ struct Integral {
     mass += w;
     for (int i = 0; i < 3; i++) {
       first[i] += w * s[i] / 4;
-      for (int j = 0; j < 3; j++)
+      for (int j = 0; j < 3; j++) {
         prod[i][j] +=
             w * (s[i] * s[j] + a[i] * a[j] + b[i] * b[j] + c[i] * c[j]) / 20;
+      }
     }
   }
   bool finish(const double *origin, KzsSurfaceDetails &r) const {
-    if (!(mass > 0))
+    if (!(mass > 0)) {
       return false;
+    }
     M centered{};
     for (int i = 0; i < 3; i++) {
       r.center[i] = origin[i] + static_cast<double>(first[i] / mass);
-      for (int j = 0; j < 3; j++)
+      for (int j = 0; j < 3; j++) {
         centered[i][j] = prod[i][j] - first[i] * first[j] / mass;
+      }
     }
     const long double trace = centered[0][0] + centered[1][1] + centered[2][2];
-    for (int i = 0; i < 3; i++)
-      for (int j = 0; j < 3; j++)
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
         r.inertia[3 * i + j] =
             static_cast<double>((i == j ? trace : 0) - centered[i][j]);
+      }
+    }
     r.volume = static_cast<double>(mass);
     return true;
   }
@@ -97,8 +102,9 @@ inline bool details(const KpuSliceView &a, KzsSurfaceDetails &r) {
     sums.add(rel(a.vertices[f.v[0]].xyz, origin),
              rel(a.vertices[f.v[1]].xyz, origin),
              rel(a.vertices[f.v[2]].xyz, origin));
-    if (i >= a.cap_begin)
+    if (i >= a.cap_begin) {
       capface(a, f, frame, r);
+    }
   }
   return sums.finish(origin, r) && r.cap_area > 0;
 }

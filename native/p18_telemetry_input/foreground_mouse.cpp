@@ -12,7 +12,9 @@
 #include <atomic>
 namespace {
 bool ours(HWND w) {
-    if (!w || !IsWindowVisible(w) || GetForegroundWindow() != w) return false;
+    if (!w || !IsWindowVisible(w) || GetForegroundWindow() != w) {
+      return false;
+    }
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
     return pid == GetCurrentProcessId();
@@ -20,27 +22,36 @@ bool ours(HWND w) {
 }  // namespace
 extern "C" int p18_bind_owned_foreground_mouse(void* q, void* window) {
     auto w = static_cast<HWND>(window);
-    if (!q || !ours(w)) return 0;
+    if (!q || !ours(w)) {
+      return 0;
+    }
     RAWINPUTDEVICE d{1, 2, 0, w};
     return RegisterRawInputDevices(&d, 1, sizeof(d)) != FALSE;
 }
 extern "C" int p18_route_owned_mouse(void* q, void* window, void* handle, uint64_t t) {
     auto w = static_cast<HWND>(window);
-    if (!q || !ours(w) || !handle || !t) return 0;
+    if (!q || !ours(w) || !handle || !t) {
+      return 0;
+    }
     RAWINPUT raw{};
     UINT n = sizeof(raw);
     if (GetRawInputData(static_cast<HRAWINPUT>(handle), RID_INPUT, &raw, &n, sizeof(RAWINPUTHEADER)) !=
-        sizeof(RAWINPUT))
-        return 0;
-    if (raw.header.dwType != RIM_TYPEMOUSE || GET_RAWINPUT_CODE_WPARAM(raw.header.wParam) != RIM_INPUT)
-        return 0;
+        sizeof(RAWINPUT)) {
+      return 0;
+    }
+    if (raw.header.dwType != RIM_TYPEMOUSE || GET_RAWINPUT_CODE_WPARAM(raw.header.wParam) != RIM_INPUT) {
+      return 0;
+    }
     const USHORT flags = raw.data.mouse.usButtonFlags;
     constexpr USHORT bits[] = {RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP,
                                RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP};
     static std::atomic<uint32_t> seq{};
     int accepted = 0;
-    for (unsigned i = 0; i < 4; i++)
-        if (flags & bits[i]) accepted += p18_pulse_push(q, {t, ++seq, i + 1});
+    for (unsigned i = 0; i < 4; i++) {
+      if (flags & bits[i]) {
+          accepted += p18_pulse_push(q, {t, ++seq, i + 1});
+        }
+    }
     return accepted;
 }
 #else

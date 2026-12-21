@@ -38,7 +38,9 @@ function near(points) {
       b = p[(i + 1) % p.length],
       va = a[2] >= z,
       vb = b[2] >= z;
-    if (va) out.push(a);
+    if (va) {
+      out.push(a);
+    }
     if (va !== vb) {
       const t = (z - a[2]) / (b[2] - a[2]);
       out.push(a.map((v, k) => v + t * (b[k] - v)));
@@ -60,7 +62,9 @@ function solid(box, cam, f, index) {
   );
   return faces.flatMap((ids, j) => {
     const pts = near(ids.map((i) => corners[i]));
-    if (pts.length < 3) return [];
+    if (pts.length < 3) {
+      return [];
+    }
     return [
       {
         points: pts.map((p) => projection(p, f)),
@@ -73,8 +77,12 @@ function solid(box, cam, f, index) {
 function drawWall(s) {
   ctx.beginPath();
   s.points.forEach(([x, y], i) => {
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    if (i === 0) {
+      ctx.moveTo(x, y);
+    }
+    else {
+      ctx.lineTo(x, y);
+    }
   });
   ctx.closePath();
   ctx.fillStyle = "hsl(199 23% " + s.shade + "%)";
@@ -133,7 +141,9 @@ function paint() {
   ctx.setLineDash([]);
   badge(f.p, 15, "#87decf", "甲");
   badge(f.s, 13, "#ffca84", "乙");
-  if ($("labels").checked && f.hud.code === 1) captions(f.hud);
+  if ($("labels").checked && f.hud.code === 1) {
+    captions(f.hud);
+  }
   display.textContent =
     "帧 " +
     f.i +
@@ -147,6 +157,7 @@ function paint() {
     f.hud.quads +
     " 个数字图元";
 }
-for (const id of ["room", "frame", "labels"])
+for (const id of ["room", "frame", "labels"]) {
   $(id).addEventListener("input", paint);
+}
 paint();

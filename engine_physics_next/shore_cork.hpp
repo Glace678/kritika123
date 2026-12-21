@@ -23,8 +23,9 @@ struct Cork {
       pieces[i] = {6. + v.x, .52 + v.y, 5.9 + v.z};
       links[i] = m.neighbors;
     }
-    for (auto row : links)
+    for (auto row : links) {
       initial += std::popcount(row);
+    }
     initial /= 2;
   }
   void components() {
@@ -57,8 +58,9 @@ struct Cork {
       ++broken;
       return;
     }
-    if (len < 1e-8)
+    if (len < 1e-8) {
       return;
+    }
     const double gain = std::clamp(stretch * 60., -2., 2.) / (60. * len);
     a.vx += dx * gain;
     a.vy += dy * gain;
@@ -70,10 +72,13 @@ struct Cork {
   template <class Water>
   void advance(bool tug, double ax, double az, const Water &surface) {
     const uint32_t before = broken;
-    for (int i = 0; i < ultra::F; ++i)
-      for (int j = i + 1; j < ultra::F; ++j)
-        if (links[i] & (1u << j))
+    for (int i = 0; i < ultra::F; ++i) {
+      for (int j = i + 1; j < ultra::F; ++j) {
+        if (links[i] & (1u << j)) {
           clip(i, j);
+        }
+      }
+    }
     const bool near = std::hypot(ax - 6., az - 5.9) < 2.5;
     for (int i = 0; i < ultra::F; ++i) {
       auto &p = pieces[i];
@@ -89,8 +94,9 @@ struct Cork {
       p.z += p.vz / 60.;
       work += std::abs(lift * p.vy) / 60.;
     }
-    if (broken != before)
+    if (broken != before) {
       components();
+    }
   }
 };
 } // namespace shore

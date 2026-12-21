@@ -67,7 +67,9 @@ function input(data) {
   const trackGuard = data.op === "guard" && room.player_guard !== data.on;
   const at = performance.now(), requestEpoch = epoch;
   send(data).then((result) => {
-    if (trackGuard && epoch === requestEpoch && result.accepted !== false) perf.guard(data.on, at, performance.now());
+    if (trackGuard && epoch === requestEpoch && result.accepted !== false) {
+      perf.guard(data.on, at, performance.now());
+    }
     if (result.accepted === false) {
       el("cue").textContent = "当前动作未受理：等前摇、距离或冷却允许再试。";
     }

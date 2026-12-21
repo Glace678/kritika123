@@ -49,7 +49,9 @@ function tint(t, uv) {
   );
 }
 function paint() {
-  if (!mesh) return;
+  if (!mesh) {
+    return;
+  }
   const t = Number(el("cool").value);
   el("cool-read").value = t.toFixed(1) + " s";
   g.fillStyle = "#172838";
@@ -83,9 +85,13 @@ async function load() {
   el("angle-read").value = a + "°";
   try {
     const r = await fetch("view/" + a + "/" + d);
-    if (!r.ok) throw Error();
+    if (!r.ok) {
+      throw Error();
+    }
     const next = await r.json();
-    if (request !== serial) return;
+    if (request !== serial) {
+      return;
+    }
     mesh = next;
     paint();
     const first = next.steps[0],
@@ -118,7 +124,9 @@ view.onpointerdown = (e) => {
   view.setPointerCapture(e.pointerId);
 };
 view.onpointerup = (e) => {
-  if (!drag) return;
+  if (!drag) {
+    return;
+  }
   el("angle").value = Math.round(
     Math.max(-35, Math.min(35, drag.a + (e.clientX - drag.x) / 4)),
   );

@@ -34,7 +34,9 @@ function dots(v, dashed) {
     g.beginPath();
     g.arc(x, y, dashed ? 14 : 8, 0, Math.PI * 2);
     g.strokeStyle = ["#67d3ca", "#edaa7e"][i];
-    if (dashed) g.strokeStyle = "#90c4fb";
+    if (dashed) {
+      g.strokeStyle = "#90c4fb";
+    }
     if (!dashed) {
       g.fillStyle = g.strokeStyle;
       g.fill();
@@ -64,11 +66,15 @@ function render(s) {
     ghost;
 }
 async function refresh() {
-  if (running || document.hidden) return;
+  if (running || document.hidden) {
+    return;
+  }
   running = true;
   try {
     const r = await fetch("state");
-    if (!r.ok) throw Error();
+    if (!r.ok) {
+      throw Error();
+    }
     render(await r.json());
   } catch {
     by("clock").textContent = "未绑定本机 60 Hz 所有者。";
@@ -84,12 +90,17 @@ async function action(event) {
       body: JSON.stringify(event),
     });
     const j = await r.json();
-    if (!r.ok) throw Error(j.error);
-    if (j.result?.self) render(j.result);
-    if (event.op === "command")
+    if (!r.ok) {
+      throw Error(j.error);
+    }
+    if (j.result?.self) {
+      render(j.result);
+    }
+    if (event.op === "command") {
       by("reply").textContent = j.result?.sha256
         ? "已存 " + j.result.frames + " 帧｜" + j.result.sha256
         : "已执行 " + event.text;
+    }
   } catch (e) {
     by("reply").textContent = "未执行：" + e.message;
   }
@@ -128,16 +139,21 @@ for (const b of document.querySelectorAll("[data-move]")) {
     sendMove();
   };
 }
-for (const b of document.querySelectorAll("[data-action]"))
+for (const b of document.querySelectorAll("[data-action]")) {
   b.onclick = () => action({ op: "action", kind: b.dataset.action });
+}
 document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input,select") || e.repeat || !axes[e.key]) return;
+  if (e.target.matches("input,select") || e.repeat || !axes[e.key]) {
+    return;
+  }
   e.preventDefault();
   pending.set(e.key, axes[e.key]);
   sendMove();
 });
 document.addEventListener("keyup", (e) => {
-  if (pending.delete(e.key)) sendMove();
+  if (pending.delete(e.key)) {
+    sendMove();
+  }
 });
 window.addEventListener("blur", () => {
   if (pending.size) {
@@ -146,7 +162,9 @@ window.addEventListener("blur", () => {
   }
 });
 function faceCue(c) {
-  if (!c) return;
+  if (!c) {
+    return;
+  }
   const x = 350,
     y = 58 - c.breath * 3;
   p.save();
@@ -191,8 +209,12 @@ function feet(s) {
       p.beginPath();
       chain.forEach((q, n) => {
         const [x, y] = point(q, i);
-        if (n) p.lineTo(x, y);
-        else p.moveTo(x, y);
+        if (n) {
+          p.lineTo(x, y);
+        }
+        else {
+          p.moveTo(x, y);
+        }
       });
       p.stroke();
     };
@@ -217,11 +239,17 @@ async function sample() {
   const mine = ++serial;
   try {
     const r = await fetch("rig/" + by("surface").value + "/" + by("row").value);
-    if (!r.ok) throw Error();
+    if (!r.ok) {
+      throw Error();
+    }
     const s = await r.json();
-    if (mine === serial) feet(s);
+    if (mine === serial) {
+      feet(s);
+    }
   } catch {
-    if (mine === serial) by("foot-text").textContent = "当前观测不可用。";
+    if (mine === serial) {
+      by("foot-text").textContent = "当前观测不可用。";
+    }
   }
 }
 by("row").oninput = sample;

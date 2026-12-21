@@ -13,10 +13,15 @@ const csvKeys = [
   "mean_draw_cpu_ms",
 ];
 function label(q) {
-  if (q.median_rtt_ms === null) return "尚无探针";
-  if (q.median_rtt_ms > 80 || q.http_failure_fraction > 0.01)
+  if (q.median_rtt_ms === null) {
+    return "尚无探针";
+  }
+  if (q.median_rtt_ms > 80 || q.http_failure_fraction > 0.01) {
     return "延迟或请求失败";
-  if (q.median_rtt_ms >= 35) return "需留意";
+  }
+  if (q.median_rtt_ms >= 35) {
+    return "需留意";
+  }
   return "正常";
 }
 function simple(s) {
@@ -61,19 +66,27 @@ function extended(s) {
   );
 }
 function graph(g, values) {
-  if (!g) return;
+  if (!g) {
+    return;
+  }
   g.clearRect(0, 0, 120, 20);
   g.strokeStyle = "#80d9bd";
   g.beginPath();
   for (let i = 0; i < values.length; i++) {
     const y = 19 - Math.min(18, values[i] / 3);
-    if (i === 0) g.moveTo(i, y);
-    else g.lineTo(i, y);
+    if (i === 0) {
+      g.moveTo(i, y);
+    }
+    else {
+      g.lineTo(i, y);
+    }
   }
   g.stroke();
 }
 function saveReport(s, format) {
-  if (!s) return;
+  if (!s) {
+    return;
+  }
   let data = JSON.stringify(s, null, 2),
     mime = "application/json";
   if (format === "csv") {
@@ -118,7 +131,9 @@ class PerformanceHud {
     this.frameScheduled = false;
     const state = this.pending;
     this.pending = null;
-    if (!state) return;
+    if (!state) {
+      return;
+    }
     const t = performance.now();
     this.paint(this.canvas, state);
     if (this.level) {
@@ -127,7 +142,9 @@ class PerformanceHud {
     }
   }
   submit(state) {
-    if (this.pending !== null && this.level) this.m.replaced++;
+    if (this.pending !== null && this.level) {
+      this.m.replaced++;
+    }
     this.pending = state;
     if (!this.frameScheduled) {
       this.frameScheduled = true;
@@ -135,10 +152,14 @@ class PerformanceHud {
     }
   }
   guard(on, at, ack) {
-    if (this.level) this.m.guardApplied(on, at, ack);
+    if (this.level) {
+      this.m.guardApplied(on, at, ack);
+    }
   }
   async probe() {
-    if (!this.level || document.hidden || this.probing) return;
+    if (!this.level || document.hidden || this.probing) {
+      return;
+    }
     this.probing = true;
     const id = ++this.probeId,
       t0 = performance.now(),
@@ -150,15 +171,20 @@ class PerformanceHud {
       });
       const x = await r.json();
       const t3 = performance.now();
-      if (epoch !== this.stamp || document.hidden) return;
+      if (epoch !== this.stamp || document.hidden) {
+        return;
+      }
       if (
         !r.ok ||
         x.sequence !== id ||
         !this.m.net.accept(t0, x.received_ms, x.sending_ms, t3)
-      )
+      ) {
         this.m.net.fail();
+      }
     } catch (e) {
-      if (epoch === this.stamp && !document.hidden) this.m.net.fail();
+      if (epoch === this.stamp && !document.hidden) {
+        this.m.net.fail();
+      }
     } finally {
       this.probing = false;
     }
@@ -184,7 +210,9 @@ class PerformanceHud {
   }
   observe(now) {
     this.observer = 0;
-    if (!this.level || document.hidden) return;
+    if (!this.level || document.hidden) {
+      return;
+    }
     this.m.frame(now);
     if (now - this.lastPaint >= 225) {
       this.paintHud(now);
@@ -206,7 +234,9 @@ class PerformanceHud {
     by("perf-detail").hidden = to < 2;
     by("perf-graph").hidden = to < 2;
     by("perf-extended").hidden = to !== 3;
-    if (this.observer) cancelAnimationFrame(this.observer);
+    if (this.observer) {
+      cancelAnimationFrame(this.observer);
+    }
     this.m.last = null;
     this.observer = 0;
     if (this.level && !document.hidden) {
@@ -220,7 +250,9 @@ class PerformanceHud {
         cache: "no-store",
         signal: AbortSignal.timeout(750),
       });
-      if (response.ok) this.m.owner = await response.json();
+      if (response.ok) {
+        this.m.owner = await response.json();
+      }
     } catch (e) {
       by("perf-notice").textContent =
         "道场服务端摘要未响应；仍可查看本机观察。";
@@ -233,8 +265,12 @@ class PerformanceHud {
   command(e) {
     e.preventDefault();
     const cmd = by("perf-command").value.trim();
-    if (cmd === "/perf") this.set((this.level + 1) % 4);
-    else if (cmd === "/perf report") this.report();
+    if (cmd === "/perf") {
+      this.set((this.level + 1) % 4);
+    }
+    else if (cmd === "/perf report") {
+      this.report();
+    }
     else {
       by("perf-notice").textContent = "只接受 /perf 或 /perf report。";
       return;

@@ -25,7 +25,8 @@ internal sealed class VideoChoice
 internal static class PlayerVideoChoices
 {
     internal static readonly VideoChoice[] Fields = {
-        new VideoChoice("ForegroundMaxFrameRate", "前台帧率上限", "float", "30", "45", "60", "90", "120", "144", "165", "240", "360"),
+        new VideoChoice("ForegroundMaxFrameRate", "前台帧率上限", "float",
+                       "30", "45", "60", "90", "120", "144", "165", "240", "360"),
         new VideoChoice("BackgroundMaxFrameRate", "后台帧率上限", "float", "10", "15", "30", "60"),
         new VideoChoice("RefreshRateLock", "刷新率锁定", "uint32", "0", "1"),
         new VideoChoice("TextureSize", "纹理档位", "uint32", "0", "1", "2"),
@@ -44,17 +45,27 @@ internal static class PlayerVideoChoices
     {
         var choices = new Dictionary<string, string>(StringComparer.Ordinal);
         string path = FileName(root);
-        if (!File.Exists(path)) return choices;
+        if (!File.Exists(path))
+        {
+            return choices;
+        }
         var doc = ProfileSettings.ReadXml(path, 65536);
         var element = doc.DocumentElement;
         if (element == null || element.Name != "PlayerVideo")
+        {
             throw new FormatException("玩家画面设置根节点无效。");
+        }
         foreach (var field in Fields)
         {
             string value = element.GetAttribute(field.Key);
-            if (value.Length == 0) continue;
+            if (value.Length == 0)
+            {
+                continue;
+            }
             if (Array.IndexOf(field.Values, value) < 0)
+            {
                 throw new FormatException("玩家画面设置值无效：" + field.Label);
+            }
             choices.Add(field.Key, value);
         }
         return choices;
@@ -68,9 +79,14 @@ internal static class PlayerVideoChoices
         foreach (var field in Fields)
         {
             string value;
-            if (!choices.TryGetValue(field.Key, out value)) continue;
+            if (!choices.TryGetValue(field.Key, out value))
+            {
+                continue;
+            }
             if (Array.IndexOf(field.Values, value) < 0)
+            {
                 throw new ArgumentException("无效的画面设置：" + field.Label);
+            }
             element.SetAttribute(field.Key, value);
         }
         Program.WritePlayerChoiceXml(FileName(root), doc);
@@ -84,7 +100,9 @@ internal static class PlayerVideoChoices
         {
             string value;
             if (choices.TryGetValue(field.Key, out value))
+            {
                 changed |= ProfileSettings.SetOption(options, field.Key, field.Type, value);
+            }
         }
         return changed;
     }

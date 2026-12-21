@@ -8,10 +8,14 @@
 static std::atomic_bool armed{};
 static std::atomic<unsigned long long> events{};
 static void mark() {
-    if (armed.load(std::memory_order_relaxed)) events.fetch_add(1, std::memory_order_relaxed);
+    if (armed.load(std::memory_order_relaxed)) {
+      events.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 extern "C" void p18_alloc_watch(int on) {
-    if (on) events.store(0);
+    if (on) {
+      events.store(0);
+    }
     armed.store(on != 0);
 }
 extern "C" unsigned long long p18_alloc_events() { return events.load(); }
@@ -49,7 +53,9 @@ int __wrap_posix_memalign(void** p, size_t a, size_t n) {
 }
 void* operator new(size_t n) {
     mark();
-    if (void* p = __real_malloc(n ? n : 1)) return p;
+    if (void* p = __real_malloc(n ? n : 1)) {
+      return p;
+    }
     throw std::bad_alloc();
 }
 void* operator new[](size_t n) { return ::operator new(n); }
@@ -63,7 +69,9 @@ void operator delete[](void* p, size_t) noexcept { ::operator delete(p); }
 void* operator new(size_t n, std::align_val_t a) {
     mark();
     void* p = nullptr;
-    if (__real_posix_memalign(&p, static_cast<size_t>(a), n ? n : 1) == 0) return p;
+    if (__real_posix_memalign(&p, static_cast<size_t>(a), n ? n : 1) == 0) {
+      return p;
+    }
     throw std::bad_alloc();
 }
 void* operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }

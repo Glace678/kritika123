@@ -21,22 +21,27 @@ V unit(V a) {
 }
 bool hit(const double *vs, double x, double z, KzgGroundHit &h) {
   const V a = read(vs), b = read(vs + 3), c = read(vs + 6);
-  if (!finite(a) || !finite(b) || !finite(c))
+  if (!finite(a) || !finite(b) || !finite(c)) {
     return false;
+  }
   const V u = b - a, v = c - a;
   const double det = u.x * v.z - u.z * v.x;
-  if (std::abs(det) < 1e-13)
+  if (std::abs(det) < 1e-13) {
     return false;
+  }
   const double px = x - a.x, pz = z - a.z;
   const double s = (px * v.z - pz * v.x) / det, t = (u.x * pz - u.z * px) / det;
-  if (s < -1e-10 || t < -1e-10 || s + t > 1 + 1e-10)
+  if (s < -1e-10 || t < -1e-10 || s + t > 1 + 1e-10) {
     return false;
+  }
   const double y = a.y + s * u.y + t * v.y;
-  if (y <= h.height)
+  if (y <= h.height) {
     return false;
+  }
   V normal = unit(u.cross(v));
-  if (normal.y < 0)
+  if (normal.y < 0) {
     normal = normal * (-1);
+  }
   h.height = y;
   write(h.normal, normal);
   return true;
@@ -55,8 +60,9 @@ struct Source {
            finite(up) && up.y > 0 && upper > 1e-5 && lower > 1e-5;
   }
   double drop() const {
-    if (!plant)
+    if (!plant) {
       return 0;
+    }
     const double dx = hip.x - target.x, dz = hip.z - target.z,
                  maxd = upper + lower;
     const double reach =
@@ -108,28 +114,35 @@ void solve(const Source &s, double dy, KzgSolved &o) {
 } // namespace
 extern "C" int kzg_ground_ray(const double *src, uint32_t n, double x, double z,
                               KzgGroundHit *out) {
-  if (!src || !out || !n || n > 8192 || !std::isfinite(x) || !std::isfinite(z))
+  if (!src || !out || !n || n > 8192 || !std::isfinite(x) || !std::isfinite(z)) {
     return 0;
+  }
   KzgGroundHit h{};
   h.height = -std::numeric_limits<double>::infinity();
-  for (uint32_t i = 0; i < n; i++)
-    if (hit(src + 9 * i, x, z, h))
+  for (uint32_t i = 0; i < n; i++) {
+    if (hit(src + 9 * i, x, z, h)) {
       h.triangle = i;
-  if (!std::isfinite(h.height))
+    }
+  }
+  if (!std::isfinite(h.height)) {
     return 0;
+  }
   *out = h;
   return 1;
 }
 extern "C" int kzg_legs(const KzgLeg *pair, KzgSolved *out, double *offset) {
-  if (!pair || !out || !offset)
+  if (!pair || !out || !offset) {
     return 0;
+  }
   std::array<Source, 2> legs{Source(pair[0]), Source(pair[1])};
-  if (!legs[0].valid() || !legs[1].valid())
+  if (!legs[0].valid() || !legs[1].valid()) {
     return 0;
+  }
   const double dy = std::min(legs[0].drop(), legs[1].drop());
   KzgSolved local[2]{};
-  for (int i = 0; i < 2; i++)
+  for (int i = 0; i < 2; i++) {
     solve(legs[i], dy, local[i]);
+  }
   out[0] = local[0];
   out[1] = local[1];
   *offset = dy;

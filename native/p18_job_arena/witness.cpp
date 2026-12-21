@@ -37,16 +37,22 @@ struct Ticket {
 void tag(void* v, uint32_t id) noexcept {
     auto& x = *static_cast<Ticket*>(v);
     x.seen[id].fetch_add(1, std::memory_order_relaxed);
-    if (std::this_thread::get_id() == x.owner) x.owner_hits.fetch_add(1, std::memory_order_relaxed);
+    if (std::this_thread::get_id() == x.owner) {
+      x.owner_hits.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 p18::jobs::Counts tickets(p18::jobs::Lanes& pool, bool background) {
     Ticket t{};
     t.owner = std::this_thread::get_id();
     p18::jobs::Counts c;
     require(pool.run(10000, tag, &t, background, c), "ticket batch did not complete");
-    for (const auto& n : t.seen) require(n.load() == 1, "duplicate or lost work");
+    for (const auto& n : t.seen) {
+      require(n.load() == 1, "duplicate or lost work");
+    }
     require(t.owner_hits.load() == c.owner, "wrong lane ownership");
-    if (background) require(c.stolen == 10000, "handoff did not run in other thread");
+    if (background) {
+      require(c.stolen == 10000, "handoff did not run in other thread");
+    }
     return c;
 }
 constexpr unsigned rays = 2048;

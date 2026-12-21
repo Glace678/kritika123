@@ -9,7 +9,9 @@ export function readPrefs() {
   } catch {
     value = { unavailable: true };
   }
-  if (!value || typeof value !== "object") value = {};
+  if (!value || typeof value !== "object") {
+    value = {};
+  }
   return {
     mode: valid.has(value.mode) ? value.mode : "standard",
     strength: percent(value.strength) ? value.strength : 100,
@@ -17,7 +19,9 @@ export function readPrefs() {
   };
 }
 export function writePrefs(x) {
-  if (!valid.has(x.mode) || !percent(x.strength)) return false;
+  if (!valid.has(x.mode) || !percent(x.strength)) {
+    return false;
+  }
   try {
     localStorage.setItem(
       key,
@@ -33,7 +37,9 @@ export function writePrefs(x) {
   }
 }
 export function warningInk(base, prefs) {
-  if (prefs.mode === "standard" || prefs.strength === 0) return base;
+  if (prefs.mode === "standard" || prefs.strength === 0) {
+    return base;
+  }
   // Byte colours match full-strength static palettes; warning edge remains explicit, with/without storage.
   const target = prefs.mode === "tritan" ? [242, 194, 161] : [247, 197, 60];
   const start = [0, 1, 2].map((k) =>

@@ -19,7 +19,7 @@ function preview(save) {
     seq = ++serial,
     img = el("frame");
   img.onload = () => {
-    if (seq === serial)
+    if (seq === serial) {
       el("state").textContent =
         (persisted ? "已保存本机显示偏好；" : "") +
         "静态预览：" +
@@ -27,12 +27,14 @@ function preview(save) {
         " " +
         value.strength +
         "%。";
+    }
   };
   img.onerror = () => {
-    if (seq === serial)
+    if (seq === serial) {
       el("state").textContent =
         (persisted ? "本机偏好已保存；" : "") +
         "未绑定可信本机着色器，未声称产生渲染。";
+    }
   };
   img.src =
     "sample/" +

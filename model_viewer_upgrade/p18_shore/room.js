@@ -9,7 +9,7 @@ const field = { x: 20, y: 50, w: 550, h: 350 },
 const px = (x) => field.x + ((x - ox) * field.w) / span,
   pz = (z) => field.y + ((z - oz) * field.h) / span;
 function lake(v) {
-  for (let z = 0; z < 24; z++)
+  for (let z = 0; z < 24; z++) {
     for (let x = 0; x < 24; x++) {
       const dep = v.water[z * 24 + x],
         bed = 0.1 + 0.055 * Math.cos(0.24 * x) * Math.sin(0.31 * z);
@@ -25,6 +25,7 @@ function lake(v) {
         (field.h * 0.5) / span + 1,
       );
     }
+  }
 }
 function fibres(v) {
   for (let k = 0; k < 64; k++) {
@@ -70,8 +71,12 @@ function visitor(v) {
       const k = (row * 10 + j) * 3;
       const x = px(v.cape[k]),
         y = pz(v.cape[k + 2]) - v.cape[k + 1] * 18;
-      if (j === 0) g.moveTo(x, y);
-      else g.lineTo(x, y);
+      if (j === 0) {
+        g.moveTo(x, y);
+      }
+      else {
+        g.lineTo(x, y);
+      }
     }
     g.stroke();
   }
@@ -82,13 +87,16 @@ function stamp(v) {
     sz = 6;
   g.fillStyle = "#bcc29f";
   g.fillRect(a, b, 32 * sz, 32 * sz);
-  for (let j = 0; j < 32; j++)
+  for (let j = 0; j < 32; j++) {
     for (let i = 0; i < 32; i++) {
       const d = v.prints[j * 32 + i];
-      if (d <= 0) continue;
+      if (d <= 0) {
+        continue;
+      }
       g.fillStyle = "rgba(46,43,29," + Math.min(1, d * 18) + ")";
       g.fillRect(a + i * sz, b + j * sz, sz, sz);
     }
+  }
   g.fillStyle = "#244333";
   g.font = "16px system-ui";
   g.fillText("足下印迹  ·  跟随裁片", a, b - 12);
@@ -135,13 +143,17 @@ function paint(v) {
 }
 async function fetchValue(url, options) {
   const r = await fetch(url, options);
-  if (!r.ok) throw Error("展景未打开或输入未被接受");
+  if (!r.ok) {
+    throw Error("展景未打开或输入未被接受");
+  }
   return r.json();
 }
 const buttons = [...document.querySelectorAll("button[data-k]")];
-for (const button of buttons)
+for (const button of buttons) {
   button.addEventListener("click", async () => {
-    for (const b of buttons) b.disabled = true;
+    for (const b of buttons) {
+      b.disabled = true;
+    }
     try {
       paint(
         await fetchValue("move", {
@@ -153,9 +165,12 @@ for (const button of buttons)
     } catch (e) {
       read.textContent = e.message;
     } finally {
-      for (const b of buttons) b.disabled = false;
+      for (const b of buttons) {
+        b.disabled = false;
+      }
     }
   });
+}
 fetchValue("frame")
   .then(paint)
   .catch((e) => (read.textContent = e.message));

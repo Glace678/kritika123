@@ -22,7 +22,9 @@ fromFragment();
 code.addEventListener("input", sync);
 copy.addEventListener("click", async () => {
   const cmd = sync();
-  if (!cmd) return;
+  if (!cmd) {
+    return;
+  }
   try {
     await navigator.clipboard.writeText(cmd);
     state.textContent = "已复制：" + cmd;

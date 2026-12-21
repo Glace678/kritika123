@@ -15,23 +15,27 @@ extern "C" void *__libc_memalign(size_t, size_t);
 static thread_local bool armed = false;
 static thread_local unsigned allocations = 0;
 extern "C" void *malloc(size_t n) {
-  if (armed)
+  if (armed) {
     ++allocations;
+  }
   return __libc_malloc(n);
 }
 extern "C" void *calloc(size_t n, size_t s) {
-  if (armed)
+  if (armed) {
     ++allocations;
+  }
   return __libc_calloc(n, s);
 }
 extern "C" void *realloc(void *p, size_t n) {
-  if (armed)
+  if (armed) {
     ++allocations;
+  }
   return __libc_realloc(p, n);
 }
 extern "C" void *aligned_alloc(size_t a, size_t n) {
-  if (armed)
+  if (armed) {
     ++allocations;
+  }
   return __libc_memalign(a, n);
 }
 static volatile unsigned char *observe;
@@ -82,8 +86,9 @@ int main() {
     maxwet = std::max(maxwet, x->wet);
     maxreed = std::max(maxreed, x->reed_peak);
     maxprint = std::max(maxprint, x->print_peak);
-    if (!firstSection && x->broken)
+    if (!firstSection && x->broken) {
       firstSection = k + 1;
+    }
   }
   auto *v = kw2_view(w), *q = kw2_view(idle), *d = kw2_view(dry);
   std::sort(ns.begin(), ns.end());

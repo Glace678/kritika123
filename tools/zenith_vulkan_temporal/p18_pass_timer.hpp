@@ -14,28 +14,40 @@ struct P18PassTimer {
     uint32_t bits{};
     float period{};
     void open(VkDevice d, VkPhysicalDevice physical, uint32_t n) {
-        if (!requested) return;
+        if (!requested) {
+          return;
+        }
         device = d;
         bits = n;
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(physical, &props);
         period = props.limits.timestampPeriod;
-        if (!n || period <= 0 || !props.limits.timestampComputeAndGraphics) return;
+        if (!n || period <= 0 || !props.limits.timestampComputeAndGraphics) {
+          return;
+        }
         VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         q.queryType = VK_QUERY_TYPE_TIMESTAMP;
         q.queryCount = 2;
-        if (vkCreateQueryPool(device, &q, nullptr, &pool) != VK_SUCCESS) pool = VK_NULL_HANDLE;
+        if (vkCreateQueryPool(device, &q, nullptr, &pool) != VK_SUCCESS) {
+          pool = VK_NULL_HANDLE;
+        }
     }
     void begin(VkCommandBuffer cmd) const {
-        if (!pool) return;
+        if (!pool) {
+          return;
+        }
         vkCmdResetQueryPool(cmd, pool, 0, 2);
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, pool, 0);
     }
     void end(VkCommandBuffer cmd) const {
-        if (pool) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
+        if (pool) {
+          vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1);
+        }
     }
     void print() const {
-        if (!requested) return;
+        if (!requested) {
+          return;
+        }
         uint64_t v[2]{};
         std::cout << "{\"source\":\"software_vulkan_fragment_draw_only\",\"timestamp_valid_bits\":"
                   << bits << ",\"period_ns\":" << period << ",\"draw_ms\":";
@@ -45,11 +57,15 @@ struct P18PassTimer {
             return;
         }
         uint64_t mask = ~uint64_t{0};
-        if (bits < 64) mask = (uint64_t{1} << bits) - 1;
+        if (bits < 64) {
+          mask = (uint64_t{1} << bits) - 1;
+        }
         std::cout << double((v[1] - v[0]) & mask) * period / 1e6 << "}\n";
     }
     void close() {
-        if (pool) vkDestroyQueryPool(device, pool, nullptr);
+        if (pool) {
+          vkDestroyQueryPool(device, pool, nullptr);
+        }
         pool = VK_NULL_HANDLE;
     }
 };

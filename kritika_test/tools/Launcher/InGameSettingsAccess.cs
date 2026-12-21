@@ -32,7 +32,10 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     internal static void Attach(NotifyIcon tray, Process game, string root)
     {
         var access = new InGameSettingsAccess(tray, game, root);
-        tray.Disposed += delegate { access.Dispose(); };
+        tray.Disposed += delegate
+        {
+            access.Dispose();
+        };
     }
 
     private InGameSettingsAccess(NotifyIcon icon, Process launchedGame, string directory)
@@ -42,10 +45,16 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         root = directory;
         toggle = new ToolStripMenuItem("游戏内打开画面设置：Ctrl+Shift+F10（本次启用）");
         toggle.CheckOnClick = true;
-        toggle.CheckedChanged += delegate { SetEnabled(); };
+        toggle.CheckedChanged += delegate
+        {
+            SetEnabled();
+        };
         tray.ContextMenuStrip.Items.Add(toggle);
         poll.Interval = 250;
-        poll.Tick += delegate { TrackFocus(); };
+        poll.Tick += delegate
+        {
+            TrackFocus();
+        };
     }
 
     private void SetEnabled()
@@ -128,10 +137,18 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
             }
             window.Activate();
         }
-        catch (IOException error) { Warn(error); }
-        catch (UnauthorizedAccessException error) { Warn(error); }
-        catch (FormatException error) { Warn(error); }
-        catch (XmlException error) { Warn(error); }
+        catch (IOException error) {
+            Warn(error);
+        }
+        catch (UnauthorizedAccessException error) {
+            Warn(error);
+        }
+        catch (FormatException error) {
+            Warn(error);
+        }
+        catch (XmlException error) {
+            Warn(error);
+        }
     }
 
     private void Warn(Exception error)
@@ -156,7 +173,10 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     private sealed class GameOwner : IWin32Window
     {
         public IntPtr Handle { get; private set; }
-        public GameOwner(IntPtr handle) { Handle = handle; }
+        public GameOwner(IntPtr handle)
+        {
+            Handle = handle;
+        }
     }
 }
 }

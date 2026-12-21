@@ -18,14 +18,18 @@ using Clock = std::chrono::steady_clock;
 static constexpr int W = 960, H = 540, L = 64, N = 144;
 static void box(const Box &b, Verts &v, Indices &t) {
   const auto base = uint32_t(v.size() / 3);
-  for (int i = 0; i < 8; i++)
-    for (int axis = 0; axis < 3; axis++)
+  for (int i = 0; i < 8; i++) {
+    for (int axis = 0; axis < 3; axis++) {
       v.push_back(b[2 * axis + ((i >> axis) & 1)]);
+    }
+  }
   constexpr int face[6][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}, {0, 1, 4, 5},
                               {2, 3, 6, 7}, {0, 2, 4, 6}, {1, 3, 5, 7}};
-  for (auto &f : face)
-    for (auto k : {0, 1, 2, 1, 2, 3})
+  for (auto &f : face) {
+    for (auto k : {0, 1, 2, 1, 2, 3}) {
       t.push_back(base + f[k]);
+    }
+  }
 }
 static std::vector<Box> plan(int room) {
   std::vector<Box> b{{-8, 8, -.4, -.1, -8, 8}, {-8, 8, -.1, 4.2, 7.3, 7.5}};
@@ -82,14 +86,17 @@ static void labels(int frame, const KpuCameraFrame &now) {
                                               sprites.data(), sprites.size())
                               : 0;
   std::cout << "H " << code << ' ' << ns << ' ' << quads;
-  if (code == 1)
-    for (const auto &l : list)
+  if (code == 1) {
+    for (const auto &l : list) {
       std::cout << ' ' << l.center[0] << ' ' << l.center[1] << ' ' << l.scale;
+    }
+  }
   std::cout << '\n';
 }
 template <class S> static void sequence(const S &xs) {
-  for (auto v : xs)
+  for (auto v : xs) {
     std::cout << ' ' << v;
+  }
 }
 static void snapshot(KpuCameraScene *room, int f, KpuCameraPose &p) {
   auto c = controls(f);
@@ -134,11 +141,13 @@ static bool movie(int n) {
                          0,
                          0};
   auto scene = kpu_camera_create(&geom);
-  if (!scene)
+  if (!scene) {
     return false;
+  }
   KpuCameraPose p{};
-  for (int f = 0; f < N; f++)
+  for (int f = 0; f < N; f++) {
     snapshot(scene, f, p);
+  }
   kpu_camera_release(scene);
   return true;
 }

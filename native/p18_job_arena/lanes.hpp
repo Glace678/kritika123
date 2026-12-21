@@ -28,7 +28,9 @@ class Lanes {
         for (;;) {
             std::unique_lock g(gate);
             change.wait(g, [&] { return quit || epoch != seen; });
-            if (quit) return;
+            if (quit) {
+              return;
+            }
             seen = epoch;
             g.unlock();
             std::uint32_t done = 0, id;
@@ -46,12 +48,16 @@ class Lanes {
 
    public:
     explicit Lanes(unsigned count) {
-        if (count == 2) worker = std::thread([this] { background(); });
+        if (count == 2) {
+          worker = std::thread([this] { background(); });
+        }
     }
     Lanes(const Lanes&) = delete;
     Lanes& operator=(const Lanes&) = delete;
     ~Lanes() {
-        if (!worker.joinable()) return;
+        if (!worker.joinable()) {
+          return;
+        }
         {
             std::lock_guard g(gate);
             quit = true;
@@ -60,9 +66,14 @@ class Lanes {
         worker.join();
     }
     bool run(std::uint32_t n, Work work, void* context, bool background_only, Counts& counts) {
-        if (!work || !n || n > 16384 || (background_only && !worker.joinable())) return false;
-        for (std::uint32_t i = 0; i < n; ++i)
-            if (!deque.push(i)) return false;
+        if (!work || !n || n > 16384 || (background_only && !worker.joinable())) {
+          return false;
+        }
+        for (std::uint32_t i = 0; i < n; ++i) {
+          if (!deque.push(i)) {
+              return false;
+            }
+        }
         counts = {};
         if (worker.joinable()) {
             {

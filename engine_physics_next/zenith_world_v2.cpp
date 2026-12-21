@@ -29,8 +29,9 @@ struct World {
   bool breeze{}, tug{};
   explicit World(bool pool) : water(pool) {
     auto p = dress(0);
-    if (!cloth.bind(p))
+    if (!cloth.bind(p)) {
       throw "invalid display form";
+    }
     cloth.snapshot(fabric);
     mud.center(water.x, water.z);
     out.filled = pool;
@@ -68,8 +69,9 @@ struct World {
     wet += (target - wet) * rate;
   }
   bool advance() {
-    if (out.fault)
+    if (out.fault) {
       return false;
+    }
     soak();
     KpuFabricPose poses[4];
     for (int k = 0; k < 4; ++k) {
@@ -126,13 +128,14 @@ struct World {
       out.reed[k * 2 + 1] = float(p.z);
       out.reed_peak = std::max(out.reed_peak, std::hypot(p.x, p.z));
     }
-    for (int z = 0; z < KW2_CROP; ++z)
+    for (int z = 0; z < KW2_CROP; ++z) {
       for (int x = 0; x < KW2_CROP; ++x) {
         const float d =
             mud.at(water.x + (x - 15.5) * .045, water.z + (z - 15.5) * .045);
         out.prints[z * KW2_CROP + x] = d;
         out.print_peak = std::max(out.print_peak, double(d));
       }
+    }
   }
   void sync() {
     out.x = water.x;
@@ -157,9 +160,11 @@ struct World {
       out.cork[3 * j + 1] = float(p.y);
       out.cork[3 * j + 2] = float(p.z);
     }
-    for (int j = 0; j < KPU_FABRIC_PANEL; ++j)
-      for (int k = 0; k < 3; ++k)
+    for (int j = 0; j < KPU_FABRIC_PANEL; ++j) {
+      for (int k = 0; k < 3; ++k) {
         out.cape[3 * j + k] = float(fabric.xyz[j][k]);
+      }
+    }
   }
 };
 static_assert(offsetof(Kw2View, x) == 32 && offsetof(Kw2View, water) == 160);
@@ -185,8 +190,9 @@ void *kw2_create(int filled) {
 void kw2_destroy(void *w) { delete static_cast<shore::World *>(w); }
 int kw2_control(void *w, double x, double z, int wind, int tug) {
   if (!w || !(x >= -1 && x <= 1 && z >= -1 && z <= 1) ||
-      (wind != 0 && wind != 1) || (tug != 0 && tug != 1))
+      (wind != 0 && wind != 1) || (tug != 0 && tug != 1)) {
     return 0;
+  }
   auto &m = *static_cast<shore::World *>(w);
   const double length = std::max(1., std::hypot(x, z));
   m.dx = x / length;
@@ -207,8 +213,9 @@ const KpuFabricFrame *kw2_cloth(const void *w) {
 uint32_t kw2_view_bytes() { return sizeof(Kw2View); }
 double kw2_print_at(const void *w, double x, double z) {
   if (!w || !std::isfinite(x) || !std::isfinite(z) || std::abs(x) > 10000 ||
-      std::abs(z) > 10000)
+      std::abs(z) > 10000) {
     return -1;
+  }
   return static_cast<const shore::World *>(w)->mud.at(x, z);
 }
 }

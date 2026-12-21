@@ -88,7 +88,9 @@ class Minutes {
       rows = [];
     for (let j = Math.max(0, end - 59); j <= end; j++) {
       const i = j % 60;
-      if (this.seconds[i] !== j) continue;
+      if (this.seconds[i] !== j) {
+        continue;
+      }
       rows.push({
         relative_second: j - end,
         raf_intervals: this.frames[i],
@@ -116,27 +118,31 @@ export class Probes {
     this.answers.push(0);
   }
   accept(t0, t1, t2, t3) {
-    if (![t0, t1, t2, t3].every(Number.isFinite) || t2 < t1 || t3 < t0)
+    if (![t0, t1, t2, t3].every(Number.isFinite) || t2 < t1 || t3 < t0) {
       return false;
+    }
     const delay = Math.max(0, t3 - t0 - (t2 - t1)),
       arrivalTransit = t3 - t2,
       middle = (t0 + t3) * 0.5;
     this.answers.push(1);
     this.rtt.push(delay);
-    if (this.lastTransit !== null)
+    if (this.lastTransit !== null) {
       this.jitter +=
         (Math.abs(arrivalTransit - this.lastTransit) - this.jitter) / 16;
+    }
     this.lastTransit = arrivalTransit;
     this.offset = (t1 - t0 + (t2 - t3)) * 0.5;
     if (
       this.best !== null &&
       middle - this.best.t >= 5000 &&
       delay <= this.best.rtt + 3
-    )
+    ) {
       this.drift =
         ((this.offset - this.best.ms) * 1e6) / (middle - this.best.t);
-    if (this.best === null || middle - this.best.t >= 60000)
+    }
+    if (this.best === null || middle - this.best.t >= 60000) {
       this.best = { t: middle, rtt: delay, ms: this.offset };
+    }
     return true;
   }
   data() {
@@ -181,7 +187,9 @@ export class Meter {
     this.last = t;
   }
   draw(t, cpu, state) {
-    if (state.perf_owner) this.owner = state.perf_owner;
+    if (state.perf_owner) {
+      this.owner = state.perf_owner;
+    }
     this.draws.push(cpu);
     this.minute.add(t, 0, 1, cpu, 0);
     this.drawn++;

@@ -24,10 +24,18 @@ internal static partial class Program
             using (var window = new PlayerSettingsWindow(root))
                 window.ShowDialog();
         }
-        catch (IOException error) { ShowError("无法读取画面设置：" + error.Message); }
-        catch (UnauthorizedAccessException error) { ShowError("无权访问画面设置：" + error.Message); }
-        catch (FormatException error) { ShowError(error.Message); }
-        catch (XmlException error) { ShowError("设置 XML 损坏：" + error.Message); }
+        catch (IOException error) {
+            ShowError("无法读取画面设置：" + error.Message);
+        }
+        catch (UnauthorizedAccessException error) {
+            ShowError("无权访问画面设置：" + error.Message);
+        }
+        catch (FormatException error) {
+            ShowError(error.Message);
+        }
+        catch (XmlException error) {
+            ShowError("设置 XML 损坏：" + error.Message);
+        }
     }
 }
 
@@ -50,14 +58,19 @@ internal sealed class PlayerSettingsWindow : Form
         var grid = new TableLayoutPanel { ColumnCount = 2, Padding = new Padding(12), AutoSize = true };
         var values = PlayerVideoChoices.Read(root);
         foreach (var field in PlayerVideoChoices.Fields)
+        {
             AddChoice(grid, field, values);
+        }
         var note = new Label { Text = "下次启动生效。0/1 表示关闭/开启；数值档沿用原版定义。", AutoSize = true };
         grid.Controls.Add(note, 0, grid.RowCount++);
         grid.SetColumnSpan(note, 2);
         var save = new Button { Text = "保存", AutoSize = true };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
         save.Click += Save;
-        cancel.Click += delegate { Close(); };
+        cancel.Click += delegate
+        {
+            Close();
+        };
         int row = grid.RowCount++;
         grid.Controls.Add(save, 0, row);
         grid.Controls.Add(cancel, 1, row);
@@ -86,7 +99,9 @@ internal sealed class PlayerSettingsWindow : Form
         foreach (var choice in selectors)
         {
             if (choice.Value.SelectedIndex > 0)
+            {
                 selected.Add(choice.Key, (string)choice.Value.SelectedItem);
+            }
         }
         try
         {
@@ -94,8 +109,12 @@ internal sealed class PlayerSettingsWindow : Form
             DialogResult = DialogResult.OK;
             Close();
         }
-        catch (IOException error) { MessageBox.Show(this, error.Message, "保存失败"); }
-        catch (UnauthorizedAccessException error) { MessageBox.Show(this, error.Message, "保存失败"); }
+        catch (IOException error) {
+            MessageBox.Show(this, error.Message, "保存失败");
+        }
+        catch (UnauthorizedAccessException error) {
+            MessageBox.Show(this, error.Message, "保存失败");
+        }
     }
 }
 }
