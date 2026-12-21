@@ -11,6 +11,7 @@ import sqlite3
 import sys
 
 from common import p18_files, p18_language
+from common.p18_npc_codex import register as npc_command
 from common.p18_asset_commands import asset_commands
 from common.p18_qa import qa_commands
 from common.p18_quest_codex import commands as quest_commands
@@ -55,6 +56,7 @@ def main():
     qa_commands(commands)
     quest_commands(commands)
     quest_item_command(commands)
+    npc_command(commands)
     args = parser.parse_args()
     try:
         result = args.run(args)
