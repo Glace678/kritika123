@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>原声口型校时台</title><link rel="stylesheet" href="style.css"></head><body><main>
+<p><a href="/zenith">返回穹极观察室</a></p><h1>原声口型校时台</h1><p>嘴部姿态跟随音轨的播放位置。暂停就停口，拖动进度条后从新位置接上；不会改声音。</p>
+<canvas id="face" width="520" height="268" aria-label="随选定音频时间轴动作的自有示范嘴形"></canvas>
+<p><b id="mouth">REST</b> · <output id="time">0 ms</output> · <output id="confidence">待机</output></p>
+<audio id="voice" controls preload="metadata"></audio><p><button type="button" id="start" disabled>从头播放</button> <button type="button" id="pause" disabled>暂停</button> <button type="button" id="continue" disabled>从当前位置继续</button></p><p><label>快速定位 <input type="range" id="seek" min="0" max="100" step="25" value="0" disabled>（百分比）</label></p>
+<p id="status" role="status">等待核对图包和原声…</p><p>12 个显示槽并非 12 个从原版反推出的骨骼；音频以原样提供，显示为教学示意，不是原客户端。</p>
+</main><script type="module" src="player.js"></script></body></html>

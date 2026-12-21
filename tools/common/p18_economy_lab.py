@@ -1,0 +1,245 @@
+"""普通 1.5.93 价格与独立合成经济实验。写且只写全新派生 SQLite；不发布或复制原 XML/Lua。"""
+
+import csv
+import hashlib
+import io
+import json
+import math
+import os
+import sqlite3
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .p18_economy_ledger import simulate
+
+BASE = Path(__file__).resolve().parent
+FILES = (
+    "PriceTable",
+    "GetPrice",
+    "GetDisassembleFee",
+    "Enhance",
+    "GetPartyExp",
+    "HowMuchGold",
+    "GetBackAttackDamageRate",
+    "GetCriticalDamageRate",
+)
+QUEST_SHA = "d517e5aeceb218a14835cc1dc20c60c5a83c480e14e23421bb09ee5de358ad0a"
+APP = 0x50314543
+FIELDS = (
+    "common",
+    "equip",
+    "dismantle",
+    "enhance",
+    "light",
+    "catalyst",
+    "party_xp",
+    "monster",
+    "back_rate",
+    "critical_rate",
+)
+GRADES = "LOW MIDDLE HIGH RARE RARE1 RARE2 RARE3 LEGENDARY MYTH HEAVEN".split()
+NATIVE_SCHEMA = (
+    "level INTEGER, grade TEXT, step INTEGER,"
+    + ",".join(k + " REAL" for k in FIELDS)
+    + ", PRIMARY KEY(level,grade,step)"
+)
+DAILY_SCHEMA = (
+    "scenario TEXT, day INTEGER, opening INTEGER, quest INTEGER, drops INTEGER, "
+    "vendor INTEGER, fees INTEGER, trades INTEGER, turnover INTEGER, closing INTEGER, "
+    "cpi REAL, price1 REAL, price2 REAL, price3 REAL, carry INTEGER, PRIMARY KEY(scenario,day)"
+)
+
+
+def digest(path):
+    with Path(path).open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+
+def checked_sources(root, quests):
+    pins = json.loads((BASE.parent / "formula-source-sha256.json").read_text())
+    paths = {k + ".lua": root / (k + ".lua") for k in FILES}
+    actual = {name: digest(path) for name, path in paths.items()}
+    if any(h != pins[n] for n, h in actual.items()) or digest(quests) != QUEST_SHA:
+        raise ValueError("普通公式或任务 XML 不是本版本登记原件；未执行")
+    return {**actual, "Quest.xml": QUEST_SHA}
+
+
+def stock_values(root, lua):
+    result = subprocess.run(
+        [str(lua), str(BASE / "p18_stock_economy.lua"), str(root)],
+        capture_output=True,
+        text=True,
+        timeout=8,
+        check=False,
+    )
+    if result.returncode:
+        raise ValueError("独立 Lua 采样失败：" + result.stderr[-360:])
+    values = {}
+    for row in csv.reader(io.StringIO(result.stdout), delimiter="\t"):
+        level, grade, step = int(row[0]), row[1], int(row[2])
+        numeric = tuple(map(float, row[3:]))
+        if not all(map(math.isfinite, numeric)) or len(numeric) != len(FIELDS):
+            raise ValueError("原版采样返回非法列")
+        values[level, grade, step] = dict(zip(FIELDS, numeric, strict=True))
+    expected = {(n, g, e) for n in range(1, 151) for g in GRADES for e in (0, 7, 15)}
+    if values.keys() != expected:
+        raise ValueError("原版采样格点不完整")
+    return values
+
+
+def quest_rewards(path):
+    from lxml import etree
+
+    doc = etree.parse(
+        str(path),
+        etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True),
+    )
+    nodes = doc.xpath("/allm/Quests/item/CompleteReward/Gold")
+    return [
+        (g.getparent().getparent().find("Id").get("value"), int(g.get("value")))
+        for g in nodes
+    ]
+
+
+def fill(db, values, rewards, sources):
+    db.executescript(
+        f"PRAGMA application_id={APP};CREATE TABLE native({NATIVE_SCHEMA});"
+        f"CREATE TABLE daily({DAILY_SCHEMA});CREATE TABLE source(name TEXT PRIMARY KEY, sha256 TEXT);"
+        "CREATE TABLE quest_gold(ordinal INTEGER PRIMARY KEY,id TEXT UNIQUE,gold INTEGER);"
+    )
+    db.executemany("INSERT INTO source VALUES(?,?)", sources.items())
+    db.executemany(
+        "INSERT INTO quest_gold VALUES(?,?,?)",
+        [(i, *x) for i, x in enumerate(rewards, 1)],
+    )
+    db.executemany(
+        "INSERT INTO native VALUES(" + ",".join("?" * 13) + ")",
+        ((*key, *row.values()) for key, row in values.items()),
+    )
+    for scenario, multiplier in (("reference", 1), ("drop_stress", 4)):
+        ledger = simulate(values, [g for _, g in rewards], multiplier)
+        db.executemany(
+            "INSERT INTO daily VALUES(" + ",".join("?" * 15) + ")",
+            ((scenario, *row) for row in ledger),
+        )
+
+
+def bake(a):
+    sources = checked_sources(a.formulas, a.quests)
+    values = stock_values(a.formulas, a.lua)
+    rewards = quest_rewards(a.quests)
+    if a.output.exists():
+        raise ValueError("输出已存在，不覆盖")
+    extra_rules = {}
+    with tempfile.TemporaryDirectory(
+        dir=a.output.parent, prefix=".p18-economy-"
+    ) as tmp:
+        fresh = Path(tmp) / "study.sqlite"
+        db = sqlite3.connect(fresh)
+        try:
+            with db:
+                fill(db, values, rewards, sources)
+                if a.rules:
+                    from .p18_enhance_rules import populate
+
+                    extra_rules = populate(db, a.rules)
+        finally:
+            db.close()
+        os.link(fresh, a.output)
+    return {
+        "native_rows": len(values),
+        "functions": 9,
+        "native_columns": 10,
+        "quest_entries": len(rewards),
+        "enhancement_registration": extra_rules,
+        "scenarios": 2,
+        "simulated_days_each": 365,
+        "database_sha256": digest(a.output),
+        "scope": "只读原版普通公式；不是真实玩家经济、实际账号、原版 RNG 或 18 项全通过",
+    }
+
+
+def open_db(path):
+    db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    if db.execute("PRAGMA application_id").fetchone()[0] != APP:
+        db.close()
+        raise ValueError("只读独立 P18 经济实验库")
+    return db
+
+
+def view(a):
+    db = open_db(a.database)
+    try:
+        row = db.execute(
+            "SELECT * FROM native WHERE level=? AND grade=? AND step=?",
+            (a.level, a.grade, a.step),
+        ).fetchone()
+        if row is None:
+            raise ValueError("没有对应等级/品级/强化的实测格点")
+        days = [
+            dict(x)
+            for x in db.execute(
+                "SELECT * FROM daily WHERE scenario=? ORDER BY day", (a.scenario,)
+            )
+        ]
+        result = {
+            "native": dict(row),
+            "scenario": a.scenario,
+            "days": len(days),
+            "cpi_low": min(x["cpi"] for x in days),
+            "cpi_high": max(x["cpi"] for x in days),
+            "outside_12pct_days": sum(not 88 <= x["cpi"] <= 112 for x in days),
+            "last": days[-1],
+            "scope": "纯合成市场；无原版经济改动",
+        }
+        if a.rule_group:
+            rate = db.execute(
+                "SELECT * FROM rule WHERE group_id=? AND ordinal=?",
+                (a.rule_group, a.rule_ordinal),
+            ).fetchone()
+            result["base_rule"] = None if rate is None else dict(rate)
+        if a.html:
+            from .p18_economy_page import write_page
+
+            write_page(a.html, result, days)
+        return result
+    finally:
+        db.close()
+
+
+def command(p):
+    mk = p.add_parser(
+        "economy-bake", help="只读经 SHA 核验的普通 1.5.93 公式；新建私有经济实验库"
+    )
+    for arg in ("formulas", "quests", "lua", "output"):
+        mk.add_argument("--" + arg, type=Path, required=True)
+    mk.add_argument(
+        "--rules", type=Path, help="含原 DBList、强化索引、基础表、点数表和补偿表的目录"
+    )
+    mk.set_defaults(run=bake)
+    rd = p.add_parser(
+        "economy-lab", help="查询原版经济格点及 365 天合成市场；可导出单页图"
+    )
+    rd.add_argument("--database", type=Path, required=True)
+    rd.add_argument(
+        "--level", type=int, choices=range(1, 151), default=70, metavar="1..150"
+    )
+    rd.add_argument("--grade", choices=GRADES, default="LEGENDARY")
+    rd.add_argument("--step", type=int, choices=(0, 7, 15), default=7)
+    rd.add_argument(
+        "--scenario", choices=("reference", "drop_stress"), default="reference"
+    )
+    rd.add_argument(
+        "--rule-group",
+        help="如 EQUIPMENT；只显示原表一行，不推断材料、首饰、保护石或服务端最终概率",
+    )
+    rd.add_argument(
+        "--rule-ordinal",
+        type=int,
+        default=7,
+        help="原数组序号，从0起；绝不拿序号冒充缺失的目标等级",
+    )
+    rd.add_argument("--html", type=Path, help="创建全新离线 HTML，不覆盖现有文件")
+    rd.set_defaults(run=view)

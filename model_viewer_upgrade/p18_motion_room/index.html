@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>步迹对照室</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <p><a href="/zenith">返回穹极观察室</a></p>
+    <h1>步迹对照室</h1>
+    <p>
+      青色是留出动作，琥珀色是独立索引里的最近姿态。空心点为脚跟，虚线是未来
+      0.2／0.4／0.6 秒的根轨迹；两者用同一米制局部坐标，不夸大位移。
+    </p>
+    <label
+      >源样本 <input id="row" type="range" min="0" max="0" value="0"
+    /></label>
+    <label
+      >状态
+      <select id="mode">
+        <option value="walk">非战斗步行</option>
+        <option value="combat">战斗：原片旁路</option>
+        <option value="unknown">未知：原片旁路</option>
+      </select></label
+    >
+    <canvas
+      id="plot"
+      width="620"
+      height="340"
+      aria-label="显示两个步行片段的脚跟与根轨迹"
+    ></canvas>
+    <output id="status" aria-live="polite">未绑定数据</output>
+    <p id="scope"></p>
+    <p>
+      这里只显示对照。左右脚 4
+      个平面分量不能共享一个二阶连续且无穿越的时间窗时，保留源片，不强造平滑。
+    </p>
+  </main>
+  <script src="room.js"></script>
+</html>

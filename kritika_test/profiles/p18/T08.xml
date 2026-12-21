@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T08" label="较新 Kirin 或报告 Maleoon 的移动设备" targetOnly="true">
+  <Display caps="45,60,90" physicsHints="60"/>
+  <Render apiPreferences="vulkan1.3,vulkan1.2,gles3.2,gles3.0" scaleLowPct="59" scaleHighPct="72" particles="48" giCascades="0" volume="low" mipCut="1"/>
+  <Memory targetBytes="1800000000" hostPercent="0" ownedMotionCacheKiB="2048"/>
+  <Goals temperatureC="38" powerW="0" measured="false"/>
+</P18RenderPolicy>

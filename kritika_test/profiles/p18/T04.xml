@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T04" label="插电 Iris Xe / Arc 核显" targetOnly="true">
+  <Display caps="45,58,88" physicsHints="60"/>
+  <Render apiPreferences="vulkan1.2,d3d9" scaleLowPct="59" scaleHighPct="67" particles="48" giCascades="0" volume="low" mipCut="1"/>
+  <Memory targetBytes="2200000000" hostPercent="0" ownedMotionCacheKiB="4096"/>
+  <Goals temperatureC="62" powerW="0" measured="false"/>
+</P18RenderPolicy>

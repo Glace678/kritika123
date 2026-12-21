@@ -1,0 +1,52 @@
+:root {
+  color-scheme: dark;
+  background: #101a21;
+  color: #e8f4f3;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+main {
+  margin: auto;
+  max-width: 1040px;
+  padding: 1rem;
+}
+header p {
+  color: #b7dcdb;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(1.9rem, 5vw, 3.7rem);
+}
+label {
+  display: inline-block;
+  margin: 0 1rem 0.8rem 0;
+}
+select,
+input {
+  accent-color: #77d6c8;
+  min-height: 2.5rem;
+  vertical-align: middle;
+}
+input[type="range"] {
+  width: min(32vw, 22rem);
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #152431;
+  border: 1px solid #4f696d;
+}
+output {
+  display: block;
+  min-height: 1.5rem;
+  margin: 0.9rem 0;
+}
+details {
+  border-top: 1px solid #426068;
+  padding: 0.8rem 0;
+}
+:focus-visible {
+  outline: 3px solid #ffce86;
+}

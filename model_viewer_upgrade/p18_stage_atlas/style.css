@@ -1,0 +1,79 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #e7f4f4;
+  background: #10242c;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+main {
+  max-width: 880px;
+  margin: auto;
+  padding: 1rem;
+}
+header p {
+  color: #b0dddd;
+}
+h1 {
+  margin: 0.3rem 0;
+  font-size: clamp(2rem, 6vw, 4rem);
+}
+h2 {
+  font-size: 1.25rem;
+  margin: 0.1rem 0 0.6rem;
+}
+.card {
+  background: #152e37;
+  border: 1px solid #41616a;
+  border-radius: 0.7rem;
+  padding: 1rem;
+  margin: 1rem 0;
+}
+label {
+  display: block;
+  padding: 0.36rem 0;
+}
+input,
+select,
+button {
+  font: inherit;
+  min-height: 2.75rem;
+  max-width: 100%;
+  border-radius: 0.3rem;
+}
+select,
+input[type="search"] {
+  width: 100%;
+}
+input[type="range"] {
+  width: min(65%, 28rem);
+  vertical-align: middle;
+}
+button {
+  margin: 0.3rem 0.5rem 0.3rem 0;
+  color: #08232e;
+  background: #9bdcd4;
+  border: none;
+  padding: 0 0.75rem;
+}
+svg {
+  height: clamp(16rem, 48vw, 30rem);
+  width: 100%;
+  display: block;
+  background: #0b2229;
+}
+canvas {
+  width: 100%;
+  height: 6rem;
+  display: block;
+}
+#source,
+#detail {
+  overflow-wrap: anywhere;
+  color: #b8d2d6;
+}
+:focus-visible {
+  outline: 3px solid #ffca79;
+  outline-offset: 2px;
+}

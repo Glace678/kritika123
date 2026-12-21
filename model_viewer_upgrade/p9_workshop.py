@@ -16,6 +16,22 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
+from contextlib import ExitStack
+import p18_shore_view
+import p18_stage_atlas_view
+import p18_timebox_view
+import p18_prop_view
+import p18_accessible_view
+import p18_room_link
+import p18_motion_view
+import p18_acoustic_view
+import p18_replay_view
+import p18_viseme_view
+import p18_sixway_view
+import p18_sparring_host
+import p18_sparring_routes
+import p18_touch_practice
+import p18_workshop_tuning
 import zenith_dojo
 import zenith_life_replay_routes as life_replay_page
 import zenith_recipes
@@ -33,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, data, kind, status=200, download=None):
+    def reply(self, data, kind, status=200, download=None, extra_headers=()):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -46,6 +62,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         if download is not None:
             self.send_header("Content-Disposition", 'attachment; filename="' + download + '"')
+        for name, value in extra_headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -59,6 +77,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
+        if p18_shore_view.get(self) or p18_stage_atlas_view.get(self):
+            return
+        if p18_timebox_view.get(self) or p18_prop_view.get(self) or p18_accessible_view.get(self):
+            return
+        if p18_room_link.get(self) or p18_motion_view.get(self):
+            return
+        if p18_acoustic_view.get(self) or p18_replay_view.get(self):
+            return
+        if p18_viseme_view.get(self) or p18_sixway_view.get(self) or p18_sparring_routes.get(self):
+            return
+        if p18_workshop_tuning.get(self) or p18_touch_practice.get(self):
+            return
         if zenith_author_walk.get(self):
             return
         if zenith_stream_map.get(self) or zenith_cut.get(self):
@@ -82,6 +112,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send_error(403)
+        if p18_shore_view.post(self):
+            return
+        if p18_timebox_view.post(self) or p18_sparring_routes.post(self):
+            return
         if zenith_cut.post(self) or zenith_shutter.post(self) or zenith_geometry.post(self):
             return
         if self.path not in ("/audit", "/export"):
@@ -117,6 +151,20 @@ class Handler(BaseHTTPRequestHandler):
 
 class WorkshopServer(HTTPServer):
     def server_close(self):
+        try:
+            self.close_captures()
+        finally:
+            motion = getattr(self, "p18_motion", None)
+            if motion is not None:
+                motion.close()
+            timebox = getattr(self, "p18_timebox", None)
+            if timebox is not None:
+                timebox.close()
+            host = getattr(self, "p18_sparring", None)
+            if host is not None:
+                host.close()
+
+    def close_captures(self):
         try:
             shutter = getattr(self, "shutter", None)
             if shutter is not None:
@@ -197,6 +245,18 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_accessible_view.options(parser)
+    p18_motion_view.options(parser)
+    p18_prop_view.options(parser)
+    p18_shore_view.options(parser)
+    p18_stage_atlas_view.options(parser)
+    p18_timebox_view.options(parser)
+    p18_acoustic_view.options(parser)
+    p18_replay_view.options(parser)
+    p18_viseme_view.options(parser)
+    p18_sixway_view.options(parser)
+    p18_sparring_host.options(parser)
+    p18_workshop_tuning.options(parser)
     return parser
 
 
@@ -220,6 +280,10 @@ def uses_workshop_sources(args):
 def main():
     parser = argument_parser()
     args = parser.parse_args()
+    try:
+        p18_budget = p18_workshop_tuning.configure(args)
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
     if args.temporal_photo and args.face_capture is None:
         parser.error("--temporal-photo requires --face-capture")
     scope = (args.selection, args.rig_reference, args.motion_mesh, args.motion_bone, args.motion_clip)
@@ -268,7 +332,26 @@ def main():
     app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
                  stream_map=stream_map, author_walk=author_walk, jewel=jewel,
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
-    with app:
+    with app, ExitStack() as replay_resources:
+        try:
+            app.p18_display = p18_accessible_view.Lab(args.p18_display) if args.p18_display else None
+            p18_shore_view.attach(app,args.p18_shore)
+            p18_stage_atlas_view.attach(app,args.p18_stage_atlas)
+            if args.p18_shore:
+                replay_resources.callback(app.p18_shore.close)
+            p18_motion_view.attach(app, args.p18_motion)
+            p18_prop_view.attach(app, args.p18_prop)
+            p18_timebox_view.attach(app,args.p18_timebox,args.p18_foot)
+            app.p18_acoustics = p18_acoustic_view.Lab(args.p18_acoustics) if args.p18_acoustics else None
+            app.p18_replay=p18_replay_view.configure(args.p18_replay)
+            if app.p18_replay is not None:
+                replay_resources.callback(app.p18_replay[0].close)
+            app.p18_voice = p18_viseme_view.configure(args.p18_viseme_preview)
+            app.p18_sixway = p18_sixway_view.configure(args.p18_sixway_atlas)
+            app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
+        except (OSError, ValueError, RuntimeError, KeyError) as error:
+            parser.error(str(error))
+        app.p18_budget = p18_budget
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)
         print("Open " + origin + "/", flush=True)

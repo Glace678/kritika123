@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T16" label="桌面独显，从 GTX 1060 到 RTX 5060 Ti / 5090" targetOnly="true">
+  <Display caps="58,118,142,238" physicsHints="60,120,240"/>
+  <Render apiPreferences="vulkan1.3,vulkan1.2,d3d9" scaleLowPct="77" scaleHighPct="100" particles="128" giCascades="4" volume="high" mipCut="0"/>
+  <Memory targetBytes="0" hostPercent="25" ownedMotionCacheKiB="16384"/>
+  <Goals temperatureC="0" powerW="0" measured="false"/>
+</P18RenderPolicy>

@@ -9,11 +9,15 @@ from readability_lint import audit, scan
 
 def counts(name, source):
     if isinstance(source, str):
-        source = source.encode("utf-8")
+        prefix = "#" if name.endswith(".py") else "//"
+        synopsis = "\n".join(prefix + " " + label for label in ("模块职责", "上游入口", "线程模型", "修改指南"))
+        source = (synopsis + "\n" + source).encode("utf-8")
     return scan({name: source})["total"]
 
 
 def ps_bytes(code):
+    header = "# 模块职责\n# 上游入口\n# 线程模型\n# 修改指南\n"
+    code = header + code
     return b"\xef\xbb\xbf" + code.replace("\n", "\r\n").encode("utf-8")
 
 
@@ -107,6 +111,18 @@ more = [u for v in data for u in v]
             self.assertEqual(report["exit"], 1)
             for name in ("excess_depth", "long_functions", "long_code_lines"):
                 self.assertEqual(report["after"]["total"][name], 1, name)
+
+    def test_phase18_cross_file_and_catch_rules(self):
+        sources = {
+            "Mark.java": b"interface Mark {}",
+            "C.java": b"class C implements Mark { boolean f(boolean a, boolean b) {"
+                      b"try {return (a ? b : a) || (b ? a : b);} catch(Exception e) {return false;} } }",
+        }
+        totals = scan(sources)["total"]
+        for metric in ("single_impl_wrapper_interfaces", "empty_or_swallowing_catch", "multi_ternary_lines"):
+            self.assertEqual(totals[metric], 1, metric)
+        self.assertEqual(totals["missing_chinese_header"], 2)
+        self.assertEqual(counts("f.py", "x=0\n"*451)["oversize_files"], 1)
 
     def test_cpp_do_while_requires_multiline_body(self):
         source = "void test() {\n    do { tick(); } while (ready);\n}\n"

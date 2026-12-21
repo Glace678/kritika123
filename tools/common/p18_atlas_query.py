@@ -1,0 +1,103 @@
+# 【模块职责】读取独立来源的图册和显式链接。
+# 【上游入口与下游输出】CLI/工坊输入行号，返回有出处的展示行。
+# 【线程模型与不变量】只读连接，标签不代替原始唯一键。
+# 【安全修改指南】歧义与缺失去向不翻页，绝不改变权限。
+"""查询固定格式普通图册；点击连线只翻页，重复 stage 标识按原来源与行号区分。"""
+
+from contextlib import closing, contextmanager
+import json
+from pathlib import Path
+import sqlite3
+from .p18_atlas_bake import FMT
+
+
+@contextmanager
+def open_atlas(path):
+    with closing(
+        sqlite3.connect(Path(path).resolve(strict=True).as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        db.row_factory = sqlite3.Row
+        if db.execute("select value from info where key='format'").fetchone()[
+            0
+        ] != json.dumps(FMT):
+            raise ValueError("不是本期图册")
+        yield db
+
+
+def inventory(db):
+    terms = {
+        "registry_entries": "select count(*) from registry",
+        "registry_village_refs": "select count(*) from registry where lower(resource) like '/database/village/%'",
+        "registry_stage_refs": "select count(*) from registry where lower(resource) like '/database/stage/%'",
+        "definitions": "select count(*) from stage",
+        "distinct_stage_ids": "select count(distinct label) from stage",
+        "registered_definitions": "select sum(registered) from stage",
+        "sectors": "select count(*) from sector",
+        "original_points": "select sum(json_array_length(pts)) from sector",
+        "source_positioned_gates": "select sum(json_array_length(doors)) from sector",
+        "declared_link_groups": "select count(*) from (select distinct stage,groupno from endpoint)",
+        "distinct_map_references": "select count(distinct mapref) from sector where mapref!=''",
+    }
+    result = {k: db.execute(q).fetchone()[0] for k, q in terms.items()}
+    return {**result, "map_bodies": 0, "movement_changes": False}
+
+
+def stages(db):
+    q = "select s.id,s.label,s.resource,s.ordinal,s.registered,count(t.id) sectors from stage s left join sector t on t.stage=s.id group by s.id order by s.label,s.resource,s.ordinal"
+    return [dict(r) for r in db.execute(q)]
+
+
+def stage(db, sid):
+    r = db.execute("select * from stage where id=?", (sid,)).fetchone()
+    if r is None:
+        raise KeyError("无此独立来源行")
+    items = db.execute(
+        "select id,ordinal,label from sector where stage=? order by ordinal", (sid,)
+    )
+    return {**dict(r), "sectors": [dict(x) for x in items]}
+
+
+def destinations(db, sec, door):
+    q = """select distinct e2.stagelabel,e2.sectorlabel,e2.doorlabel
+    from endpoint a join endpoint e2 on e2.stage=a.stage and e2.groupno=a.groupno
+    where a.stage=? and a.stagelabel=? and a.sectorlabel=? and a.doorlabel=?
+    and (e2.stagelabel != a.stagelabel or e2.sectorlabel != a.sectorlabel or e2.doorlabel != a.doorlabel)
+    order by e2.stagelabel,e2.sectorlabel,e2.doorlabel"""
+    rows = db.execute(q, (sec["stage"], sec["stage_label"], sec["label"], door))
+    return [target(db, sec, *r) for r in rows]
+
+
+def target(db, src, sl, tl, dl):
+    # 原组内引用优先留在同一来源行；不擅自选择不同包中同名 ID。
+    if sl == src["stage_label"]:
+        rows = db.execute(
+            "select id,doors from sector where stage=? and label=?", (src["stage"], tl)
+        )
+    else:
+        rows = db.execute(
+            "select t.id,t.doors from sector t join stage s on s.id=t.stage where s.label=? and t.label=?",
+            (sl, tl),
+        )
+    hits = [r["id"] for r in rows if any(t[0] == dl for t in json.loads(r["doors"]))]
+    return {"stage": sl, "sector": tl, "gate": dl, "matching_sector_rows": hits}
+
+
+def sector(db, sid):
+    q = "select t.*,s.label stage_label,s.registered,s.resource from sector t join stage s on s.id=t.stage where t.id=?"
+    r = db.execute(q, (sid,)).fetchone()
+    if r is None:
+        raise KeyError("无此扇区来源行")
+    sec = dict(r)
+    pts = json.loads(sec.pop("pts"))
+    doors = json.loads(sec.pop("doors"))
+    return {
+        **sec,
+        "points": pts,
+        "closed_in_source": bool(pts and pts[0] == pts[-1]),
+        "gates": [
+            {"label": d, "point": [x, z], "destinations": destinations(db, sec, d)}
+            for d, x, z in doors
+        ],
+        "map_bodies": 0,
+        "authorizes_movement": False,
+    }

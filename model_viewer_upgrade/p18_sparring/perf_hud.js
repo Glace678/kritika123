@@ -1,0 +1,250 @@
+/* 【职责】窄屏可收起的 F9 性能 HUD。只在打开时采样和发少量同源探针。
+ * 【上下游】自有道场真实绘制与 guard 应答→实际时间和可选本机 60 秒诊断下载。
+ * 【不变量】队列只合并过时画面，不合并/丢弃操作；JSON 和 CSV 导出同一份冻结报告。
+ * 【修改指南】未知值保持“未测”，导出不含名字、键值、坐标或网络地址。 */
+import { Meter } from "./perf_meter.js";
+const by = (id) => document.getElementById(id);
+const fmt = (v, k = 1) => (Number.isFinite(v) ? v.toFixed(k) : "—");
+const csvKeys = [
+  "relative_second",
+  "raf_intervals",
+  "dojo_draws",
+  "mean_raf_interval_ms",
+  "mean_draw_cpu_ms",
+];
+function label(q) {
+  if (q.median_rtt_ms === null) return "尚无探针";
+  if (q.median_rtt_ms > 80 || q.http_failure_fraction > 0.01)
+    return "延迟或请求失败";
+  if (q.median_rtt_ms >= 35) return "需留意";
+  return "正常";
+}
+function simple(s) {
+  return (
+    fmt(s.raf_fps) +
+    " rAF/s · RTT " +
+    fmt(s.net.median_rtt_ms) +
+    " ms · " +
+    label(s.net)
+  );
+}
+function detailed(s) {
+  const q = s.net;
+  const fail =
+    q.http_failure_fraction === null ? null : q.http_failure_fraction * 100;
+  return (
+    "1% low " +
+    fmt(s.raf_1pct_low_fps) +
+    " · 道场 CPU " +
+    fmt(s.cpu_draw_p50_ms, 3) +
+    " ms · 应用抖动 " +
+    fmt(q.interarrival_jitter_ms, 3) +
+    " ms · HTTP 失败 " +
+    fmt(fail) +
+    "%"
+  );
+}
+function extended(s) {
+  const server =
+    s.authoritative_owner?.last_work_ms ??
+    s.authoritative_owner?.last?.last_work_ms;
+  return (
+    "格挡→匹配画布 " +
+    fmt(s.guard_ack_state_to_canvas_submit_p50_ms) +
+    " ms · 应答 " +
+    fmt(s.guard_command_ack_p50_ms) +
+    " ms · HUD P95 " +
+    fmt(s.hud_update_p95_ms, 3) +
+    " ms · 服务 tick " +
+    fmt(server, 3) +
+    " ms · GPU/显存/温度/按键到光子：未测"
+  );
+}
+function graph(values) {
+  const g = by("perf-graph").getContext("2d");
+  if (!g) return;
+  g.clearRect(0, 0, 120, 20);
+  g.strokeStyle = "#80d9bd";
+  g.beginPath();
+  for (let i = 0; i < values.length; i++) {
+    const y = 19 - Math.min(18, values[i] / 3);
+    if (i === 0) g.moveTo(i, y);
+    else g.lineTo(i, y);
+  }
+  g.stroke();
+}
+function saveReport(s, format) {
+  if (!s) return;
+  let data = JSON.stringify(s, null, 2),
+    mime = "application/json";
+  if (format === "csv") {
+    mime = "text/csv";
+    data = [
+      csvKeys.join(","),
+      ...s.observed_seconds.map((r) =>
+        csvKeys.map((k) => r[k] ?? "").join(","),
+      ),
+    ].join("\r\n");
+  }
+  const u = URL.createObjectURL(new Blob([data], { type: mime })),
+    a = document.createElement("a");
+  a.href = u;
+  a.download = "p18-perf." + format;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+class PerformanceHud {
+  constructor(canvas, paint) {
+    this.canvas = canvas;
+    this.paint = paint;
+    this.m = new Meter();
+    this.level = 0;
+    this.stamp = 0;
+    this.probeId = 0;
+    this.probing = false;
+    this.pending = null;
+    this.frameScheduled = false;
+    this.observer = 0;
+    this.lastPaint = -Infinity;
+    this.lastProbe = -Infinity;
+    this.frozen = null;
+    this.observe = this.observe.bind(this);
+    this.canvasFrame = this.canvasFrame.bind(this);
+    this.bind();
+  }
+  canvasFrame() {
+    this.frameScheduled = false;
+    const state = this.pending;
+    this.pending = null;
+    if (!state) return;
+    const t = performance.now();
+    this.paint(this.canvas, state);
+    if (this.level) {
+      const end = performance.now();
+      this.m.draw(end, end - t, state);
+    }
+  }
+  submit(state) {
+    if (this.pending !== null && this.level) this.m.replaced++;
+    this.pending = state;
+    if (!this.frameScheduled) {
+      this.frameScheduled = true;
+      requestAnimationFrame(this.canvasFrame);
+    }
+  }
+  guard(on, at, ack) {
+    if (this.level) this.m.guardApplied(on, at, ack);
+  }
+  async probe() {
+    if (!this.level || document.hidden || this.probing) return;
+    this.probing = true;
+    const id = ++this.probeId,
+      t0 = performance.now(),
+      epoch = this.stamp;
+    try {
+      const r = await fetch("perf-probe/" + id, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(800),
+      });
+      const x = await r.json();
+      const t3 = performance.now();
+      if (epoch !== this.stamp || document.hidden) return;
+      if (
+        !r.ok ||
+        x.sequence !== id ||
+        !this.m.net.accept(t0, x.received_ms, x.sending_ms, t3)
+      )
+        this.m.net.fail();
+    } catch (e) {
+      if (epoch === this.stamp && !document.hidden) this.m.net.fail();
+    } finally {
+      this.probing = false;
+    }
+  }
+  paintHud(now) {
+    const begin = performance.now(),
+      s = this.m.current();
+    by("perf-line").textContent = simple(s);
+    if (this.level >= 2) {
+      by("perf-detail").textContent = detailed(s);
+      graph(this.m.raf.chronological());
+    }
+    if (this.level === 3) by("perf-extended").textContent = extended(s);
+    this.m.hud.push(performance.now() - begin);
+  }
+  observe(now) {
+    this.observer = 0;
+    if (!this.level || document.hidden) return;
+    this.m.frame(now);
+    if (now - this.lastPaint >= 225) {
+      this.paintHud(now);
+      this.lastPaint = now;
+    }
+    if (now - this.lastProbe >= 350) {
+      this.probe();
+      this.lastProbe = now;
+    }
+    this.observer = requestAnimationFrame(this.observe);
+  }
+  set(to) {
+    this.level = to;
+    this.stamp++;
+    const pane = by("perf-hud");
+    pane.hidden = !to;
+    pane.dataset.level = String(to);
+    by("perf-toggle").setAttribute("aria-pressed", String(Boolean(to)));
+    by("perf-detail").hidden = to < 2;
+    by("perf-graph").hidden = to < 2;
+    by("perf-extended").hidden = to !== 3;
+    if (this.observer) cancelAnimationFrame(this.observer);
+    this.m.last = null;
+    this.observer = 0;
+    if (this.level && !document.hidden) {
+      this.paintHud(performance.now());
+      this.observer = requestAnimationFrame(this.observe);
+    }
+  }
+  async report() {
+    try {
+      const response = await fetch("owner-perf", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(750),
+      });
+      if (response.ok) this.m.owner = await response.json();
+    } catch (e) {
+      by("perf-notice").textContent =
+        "道场服务端摘要未响应；仍可查看本机观察。";
+    }
+    this.frozen = this.m.snapshot(performance.now());
+    by("perf-json").textContent = JSON.stringify(this.frozen, null, 2);
+    by("perf-report").hidden = false;
+    by("perf-report").open = true;
+  }
+  command(e) {
+    e.preventDefault();
+    const cmd = by("perf-command").value.trim();
+    if (cmd === "/perf") this.set((this.level + 1) % 4);
+    else if (cmd === "/perf report") this.report();
+    else {
+      by("perf-notice").textContent = "只接受 /perf 或 /perf report。";
+      return;
+    }
+    by("perf-notice").textContent = cmd;
+  }
+  bind() {
+    by("perf-toggle").onclick = () => this.set((this.level + 1) % 4);
+    by("perf-form").onsubmit = (e) => this.command(e);
+    by("perf-export-json").onclick = () => saveReport(this.frozen, "json");
+    by("perf-export-csv").onclick = () => saveReport(this.frozen, "csv");
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "F9" && !e.repeat) {
+        e.preventDefault();
+        this.set((this.level + 1) % 4);
+      }
+    });
+    document.addEventListener("visibilitychange", () => this.set(this.level));
+  }
+}
+export function performanceHud(canvas, paint) {
+  return new PerformanceHud(canvas, paint);
+}

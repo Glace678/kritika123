@@ -1,0 +1,39 @@
+:root {
+  color-scheme: dark;
+}
+body {
+  background: #101d24;
+  color: #e5eee9;
+  font:
+    16px/1.65 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.1rem;
+}
+a {
+  color: #81e6cf;
+}
+label {
+  display: inline-block;
+  margin-right: 1rem;
+}
+input,
+select {
+  max-width: 100%;
+  font: inherit;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 1rem 0;
+  background: #15272e;
+  border: 1px solid #40565d;
+}
+output {
+  display: block;
+  color: #ffc78c;
+}

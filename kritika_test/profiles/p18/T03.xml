@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T03" label="Iris Xe 电池静音" targetOnly="true">
+  <Display caps="30,45" physicsHints="45"/>
+  <Render apiPreferences="d3d9" scaleLowPct="59" scaleHighPct="59" particles="32" giCascades="0" volume="off" mipCut="1"/>
+  <Memory targetBytes="1600000000" hostPercent="0" ownedMotionCacheKiB="2048"/>
+  <Goals temperatureC="0" powerW="11" measured="false"/>
+</P18RenderPolicy>

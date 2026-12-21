@@ -1,0 +1,1574 @@
+{
+  "run_id": "P18-FINAL-20261221-1413",
+  "heads": {
+    "client": "cc3f77d1c8abc5febaf6db1206dfc7ab41062aec",
+    "server": "5d0ef01394a0ec8510c05f943108b25941ff077f"
+  },
+  "counts": {
+    "reported_partial_evidence_intact": 89,
+    "not_run": 35,
+    "reported_pass_evidence_intact": 2,
+    "failed": 9
+  },
+  "summary": {
+    "P18_VERIFICATION.json": "c8ca664d8fec9a49d58aeb775688c66616b9ca227e8d9d0e0e10a1f6050bcd4d",
+    "server-readability.json": "753a7ea0b4f0cee9cc880377009ab60fd3314b22e8986770db0c23a86ab8eab1",
+    "client-readability.json": "308f4e02cbe6b8c695268a3733473c97b55f4b974e9d9da03dab656c40e3fee8"
+  },
+  "case_sources": {
+    "P18-G01": {
+      "environment": "Linux/JDK 21",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-wave1-lint-server.json",
+          "sha256": "d3b2be261c87c92d81a9cae6ed63917f691303a9343da8b05349dfbc30490021"
+        },
+        {
+          "path": "raw/current-cold-java.json",
+          "sha256": "da55a1eb1dc3f66343d99cdbfb8bbab5381301d1ca5ed0d4808e544f612b3a5f"
+        }
+      ]
+    },
+    "P18-G02": {
+      "environment": "回环浏览器、测试 JVM",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        }
+      ]
+    },
+    "P18-G03": {
+      "environment": "Linux 源码；Windows PE 交叉构建",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-ast.json",
+          "sha256": "62d88e71bbba7a063411b2afbf8e06155f20266cee62f39cc5f246188565836a"
+        }
+      ]
+    },
+    "P18-G04": {
+      "environment": "DXC/SPIR-V/MSL 源码",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shader-cross-build.json",
+          "sha256": "1a72a1c9d1dcbc6784f2efe54a851dd8d3191d05b56f97e7d3eec1740075ce93"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "P18-G05": {
+      "environment": "Linux 软件渲染/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-accessibility-display-proof.json",
+          "sha256": "f71ccf761c2c87db1a22cc4860da1f247906d31ec75b3556a13c31a825510954"
+        }
+      ]
+    },
+    "P18-G06": {
+      "environment": "Chromium 软件渲染工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-browser.json",
+          "sha256": "3879fa75184b2656c384aa3790a4f2b5639cf6e995b490c55e1b3f72dcd737cb"
+        }
+      ]
+    },
+    "P18-G07": {
+      "environment": "Chromium 软件渲染工坊",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-browser.json",
+          "sha256": "3879fa75184b2656c384aa3790a4f2b5639cf6e995b490c55e1b3f72dcd737cb"
+        }
+      ]
+    },
+    "P18-G08": {
+      "environment": "合法明文原表/静态比对",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-native-action-fidelity.json",
+          "sha256": "fe3ed3a3cccf7b27a7d64bfbb5e0fb34e24ad2376afd8f841a3fee157ad365a8"
+        }
+      ]
+    },
+    "P18-G09": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "P18-G10": {
+      "environment": "Linux 原生运行；Windows 交叉构建",
+      "verdict": "passed",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shore-world-proof.json",
+          "sha256": "9a4a30eab63ecd28b3455aa937588aba4b10b1dda864fac3b4a49c82aba27707"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "P18-G11": {
+      "environment": "Linux 原生运行；Windows 交叉构建",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shore-world-proof.json",
+          "sha256": "9a4a30eab63ecd28b3455aa937588aba4b10b1dda864fac3b4a49c82aba27707"
+        }
+      ]
+    },
+    "P18-G12": {
+      "environment": "Linux 自建几何/独立复算",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-prop-section-proof.json",
+          "sha256": "bfe12d55385746ac9efb8057eedd41ce03f3fd8388d67ea61f5da6fc6788a0f9"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "P18-G13": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "P18-G14": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "P18-G15": {
+      "environment": "Linux CPU/普通明文/独立 DDS",
+      "verdict": "passed",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-stream-proof.json",
+          "sha256": "5c18534236697622793af3c046f0d706ff08646797e1ccc22938f89f20170bcd"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "P18-G16": {
+      "environment": "Linux CPU/普通明文/独立 DDS",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-stream-proof.json",
+          "sha256": "5c18534236697622793af3c046f0d706ff08646797e1ccc22938f89f20170bcd"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "P18-G17": {
+      "environment": "受限路径不执行/无原客户端",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "P18-G18": {
+      "environment": "Java/SQLite/Chromium 原文图册",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-atlas-proof.json",
+          "sha256": "f3526a9c7918712555a1b212951b220cc84ab904ff5fb2f687933ab0ceeef6bb"
+        }
+      ]
+    },
+    "P18-G19": {
+      "environment": "Linux 原生摄影/独立展厅",
+      "verdict": "failed",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-camera-gallery-proof.json",
+          "sha256": "bf2b23d5aefbf1db82df8294a8d8ca94664c59cb14e8f14471a2e7101a6e8650"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "P18-G20": {
+      "environment": "自有 JVM、公开步态和软件画布",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-timebox-pose-proof.json",
+          "sha256": "d3142df35e76a6fb2f4a9c556741bc76181c49133bbea97fa9c803d47283b72d"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        },
+        {
+          "path": "raw/current-outstanding.json",
+          "sha256": "c744b8b59606dcc895b94ff134be5421df3e62ced35f7d5c5e45fc14b112d433"
+        }
+      ]
+    },
+    "P18-G21": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "P18-G22": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "P18-G23": {
+      "environment": "Linux/JVM/Lua、受控 SQLite",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-economy-stock-proof.json",
+          "sha256": "3b19753fc31b3aa87075e187a0e912a5ef97383d25bfbfef8be1fa5c5ad5fa18"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        },
+        {
+          "path": "raw/current-outstanding.json",
+          "sha256": "c744b8b59606dcc895b94ff134be5421df3e62ced35f7d5c5e45fc14b112d433"
+        }
+      ]
+    },
+    "P18-G24": {
+      "environment": "Linux/JVM/Lua、受控 SQLite",
+      "verdict": "failed",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-economy-stock-proof.json",
+          "sha256": "3b19753fc31b3aa87075e187a0e912a5ef97383d25bfbfef8be1fa5c5ad5fa18"
+        }
+      ]
+    },
+    "P18-G25": {
+      "environment": "测试回环 UDP/浏览器，不是互联网实战",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        }
+      ]
+    },
+    "P18-G26": {
+      "environment": "受限路径不执行/无原客户端",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "P18-G27": {
+      "environment": "Chromium 软件渲染工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-browser.json",
+          "sha256": "3879fa75184b2656c384aa3790a4f2b5639cf6e995b490c55e1b3f72dcd737cb"
+        }
+      ]
+    },
+    "P18-G28": {
+      "environment": "词库回读、隔离文件副本",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-locales.json",
+          "sha256": "1271c4a5c7ac4ab5fe9cd677b8da3366f96a604694f7990ac3d5802d42463659"
+        }
+      ]
+    },
+    "P18-G29": {
+      "environment": "Linux 源码；Windows PE 交叉构建",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-ast.json",
+          "sha256": "62d88e71bbba7a063411b2afbf8e06155f20266cee62f39cc5f246188565836a"
+        }
+      ]
+    },
+    "P18-G30": {
+      "environment": "Chromium 合成触摸/APK 交叉构建/Apple 静态",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-touch-runtime-v2-browser.json",
+          "sha256": "0120c6f62aac2da00c1c62247a3fca72c14e551c4875a30f1957ca6ed738b842"
+        }
+      ]
+    },
+    "P18-G31": {
+      "environment": "两仓 Git 源码/Tree-sitter/PowerShell AST",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-wave1-lint-server.json",
+          "sha256": "d3b2be261c87c92d81a9cae6ed63917f691303a9343da8b05349dfbc30490021"
+        }
+      ]
+    },
+    "P18-G32": {
+      "environment": "独立工作副本/本机冷备；未在 Windows 执行",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-data-only-install.json",
+          "sha256": "10010a387c56f94a6112393e42f20ce0550eeccdc576856f3bab67d31a8dc078"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "P18-G33": {
+      "environment": "两仓 Git 源码/Tree-sitter/PowerShell AST",
+      "verdict": "failed",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-wave1-lint-server.json",
+          "sha256": "d3b2be261c87c92d81a9cae6ed63917f691303a9343da8b05349dfbc30490021"
+        }
+      ]
+    },
+    "P18-G34": {
+      "environment": "两仓 Git 源码/Tree-sitter/PowerShell AST",
+      "verdict": "failed",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-wave1-lint-server.json",
+          "sha256": "d3b2be261c87c92d81a9cae6ed63917f691303a9343da8b05349dfbc30490021"
+        }
+      ]
+    },
+    "P18-G35": {
+      "environment": "Git 历史与本机 CLI",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-script-entry-compat.json",
+          "sha256": "e238f6e544496c077bccae5e3dee3e9ed9f8696a917b13b803c377cb47aef11a"
+        }
+      ]
+    },
+    "P18-G36": {
+      "environment": "软件 Vulkan；无物理 GPU",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-radiance-vulkan-witness.json",
+          "sha256": "bd326a0c95bad4bd011ec971c2ef3eec60900d515098bd736d7a577b558e4cc3"
+        }
+      ]
+    },
+    "P18-G37": {
+      "environment": "软件 Vulkan；无物理 GPU",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-froxel-vulkan-witness.json",
+          "sha256": "39c0cc47c817e9e2f4593fcdb11bb12caf55f7b2b2156667526166f9496504f7"
+        }
+      ]
+    },
+    "P18-G38": {
+      "environment": "合法明文原表/静态比对",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-native-action-fidelity.json",
+          "sha256": "fe3ed3a3cccf7b27a7d64bfbb5e0fb34e24ad2376afd8f841a3fee157ad365a8"
+        }
+      ]
+    },
+    "P18-G39": {
+      "environment": "三维数值与软件 Vulkan",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-sixway-flow-witness.json",
+          "sha256": "e817fedcf9e01f567e5586862e33acc8903a57a7c035fdba070d202e608227d2"
+        }
+      ]
+    },
+    "P18-G40": {
+      "environment": "三维数值与软件 Vulkan",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-sixway-flow-witness.json",
+          "sha256": "e817fedcf9e01f567e5586862e33acc8903a57a7c035fdba070d202e608227d2"
+        }
+      ]
+    },
+    "P18-G41": {
+      "environment": "公开动作标记/独立跨构与 Linux 实跑",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-motion-room-proof.json",
+          "sha256": "d5435c0f81a7efd6fa0364a2f3afd20d0f01beb12caca9e2ae4a793a9c96b987"
+        }
+      ]
+    },
+    "P18-G42": {
+      "environment": "合法明文原表/静态比对",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-native-action-fidelity.json",
+          "sha256": "fe3ed3a3cccf7b27a7d64bfbb5e0fb34e24ad2376afd8f841a3fee157ad365a8"
+        }
+      ]
+    },
+    "P18-G43": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "P18-G44": {
+      "environment": "Java/SQLite/Chromium 原文图册",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-atlas-proof.json",
+          "sha256": "f3526a9c7918712555a1b212951b220cc84ab904ff5fb2f687933ab0ceeef6bb"
+        }
+      ]
+    },
+    "P18-G45": {
+      "environment": "合成四轨及真实独立道场、FFmpeg/Chromium",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-replay-archive-proof.json",
+          "sha256": "df3ccc3be1df6152676ae2752a349884d4999c93047b613b60bf779c6c274afc"
+        }
+      ]
+    },
+    "P18-G46": {
+      "environment": "合成四轨及真实独立道场、FFmpeg/Chromium",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-replay-archive-proof.json",
+          "sha256": "df3ccc3be1df6152676ae2752a349884d4999c93047b613b60bf779c6c274afc"
+        }
+      ]
+    },
+    "P18-G47": {
+      "environment": "明文物品/技能原表及合成练习者",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-build-guide-stock-proof.json",
+          "sha256": "860d463666fcb54bc3931e4d9b02964ee18d82dc4d0bcb6a9fb5c7572f138891"
+        }
+      ]
+    },
+    "P18-G48": {
+      "environment": "明文物品/技能原表及合成练习者",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-build-guide-stock-proof.json",
+          "sha256": "860d463666fcb54bc3931e4d9b02964ee18d82dc4d0bcb6a9fb5c7572f138891"
+        }
+      ]
+    },
+    "P18-G49": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "P18-G50": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "P18-G51": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "P18-G52": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "P18-G53": {
+      "environment": "Linux x86-64 及 QEMU i386 ELF",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-job-arena-proof.json",
+          "sha256": "eeba39470e04b0a972715eb0e9e5bd8448aa52eddc821102bc99de9c7039cee9"
+        }
+      ]
+    },
+    "P18-G54": {
+      "environment": "Linux Chromium/Java/软件 Vulkan",
+      "verdict": "failed",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "P18-G55": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "P18-G56": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "P18-G57": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "P18-G58": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "P18-G59": {
+      "environment": "普通原表、合成角色/隔离库",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-endgame-domain-parity.json",
+          "sha256": "cb8064e70255b430e0ac4e514c03217620b3f50b8c56a89f353af1bb1fb0b1a0"
+        }
+      ]
+    },
+    "P18-G60": {
+      "environment": "4 个回环端点/私有合成云档/工程备份",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-room-and-save-vault-proof.json",
+          "sha256": "8cfb8315449b65e41d8567e054b23be3c3284a0bbd8c8cdb24bb5604b5f9d45c"
+        }
+      ]
+    },
+    "S01": {
+      "environment": "独立工作副本/本机冷备；未在 Windows 执行",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-data-only-install.json",
+          "sha256": "10010a387c56f94a6112393e42f20ce0550eeccdc576856f3bab67d31a8dc078"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "S02": {
+      "environment": "回环浏览器、测试 JVM",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        }
+      ]
+    },
+    "S03": {
+      "environment": "Linux 源码；Windows PE 交叉构建",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-ast.json",
+          "sha256": "62d88e71bbba7a063411b2afbf8e06155f20266cee62f39cc5f246188565836a"
+        }
+      ]
+    },
+    "S04": {
+      "environment": "软件 Vulkan；无物理 GPU",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-radiance-vulkan-witness.json",
+          "sha256": "bd326a0c95bad4bd011ec971c2ef3eec60900d515098bd736d7a577b558e4cc3"
+        }
+      ]
+    },
+    "S05": {
+      "environment": "Java/SQLite/Chromium 原文图册",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-atlas-proof.json",
+          "sha256": "f3526a9c7918712555a1b212951b220cc84ab904ff5fb2f687933ab0ceeef6bb"
+        }
+      ]
+    },
+    "S06": {
+      "environment": "Chromium 软件渲染工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-browser.json",
+          "sha256": "3879fa75184b2656c384aa3790a4f2b5639cf6e995b490c55e1b3f72dcd737cb"
+        }
+      ]
+    },
+    "S07": {
+      "environment": "Linux 原生运行；Windows 交叉构建",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shore-world-proof.json",
+          "sha256": "9a4a30eab63ecd28b3455aa937588aba4b10b1dda864fac3b4a49c82aba27707"
+        }
+      ]
+    },
+    "S08": {
+      "environment": "自有 JVM、公开步态和软件画布",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-timebox-pose-proof.json",
+          "sha256": "d3142df35e76a6fb2f4a9c556741bc76181c49133bbea97fa9c803d47283b72d"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        },
+        {
+          "path": "raw/current-outstanding.json",
+          "sha256": "c744b8b59606dcc895b94ff134be5421df3e62ced35f7d5c5e45fc14b112d433"
+        }
+      ]
+    },
+    "S09": {
+      "environment": "Linux 原生运行；Windows 交叉构建",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shore-world-proof.json",
+          "sha256": "9a4a30eab63ecd28b3455aa937588aba4b10b1dda864fac3b4a49c82aba27707"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S10": {
+      "environment": "Linux 原生运行；Windows 交叉构建",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shore-world-proof.json",
+          "sha256": "9a4a30eab63ecd28b3455aa937588aba4b10b1dda864fac3b4a49c82aba27707"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S11": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S12": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S13": {
+      "environment": "Linux 原生运行；Windows 交叉构建",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-shore-world-proof.json",
+          "sha256": "9a4a30eab63ecd28b3455aa937588aba4b10b1dda864fac3b4a49c82aba27707"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S14": {
+      "environment": "Linux 自建几何/独立复算",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-prop-section-proof.json",
+          "sha256": "bfe12d55385746ac9efb8057eedd41ce03f3fd8388d67ea61f5da6fc6788a0f9"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S15": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "S16": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "S17": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "S18": {
+      "environment": "Linux CPU/普通明文/独立 DDS",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-stream-proof.json",
+          "sha256": "5c18534236697622793af3c046f0d706ff08646797e1ccc22938f89f20170bcd"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S19": {
+      "environment": "受限路径不执行/无原客户端",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S20": {
+      "environment": "Linux 原生摄影/独立展厅",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-camera-gallery-proof.json",
+          "sha256": "bf2b23d5aefbf1db82df8294a8d8ca94664c59cb14e8f14471a2e7101a6e8650"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S21": {
+      "environment": "Linux 原生摄影/独立展厅",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-camera-gallery-proof.json",
+          "sha256": "bf2b23d5aefbf1db82df8294a8d8ca94664c59cb14e8f14471a2e7101a6e8650"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S22": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S23": {
+      "environment": "自有 JVM、公开步态和软件画布",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-timebox-pose-proof.json",
+          "sha256": "d3142df35e76a6fb2f4a9c556741bc76181c49133bbea97fa9c803d47283b72d"
+        },
+        {
+          "path": "raw/current-numerical.json",
+          "sha256": "83ea710f5d6bb759981ae6e8ed03f1ef3b0bf3caf8541587ead73ef97d2c0561"
+        }
+      ]
+    },
+    "S24": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S25": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S26": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S27": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S28": {
+      "environment": "原文目录/合成远征时钟",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-pet-native-clock-proof.json",
+          "sha256": "bbe9091120b8e0d5cacd6b2570a1a597de21a1a4f6b28d6c9c4c18edfa66ce48"
+        }
+      ]
+    },
+    "S29": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S30": {
+      "environment": "Linux/JVM/Lua、受控 SQLite",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-economy-stock-proof.json",
+          "sha256": "3b19753fc31b3aa87075e187a0e912a5ef97383d25bfbfef8be1fa5c5ad5fa18"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "S31": {
+      "environment": "普通原表、合成角色/隔离库",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-endgame-domain-parity.json",
+          "sha256": "cb8064e70255b430e0ac4e514c03217620b3f50b8c56a89f353af1bb1fb0b1a0"
+        }
+      ]
+    },
+    "S32": {
+      "environment": "没有该场景的运行环境或证据",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S33": {
+      "environment": "Linux/JVM/Lua、受控 SQLite",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-economy-stock-proof.json",
+          "sha256": "3b19753fc31b3aa87075e187a0e912a5ef97383d25bfbfef8be1fa5c5ad5fa18"
+        }
+      ]
+    },
+    "S34": {
+      "environment": "Linux 软件渲染/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-accessibility-display-proof.json",
+          "sha256": "f71ccf761c2c87db1a22cc4860da1f247906d31ec75b3556a13c31a825510954"
+        }
+      ]
+    },
+    "S35": {
+      "environment": "合法明文原表/静态比对",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-native-action-fidelity.json",
+          "sha256": "fe3ed3a3cccf7b27a7d64bfbb5e0fb34e24ad2376afd8f841a3fee157ad365a8"
+        }
+      ]
+    },
+    "S36": {
+      "environment": "Linux/JVM/Lua、受控 SQLite",
+      "verdict": "failed",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-economy-stock-proof.json",
+          "sha256": "3b19753fc31b3aa87075e187a0e912a5ef97383d25bfbfef8be1fa5c5ad5fa18"
+        }
+      ]
+    },
+    "S37": {
+      "environment": "测试回环 UDP/浏览器，不是互联网实战",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        }
+      ]
+    },
+    "S38": {
+      "environment": "测试回环 UDP/浏览器，不是互联网实战",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        }
+      ]
+    },
+    "S39": {
+      "environment": "受限路径不执行/无原客户端",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": []
+    },
+    "S40": {
+      "environment": "回环浏览器、测试 JVM",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "S41": {
+      "environment": "Chromium 软件渲染工坊",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-browser.json",
+          "sha256": "3879fa75184b2656c384aa3790a4f2b5639cf6e995b490c55e1b3f72dcd737cb"
+        }
+      ]
+    },
+    "S42": {
+      "environment": "词库回读、隔离文件副本",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-locales.json",
+          "sha256": "1271c4a5c7ac4ab5fe9cd677b8da3366f96a604694f7990ac3d5802d42463659"
+        }
+      ]
+    },
+    "S43": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S44": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S45": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S46": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S47": {
+      "environment": "Chromium 合成触摸/APK 交叉构建/Apple 静态",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-touch-runtime-v2-browser.json",
+          "sha256": "0120c6f62aac2da00c1c62247a3fca72c14e551c4875a30f1957ca6ed738b842"
+        }
+      ]
+    },
+    "S48": {
+      "environment": "独立工作副本/本机冷备；未在 Windows 执行",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-data-only-install.json",
+          "sha256": "10010a387c56f94a6112393e42f20ce0550eeccdc576856f3bab67d31a8dc078"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "S49": {
+      "environment": "两仓 Git 源码/Tree-sitter/PowerShell AST",
+      "verdict": "failed",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-wave1-lint-server.json",
+          "sha256": "d3b2be261c87c92d81a9cae6ed63917f691303a9343da8b05349dfbc30490021"
+        }
+      ]
+    },
+    "S50": {
+      "environment": "Linux 源码；Windows PE 交叉构建",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-workshop-ast.json",
+          "sha256": "62d88e71bbba7a063411b2afbf8e06155f20266cee62f39cc5f246188565836a"
+        }
+      ]
+    },
+    "S51": {
+      "environment": "Git 历史与本机 CLI",
+      "verdict": "failed",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-script-entry-compat.json",
+          "sha256": "e238f6e544496c077bccae5e3dee3e9ed9f8696a917b13b803c377cb47aef11a"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "S52": {
+      "environment": "软件 Vulkan；无物理 GPU",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-radiance-vulkan-witness.json",
+          "sha256": "bd326a0c95bad4bd011ec971c2ef3eec60900d515098bd736d7a577b558e4cc3"
+        }
+      ]
+    },
+    "S53": {
+      "environment": "软件 Vulkan；无物理 GPU",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-froxel-vulkan-witness.json",
+          "sha256": "39c0cc47c817e9e2f4593fcdb11bb12caf55f7b2b2156667526166f9496504f7"
+        }
+      ]
+    },
+    "S54": {
+      "environment": "三维数值与软件 Vulkan",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-sixway-flow-witness.json",
+          "sha256": "e817fedcf9e01f567e5586862e33acc8903a57a7c035fdba070d202e608227d2"
+        }
+      ]
+    },
+    "S55": {
+      "environment": "公开动作标记/独立跨构与 Linux 实跑",
+      "verdict": "partial",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-motion-room-proof.json",
+          "sha256": "d5435c0f81a7efd6fa0364a2f3afd20d0f01beb12caca9e2ae4a793a9c96b987"
+        },
+        {
+          "path": "raw/current-outstanding.json",
+          "sha256": "c744b8b59606dcc895b94ff134be5421df3e62ced35f7d5c5e45fc14b112d433"
+        }
+      ]
+    },
+    "S56": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S57": {
+      "environment": "Java/SQLite/Chromium 原文图册",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-stage-atlas-proof.json",
+          "sha256": "f3526a9c7918712555a1b212951b220cc84ab904ff5fb2f687933ab0ceeef6bb"
+        }
+      ]
+    },
+    "S58": {
+      "environment": "合成四轨及真实独立道场、FFmpeg/Chromium",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-replay-archive-proof.json",
+          "sha256": "df3ccc3be1df6152676ae2752a349884d4999c93047b613b60bf779c6c274afc"
+        }
+      ]
+    },
+    "S59": {
+      "environment": "合成四轨及真实独立道场、FFmpeg/Chromium",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-replay-archive-proof.json",
+          "sha256": "df3ccc3be1df6152676ae2752a349884d4999c93047b613b60bf779c6c274afc"
+        }
+      ]
+    },
+    "S60": {
+      "environment": "明文物品/技能原表及合成练习者",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-build-guide-stock-proof.json",
+          "sha256": "860d463666fcb54bc3931e4d9b02964ee18d82dc4d0bcb6a9fb5c7572f138891"
+        }
+      ]
+    },
+    "S61": {
+      "environment": "明文物品/技能原表及合成练习者",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-build-guide-stock-proof.json",
+          "sha256": "860d463666fcb54bc3931e4d9b02964ee18d82dc4d0bcb6a9fb5c7572f138891"
+        }
+      ]
+    },
+    "S62": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S63": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S64": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S65": {
+      "environment": "实体设备 0/16；不可外推",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-device-tier-policy.json",
+          "sha256": "88f71e153cb03f7b041706a5b2633642da2b61f5ecc53b939c8ee1d9f9232f02"
+        }
+      ]
+    },
+    "S66": {
+      "environment": "Chromium 合成触摸/APK 交叉构建/Apple 静态",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-touch-runtime-v2-browser.json",
+          "sha256": "0120c6f62aac2da00c1c62247a3fca72c14e551c4875a30f1957ca6ed738b842"
+        }
+      ]
+    },
+    "S67": {
+      "environment": "Linux x86-64 及 QEMU i386 ELF",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-job-arena-proof.json",
+          "sha256": "eeba39470e04b0a972715eb0e9e5bd8448aa52eddc821102bc99de9c7039cee9"
+        }
+      ]
+    },
+    "S68": {
+      "environment": "Linux Chromium/Java/软件 Vulkan",
+      "verdict": "failed",
+      "method": "读取同轮实际运行产物；同时对阶段记录按原字节复核。",
+      "artifacts": [
+        {
+          "path": "raw/prior-perf-hud-proof.json",
+          "sha256": "e895e32d6c02da8d8e0bbacfcab6208aa51f803b1adfab8ce9592c5c684991f4"
+        },
+        {
+          "path": "raw/current-business.json",
+          "sha256": "556fbd4f9da3e9455b8a24d8f9ebbb9c8e040314339650fe9a1bd4c1eb211e42"
+        }
+      ]
+    },
+    "S69": {
+      "environment": "自有音频桥、WAV、工坊",
+      "verdict": "not_run",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-acoustic-room-proof.json",
+          "sha256": "bd1a13bc95ff671d2f0bbd791b9f39863a5fb3764d475f5175f2ec551f18e8ce"
+        }
+      ]
+    },
+    "S70": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S71": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S72": {
+      "environment": "真实 20 Hz 独立教学房/浏览器",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-dojo-sparring-owner.json",
+          "sha256": "28523846bf08e924b48b591f14876ef5879e5f24765c89635ee6a87bc99e9f16"
+        }
+      ]
+    },
+    "S73": {
+      "environment": "普通原表、合成角色/隔离库",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-endgame-domain-parity.json",
+          "sha256": "cb8064e70255b430e0ac4e514c03217620b3f50b8c56a89f353af1bb1fb0b1a0"
+        }
+      ]
+    },
+    "S74": {
+      "environment": "4 个公开样音/手工十二形；非原全库",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-voice-viseme-reference.json",
+          "sha256": "eccbb91868a82d075aeb45bc1af132e4ce0e2675034e81751888a99c711c0bd0"
+        }
+      ]
+    },
+    "S75": {
+      "environment": "4 个回环端点/私有合成云档/工程备份",
+      "verdict": "partial",
+      "method": "本轮按文件摘要复核已归档的既有阶段证据；没有将原客户端场景在此次重新运行。",
+      "artifacts": [
+        {
+          "path": "raw/prior-room-and-save-vault-proof.json",
+          "sha256": "8cfb8315449b65e41d8567e054b23be3c3284a0bbd8c8cdb24bb5604b5f9d45c"
+        }
+      ]
+    }
+  }
+}

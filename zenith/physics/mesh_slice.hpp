@@ -4,7 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】点位、半边和属性一同插值，切线正交化不得改变共享顶点的拓扑身份。
 #pragma once
 #include "../../engine_physics_next/zenith_bridge.h"
-#include "cap_loops.hpp"
+#include "mesh_section_policy.hpp"
 
 namespace zenith::mesh
 {
@@ -155,7 +155,10 @@ struct Cutter
     Vector origin{};
     Output &out;
 
-    explicit Cutter(Output &target) : out(target)
+    bool consistent;
+    SectionRange range;
+
+    explicit Cutter(Output &target, bool v2 = false) : out(target), consistent(v2)
     {
         out.perturbed = 0;
     }
@@ -174,6 +177,10 @@ struct Cutter
         const double offset = plane[3] / normal.norm();
         origin = load(points[0].xyz);
         distance.reserve(points.size());
+        if (consistent)
+        {
+            return range.classify(points, plane, distance, out.perturbed, valid);
+        }
         for (const auto &point : points)
         {
             if (!valid(point))
@@ -261,7 +268,7 @@ struct Cutter
 
     bool seal()
     {
-        if (!cover.close(next))
+        if (!cover.close(next, [&](const Loop &rim) { return consistent && convexFan(cover, rim, pool); }))
         {
             return false;
         }
@@ -289,6 +296,10 @@ struct Cutter
         if (!(out.original > 0))
         {
             return -1;
+        }
+        if (consistent && !(range.positive && range.negative))
+        {
+            return -2;
         }
         const auto hint = points.size() + std::min(points.size(), faces.size());
         pool.reserve(hint);

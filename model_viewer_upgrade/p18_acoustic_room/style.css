@@ -1,0 +1,75 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.58 system-ui;
+  color: #eee9e6;
+  background: #17161c;
+}
+main {
+  max-width: 840px;
+  margin: 2.1rem auto;
+  padding: 0 1.2rem;
+}
+a {
+  color: #f8b286;
+}
+h1 {
+  font-size: clamp(2.1rem, 6vw, 4rem);
+  line-height: 1.05;
+  margin: 0.6rem 0 1rem;
+}
+.kicker {
+  margin-top: 2.4rem;
+  font-family: monospace;
+  letter-spacing: 0.22em;
+  color: #f1b17e;
+}
+.lede,
+small {
+  color: #c7bec0;
+}
+section {
+  margin: 1rem 0;
+  border: 1px solid #51464b;
+  border-radius: 12px;
+  background: #242025;
+  padding: 1rem;
+}
+button,
+select {
+  font: inherit;
+  color: #f7efda;
+  background: #3d313b;
+  border: 1px solid #76636a;
+  border-radius: 6px;
+  padding: 0.32em 0.62em;
+  margin: 0.2em;
+}
+button:disabled {
+  opacity: 0.45;
+}
+audio {
+  display: block;
+  width: 100%;
+  margin: 0.8rem 0;
+}
+output {
+  color: #ffe4c2;
+}
+canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #1b1920;
+  border-radius: 7px;
+  margin: 0.65rem 0;
+}
+input {
+  vertical-align: middle;
+}
+#pct {
+  display: inline-block;
+  min-width: 3em;
+}
+#status {
+  color: #a3dcce;
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>上一拍 · 倒带练习室</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <div>
+        <small>AETHER WORKSHOP / STUDY 11</small>
+        <h1>回到上一拍。</h1>
+      </div>
+      <a href="/zenith">返回工坊 ↗</a>
+    </header>
+    <p>
+      这是单独的 60 Hz
+      双席练习，不是联机对局。亮色是当前分叉，半透明虚线是本机保存的旧走位。
+    </p>
+    <section class="area">
+      <article>
+        <h2>本地时间轴</h2>
+        <canvas
+          id="arena"
+          width="580"
+          height="300"
+          aria-label="俯视双席练习场，叠加自有幽灵"
+        ></canvas>
+        <p id="clock" role="status">等待练习时钟…</p>
+        <div class="pad">
+          <button data-move="-1,0">←</button><button data-move="0,-1">↑</button
+          ><button data-move="0,1">↓</button><button data-move="1,0">→</button
+          ><button data-action="guard">格挡</button
+          ><button data-action="practice">练习动作</button
+          ><button data-action="dodge">闪避</button>
+        </div>
+        <form>
+          <label
+            >本地命令
+            <input
+              id="command"
+              value="/rewind 3"
+              autocomplete="off"
+              maxlength="64" /></label
+          ><button>执行</button>
+        </form>
+        <p id="reply" role="status">
+          /dojo 开新房；/rewind 1–10；/ghost save 名称；/ghost play
+          名称。名称已用不会覆盖。
+        </p>
+      </article>
+      <article>
+        <h2>双足贴地观察</h2>
+        <canvas
+          id="rig"
+          width="420"
+          height="300"
+          aria-label="显示实测步态标记和自有 IK 解，不是医学影像"
+        ></canvas
+        ><label
+          >原创地表
+          <select id="surface">
+            <option value="ramp">坡面</option>
+            <option value="steps">台阶</option>
+            <option value="flat">平地</option>
+          </select></label
+        ><label
+          >观测帧 <input id="row" type="range" min="0" max="0" value="0"
+        /></label>
+        <p id="foot-text" role="status">等待授权的本机公开步态源…</p>
+      </article>
+    </section>
+    <p class="note">
+      WASD / 方向键移动；离开页面松开方向，2
+      秒无人查看则暂停。浅灰为源标记，暖色为展示层求解；低跟标记不等于测力板测到的足底接触。右上角头肩示意使用作者设定的
+      85 bpm 与可重复视线，不是对人的测量。此处不会写回任何角色或技能窗口。
+    </p>
+  </main>
+  <script type="module" src="room.js"></script>
+</html>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T14" label="旗舰移动 Snapdragon 8 / Dimensity 9000 系" targetOnly="true">
+  <Display caps="60,90,120" physicsHints="60,120"/>
+  <Render apiPreferences="vulkan1.3,vulkan1.2,gles3.2" scaleLowPct="77" scaleHighPct="85" particles="64" giCascades="2" volume="medium" mipCut="1"/>
+  <Memory targetBytes="2200000000" hostPercent="0" ownedMotionCacheKiB="4096"/>
+  <Goals temperatureC="38" powerW="0" measured="false"/>
+</P18RenderPolicy>

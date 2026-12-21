@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T01" label="2012 年级别低内存旧本" targetOnly="true">
+  <Display caps="30" physicsHints="30"/>
+  <Render apiPreferences="d3d9" scaleLowPct="50" scaleHighPct="50" particles="32" giCascades="0" volume="off" mipCut="2"/>
+  <Memory targetBytes="900000000" hostPercent="0" ownedMotionCacheKiB="1024"/>
+  <Goals temperatureC="60" powerW="0" measured="false"/>
+</P18RenderPolicy>

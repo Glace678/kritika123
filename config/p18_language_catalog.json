@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "locales": {
+    "de-DE": {
+      "archive": {
+        "name": "kritika_l10n_de-DE.zip",
+        "bytes": 6724368,
+        "sha256": "3ca4dd4aa879110c61d65bf36b4716dd6c7559768e34003f75de01cb3c179bb4"
+      },
+      "font": {
+        "name": "FontConfig_de-DE.txt",
+        "bytes": 58870398,
+        "sha256": "bd77b3641897bda21778a1e731d90581ff3ccc782d48438d85301623a038e7d0"
+      },
+      "items": {
+        "name": "ItemName_de-de",
+        "bytes": 2174976,
+        "sha256": "73e1cffa6b0ebcbed2d89cc2bd584aedaa8a799254fea02142ec89d98194a84e"
+      }
+    },
+    "en-EN": {
+      "archive": {
+        "name": "kritika_l10n_en-EN.zip",
+        "bytes": 6283648,
+        "sha256": "550f1c069ad5f6324e8d41511b5ed34d6534a6745d652f0f5258dfcb50f363f6"
+      },
+      "font": {
+        "name": "FontConfig_en-EN.txt",
+        "bytes": 55358936,
+        "sha256": "20702c361b0230850f74074a4b4b8c33fba7013488f7d6230cc59ec426ce7714"
+      },
+      "items": {
+        "name": "ItemName_en-en",
+        "bytes": 2072576,
+        "sha256": "dc0b4c8d106f8cea5a97fb73832f0a8f8467c0b1fb2eba468f838c36631a5284"
+      }
+    },
+    "es-ES": {
+      "archive": {
+        "name": "kritika_l10n_es-ES.zip",
+        "bytes": 6357640,
+        "sha256": "4ab76453c9c03103a0374234b0fe41f5f0105d5dd5f7eb7df668ffd4f1c76670"
+      },
+      "font": {
+        "name": "FontConfig_es-ES.txt",
+        "bytes": 58594593,
+        "sha256": "989af7265d628ae41858ce6644c226670256c3a22376930e4434967e120e5ff7"
+      },
+      "items": {
+        "name": "ItemName_es-es",
+        "bytes": 2244608,
+        "sha256": "0e415a3eb7eef37c562ce3b1c448bcec032c78403f8401bf1bccbf08c0b269dc"
+      }
+    },
+    "fr-FR": {
+      "archive": {
+        "name": "kritika_l10n_fr-FR.zip",
+        "bytes": 6522075,
+        "sha256": "4b051cdda8d5f83954a8e811127a868ae545f0d698e4113bad988cd99404d766"
+      },
+      "font": {
+        "name": "FontConfig_fr-FR.txt",
+        "bytes": 60363615,
+        "sha256": "2900709b037442daf474c3e67e7e861d4d8cfcb9fda0241c18729cfc0b01f4ea"
+      },
+      "items": {
+        "name": "ItemName_fr-fr",
+        "bytes": 2220032,
+        "sha256": "01614264deb8009b36dab9ae5aef3c8918427bf11504e9043f20e87ed964ab27"
+      }
+    },
+    "id-ID": {
+      "archive": {
+        "name": "kritika_l10n_id-ID.zip",
+        "bytes": 6202485,
+        "sha256": "bf9d5c82307d1c0dd162bf63884ccaf3452f7b7ea60e7724e274fbe81bd9787b"
+      },
+      "font": {
+        "name": "FontConfig_id-ID.txt",
+        "bytes": 57768298,
+        "sha256": "ca460f149e2b46ccde94a2af5e4cfa92b1cb28a6f86b2efbefbca39ec6429f4d"
+      },
+      "items": {
+        "name": "ItemName_id-id",
+        "bytes": 2117632,
+        "sha256": "358a543a616283f914bc4ef31d9a4a43e07e28c943c337a48f3cc6c832f8511b"
+      }
+    },
+    "it-IT": {
+      "archive": {
+        "name": "kritika_l10n_it-IT.zip",
+        "bytes": 6531176,
+        "sha256": "5e7ce4dece00aa6799dea3772772ef5344428d5ed8d38e1d7488d45d5fcdfbfd"
+      },
+      "font": {
+        "name": "FontConfig_it-IT.txt",
+        "bytes": 59353470,
+        "sha256": "e88a554182f0fe70a66652103c914dcdbef46f69cc20dfa9f6ebd0e6d684123e"
+      },
+      "items": {
+        "name": "ItemName_it-it",
+        "bytes": 2236416,
+        "sha256": "943f1798fd849af13d9a5c8e6831897be2032b1aa4aa07204ccccaa812719e8a"
+      }
+    },
+    "ja-JP": {
+      "archive": {
+        "name": "kritika_l10n_ja-JP.zip",
+        "bytes": 6906700,
+        "sha256": "aec138cb91b3f5aad1d4faa7e2f64fbfd5ec188f5357cd956a44f4681fb396bb"
+      },
+      "font": {
+        "name": "FontConfig_ja-JP.txt",
+        "bytes": 63097591,
+        "sha256": "951cec49f665786cd4a1ccfe80e282e4c6fb49b4c931cc29a512be2aec88ed80"
+      },
+      "items": {
+        "name": "ItemName_ja-jp",
+        "bytes": 2326528,
+        "sha256": "f13033675be10cb69adcc6a37137364bdba39bb5649bf2b7ed78d888a46d1409"
+      }
+    },
+    "ko-KR": {
+      "archive": {
+        "name": "kritika_l10n_ko-KR.zip",
+        "bytes": 6641922,
+        "sha256": "49ac810d38e90a5bea972ed4f76f24bc6f7be8d1e35cfaf1d78e55e1ec189de8"
+      },
+      "font": {
+        "name": "FontConfig_ko-KR.txt",
+        "bytes": 60875094,
+        "sha256": "277fa1e4f3ef473cd53f009d43a089db7a7cadbef1c18a7a7b0e3be8c9dbb676"
+      },
+      "items": {
+        "name": "ItemName_ko-kr",
+        "bytes": 2179072,
+        "sha256": "253fb3a6de3b16076517dd569dbb12354ff5c90c38ab5fb66cb0214396987382"
+      }
+    },
+    "pl-PL": {
+      "archive": {
+        "name": "kritika_l10n_pl-PL.zip",
+        "bytes": 6705468,
+        "sha256": "ca19b4d03ab95b20902c84bc41a16c1db233cf4ef0081044760d4f503d63912d"
+      },
+      "font": {
+        "name": "FontConfig_pl-PL.txt",
+        "bytes": 58278447,
+        "sha256": "9acecd5ab5040d33bd35bde06d2dcc113e6f298b957ffd4ccd302de94d283b1a"
+      },
+      "items": {
+        "name": "ItemName_pl-pl",
+        "bytes": 2273280,
+        "sha256": "4bfd51bfa6db34f9e17f95695041cbbd7d677d707720ae64a9f1f7bf0c60557b"
+      }
+    },
+    "pt-BR": {
+      "archive": {
+        "name": "kritika_l10n_pt-BR.zip",
+        "bytes": 6478352,
+        "sha256": "6cb050fccbfbf12e9a62f9aaa2a7defdbeeb109892a4c391b654e930e2d3bc6e"
+      },
+      "font": {
+        "name": "FontConfig_pt-BR.txt",
+        "bytes": 59308786,
+        "sha256": "27fbc29ea52d96277be7f2c542e0b755e8833d0120ed7956ba2a175ae93e95ea"
+      },
+      "items": {
+        "name": "ItemName_pt-br",
+        "bytes": 2215936,
+        "sha256": "e2d65e2bdc7cdec0b81f862cca0ed9a3747af8552f9137e4d4158fadedbc49eb"
+      }
+    },
+    "ru-RU": {
+      "archive": {
+        "name": "kritika_l10n_ru-RU.zip",
+        "bytes": 4727402,
+        "sha256": "c2127b928e9230581324b5eecbf8f542c10fb567f691b15af05d3ceb9ff7f597"
+      },
+      "font": {
+        "name": "FontConfig_ru-RU.txt",
+        "bytes": 76109812,
+        "sha256": "c4483ca7b6870ce9133d13aec1a2c3f587459a340fc734ce2448cd7e1a97635b"
+      },
+      "items": {
+        "name": "ItemName_ru-ru",
+        "bytes": 2166784,
+        "sha256": "a1f9b30f7cfb23702ad0c0e23de300a84bfa61daa11aff5083a14760c844d5dd"
+      }
+    },
+    "th-TH": {
+      "archive": {
+        "name": "kritika_l10n_th-TH.zip",
+        "bytes": 4651429,
+        "sha256": "7abb9271d48068ddf63f212654a19ebc77f788cda848566c82733f64700d307f"
+      },
+      "font": {
+        "name": "FontConfig_th-TH.txt",
+        "bytes": 97722364,
+        "sha256": "886926e7e165bb147e00e0c70a2c52b107bc91f35cab295f6ae9f105f23ebefd"
+      },
+      "items": {
+        "name": "ItemName_th-th",
+        "bytes": 3399680,
+        "sha256": "76578c53c3b450ec03f2902b24b49630dffc7f6eba4d2d5dfd6f31753412de82"
+      }
+    },
+    "tr-TR": {
+      "archive": {
+        "name": "kritika_l10n_tr-TR.zip",
+        "bytes": 6496184,
+        "sha256": "1b1d6e4f91d77abc3f2ad3dea06624df0630f51d373e0b8cc38629ec66562e5e"
+      },
+      "font": {
+        "name": "FontConfig_tr-TR.txt",
+        "bytes": 58832224,
+        "sha256": "c0816900a5696581f991c37b5e38596990be924d85354e2c4c03de8c932538f4"
+      },
+      "items": {
+        "name": "ItemName_tr-tr",
+        "bytes": 2179072,
+        "sha256": "6253396debe77bcc5ad80f1d5fe05c57042e64264af0d5a32d5494d32eb93c69"
+      }
+    },
+    "vi-VN": {
+      "archive": {
+        "name": "kritika_l10n_vi-VN.zip",
+        "bytes": 6837044,
+        "sha256": "3bb723b83a0a5f85069594561c9b6ede78707ed8f36f8476c0697c88fa4376f5"
+      },
+      "font": {
+        "name": "FontConfig_vi-VN.txt",
+        "bytes": 64648795,
+        "sha256": "9eea11354eea3f3653c3e5be8e6385ea8f3c03448e01c5cf028f56ba2f02913c"
+      },
+      "items": {
+        "name": "ItemName_vi-vn",
+        "bytes": 2318336,
+        "sha256": "fc8e76340912a21a1e49f400bafbd4cd6874fc80833ac6d53d7ad34da7a93c11"
+      }
+    },
+    "zh-Hans": {
+      "archive": {
+        "name": "kritika_l10n_zh-Hans.zip",
+        "bytes": 6296922,
+        "sha256": "a62b25a7a459ee5f508c0058c7eee77df2c71a340909b04b826cd51fb4018925"
+      },
+      "font": {
+        "name": "FontConfig_zh-Hans.txt",
+        "bytes": 53728938,
+        "sha256": "760cb8f65899fd4c6cc856021d5a861208a635c6d4cf292639604cd748e9e90a"
+      },
+      "items": {
+        "name": "ItemName_zh-hans",
+        "bytes": 2064384,
+        "sha256": "6ae57417e0b43c009ac0134414abd56eb6facd01a10fbbae74c85eb7e26eae1c"
+      }
+    },
+    "zh-Hant": {
+      "archive": {
+        "name": "kritika_l10n_zh-Hant.zip",
+        "bytes": 6390663,
+        "sha256": "25e9f3b043ad9988429275dadeeb2273f0ad2a3524c2f78e0f90a437a129d88d"
+      },
+      "font": {
+        "name": "FontConfig_zh-Hant.txt",
+        "bytes": 54106888,
+        "sha256": "cc0e3e067fc5a35b1a9f4c4187fc0b2c56601007e8e10c117aa6055e7f08dde1"
+      },
+      "items": {
+        "name": "ItemName_zh-hant",
+        "bytes": 2064384,
+        "sha256": "726fe3151c54f76c07c5ce344c21e2aaf795adb0069f20147213b193853ad9a7"
+      }
+    }
+  }
+}

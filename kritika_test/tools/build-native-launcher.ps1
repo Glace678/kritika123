@@ -14,7 +14,8 @@ $csc = Join-Path $env:SystemRoot 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
 if (![IO.File]::Exists($csc)) {
     throw 'The Windows .NET Framework csc.exe is unavailable.'
 }
-$src = Join-Path $PSScriptRoot 'KritikaLauncher.cs'
+$sourceList = Join-Path $PSScriptRoot 'KritikaLauncher.sources'
+$sources = @(Get-Content -LiteralPath $sourceList | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $manifest = Join-Path $PSScriptRoot 'KritikaLauncher.manifest'
 $exe = Join-Path $bin 'KritikaLauncher.exe'
 $tmp = Join-Path $bin ('KritikaLauncher.' + [Guid]::NewGuid().ToString('N') + '.exe')
@@ -25,7 +26,7 @@ try {
     if ([IO.File]::Exists($manifest)) {
         $flags += ('/win32manifest:' + $manifest)
     }
-    $flags += @(('/out:' + $tmp), $src)
+    $flags += @('/out:' + $tmp) + $sources
     & $csc @flags
     if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($tmp)) {
         throw 'Native launcher compilation failed.'

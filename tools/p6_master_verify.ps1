@@ -56,10 +56,13 @@ $csc = Join-Path $env:SystemRoot 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
 if (![IO.File]::Exists($Fxc) -or ![IO.File]::Exists($csc)) {
     throw 'Windows FXC or Framework CSC missing.'
 }
-Invoke-Checked $csc @('/nologo', '/langversion:5', '/platform:x86', '/target:winexe', '/optimize+', `
+$launcherDir = Join-Path $repo 'kritika_test/tools'
+$sources = @(Get-Content -LiteralPath (Join-Path $launcherDir 'KritikaLauncher.sources') |
+    ForEach-Object { Join-Path $launcherDir $_ })
+Invoke-Checked $csc (@('/nologo', '/langversion:5', '/platform:x86', '/target:winexe', '/optimize+', `
     '/codepage:65001',
-'/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Xml.dll',
-('/out:' + (Join-Path $workDir 'KritikaLauncher.exe')), (Join-Path $repo 'kritika_test/tools/KritikaLauncher.cs'))
+'/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Xml.dll', '/r:System.Management.dll',
+('/out:' + (Join-Path $workDir 'KritikaLauncher.exe'))) + $sources)
 & (Join-Path $PSScriptRoot 'test-p6-health.ps1') -LauncherExe (Join-Path $workDir 'KritikaLauncher.exe')
 foreach ($stage in @('vs_3_0', 'ps_3_0')) {
     $entry = if ($stage -eq 'vs_3_0') {
