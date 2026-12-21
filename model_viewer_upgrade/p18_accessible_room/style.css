@@ -1,0 +1,59 @@
+:root {
+  color-scheme: dark;
+}
+body {
+  background: #14232d;
+  color: #ecf1e9;
+  font:
+    16px/1.6 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 43rem;
+  margin: auto;
+  padding: 1.2rem;
+}
+h1 {
+  font-size: clamp(1.8rem, 7vw, 2.8rem);
+}
+a {
+  color: #afe8d3;
+}
+label {
+  display: block;
+  margin: 0.6rem 0;
+}
+select,
+button,
+input {
+  font: inherit;
+}
+button {
+  padding: 0.5rem 1rem;
+}
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 3px solid #ffcd76;
+  outline-offset: 2px;
+}
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #60747b;
+}
+figure {
+  margin: 1.1rem 0;
+}
+figcaption {
+  color: #c9d9d0;
+}
+output {
+  display: inline-block;
+  min-width: 3.5rem;
+}
+p {
+  max-width: 50em;
+}

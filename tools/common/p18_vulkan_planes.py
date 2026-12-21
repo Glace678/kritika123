@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 
-ENTRIES = {"FroxelInject", "FroxelResolve", "RadianceCascade", "RadianceCollapse", "SixWayShade", "SixWayResolve"}
+ENTRIES = {"FroxelInject", "FroxelResolve", "RadianceCascade", "RadianceCollapse", "SixWayShade", "SixWayResolve", "AccessibilityResolve"}
 
 
 def draw(files, shader, entry, planes, shape, constants, tmp, key):

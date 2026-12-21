@@ -1,6 +1,6 @@
-# Phase 18｜双云备份核验流水（至第 38 份）
+# Phase 18｜双云备份核验流水（至第 40 份）
 
-记录实际远端回读完成时间（UTC），不是文件名的准备时间。北京时间为 UTC+8。每一行先核对两仓指定特性头，再从 Drive 下载完整归档、目录内状态清单和上层滚动清单。两处清单逐字节相同；归档外部字节与 SHA-256 如下。归档为 Git 固定基线上的项目增量与白名单证据，不是原版游戏全量冷备。两次回读间隔最大 767.837 秒；第 25 份起只在成功回读后将本目录、名称/身份和历史摘要都吻合的最旧项目快照移入可恢复回收站，核后保留 24 份。流水不收录个人云盘 ID 或下载链接。
+记录实际远端回读完成时间（UTC），不是文件名的准备时间。北京时间为 UTC+8。每一行先核对两仓指定特性头，再从 Drive 下载完整归档、目录内状态清单和上层滚动清单。两处清单逐字节相同；归档外部字节与 SHA-256 如下。归档为 Git 固定基线上的项目增量与白名单证据，不是原版游戏全量冷备。两次回读间隔最大 1025.961 秒；第 25 份起只在成功回读后将本目录、名称/身份和历史摘要都吻合的最旧项目快照移入可恢复回收站，核后保留 24 份。流水不收录个人云盘 ID 或下载链接。
 
 以下每行链接指 Git 的不可变提交。滚动清单的历史内容已由归档和后续历史回执留存，不能把当前两个滚动清单的摘要套用到过去。
 
@@ -44,3 +44,5 @@
 |36|2026-12-21T11:18:02.089415+00:00|`p18_ckpt_20261221_1117.tar.zst` / 1,795,553|`83438cc5ede8dc38be93e9a04308b11f6a7e463a469d3092ed401e2d13c4bf9f`|`9d7859a73b59e0c63d1820ecf4e26a53169dd7d1b57cdc6779ae8213241dedaf`|[c068f7b171](https://github.com/Glace678/kritika_zero/commit/c068f7b1712bce48085eebdfbd1e705590550d09) / [f75311b813](https://github.com/Glace678/kritika123/commit/f75311b813f987bccdeb4b5fdff95545c93d85f4)|
 |37|2026-12-21T11:30:49.926820+00:00|`p18_ckpt_20261221_1130.tar.zst` / 2,255,754|`e742c58e538e46b92d94d6a56e47c7bcd700c2e73f50ef76a86c50c20c284fea`|`4e980476259a10b42ed62d4c2339341d3f68e15bcc956389db97e8f243ab1537`|[903d024561](https://github.com/Glace678/kritika_zero/commit/903d02456102cbdf3fa092e534403532c0144a7b) / [64b5cd8e50](https://github.com/Glace678/kritika123/commit/64b5cd8e50a7952a718517209cb83d7782976e3e)|
 |38|2026-12-21T11:43:35.736403+00:00|`p18_ckpt_20261221_1143.tar.zst` / 2,813,824|`cf906f0735a746bde3b3e6932f7bed53bf92a0334606c3e17c06a31f29cf8ba5`|`5fb8df1298c03907e66af7e291b84b14ee71ac822fef66340df17ec15b33d6b9`|[146292a34e](https://github.com/Glace678/kritika_zero/commit/146292a34e7d374af1a071725853717cd0ef6192) / [055c912aa9](https://github.com/Glace678/kritika123/commit/055c912aa9a2d8de621082e27dbdd3fc672ad613)|
+|39|2026-12-21T11:54:32.176355+00:00|`p18_ckpt_20261221_1154.tar.zst` / 3,423,078|`2df1724b31e06e98a35dbe868aa62b4d0e45d42da1d55a9039aedfaac7a9c30c`|`cf4e251ae393b846498426bd068d5919bd77868439b2e98cdc23bc49b307a345`|[aba68ad878](https://github.com/Glace678/kritika_zero/commit/aba68ad87878c90311aa9c101269f6a35f5dd980) / [c9d4215d3e](https://github.com/Glace678/kritika123/commit/c9d4215d3e161575777f7b844ecd0b0e9dc432cd)|
+|40|2026-12-21T12:11:38.137171+00:00|`p18_ckpt_20261221_1210.tar.zst` / 3,520,730|`825c0a34ddc9cc39deeeb9f0c88f9ad1857110b1c7ca346067b159f973f4ad7b`|`f0fdd3b45a82f31afd8a6c5ce5b8a2cdcece6aa56ec7a97cd994e9776e721872`|[d3eb44a734](https://github.com/Glace678/kritika_zero/commit/d3eb44a734fcc0536a4dd33b07bee3ff89ce52e4) / [eb0e3008ce](https://github.com/Glace678/kritika123/commit/eb0e3008ce1218dc2cd8573fd474155e177a592d)|

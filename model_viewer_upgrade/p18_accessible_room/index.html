@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>辨色与低闪设置</title
+  ><link rel="stylesheet" href="style.css" />
+  <main>
+    <a href="/zenith">返回工坊</a>
+    <h1>辨色与低闪设置</h1>
+    <p>
+      左边是带感叹号的虚线危险圈；右边是带勾的实线安全圈。只展示静态画面，不播放闪烁样片。
+    </p>
+    <label
+      >色觉模式
+      <select id="mode">
+        <option value="standard">原色</option>
+        <option value="protan">红色觉补偿</option>
+        <option value="deutan">绿色觉补偿</option>
+        <option value="tritan">蓝色觉补偿</option>
+      </select></label
+    >
+    <label
+      >补偿强度
+      <input id="strength" type="range" min="0" max="100" step="1" /><output
+        id="percent"
+      ></output
+    ></label>
+    <label
+      ><input
+        id="reduce"
+        type="checkbox"
+      />在支持的显示层使用柔和变化（可能拖慢快速明暗切换）</label
+    >
+    <button id="apply" type="button">应用到本机</button>
+    <p role="status" id="state">读取本机设置。</p>
+    <figure>
+      <img
+        id="frame"
+        width="432"
+        height="248"
+        alt="由本机已验证着色器执行的静止危险感叹号与安全勾选对照"
+      />
+      <figcaption>配色之外保留轮廓、图案和文字，不单靠红绿。</figcaption>
+    </figure>
+    <p>
+      静态对照不等同于原版画面、医疗验证或安全保证。旧道场原本就不发全屏白闪；更改只影响提示外观，不改伤害、预警或角色时钟。
+    </p>
+  </main>
+  <script type="module" src="room.js"></script>
+</html>

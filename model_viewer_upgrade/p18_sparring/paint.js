@@ -2,6 +2,9 @@
  * 【上下游】只读已提交的快照；输出实体描边、教学墙面、预警圈和可选的轻柔提示音。
  * 【不变量】不改 HP、瞄点或时钟；每个警报只在用户启用声音后播放一次。
  * 【修改指南】颜色配合形状、编号和文字，不用全屏闪光表达预警。 */
+import { readPrefs, warningInk } from "/zenith/accessibility/prefs.js";
+let display = readPrefs();
+window.addEventListener("storage", () => { display = readPrefs(); });
 const ink = {
   ground: "#162630",
   grid: "#25404a",
@@ -34,15 +37,15 @@ function ring(ctx, m, r, w, h, k) {
   }
   const [x, y] = at(m.warning_aim, r.player_position, w, h, k);
   ctx.save();
-  ctx.strokeStyle = ink.warn;
+  ctx.strokeStyle = warningInk(ink.warn, display);
   ctx.lineWidth = 3;
   ctx.setLineDash([7, 5]);
   circle(ctx, x, y, 0.82 * k);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = ink.warn;
+  ctx.fillStyle = warningInk(ink.warn, display);
   ctx.textAlign = "center";
-  ctx.fillText("预警 " + String(m.serial), x, y - 0.82 * k - 6);
+  ctx.fillText("! 预警 " + String(m.serial), x, y - 0.82 * k - 6);
   ctx.restore();
   return true;
 }
