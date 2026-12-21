@@ -13,29 +13,56 @@ from pathlib import Path
 PROFILES_DIR = Path(__file__).resolve().parents[1] / "kritika_test" / "profiles" / "p9"
 
 
+def linux_limits():
+    ram, quota = 0, None
+    for row in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+        if row.startswith("MemTotal:"):
+            ram = int(row.split()[1]) // 1024
+            break
+    memory = Path("/sys/fs/cgroup/memory.max")
+    if memory.is_file():
+        cap = memory.read_text(encoding="ascii").strip()
+        if cap.isdecimal():
+            ram = min(ram, int(cap) // 1048576)
+    cpu = Path("/sys/fs/cgroup/cpu.max")
+    if cpu.is_file():
+        share, period = cpu.read_text(encoding="ascii").split()
+        if share.isdecimal() and int(period) > 0:
+            quota = max(1, (int(share) + int(period) - 1) // int(period))
+    return ram, quota
+
+
+def windows_probe(hw):
+    ps = (
+        "$g=Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1;"
+        "$m=(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory;"
+        "Write-Output ($g.Name + '|' + [math]::Round($g.AdapterRAM/1MB) + '|' + [math]::Round($m/1MB))"
+    )
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+                            text=True, timeout=8, check=True)
+    parts = result.stdout.strip().splitlines()
+    if not parts:
+        raise ValueError("no WMI data")
+    name, vram, memory = parts[-1].split("|")
+    hw.update(gpu_name=name.strip() or "unavailable", vram_mb=max(0, int(vram)), ram_mb=max(0, int(memory)),
+              vram_source="Win32_VideoController.AdapterRAM; may underreport large GPUs",
+              memory_source="Win32_ComputerSystem")
+
+
 def probe_hardware() -> dict:
-    cpu_cores = os.cpu_count() or 4
-    ram_mb = 8192
-    gpu_name = "Generic GPU"
-    vram_mb = 2048
-    if platform.system() == "Windows":
-        ps = (
-            "$g=Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1;"
-            "$m=(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory;"
-            "Write-Output ($g.Name + '|' + [math]::Round($g.AdapterRAM/1MB) + '|' + [math]::Round($m/1MB))"
-        )
-        try:
-            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                                 capture_output=True, text=True, timeout=8, check=False)
-            parts = res.stdout.strip().splitlines()[-1].split("|")
-            if len(parts) == 3:
-                gpu_name = parts[0].strip() or gpu_name
-                vram_mb = max(512, int(parts[1]))
-                ram_mb = max(2048, int(parts[2]))
-        except Exception:
-            pass
-    return {"os": platform.system(), "arch": platform.machine(), "cpu_cores": cpu_cores,
-            "ram_mb": ram_mb, "gpu_name": gpu_name, "vram_mb": vram_mb}
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    hw = {"os": platform.system(), "arch": platform.machine(), "cpu_cores": cores, "ram_mb": 0,
+          "gpu_name": "unavailable", "vram_mb": 0, "vram_source": "not measured",
+          "memory_source": "not measured", "probe_notice": ""}
+    try:
+        if hw["os"] == "Windows":
+            windows_probe(hw)
+        elif hw["os"] == "Linux":
+            ram, quota = linux_limits()
+            hw.update(ram_mb=ram, cpu_cores=min(cores, quota or cores), memory_source="procfs/cgroup limit")
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        hw["probe_notice"] = "hardware facts unavailable: " + type(error).__name__
+    return hw
 
 
 def select_mpc_profile(hw: dict) -> dict:
@@ -79,9 +106,9 @@ def main() -> int:
     args = parser.parse_args()
     hw = probe_hardware()
     if args.vram_mb > 0:
-        hw["vram_mb"] = args.vram_mb
+        hw.update(vram_mb=args.vram_mb, vram_source="operator override")
     if args.cores > 0:
-        hw["cpu_cores"] = args.cores
+        hw.update(cpu_cores=args.cores, cpu_source="operator override")
     print(json.dumps(select_mpc_profile(hw), ensure_ascii=False, indent=2))
     return 0
 

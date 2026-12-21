@@ -19,7 +19,10 @@ LANG = r"[a-z]{2}-[A-Za-z]{2,4}"
 RESOURCE = re.compile(
     r"(?:kritika_test/(?:PatchConfig\.ini|ItemName_[a-z]{2}-[a-z]{2,4}|"
     r"resource/Common/Database/FontConfig_" + LANG + r"\.txt)|"
-    r"kritika_test/p18_assets/shaders/[A-Za-z0-9_-]+\.(?:dxil|spv|msl))"
+    r"kritika_test/p18_assets/(?:shaders/[A-Za-z0-9_-]+\.(?:dxil|spv|msl)|"
+    r"stock/(?:ArmorGaugeInfo|ToughnessGaugeInfo|StageCorrectSettingInfo|RoleCombatInfo|"
+    r"EnhanceFailRewardInfo|InheritEnhanceInfo|PracticeStageInfo|AvatarDyePaletteInfo)\.xml|"
+    r"stock/p18_stock_index\.sqlite))"
 )
 
 

@@ -18,3 +18,5 @@
 - 四个构建/校验入口都使用同级 `KritikaLauncher.sources` 或 `KritikaGM.sources`。添加源码时只改对应清单；部署相关的启动器源码还需更新 `overlay.sha256`。
 
 **找工坊画面：**从 `model_viewer_upgrade/zenith_view.js` 进按钮事件，镜头看 `zenith_view_camera.js`，视口数据上传看 `zenith_view_viewport.js`，画面合成看 `zenith_view_optics_pass.js` / `zenith_view_surface_pass.js`。地图入口 `zenith_stream_map.js`，选图及预读看 `zenith_stream_catalog.js`，坐标看 `zenith_stream_project.js`，地图画面看 `zenith_stream_display.js`。Python 服务只允许两份固定模块清单。四个真实浏览器帧的前后对照见 `PHASE18_WORKSHOP_MODULES.md`。
+
+**构建、资源安装、还原、语言、硬件与真值核查：**从 `tools/kritika_ctl.py` 开始。语言看 `tools/common/p18_language.py`，磁盘变更和冷备看 `p18_files.py`，原表索引看 `p18_stock_assets.py`，着色器看 `p18_shaders.py`，证据和双仓门禁看 `p18_qa.py`。使用范围与未验证项见 `PHASE18_OPERATIONS.md`。

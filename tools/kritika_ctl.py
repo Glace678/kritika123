@@ -10,6 +10,8 @@ from pathlib import Path
 import sys
 
 from common import p18_files, p18_language
+from common.p18_asset_commands import asset_commands
+from common.p18_qa import qa_commands
 
 
 def language(args):
@@ -46,6 +48,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     language_commands(commands)
+    asset_commands(commands)
+    qa_commands(commands)
     args = parser.parse_args()
     try:
         result = args.run(args)
@@ -53,7 +57,7 @@ def main():
         print(f"{args.command}: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return int(result.get("exit_code", 0))
 
 
 if __name__ == "__main__":

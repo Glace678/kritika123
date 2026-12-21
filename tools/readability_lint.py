@@ -16,14 +16,11 @@ from __future__ import annotations
 
 import argparse
 import collections
-import io
 import json
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tarfile
+import readability_sources
 
 from readability_ast import (
     C_LANGUAGES, LANGUAGES, HARD, REVIEW, inspect_c_family, inspect_python, inventory, record,
@@ -86,32 +83,11 @@ def summary(details):
 
 
 def pinned_sources(root, ref):
-    if not re.fullmatch(r"[a-f0-9]{40}", ref):
-        raise ValueError("baseline must be a complete commit ID")
-    archive = subprocess.check_output(["git", "archive", "--format=tar", ref], cwd=root)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
-        return {
-            member.name: stream.extractfile(member).read()
-            for member in stream
-            if member.isfile() and Path(member.name).suffix.lower() in LANGUAGES
-        }
+    return readability_sources.pinned(root, ref, LANGUAGES)
 
 
 def working_sources(root):
-    files = {}
-    if (root / ".git").exists():
-        paths = subprocess.check_output(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
-        )
-        candidates = [root / os.fsdecode(value) for value in paths.split(b"\0") if value]
-    else:
-        candidates = list(root.rglob("*"))
-    for path in candidates:
-        if path.suffix.lower() in LANGUAGES and path.is_file() and not path.is_symlink():
-            files[path.relative_to(root).as_posix()] = path.read_bytes()
-    if not files:
-        raise ValueError("empty source inventory")
-    return files
+    return readability_sources.working(root, LANGUAGES)
 
 
 # Reproduce the brief's physical-line census separately. This heuristic counts
