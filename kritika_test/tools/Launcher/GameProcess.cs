@@ -72,7 +72,15 @@ internal static partial class Program
             gamePsi.Arguments = "--config " + (sessionConfig == null ? "systemconfig.xml"
                                                                      : Path.GetFileName(sessionConfig));
             gamePsi.WorkingDirectory = baseDir;
-            gamePsi.UseShellExecute = false;
+            if (!isRemote)
+            {
+                gamePsi.UseShellExecute = true;
+                gamePsi.WindowStyle = ProcessWindowStyle.Hidden;
+            }
+            else
+            {
+                gamePsi.UseShellExecute = false;
+            }
             trace.Mark("client_launch_requested");
             gameProc = Process.Start(gamePsi);
             if (gameProc == null)
@@ -92,34 +100,137 @@ internal static partial class Program
             return true;
         }
 
+        private static IntPtr FindProcessGameWindow(int pid)
+        {
+            IntPtr found = IntPtr.Zero;
+            NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                uint wpid;
+                NativeMethods.GetWindowThreadProcessId(hWnd, out wpid);
+                if (wpid != (uint)pid) return true;
+                NativeMethods.RECT rc;
+                bool bigEnough = NativeMethods.GetWindowRect(hWnd, out rc) &&
+                    (rc.Right - rc.Left) >= 640 && (rc.Bottom - rc.Top) >= 400;
+                if (!bigEnough) return true;
+                found = hWnd;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        private static void RevealAndFocusWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            uint flags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW;
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOW);
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+            NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, flags);
+            NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+            NativeMethods.SetForegroundWindow(hwnd);
+        }
+
+        private static bool ServerLogContainsSince(string logPath, long startOffset, string marker)
+        {
+            if (!File.Exists(logPath)) return false;
+            try
+            {
+                using (FileStream fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    if (fs.Length <= startOffset) return false;
+                    fs.Seek(startOffset, SeekOrigin.Begin);
+                    using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                    {
+                        return sr.ReadToEnd().IndexOf(marker, StringComparison.Ordinal) >= 0;
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        private string BootStatusText(bool shown, long channelListAtMs)
+        {
+            if (channelListAtMs >= 0) return "正在渲染频道选择界面";
+            if (shown) return "正在载入大厅与登录频道";
+            return "正在极速加载《疾风之刃》客户端资源";
+        }
+
         private bool WaitForGameWindow()
         {
             long hideDeadline = trace.Milliseconds + 120000;
             int lastShown = -1;
             bool shown = false;
-            while (trace.Milliseconds < hideDeadline && !gameProc.HasExited)
+            bool cloaked = false;
+            IntPtr gameHwnd = IntPtr.Zero;
+            string srvLogPath = Path.Combine(logDir, "server.log");
+            long srvLogStart = File.Exists(srvLogPath) ? new FileInfo(srvLogPath).Length : 0;
+            long channelListAtMs = -1;
+            long revealHardDeadline = -1;
+            try
             {
-                Application.DoEvents();
-                if (VisibleClientWindow(gameProc))
+                while (trace.Milliseconds < hideDeadline && !gameProc.HasExited)
                 {
-                    trace.Mark("window_visible");
-                    shown = true;
-                    break;
+                    Application.DoEvents();
+                    if (!shown && TryDetectGameWindow(ref gameHwnd, ref cloaked, ref revealHardDeadline))
+                    {
+                        shown = true;
+                        if (!cloaked) break;
+                    }
+                    if (cloaked && TryRevealWhenReady(gameHwnd, srvLogPath, srvLogStart,
+                        ref channelListAtMs, revealHardDeadline))
+                    {
+                        cloaked = false;
+                        break;
+                    }
+                    int seconds = (int)(trace.Milliseconds / 1000);
+                    if (seconds != lastShown)
+                    {
+                        lastShown = seconds;
+                        trace.Status(splash, BootStatusText(shown, channelListAtMs));
+                    }
+                    Thread.Sleep(40);
                 }
-                int seconds = (int)(trace.Milliseconds / 1000);
-                if (seconds != lastShown)
-                {
-                    lastShown = seconds;
-                    trace.Status(splash, "正在加载《疾风之刃》客户端资源");
-                }
-                Thread.Sleep(75);
             }
-            if (!shown && !gameProc.HasExited)
+            finally
             {
-                trace.Mark("window_timeout");
+                if (cloaked && gameHwnd != IntPtr.Zero) RevealAndFocusWindow(gameHwnd);
             }
-
+            if (!shown && !gameProc.HasExited) trace.Mark("window_timeout");
             return shown;
+        }
+
+        private bool TryDetectGameWindow(ref IntPtr gameHwnd, ref bool cloaked, ref long revealHardDeadline)
+        {
+            if (isRemote)
+            {
+                if (!VisibleClientWindow(gameProc)) return false;
+                trace.Mark("window_visible");
+                return true;
+            }
+            gameHwnd = FindProcessGameWindow(gameProc.Id);
+            if (gameHwnd == IntPtr.Zero) return false;
+            trace.Mark("window_created_hidden");
+            cloaked = true;
+            revealHardDeadline = trace.Milliseconds + 25000;
+            return true;
+        }
+
+        private bool TryRevealWhenReady(IntPtr gameHwnd, string srvLogPath, long srvLogStart,
+            ref long channelListAtMs, long revealHardDeadline)
+        {
+            if (channelListAtMs < 0 && ServerLogContainsSince(srvLogPath, srvLogStart, "ChannelList op=0x7E0B"))
+            {
+                channelListAtMs = trace.Milliseconds;
+                trace.Mark("channel_list_detected");
+                trace.Status(splash, "正在渲染频道选择界面...");
+            }
+            bool uiReady = channelListAtMs >= 0 && trace.Milliseconds - channelListAtMs >= 1100;
+            if (!uiReady && trace.Milliseconds < revealHardDeadline) return false;
+            RevealAndFocusWindow(gameHwnd);
+            trace.Mark("channel_ui_revealed");
+            return true;
         }
 
         private void FinishSplash()
