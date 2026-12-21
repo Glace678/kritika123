@@ -24,3 +24,5 @@
 证据目录的 `P18_RUN.json` 必须含 `run_id` 及实际双特性分支提交 `heads: {client, server}`；每项在 `cases/<编号>.json` 包含同一轮次、提交、outcome。通过记录另附 kind（physical/simulator/cross-build/static/local-runtime）、method、observed 和 artifacts 数组（证据根内部相对 path 及 SHA-256）；实体记录必含 device、os。固定硬件/触觉项目拒绝用静态或模拟证据冒充。自动比对只证明提供的原始文件与记录相符，不能替代尚未执行的原机测量或协议/玩家回归。
 
 原版索引后续：默认 build-turbo 现在输出 `stock-faithful-catalog-v2` 的 11 件独立资源，包含原样完整 DBList/ActionList 与保序 SQLite。旧九件的记录仅属于前一格式。详见 [动作索引证据](PHASE18_NATIVE_ACTION_INDEX.md)。
+
+**历史脚本清册：**`lint-all --inventory-only --server-root <server> --output <新目录>` 只从两仓 HEAD/固定基线计算 `.py/.ps1` 数量，不运行所列脚本，也不算 AST 或正式验收。服务端检出的同名 `tools/kritika_ctl.py` 只转到已经核对来源和分支的客户端实现，如非同级可设置 P18_CLIENT_ROOT。初次迁移只含两个仍有历史调用的科学图表脚本，保留 5 行兼容转发、全部公开函数与 CLI；没有把其余 671 个基线脚本误写为已迁移。

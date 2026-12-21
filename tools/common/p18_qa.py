@@ -75,6 +75,16 @@ def lint_reports(roots, output):
 
 def run_lint(args):
     roots = checkouts(args.server_root)
+    if args.inventory_only:
+        from .p18_ops_index import inventory
+
+        result = inventory(roots, BASES)
+        with new_stage(args.output) as output:
+            report = output / "P18_SCRIPT_INVENTORY.json"
+            report.write_text(
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+        return result
     with new_stage(args.output) as output:
         results = lint_reports(roots, output)
     return {
@@ -202,6 +212,9 @@ def qa_commands(commands):
     lint = commands.add_parser("lint-all", help="串行运行两仓真实 AST 门禁；有违规就非零退出")
     lint.add_argument("--server-root", type=Path, required=True)
     lint.add_argument("--output", type=Path, required=True)
+    lint.add_argument(
+        "--inventory-only", action="store_true", help="只盘点两仓 Git 脚本，不执行 AST 或终验"
+    )
     lint.set_defaults(run=run_lint)
     check = commands.add_parser(
         "verify-all", help="阶段三执行双仓 AST，核对 60+75 项实际记录及原始证据"
