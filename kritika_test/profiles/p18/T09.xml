@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T09" label="Tensor G1–G4" targetOnly="true">
+  <Display caps="45,60" physicsHints="60"/>
+  <Render apiPreferences="vulkan1.2,gles3.2,gles3.0" scaleLowPct="64" scaleHighPct="80" particles="48" giCascades="0" volume="off" mipCut="1"/>
+  <Memory targetBytes="1600000000" hostPercent="0" ownedMotionCacheKiB="2048"/>
+  <Goals temperatureC="0" powerW="0" measured="false"/>
+</P18RenderPolicy>

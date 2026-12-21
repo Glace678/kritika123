@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T11" label="Snapdragon 660 / 730G / 765G / 778G" targetOnly="true">
+  <Display caps="30,45,60" physicsHints="60"/>
+  <Render apiPreferences="vulkan1.2,gles3.2,gles3.0" scaleLowPct="59" scaleHighPct="67" particles="32" giCascades="0" volume="off" mipCut="2"/>
+  <Memory targetBytes="1200000000" hostPercent="0" ownedMotionCacheKiB="1024"/>
+  <Goals temperatureC="37" powerW="0" measured="false"/>
+</P18RenderPolicy>

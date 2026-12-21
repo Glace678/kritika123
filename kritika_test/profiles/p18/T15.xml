@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T15" label="Intel 或 Apple Silicon Mac" targetOnly="true">
+  <Display caps="60,120" physicsHints="60,120"/>
+  <Render apiPreferences="metal3,metal,vulkan1.2" scaleLowPct="67" scaleHighPct="100" particles="96" giCascades="2" volume="medium" mipCut="0"/>
+  <Memory targetBytes="0" hostPercent="25" ownedMotionCacheKiB="8192"/>
+  <Goals temperatureC="68" powerW="0" measured="false"/>
+</P18RenderPolicy>

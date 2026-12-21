@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T05" label="AMD 680M / 780M / 890M 核显" targetOnly="true">
+  <Display caps="45,58,117" physicsHints="60,120"/>
+  <Render apiPreferences="vulkan1.2,d3d9" scaleLowPct="67" scaleHighPct="77" particles="64" giCascades="2" volume="medium" mipCut="0"/>
+  <Memory targetBytes="3000000000" hostPercent="0" ownedMotionCacheKiB="8192"/>
+  <Goals temperatureC="65" powerW="0" measured="false"/>
+</P18RenderPolicy>

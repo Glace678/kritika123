@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<P18RenderPolicy version="1" id="T10" label="Tensor G5（HSR 只参考实际 GPU）" targetOnly="true">
+  <Display caps="45,60,90" physicsHints="60"/>
+  <Render apiPreferences="vulkan1.3,vulkan1.2,gles3.2,gles3.0" scaleLowPct="64" scaleHighPct="77" particles="48" giCascades="1" volume="low" mipCut="1"/>
+  <Memory targetBytes="1800000000" hostPercent="0" ownedMotionCacheKiB="3072"/>
+  <Goals temperatureC="37" powerW="0" measured="false"/>
+</P18RenderPolicy>

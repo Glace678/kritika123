@@ -28,3 +28,5 @@
 **历史脚本清册：**`lint-all --inventory-only --server-root <server> --output <新目录>` 只从两仓 HEAD/固定基线计算 `.py/.ps1` 数量，不运行所列脚本，也不算 AST 或正式验收。服务端检出的同名 `tools/kritika_ctl.py` 只转到已经核对来源和分支的客户端实现，如非同级可设置 P18_CLIENT_ROOT。初次迁移只含两个仍有历史调用的科学图表脚本，保留 5 行兼容转发、全部公开函数与 CLI；没有把其余 671 个基线脚本误写为已迁移。
 
 **任务编年史：** `codex` 实读已烘焙的明文前置图，`heal-quest-cache` 只在新的文件中复原已验证同源索引，`codex-items` 分开核对已注册明文道具定义与原生命名字典的 ID。三者均为离线管理入口，不为角色通关或发奖励。参数见各子命令的 `--help`。
+
+**硬件策略：** `tune-hardware` 亦可显式提供 `--phase18-facts/--phase18-tier/--emit-phase18-plan`。16 个声明目标、真实本机缓存执行与 0 台实体硬件测量请分开阅读：[设备目标和证据](PHASE18_DEVICE_TARGETS.md)。

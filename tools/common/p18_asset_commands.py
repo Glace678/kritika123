@@ -4,7 +4,7 @@
 【安全修改指南】只安装项目资源集，绝不将旧版安装器及其中的启动配置接入此入口。
 """
 from pathlib import Path
-from . import p18_shaders, p18_stock_assets
+from . import p18_shaders, p18_stock_assets, p18_tuning_cli
 
 
 def stock(args):
@@ -30,7 +30,7 @@ def tune(args):
         hw.update(cpu_cores=args.cores, cpu_source="operator override")
     result = select_mpc_profile(hw)
     result.update(physical_benchmark=False, profile_applied=False)
-    return result
+    return p18_tuning_cli.append(result, hw, args)
 
 
 def asset_commands(commands):
@@ -58,4 +58,5 @@ def asset_commands(commands):
     hw = commands.add_parser("tune-hardware", help="只读探测并推荐真实存在的档位，标注未知值及手工覆盖")
     hw.add_argument("--vram-mb", type=int, default=0)
     hw.add_argument("--cores", type=int, default=0)
+    p18_tuning_cli.options(hw)
     hw.set_defaults(run=tune)

@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT.parent / "tools"))
 from p9_skeleton_anim_studio import sample, reconcile, write_glb
 import zenith_geometry
 import p18_touch_practice
+import p18_workshop_tuning
 import zenith_dojo
 import zenith_life_replay_routes as life_replay_page
 import zenith_recipes
@@ -60,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send_error(403)
-        if p18_touch_practice.get(self):
+        if p18_workshop_tuning.get(self) or p18_touch_practice.get(self):
             return
         if zenith_author_walk.get(self):
             return
@@ -200,6 +201,7 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    p18_workshop_tuning.options(parser)
     return parser
 
 
@@ -223,6 +225,10 @@ def uses_workshop_sources(args):
 def main():
     parser = argument_parser()
     args = parser.parse_args()
+    try:
+        p18_budget = p18_workshop_tuning.configure(args)
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
     if args.temporal_photo and args.face_capture is None:
         parser.error("--temporal-photo requires --face-capture")
     scope = (args.selection, args.rig_reference, args.motion_mesh, args.motion_bone, args.motion_clip)
@@ -272,6 +278,7 @@ def main():
                  stream_map=stream_map, author_walk=author_walk, jewel=jewel,
                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
     with app:
+        app.p18_budget = p18_budget
         app.zenith_temporal_photo = args.temporal_photo
         origin = "http://127.0.0.1:" + str(app.server_port)
         print("Open " + origin + "/", flush=True)

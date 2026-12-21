@@ -9,6 +9,7 @@ import os
 import platform
 import subprocess
 from pathlib import Path
+from common import p18_tuning_cli
 
 PROFILES_DIR = Path(__file__).resolve().parents[1] / "kritika_test" / "profiles" / "p9"
 
@@ -103,13 +104,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Zenith MPC Hardware Frame-Pacing Tuner")
     parser.add_argument("--vram-mb", type=int, default=0)
     parser.add_argument("--cores", type=int, default=0)
+    p18_tuning_cli.options(parser)
     args = parser.parse_args()
     hw = probe_hardware()
     if args.vram_mb > 0:
         hw.update(vram_mb=args.vram_mb, vram_source="operator override")
     if args.cores > 0:
         hw.update(cpu_cores=args.cores, cpu_source="operator override")
-    print(json.dumps(select_mpc_profile(hw), ensure_ascii=False, indent=2))
+    print(json.dumps(p18_tuning_cli.append(select_mpc_profile(hw), hw, args), ensure_ascii=False, indent=2))
     return 0
 
 
