@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -72,6 +74,7 @@ class Index:
     children: tuple[Index, ...]
 
 
+@lru_cache(maxsize=8192)
 def hash_name(label: str) -> int:
     total = 0
     for (unit,) in U32_HALF.iter_unpack(label.encode("utf-16-le")):
@@ -217,7 +220,10 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
 
 def proof(source: Path, binary: Path) -> dict:
     raw, output = source.read_bytes(), binary.read_bytes()
-    verify_bytes(raw, output, is_action=action_path(source.resolve()))
+    issues = Counter()
+    verify_bytes(raw, output, is_action=action_path(source.resolve()), source_review=issues)
+    if issues:
+        raise InvalidSbf4(f"numeric source needs native evidence: {dict(sorted(issues.items()))}")
     return {
         "source_bytes": len(raw),
         "output_bytes": len(output),
@@ -232,7 +238,10 @@ def verify_tree(source: Path, output: Path) -> dict:
         raise ValueError(f"overlay directory not found: {output}")
     report = {"verified": 0, "plain_xml": 0, "errors": [], "directories": {}}
     expected = set()
-    for path in xml_paths(source):
+    sources = xml_paths(source)
+    if not sources:
+        report["errors"].append("source database contains no XML files")
+    for path in sources:
         relative = path.relative_to(source)
         directory = relative.parts[0] if len(relative.parts) > 1 else "."
         entry = report["directories"].setdefault(directory, {"verified": 0, "plain_xml": 0, "files": []})
@@ -252,8 +261,13 @@ def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: d
     if (output / relative).exists():
         report["errors"].append(f"plain XML must remain active: {label}")
         return
-    with path.open("rb") as handle:
-        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    try:
+        raw = path.read_bytes()
+        ET.fromstring(raw)
+    except (OSError, ET.ParseError, ValueError, LookupError) as error:
+        report["errors"].append(f"{label}: invalid plain XML manifest: {error}")
+        return
+    digest = hashlib.sha256(raw).hexdigest()
     entry["files"].append({"path": label, "source_sha256": digest, "kind": "plain XML index"})
     entry["plain_xml"] += 1
     report["plain_xml"] += 1
