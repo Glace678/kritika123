@@ -74,7 +74,7 @@ def launcher_ui(run):
     cli = run.client / "tools/win22_launcher_matrix.py"
     exe = run.out / "KritikaLauncher.exe"
     observed = []
-    for name, extra in (("minimal", []), ("all-audio", ["--audio"])):
+    for name, extra in (("minimal", []), ("all-audio", ["--audio", "--background-20"])):
         dst = run.out / ("settings-" + name)
         cmd = run.python(cli, "--launcher", exe, "--output", dst, *extra)
         if not run.step("W04", "settings-" + name, cmd, 75):

@@ -8,10 +8,10 @@ from p9_bundle import js
 from p9_gpu_bands import BANDS, POLICY, rules
 
 PROFILES = {
-    "ultrabook-intel-cool-45fps": (45, 15, (16, 16, 16, 16), 24, 0),
-    "ultrabook-intel-60fps": (60, 20, (24, 40, 16, 16), 40, 1),
-    "desktop-gpu-balanced-144hz": (144, 30, (60, 80, 24, 24), 72, 2),
-    "desktop-gpu-max-144hz": (144, 30, (72, 112, 32, 40), 100, 3),
+    "ultrabook-intel-cool-45fps": (45, 10, (16, 16, 16, 16), 24, 0),
+    "ultrabook-intel-60fps": (60, 15, (24, 40, 16, 16), 40, 1),
+    "desktop-gpu-balanced-144hz": (144, 20, (60, 80, 24, 24), 72, 2),
+    "desktop-gpu-max-144hz": (144, 20, (72, 112, 32, 40), 100, 3),
 }
 PROFILES.update(BANDS)
 PHYSX = {30: 8, 45: 8, 60: 10, 120: 10, 144: 12, 240: 16}

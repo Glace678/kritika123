@@ -14,6 +14,7 @@ parser = ArgumentParser(description=__doc__)
 parser.add_argument("--launcher", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--audio", action="store_true")
+parser.add_argument("--background-20", action="store_true", help="Round-trip the shipped desktop cap.")
 args = parser.parse_args()
 root = args.output.resolve()
 root.mkdir(parents=True, exist_ok=False)
@@ -98,11 +99,23 @@ def click(top, name):
     u.PostMessageW(b, 0xF5, 0, 0)
 
 
-def read_selection(h, number, write):
-    if write and u.SendMessageW(h, 0x014E, 1, 0) != 1:
+def center_y(handle):
+    rect = w.RECT()
+    if not u.GetWindowRect(handle, ct.byref(rect)):
+        raise OSError("Owned control has no bounds")
+    return (rect.top + rect.bottom) / 2
+
+
+def background_box(top, controls):
+    target = next(h for h, _, name in items(top) if name == "后台帧率上限")
+    return min(controls, key=lambda h: abs(center_y(h) - center_y(target)))
+
+
+def read_selection(h, number, write, wanted=1):
+    if write and u.SendMessageW(h, 0x014E, wanted, 0) != wanted:
         raise AssertionError("set selection")
     index = u.SendMessageW(h, 0x0147, 0, 0)
-    if index != 1:
+    if index != wanted:
         raise AssertionError("selection did not persist")
     return {"tab": number, "index": index, "choice": label(h)}
 
@@ -116,7 +129,14 @@ def select(top, write):
             if number == 1 and mode == "source-shape":
                 continue
             raise AssertionError("enabled selectors missing on tab " + str(number))
-        selected.extend(read_selection(h, number, write) for h in controls)
+        background = background_box(top, controls) if number == 0 and args.background_20 else None
+        for h in controls:
+            wanted = 1
+            if h == background:
+                wanted = u.SendMessageW(h, 0x0158, -1, ct.c_wchar_p("20"))
+                if wanted < 1:
+                    raise AssertionError("Shipped 20 FPS background cap missing")
+            selected.append(read_selection(h, number, write, wanted))
     return selected
 
 
@@ -152,6 +172,8 @@ def cycle(action):
 saved = cycle("save")
 h = hash_file(side)
 fields = ET.fromstring(side.read_bytes()).attrib
+if args.background_20 and fields.get("BackgroundMaxFrameRate") != "20":
+    raise AssertionError("Wrong background fps on disk")
 if len(fields) != len(saved) or any(not x for x in fields.values()):
     raise AssertionError("not every enabled field saved")
 readback = cycle("cancel")

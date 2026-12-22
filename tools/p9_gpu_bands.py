@@ -8,9 +8,9 @@ BANDS = {
     "ultrabook-igpu-cool-45fps": (45, 10, (16, 32, 16, 16), 64, 0),
     "ultrabook-igpu-60fps": (60, 15, (24, 48, 16, 16), 128, 1),
     "legacy-2gb-gtx750ti-rx550-60fps": (60, 15, (24, 64, 16, 24), 128, 1),
-    "desktop-mid-120fps": (120, 30, (48, 80, 24, 24), 256, 2),
-    "desktop-high-144hz": (144, 30, (60, 96, 24, 32), 512, 2),
-    "desktop-ultra-240hz": (240, 30, (72, 112, 32, 40), 1024, 3),
+    "desktop-mid-120fps": (120, 20, (48, 80, 24, 24), 256, 2),
+    "desktop-high-144hz": (144, 20, (60, 96, 24, 32), 512, 2),
+    "desktop-ultra-240hz": (240, 20, (72, 112, 32, 40), 1024, 3),
 }
 # Runtime asset budgets: QEM face share, candidates, top mip count, particle limit, D3D profile.
 POLICY = [

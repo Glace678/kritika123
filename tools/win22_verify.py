@@ -114,6 +114,22 @@ def environment(r):
     )
 
 
+def business_fixtures(run):
+    if run.quick:
+        return
+    work = run.out / "business-fixtures"
+    jar = run.out / "java/server.jar"
+    cli = run.server / "tools/win22_business_fixtures.py"
+    if not run.step("W03", "business-fixtures", run.python(cli, "--jar", jar, "--output", work), 160):
+        run.mark("W03", "failed", "One or more isolated business regressions failed.")
+        return
+    receipt = json.loads((work / "receipt.json").read_text(encoding="utf8"))
+    run.mark("W03", "partial", {
+        "verified": receipt,
+        "not_covered": "18 live systems, normal TCP gameplay traffic and startup time.",
+    })
+
+
 def source_manifest(root, name):
     return [
         root / line.strip()
@@ -341,7 +357,6 @@ def browser(r):
             "short_p95_ms": samples[0],
             "steady_p95_ms": samples[1],
             "limit_ms": 0.08,
-            "rewind_and_ik": "not run by this entry",
         },
     )
 
@@ -385,7 +400,7 @@ def main():
     p.add_argument("--quick", action="store_true")
     r = Run(p.parse_args())
     r.save()
-    for action in (environment, build, launcher_ui, catalog, runtime, browser, time_room):
+    for action in (environment, build, business_fixtures, launcher_ui, catalog, runtime, browser, time_room):
         try:
             action(r)
         except (ValueError, KeyError, ImportError, OSError, subprocess.SubprocessError) as exc:

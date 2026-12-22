@@ -47,7 +47,7 @@ internal static class PlayerVideoChoices
         new VideoChoice(ShortcutKey, "游戏前台 Ctrl+Shift+F10 打开设置", "launcher", "0", "1"),
         new VideoChoice("ForegroundMaxFrameRate", "前台帧率上限", "float",
                        "30", "45", "60", "90", "120", "144", "165", "240", "360"),
-        new VideoChoice("BackgroundMaxFrameRate", "后台帧率上限", "float", "10", "15", "30", "60"),
+        new VideoChoice("BackgroundMaxFrameRate", "后台帧率上限", "float", "10", "15", "20", "30", "60"),
         new VideoChoice("RefreshRateLock", "刷新率锁定", "uint32", "0", "1"),
         new VideoChoice("TextureSize", "纹理档位", "uint32", "0", "1", "2"),
         new VideoChoice("EffectPerformance", "特效档位", "uint32", "0", "1", "2"),
