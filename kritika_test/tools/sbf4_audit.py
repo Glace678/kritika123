@@ -32,8 +32,12 @@ def inspect_one(request):
             return record
         is_action = action_path(relative)
         binary = compile_xml_bytes(raw, is_action=is_action)
-        verify_bytes(raw, binary, is_action=is_action)
-        record.update(status="verified", binary_bytes=len(binary), binary_sha256=sha256(binary).hexdigest())
+        review = Counter()
+        verify_bytes(raw, binary, is_action=is_action, source_review=review)
+        status = "needs_source_contract" if review else "verified"
+        record.update(status=status, binary_bytes=len(binary), binary_sha256=sha256(binary).hexdigest())
+        if review:
+            record["source_review"] = dict(sorted(review.items()))
     except ParseError as error:
         record.update(status="invalid_xml", line=error.position[0], column=error.position[1])
     except UnicodeError as error:

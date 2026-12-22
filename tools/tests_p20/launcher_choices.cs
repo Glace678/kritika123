@@ -1,0 +1,71 @@
+// 【模块职责】用临时玩家设置验证热键保存、原生参数隔离和插拔电后的前台调度。
+// 【上游入口与下游输出】与真实启动器源码一同编译，调用正式持久化与应用接口，返回检查结论。
+// 【线程模型与不变量】只操作新建空目录和内存 XML，无 GUI、系统注册表、游戏进程或真实存档。
+// 【安全修改指南】这是逻辑门禁；Win11 键盘焦点、实际 QoS 和真实电池仍须另测。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Xml;
+
+namespace KritikaOfflineLauncher
+{
+public static class P20LauncherChoicesRegression
+{
+    private static void Need(bool value, string message)
+    {
+        if (!value)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    public static string Run(string root)
+    {
+        if (Directory.Exists(root))
+        {
+            throw new IOException("test output must be new");
+        }
+        Directory.CreateDirectory(root);
+        var choices = PlayerVideoChoices.Read(root);
+        Need(PlayerVideoChoices.ShortcutEnabled(choices), "absent preference should default on");
+        Need(Directory.GetFiles(root).Length == 0, "reading a default must not write");
+        var native = new XmlDocument();
+        native.LoadXml("<Option><Preserved type='wstring' value='fixture'/></Option>");
+        string before = native.OuterXml;
+        choices[PlayerVideoChoices.ShortcutKey] = "0";
+        PlayerVideoChoices.Write(root, choices);
+        Need(!PlayerVideoChoices.ShortcutEnabled(PlayerVideoChoices.Read(root)), "off failed to persist");
+        Need(!PlayerVideoChoices.Apply(root, native.DocumentElement) && native.OuterXml == before,
+             "launcher-only value was written into native game XML");
+        choices["ForegroundMaxFrameRate"] = "60";
+        choices[PlayerVideoChoices.ShortcutKey] = "1";
+        PlayerVideoChoices.Write(root, choices);
+        Need(PlayerVideoChoices.ShortcutEnabled(PlayerVideoChoices.Read(root)), "on failed to persist");
+        Need(PlayerVideoChoices.Apply(root, native.DocumentElement), "actual native selection not applied");
+        Need(native.SelectSingleNode("/Option/ForegroundMaxFrameRate/@value").Value == "60"
+             && native.SelectSingleNode("/Option/ForegroundSettingsHotkey") == null
+             && native.SelectSingleNode("/Option/Preserved/@value").Value == "fixture", "native values changed");
+        Need(!PlayerVideoChoices.Apply(root, native.DocumentElement), "unchanged settings rewrote DOM");
+        Need(Directory.GetFiles(root).Length == 1, "temp/backup retained");
+        Power();
+        return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
+            + "game XML isolated, AC/thermal policy OK";
+    }
+
+    private static void Power()
+    {
+        bool battery = false;
+        int[] samples = { 1, 0, 255, 1, 255, 0, 1 };
+        bool[] expected = { false, true, true, false, false, true, false };
+        for (int i = 0; i < samples.Length; i++)
+        {
+            battery = PacingPower.OnBattery(battery, samples[i]);
+            Need(battery == expected[i], "power sample " + i);
+        }
+        Need(PacingPower.ForegroundPriority(false, 0) == ProcessPriorityClass.High, "cold AC");
+        Need(PacingPower.ForegroundPriority(true, 0) == ProcessPriorityClass.AboveNormal, "battery");
+        Need(PacingPower.ForegroundPriority(false, 2) == ProcessPriorityClass.AboveNormal, "hot AC");
+    }
+}
+}

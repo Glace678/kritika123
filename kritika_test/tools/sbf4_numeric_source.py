@@ -1,0 +1,59 @@
+# 【模块职责】判别二进制回读虽一致、但明文数值可能因旧解析器默认、截断或补位而失真的情况。
+# 【上游入口与下游输出】回读器交入声明、原始词元和实际数值；只返回不含商业数据的原因名。
+# 【线程模型与不变量】逐叶纯函数，不改原 XML 或旧热包，不能用“两个解析器同样取错”证明无损。
+# 【安全修改指南】放行非标准输入前需另有原生读值证据；失败不是擅改配置或发明默认值的许可。
+from decimal import Decimal
+import re
+
+from sbf4_schema import BOOL_TYPES, FLOAT_TYPES, INTEGER_FORMATS, VECTOR_ARITY
+
+DEC = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+BASE = re.compile(r"[+-]?0(?:[xX][0-9a-fA-F]+|[bB][01]+|[oO][0-7]+)")
+
+
+def float_text(text):
+    number = text[:-1] if text[-1:] in ("f", "F") else text
+    return DEC.fullmatch(number) is not None
+
+
+def integer_issue(text, stored):
+    if BASE.fullmatch(text):
+        expected = int(text, 0)
+    elif float_text(text):
+        expected = Decimal(text.rstrip("fF"))
+    else:
+        return "numeric_text_not_fully_consumed"
+    if expected != stored:
+        return "integer_truncated_or_wrapped"
+    return None
+
+
+def numeric_issue(kind, value, actual):
+    text = value.strip()
+    if not text:
+        return "implicit_empty_number"
+    if kind in BOOL_TYPES:
+        return None if text.casefold() in ("true", "false", "0", "1") else "implicit_boolean"
+    if kind in VECTOR_ARITY:
+        return vector_issue(kind, text, actual)
+    if kind in INTEGER_FORMATS:
+        return integer_issue(text, actual[0])
+    if kind in FLOAT_TYPES and len(actual) != 1:
+        return "scalar_with_multiple_components"
+    return None if float_text(text) else "numeric_text_not_fully_consumed"
+
+
+def vector_issue(kind, text, actual):
+    if not (text.startswith("(") and text.endswith(")")):
+        return "implicit_vector_components"
+    parts = [word.strip() for word in text[1:-1].split(",")]
+    if len(parts) != VECTOR_ARITY[kind] or not all(parts):
+        return "implicit_or_discarded_vector_components"
+    for word, scalar in zip(parts, actual):
+        if kind == "int2":
+            issue = integer_issue(word, scalar)
+        else:
+            issue = None if float_text(word) else "numeric_text_not_fully_consumed"
+        if issue:
+            return issue
+    return None

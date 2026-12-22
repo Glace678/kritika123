@@ -35,7 +35,16 @@ internal sealed class VideoChoice
 
 internal static class PlayerVideoChoices
 {
+    internal const string ShortcutKey = "ForegroundSettingsHotkey";
+
+    internal static bool ShortcutEnabled(IDictionary<string, string> choices)
+    {
+        string value;
+        return !choices.TryGetValue(ShortcutKey, out value) || value == "1";
+    }
+
     internal static readonly VideoChoice[] Fields = {
+        new VideoChoice(ShortcutKey, "游戏前台 Ctrl+Shift+F10 打开设置", "launcher", "0", "1"),
         new VideoChoice("ForegroundMaxFrameRate", "前台帧率上限", "float",
                        "30", "45", "60", "90", "120", "144", "165", "240", "360"),
         new VideoChoice("BackgroundMaxFrameRate", "后台帧率上限", "float", "10", "15", "30", "60"),
@@ -158,7 +167,7 @@ internal static class PlayerVideoChoices
         foreach (var field in Fields)
         {
             string value;
-            if (choices.TryGetValue(field.Key, out value))
+            if (field.Key != ShortcutKey && choices.TryGetValue(field.Key, out value))
             {
                 changed |= field.IsVolume ? SetVolume(options, field, value)
                     : ProfileSettings.SetOption(options, field.Key, field.Type, value);

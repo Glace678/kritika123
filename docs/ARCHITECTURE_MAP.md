@@ -36,3 +36,20 @@
 - `tools/kritika_ctl.py economy-sources --database STATIC.sqlite` 只读静态输入，区分装备、商店、按级任务金、NPC 掉落组件及拆解材料。非空金币字段并不说明该物品能掉落。
 - `economy-bake --days 365|730` 与旧采样及年度前缀兼容；`economy-stock-ledger --inputs 报价.json --output 新目录 --days 730` 使用服务端报价器的独立输出，生成每日和逐合成角色 CSV。
 - 查看 CPI 时同时查看三个商品各自的成交天数和沿用报价次数。没有成交的商品按旧价显示，不可据总指数宣布全部篮子真实达标。模拟参数不改变原游戏。
+
+### Phase 20：哪些结果可用，哪些还不能算通过
+
+- **全量新资源包**：`kritika_test/tools/sbf4_audit.py` 区分二进制回读失败和
+  `needs_source_contract`。后者表示二进制能回读，但原始数字曾被补零、截断、绕回或只消耗前缀，
+  没有原生证据就不能宣称保真。`compile_sbf4.py --batch --all-xml` 不发布这样的整包。
+  单份和旧热包兼容入口未改；独立合成测试为 `tools/tests_p20/numeric_source_gate.py`。
+- **怪物与经济**：`tools/kritika_ctl.py npc-static-intents` 只核对同源怪物、距离、
+  权重、动作与时长的静态关系，不证明真实前摇或命中。`economy-stock-ledger` 保留原有
+  两份账本，并给出 `prices.csv` 的逐日各品类成交量与价格。名义 CPI 含沿用价，
+  `price_coverage` 单列每日有成交的固定子篮子及它在基期的份额；二者都不能代替实服通胀测量。
+- **原生设置与耗电**：设置中心“操作与快捷键”将前台热键偏好存入玩家启动器配置，
+  不写入游戏 `option.xml`。未保存偏好时默认开启，托盘可切换本次会话。
+  `FramePacingGovernor` 根据真实供电变化与温控决定前台优先级，未知读数沿用上次，
+  后台 EcoQoS 日志只记录实际 API 结果。优先级不是实际 FPS 或电池功耗。
+- **自有物理**：滨水样例的堆分配见证器分开收集和报告原始 72 帧样本，保留正对照；
+  64 字幕网格仍按既有回退顺序就近占空位。Linux 的时延、帧字段及堆样本不能替代 Windows 真机。

@@ -15,6 +15,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
+from sbf4_numeric_source import numeric_issue
 from sbf4_schema import (
     Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
     parse_xml, string_encoding, version,
@@ -115,7 +116,7 @@ def vector_words(cursor: Cursor, count: int) -> tuple[int, ...]:
     return tuple(item[0] for item in U32.iter_unpack(cursor.take(count * U32.size)))
 
 
-def check_tree(element: ET.Element, scope: Context, index: Index, payload: Cursor) -> None:
+def check_tree(element: ET.Element, scope: Context, index: Index, payload: Cursor, review) -> None:
     consumed: dict[int, int] = {}
     names: dict[int, str] = {}
     next_child = 0
@@ -128,9 +129,9 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
         copies = 2 if mirrored and field.is_leaf() and child.tag == "Radius" else 1
         consume_slot(index, consumed, key, next_child, payload.offset, copies)
         if field.is_leaf():
-            check_leaf(payload, field.kind, field.value)
+            check_leaf(payload, field.kind, field.value, review)
         else:
-            check_child(index, payload, child, field.kind, next_child, scope)
+            check_child(index, payload, child, field.kind, next_child, scope, review)
             next_child += 1
     if next_child != len(index.children):
         raise InvalidSbf4("extra nested index records")
@@ -156,17 +157,17 @@ def check_exhausted_slots(index: Index, consumed: dict) -> None:
 
 
 def check_child(
-    index: Index, payload: Cursor, element: ET.Element, kind: str, pointer: int, scope: Context
+    index: Index, payload: Cursor, element: ET.Element, kind: str, pointer: int, scope: Context, review
 ) -> None:
     if pointer >= len(index.children):
         raise InvalidSbf4("missing child index")
     expected = (hash_name(kind), *version(element.get("version")))
     if payload.read(FIELD) != expected:
         raise InvalidSbf4(f"wrong container header for {element.tag}")
-    check_tree(element, scope.inside(element.tag, kind), index.children[pointer], payload)
+    check_tree(element, scope.inside(element.tag, kind), index.children[pointer], payload, review)
 
 
-def check_leaf(cursor: Cursor, kind: str, value: str) -> None:
+def check_leaf(cursor: Cursor, kind: str, value: str, review) -> None:
     numeric = number_field(kind, value)
     if numeric is None:
         check_string(cursor, kind, value)
@@ -176,6 +177,10 @@ def check_leaf(cursor: Cursor, kind: str, value: str) -> None:
     actual = cursor.read(shape)
     if not finite_values(values) or not finite_values(actual):
         raise InvalidSbf4(f"nonfinite number ending at byte {cursor.offset}")
+    if review is not None:
+        issue = numeric_issue(kind, value, actual)
+        if issue:
+            review[issue] += 1
     expect = shape.unpack(shape.pack(*values))
     if actual != expect or zero_signs(actual) != zero_signs(expect):
         raise InvalidSbf4(f"numeric value differs at byte {cursor.offset - shape.size}")
@@ -196,7 +201,7 @@ def check_string(cursor: Cursor, kind: str, value: str) -> None:
         raise InvalidSbf4(f"string payload differs at byte {cursor.offset - byte_count}")
 
 
-def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool) -> None:
+def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=None) -> None:
     header = Cursor(binary, 0, len(binary))
     magic, start = header.read(PAIR)
     if magic != SBF4_MAGIC or not 8 <= start <= len(binary) - 8:
@@ -206,7 +211,7 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool) -> None:
     index_cursor.finish("index")
     payload = Cursor(binary, 8, start)
     root = parse_xml(xml)
-    check_tree(root, Context(root.tag, action=is_action), index, payload)
+    check_tree(root, Context(root.tag, action=is_action), index, payload, source_review)
     payload.finish("payload")
 
 

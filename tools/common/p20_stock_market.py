@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
+from .p20_trade_coverage import coverage, write_prices
 
 FLOWS = ("quest", "clear", "resale", "purchase", "repair", "enhance", "salvage")
 ACTOR_HEADER = ("day", "actor", "opening", *FLOWS, "net_market", "closing", "material_units")
@@ -117,7 +118,7 @@ def totals(bags):
     return tuple(map(sum, zip(*bags, strict=True)))
 
 
-def run_market(cfg, days, actor_out):
+def run_market(cfg, days, actor_out, observed):
     if cfg["format"] != "p20-static-market-v1" or len(cfg["shop_lots"]) != len(WEIGHTS):
         raise ValueError("不是对应的三商品原件报价")
     wallets = [INITIAL + 1000 * (i % 4) for i in range(AGENTS)]
@@ -133,6 +134,7 @@ def run_market(cfg, days, actor_out):
             (cfg, opening, wallets, bags, gear, mats, quests), day
         )
         net, prices, volumes = exchange(wallets, bags, day, anchors, previous)
+        observed.append((day, *prices, *volumes))
         reconcile(opening, wallets, money, net)
         if totals(bags) != tuple(a + b for a, b in zip(inventory, stock_delta, strict=True)):
             raise ValueError("商品在玩家间换手后不守恒")
@@ -160,10 +162,11 @@ def run_market(cfg, days, actor_out):
     return daily
 
 
-def report(rows):
+def report(rows, observed):
     cpi = [r[10] for r in rows]
     return dict(
         days=len(rows),
+        price_coverage=coverage(observed, WEIGHTS),
         actor_days=len(rows) * AGENTS,
         cpi_low=min(cpi),
         cpi_high=max(cpi),
@@ -178,10 +181,11 @@ def report(rows):
 
 
 def write_rows(directory, cfg, days):
+    observed = []
     with (directory / "actors.csv").open("x", newline="", encoding="utf-8") as writer:
         actors = csv.writer(writer)
         actors.writerow(ACTOR_HEADER)
-        rows = run_market(cfg, days, actors)
+        rows = run_market(cfg, days, actors, observed)
     with (directory / "daily.csv").open("x", newline="", encoding="utf-8") as writer:
         daily = csv.writer(writer)
         daily.writerow(
@@ -200,7 +204,8 @@ def write_rows(directory, cfg, days):
             )
         )
         daily.writerows(rows)
-    return rows
+    write_prices(directory / "prices.csv", observed)
+    return rows, observed
 
 
 def command_run(args):
@@ -211,15 +216,15 @@ def command_run(args):
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         staged = Path(tmp) / "ledger"
         staged.mkdir()
-        rows = write_rows(staged, cfg, args.days)
-        # 先取得专属目标目录再移动两份已完整关闭的 CSV，绝不覆盖旧目录。
+        rows, observed = write_rows(staged, cfg, args.days)
+        # 完整写出所有账本后只发布到专属新目录，不覆盖旧目录。
         args.output.mkdir()
-        for filename in ("actors.csv", "daily.csv"):
+        for filename in ("actors.csv", "daily.csv", "prices.csv"):
             (staged / filename).rename(args.output / filename)
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
-        "first_365": report(rows[:365]),
-        "full": report(rows),
+        "first_365": report(rows[:365], observed[:365]),
+        "full": report(rows, observed),
         "scope": (
             "单机合成角色；一天一次 A 评定、明示纯金币商品、每种武器固定档报价。"
             "普通怪掉金未硬接关卡，强化只记尝试费，材料不折现；不代表实服通胀。"

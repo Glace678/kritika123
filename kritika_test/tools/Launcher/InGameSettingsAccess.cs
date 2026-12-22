@@ -1,5 +1,5 @@
 // 【职责】在自己启动的游戏窗口前台按 Ctrl+Shift+F10 打开独立的原生设置窗。
-// 【入口】默认启用（仅游戏前台时注册热键），可在托盘随时取消勾选。
+// 【入口】无明确选择时默认启用；设置窗保存下次启动偏好，托盘可随时切换本次会话。
 // 【边界】不用注入、输入钩子或读取游戏进程。离开游戏前台即释放注册；选择下次启动才应用。
 // 【复核】Win11 窗口/无边框下检查焦点、占键提示、取消和关闭游戏后释放。
 using System;
@@ -43,7 +43,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         tray = icon;
         game = launchedGame;
         root = directory;
-        toggle = new ToolStripMenuItem("游戏内打开画面设置：Ctrl+Shift+F10");
+        toggle = new ToolStripMenuItem("本次会话游戏内打开设置：Ctrl+Shift+F10");
         toggle.CheckOnClick = true;
         toggle.CheckedChanged += delegate
         {
@@ -55,7 +55,37 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         {
             TrackFocus();
         };
-        toggle.Checked = true;
+        LoadShortcutPreference();
+    }
+
+    private void LoadShortcutPreference()
+    {
+        try
+        {
+            toggle.Checked = PlayerVideoChoices.ShortcutEnabled(PlayerVideoChoices.Read(root));
+        }
+        catch (IOException)
+        {
+            PreferenceUnavailable();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            PreferenceUnavailable();
+        }
+        catch (FormatException)
+        {
+            PreferenceUnavailable();
+        }
+        catch (XmlException)
+        {
+            PreferenceUnavailable();
+        }
+    }
+
+    private void PreferenceUnavailable()
+    {
+        FallbackJournal.Observe(FallbackKind.Configuration);
+        tray.ShowBalloonTip(2500, "快捷键设置未读到", "本次保持关闭；仍可在托盘手动启用。", ToolTipIcon.Warning);
     }
 
     private void SetEnabled()
@@ -173,7 +203,11 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     private sealed class GameOwner : IWin32Window
     {
-        public IntPtr Handle { get; private set; }
+        public IntPtr Handle
+        {
+            get;
+            private set;
+        }
         public GameOwner(IntPtr handle)
         {
             Handle = handle;

@@ -60,20 +60,27 @@ internal sealed class PlayerSettingsWindow : Form
         var tabs = new TabControl { Width = 440, Height = 330 };
         var video = AddTab(tabs, "画面与帧率");
         var audio = AddTab(tabs, "声音");
+        var controls = AddTab(tabs, "操作与快捷键");
         string audioNote;
         XmlElement options = ReadAudioOptions(root, out audioNote);
         var values = PlayerVideoChoices.Read(root);
         foreach (var field in PlayerVideoChoices.Fields)
         {
             var target = field.IsVolume ? audio : video;
+            if (field.Key == PlayerVideoChoices.ShortcutKey)
+            {
+                target = controls;
+            }
             bool enabled = !field.IsVolume || PlayerVideoChoices.VolumeNode(options, field.Key) != null;
             AddChoice(target, field, values, enabled);
         }
-        audio.Controls.Add(new Label { Text = audioNote, AutoSize = true, MaximumSize = new Size(400, 0) }, 0, audio.RowCount++);
+        var audioStatus = new Label { Text = audioNote, AutoSize = true, MaximumSize = new Size(400, 0) };
+        audio.Controls.Add(audioStatus, 0, audio.RowCount++);
         audio.SetColumnSpan(audio.Controls[audio.Controls.Count - 1], 2);
         grid.Controls.Add(tabs, 0, grid.RowCount++);
         grid.SetColumnSpan(tabs, 2);
-        var note = new Label { Text = "下次启动生效。未选择的字段保持原样。", AutoSize = true };
+        var note = new Label { AutoSize = true };
+        note.Text = "保存后下次启动生效；快捷键默认开启，仅游戏前台占用。";
         grid.Controls.Add(note, 0, grid.RowCount++);
         grid.SetColumnSpan(note, 2);
         var save = new Button { Text = "保存", AutoSize = true };
@@ -111,7 +118,8 @@ internal sealed class PlayerSettingsWindow : Form
         try
         {
             var doc = ProfileSettings.ReadXml(path, 4 * 1024 * 1024);
-            return doc.DocumentElement == null ? null : ProfileSettings.Child(doc.DocumentElement, "Option", false);
+            return doc.DocumentElement == null ? null
+                : ProfileSettings.Child(doc.DocumentElement, "Option", false);
         }
         catch (IOException error)
         {
@@ -132,13 +140,18 @@ internal sealed class PlayerSettingsWindow : Form
         return null;
     }
 
-    private void AddChoice(TableLayoutPanel grid, VideoChoice field, IDictionary<string, string> values, bool enabled)
+    private void AddChoice(TableLayoutPanel grid, VideoChoice field,
+                           IDictionary<string, string> values, bool enabled)
     {
         int row = grid.RowCount++;
         var name = new Label { Text = field.Label, AutoSize = true, Anchor = AnchorStyles.Left };
         var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 184 };
         box.Items.Add(Inherit);
-        if (field.IsVolume)
+        if (field.Key == PlayerVideoChoices.ShortcutKey)
+        {
+            box.Items.AddRange(new string[] { "关闭", "开启" });
+        }
+        else if (field.IsVolume)
         {
             foreach (string value in field.Values)
             {
@@ -152,7 +165,8 @@ internal sealed class PlayerSettingsWindow : Form
         }
         box.Enabled = enabled;
         string stored;
-        box.SelectedIndex = values.TryGetValue(field.Key, out stored) ? Array.IndexOf(field.Values, stored) + 1 : 0;
+        box.SelectedIndex = values.TryGetValue(field.Key, out stored)
+            ? Array.IndexOf(field.Values, stored) + 1 : 0;
         selectors.Add(field.Key, box);
         grid.Controls.Add(name, 0, row);
         grid.Controls.Add(box, 1, row);

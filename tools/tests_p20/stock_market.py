@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p20_stock_market import command_run
+from common.p20_trade_coverage import coverage
 
 
 def fixture():
@@ -50,7 +51,21 @@ def verify(path):
     assert set(collected.values()) == {9}
 
 
+def verify_coverage():
+    # First good trades every day; the much dearer good is always only a carried reference.
+    rows = [(1, 10, 100, 1, 0), (2, 13, 100, 2, 0), (3, 8, 100, 1, 0)]
+    result = coverage(rows, (2, 3))
+    assert result["every_day_traded_goods"] == [1]
+    assert result["day_one_value_share_with_daily_trades"] == 20 / 320
+    assert (result["subbasket_low"], result["subbasket_high"]) == (80, 130)
+    assert result["subbasket_outside_12pct_days"] == 2
+    missing = coverage([(1, 10, 100, 1, 0), (2, 10, 100, 0, 1)], (2, 3))
+    assert missing["every_day_traded_goods"] == []
+    assert missing["subbasket_low"] is None and missing["subbasket_outside_12pct_days"] is None
+
+
 def main():
+    verify_coverage()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         inputs = root / "data.json"

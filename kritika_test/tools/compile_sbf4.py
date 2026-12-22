@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 import os
 from pathlib import Path
@@ -104,7 +105,7 @@ def atomic_write(path: Path, data: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def compile_file(src: Path, dst: Path) -> tuple[int, int]:
+def compile_file(src: Path, dst: Path, strict_source=False) -> tuple[int, int]:
     """Compile first, then atomically replace a distinct destination file."""
     if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
         raise ValueError("source and output must be distinct")
@@ -112,7 +113,10 @@ def compile_file(src: Path, dst: Path) -> tuple[int, int]:
     raw = src.read_bytes()
     is_action = action_path(src.resolve())
     binary = compile_xml_bytes(raw, is_action=is_action)
-    verify_bytes(raw, binary, is_action=is_action)
+    review = Counter() if strict_source else None
+    verify_bytes(raw, binary, is_action=is_action, source_review=review)
+    if review:
+        raise ValueError(f"numeric source needs native evidence: {dict(sorted(review.items()))}")
     atomic_write(dst, binary)
     return len(raw), len(binary)
 
@@ -150,9 +154,9 @@ def batch_inputs(source: Path, destination: Path, complete: bool = False):
 
 
 def compile_job(paths):
-    src, dst = paths
+    src, dst, strict_source = paths
     try:
-        size, compiled = compile_file(src, dst)
+        size, compiled = compile_file(src, dst, strict_source)
         return size, compiled, None
     except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
         return 0, 0, f"{src}: {error}"
@@ -170,7 +174,7 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sbf4-batch-") as work:
         staged = Path(work)
         staging_jobs = [(xml, staged / out.relative_to(destination)) for xml, out in jobs]
-        if run_jobs(staging_jobs, workers):
+        if run_jobs(staging_jobs, workers, strict_source=True):
             print("No full overlay published: a file failed to compile.", file=sys.stderr)
             return 1
         report = verify_tree(source, staged)
@@ -186,10 +190,11 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     return 0
 
 
-def run_jobs(jobs, workers: int) -> int:
+def run_jobs(jobs, workers: int, strict_source=False) -> int:
+    requests = ((src, dst, strict_source) for src, dst in jobs)
     ok = fail = raw_bytes = result_bytes = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for size, compiled, error in pool.map(compile_job, jobs, chunksize=2):
+        for size, compiled, error in pool.map(compile_job, requests, chunksize=2):
             if error:
                 print(error, file=sys.stderr)
                 fail += 1

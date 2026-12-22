@@ -1,3 +1,7 @@
+// 【模块职责】按固定帧推进自有滨水世界的四个材料域。
+// 【上游入口与下游输出】把水、浮体、地面等材料更新串在同一世界实例内。
+// 【线程模型与不变量】只更新本实例；不打开或控制其他客户端。
+// 【安全修改指南（供人类与轻量 AI 阅读）】用独立新世界核对重复运行及跨材料守恒。
 // 自有滨水展景：四个材料域在一次固定帧中交换数据；不打开、写入或挂接商业客户端。
 #include "zenith_world_v2.h"
 #include "../zenith/physics/fabric_solver.hpp"
@@ -87,7 +91,9 @@ struct World {
       return false;
     }
     cloth.snapshot(fabric);
-    const auto surface = [&](double x, double z) { return water.sample(x, z); };
+    const auto surface = [&](double x, double z) {
+      return water.sample(x, z);
+    };
     board.advance(tug, water.x, water.z, surface);
     plants.advance(water.x, water.z, water.vx, water.vz, breeze ? 2.1 : 0.,
                    [&](double x, double z) {

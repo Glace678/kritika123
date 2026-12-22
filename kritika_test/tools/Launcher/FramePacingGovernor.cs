@@ -23,7 +23,7 @@ namespace KritikaOfflineLauncher
 internal sealed class FramePacingGovernor : IDisposable
 {
     private readonly Process gameProc;
-    private readonly bool battery;
+    private bool battery;
     private readonly int gameMask;
     private readonly LaunchTrace trace;
     private bool timer1msActive;
@@ -38,43 +38,33 @@ internal sealed class FramePacingGovernor : IDisposable
         battery = onBattery;
         gameMask = gMask;
         trace = log;
-        if (server != null && sMask != 0)
-        {
-            try
-            {
-                if (!server.HasExited)
-                {
-                    server.ProcessorAffinity = new IntPtr(sMask);
-                    if (trace != null)
-                    {
-                        trace.Mark("affinity_mask_server", sMask);
-                    }
-                }
-            }
-            catch
-            {
-                FallbackJournal.Observe(FallbackKind.Scheduling);
-            }
-        }
-        if (gameProc != null && gameMask != 0)
-        {
-            try
-            {
-                if (!gameProc.HasExited)
-                {
-                    gameProc.ProcessorAffinity = new IntPtr(gameMask);
-                    if (trace != null)
-                    {
-                        trace.Mark("affinity_mask_game", gameMask);
-                    }
-                }
-            }
-            catch
-            {
-                FallbackJournal.Observe(FallbackKind.Scheduling);
-            }
-        }
+        SetAffinity(server, sMask, "affinity_mask_server");
+        SetAffinity(gameProc, gameMask, "affinity_mask_game");
         ApplyState(true, 0);
+    }
+
+    private void SetAffinity(Process process, int mask, string traceLabel)
+    {
+        if (process == null || mask == 0)
+        {
+            return;
+        }
+        try
+        {
+            if (process.HasExited)
+            {
+                return;
+            }
+            process.ProcessorAffinity = new IntPtr(mask);
+            if (trace != null)
+            {
+                trace.Mark(traceLabel, mask);
+            }
+        }
+        catch
+        {
+            FallbackJournal.Observe(FallbackKind.Scheduling);
+        }
     }
 
     public void Update(int thermalLevel)
@@ -104,7 +94,11 @@ internal sealed class FramePacingGovernor : IDisposable
             // & stable pacing.
             bool isFg = (mainWnd == IntPtr.Zero) || (fgPid == (uint)gameProc.Id && !iconic);
             int want = isFg ? 1 : 0;
-            if (want != lastState || (isFg && thermalLevel != lastThermal))
+            int line = (int)SystemInformation.PowerStatus.PowerLineStatus;
+            bool currentBattery = PacingPower.OnBattery(battery, line);
+            bool supplyChanged = currentBattery != battery;
+            battery = currentBattery;
+            if (want != lastState || (isFg && (thermalLevel != lastThermal || supplyChanged)))
             {
                 ApplyState(isFg, thermalLevel);
             }
@@ -159,9 +153,7 @@ internal sealed class FramePacingGovernor : IDisposable
         NativeMethods.TrySetMemoryPriority(gameProc.Handle,
                                            NativeMethods.MEMORY_PRIORITY_NORMAL);
         gameProc.PriorityBoostEnabled = true;
-        gameProc.PriorityClass = (battery || thermalLevel >= 2)
-                                     ? ProcessPriorityClass.AboveNormal
-                                     : ProcessPriorityClass.High;
+        gameProc.PriorityClass = PacingPower.ForegroundPriority(battery, thermalLevel);
         if (gameMask != 0)
         {
             gameProc.ProcessorAffinity = new IntPtr(gameMask);
@@ -175,13 +167,13 @@ internal sealed class FramePacingGovernor : IDisposable
 
     private void ApplyBackgroundPolicy()
     {
-        NativeMethods.TrySetPowerThrottling(gameProc.Handle, true);
+        bool ecoApplied = NativeMethods.TrySetPowerThrottling(gameProc.Handle, true);
         NativeMethods.TrySetMemoryPriority(gameProc.Handle,
                                            NativeMethods.MEMORY_PRIORITY_VERY_LOW);
         gameProc.PriorityClass = ProcessPriorityClass.BelowNormal;
         if (trace != null)
         {
-            trace.Mark("bg_eco_qos_enabled", 1);
+            trace.Mark("bg_eco_qos_enabled", ecoApplied ? 1 : 0);
         }
     }
 
@@ -203,24 +195,28 @@ internal sealed class FramePacingGovernor : IDisposable
         }
         if (!ntTimerActive)
         {
-            try
+            AcquireNtTimer();
+        }
+    }
+
+    private void AcquireNtTimer()
+    {
+        try
+        {
+            uint actual;
+            if (NativeMethods.NtSetTimerResolution(5000, true, out actual) != 0)
             {
-                uint actual = 0;
-                // Request 0.5 ms (5000 x 100ns) timer resolution to keep DX9 Sleep(1) frame pacing
-                // razor-flat for 1% Low.
-                if (NativeMethods.NtSetTimerResolution(5000, true, out actual) == 0)
-                {
-                    ntTimerActive = true;
-                    if (trace != null)
-                    {
-                        trace.Mark("timer_resolution_100ns", actual);
-                    }
-                }
+                return;
             }
-            catch
+            ntTimerActive = true;
+            if (trace != null)
             {
-                FallbackJournal.Observe(FallbackKind.Clock);
+                trace.Mark("timer_resolution_100ns", actual);
             }
+        }
+        catch
+        {
+            FallbackJournal.Observe(FallbackKind.Clock);
         }
     }
 

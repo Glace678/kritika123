@@ -7,6 +7,7 @@ Launcher/DisplayProbe.cs
 Launcher/DisplayResolution.cs
 Launcher/FallbackDiagnostics.cs
 Launcher/FramePacingGovernor.cs
+Launcher/PacingPower.cs
 Launcher/GameProcess.cs
 Launcher/HardwareProbe.cs
 Launcher/HealthReport.cs

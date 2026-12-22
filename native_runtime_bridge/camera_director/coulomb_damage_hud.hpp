@@ -169,20 +169,33 @@ struct Slots
         {
             return;
         }
-        const int l = column - std::countl_zero(open[row] << (63 - column));
-        const int r = column + std::countr_zero(open[row] >> column);
-        for (int c : {l, r})
+        const double dy2 = dy * dy;
+        const Bits available = open[row];
+        if (available & (Bits{1} << column))
         {
-            if (c < 0 || c >= cols)
-            {
-                continue;
-            }
-            const double dx = (c + .5) * cell.x - at.x;
-            const double square = dx * dx + dy * dy;
-            if (square < choice.squared)
-            {
-                choice = {c, row, square};
-            }
+            // Same row and containing column: left/right scans return this identical seat.
+            consider(column, row, at.x, dy2, choice);
+            return;
+        }
+        const Bits left = available << (63 - column);
+        if (left)
+        {
+            consider(column - std::countl_zero(left), row, at.x, dy2, choice);
+        }
+        const Bits right = available >> column;
+        if (right)
+        {
+            consider(column + std::countr_zero(right), row, at.x, dy2, choice);
+        }
+    }
+
+    void consider(int column, int row, double x, double dy2, Nearest &choice) const
+    {
+        const double dx = (column + .5) * cell.x - x;
+        const double squared = dx * dx + dy2;
+        if (squared < choice.squared)
+        {
+            choice = {column, row, squared};
         }
     }
 
