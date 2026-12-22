@@ -138,10 +138,18 @@ class EmptyInterfaces:
                 output[path]["single_impl_wrapper_interfaces"].append(row)
 
 
-def limits(source, active, items):
+def limits(source, active, items, ascii_only=False):
     leading = [s for s in source.splitlines()[:8] if s.strip() and not s.startswith("#!")]
     exempt = any("DATA-TABLE-EXEMPT" in s for s in leading[:4])
     if len(active) > 450 and not exempt:
         items["oversize_files"].append(1)
-    if len(leading) < 4 or not all(re.search(r"[\u3400-\u9fff]", s) for s in leading[:4]):
+    if ascii_only:
+        header_ok = len(leading) >= 4 and all(
+            s.lstrip().startswith(("::", "REM ", "rem ")) for s in leading[:4]
+        )
+    else:
+        header_ok = len(leading) >= 4 and all(
+            re.search(r"[\u3400-\u9fff]", s) for s in leading[:4]
+        )
+    if not header_ok:
         items["missing_chinese_header"].append(1)

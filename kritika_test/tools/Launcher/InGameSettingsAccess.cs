@@ -1,5 +1,5 @@
-// 【职责】玩家主动开启后，在自己启动的游戏窗口前打开独立的原生设置窗。
-// 【入口】启动器托盘勾选，然后在游戏内按 Ctrl+Shift+F10；默认不注册热键、不显示窗口。
+// 【职责】在自己启动的游戏窗口前台按 Ctrl+Shift+F10 打开独立的原生设置窗。
+// 【入口】默认启用（仅游戏前台时注册热键），可在托盘随时取消勾选。
 // 【边界】不用注入、输入钩子或读取游戏进程。离开游戏前台即释放注册；选择下次启动才应用。
 // 【复核】Win11 窗口/无边框下检查焦点、占键提示、取消和关闭游戏后释放。
 using System;
@@ -43,7 +43,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         tray = icon;
         game = launchedGame;
         root = directory;
-        toggle = new ToolStripMenuItem("游戏内打开画面设置：Ctrl+Shift+F10（本次启用）");
+        toggle = new ToolStripMenuItem("游戏内打开画面设置：Ctrl+Shift+F10");
         toggle.CheckOnClick = true;
         toggle.CheckedChanged += delegate
         {
@@ -55,6 +55,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         {
             TrackFocus();
         };
+        toggle.Checked = true;
     }
 
     private void SetEnabled()

@@ -57,7 +57,7 @@ internal sealed class PlayerSettingsWindow : Form
         MaximizeBox = false;
         MinimizeBox = false;
         var grid = new TableLayoutPanel { ColumnCount = 2, Padding = new Padding(12), AutoSize = true };
-        var tabs = new TabControl { Width = 350, Height = 285 };
+        var tabs = new TabControl { Width = 440, Height = 330 };
         var video = AddTab(tabs, "画面与帧率");
         var audio = AddTab(tabs, "声音");
         string audioNote;
@@ -69,7 +69,7 @@ internal sealed class PlayerSettingsWindow : Form
             bool enabled = !field.IsVolume || PlayerVideoChoices.VolumeNode(options, field.Key) != null;
             AddChoice(target, field, values, enabled);
         }
-        audio.Controls.Add(new Label { Text = audioNote, AutoSize = true }, 0, audio.RowCount++);
+        audio.Controls.Add(new Label { Text = audioNote, AutoSize = true, MaximumSize = new Size(400, 0) }, 0, audio.RowCount++);
         audio.SetColumnSpan(audio.Controls[audio.Controls.Count - 1], 2);
         grid.Controls.Add(tabs, 0, grid.RowCount++);
         grid.SetColumnSpan(tabs, 2);

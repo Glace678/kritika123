@@ -61,6 +61,7 @@ UNTYPED_LEAF_MAP = {
     "SyncEffect": "bool",
     "UseDefaultTimeType": "bool",
     "Id": "wstring",
+    "FootprintEffectId": "wstring",
 }
 # Exact C++ tag-type overrides for hand-edited Korean XML typos (verified by full 2,798-file audit)
 ACTION_TAG_TYPE_FIX = {
@@ -75,7 +76,8 @@ ACTION_TAG_TYPE_FIX = {
     "FixedZoom": "bool",
     "Interval": "float2",
 }
-VEC_RE = re.compile(r"^\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^,)]+))?(?:\s*,\s*([^,)]+))?\s*\)\s*$")
+VEC_RE = re.compile(r"^\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^,)]+))?(?:\s*,\s*([^,)]+))?\s*,?\s*\)\s*$")
+FLOAT_LEAD_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
 _HASH_CACHE: dict[str, int] = {}
 
@@ -97,7 +99,14 @@ def _parse_float(s: str) -> float:
         return 0.0
     if v[-1] in ("f", "F") and len(v) > 1 and (v[-2].isdigit() or v[-2] == "."):
         v = v[:-1]
-    return float(v)
+    try:
+        return float(v)
+    except ValueError:
+        # Match C++ strtof stopping at stray hand-edited trailing char (e.g. "124.70s", "96.741`")
+        m = FLOAT_LEAD_RE.match(v)
+        if m:
+            return float(m.group(0))
+        raise
 
 def _parse_int(s: str) -> int:
     v = _STRIP_RE.sub("", s)
@@ -140,11 +149,21 @@ def encode_leaf(tp: str, val: str) -> bytes:
     if t in ("float2", "float3", "int2") or t in FLOAT4_TYPES:
         m = VEC_RE.match(val)
         if not m:
+            if t in ("float2", "float3") and FLOAT_LEAD_RE.match(_STRIP_RE.sub("", val)):
+                v0 = _parse_float(val)
+                return struct.pack("<ff", v0, 0.0) if t == "float2" else struct.pack("<fff", v0, 0.0, 0.0)
             raise ValueError(f"Bad vector {t}={val!r}")
-        if t == "float2": return struct.pack("<ff", _parse_float(m.group(1)), _parse_float(m.group(2)))
-        if t == "float3": return struct.pack("<fff", _parse_float(m.group(1)), _parse_float(m.group(2)), _parse_float(m.group(3)))
-        if t in FLOAT4_TYPES: return struct.pack("<ffff", _parse_float(m.group(1)), _parse_float(m.group(2)), _parse_float(m.group(3)), _parse_float(m.group(4)))
-        if t == "int2": return struct.pack("<ii", _parse_int(m.group(1)), _parse_int(m.group(2)))
+        if t == "float2":
+            return struct.pack("<ff", _parse_float(m.group(1)), _parse_float(m.group(2)))
+        if t == "float3":
+            z = _parse_float(m.group(3)) if m.group(3) is not None else 0.0
+            return struct.pack("<fff", _parse_float(m.group(1)), _parse_float(m.group(2)), z)
+        if t in FLOAT4_TYPES:
+            z = _parse_float(m.group(3)) if m.group(3) is not None else 0.0
+            w = _parse_float(m.group(4)) if m.group(4) is not None else 0.0
+            return struct.pack("<ffff", _parse_float(m.group(1)), _parse_float(m.group(2)), z, w)
+        if t == "int2":
+            return struct.pack("<ii", _parse_int(m.group(1)), _parse_int(m.group(2)))
     if t == "string":
         b = val.encode("utf-8") + b"\x00"
         return struct.pack("<I", len(b)) + b
@@ -176,6 +195,12 @@ def _parse_ver(s: str | None) -> tuple[int, int]:
     m = VEC_RE.match(s)
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
+# Exact C++ tag-type overrides verified across Class / NpcList / Stage SBF4 audits
+STRUCT_TAG_TYPE_FIX = {
+    ("Apple::CollisionShape", "BoxSize"): "float3",
+    ("Apple::Sdb::CharacterCreateInfo::CharacterInfo", "ClassGuideStatus"): "wstring",
+    ("Apple::Sdb::SectorInfo::AdditionalNpcPopInfo::PopGroupInfo", "RateValue"): "float",
+}
 # Exact C++ narrow std::string fields verified from JFZR.exe FUN_0042ae30 (+0x28)
 NARROW_STRING_FIELDS = {
     ("Apple::StaticDatabase::Action::State", "Id"),
@@ -191,6 +216,17 @@ NARROW_STRING_FIELDS = {
     ("Apple::Client::Audio::FmodMusicParameter", "Name"),
 }
 
+def _vec_type_for(val: str) -> str | None:
+    m = VEC_RE.match(val)
+    if not m:
+        return None
+    if m.group(3) is None:
+        return "float2"
+    if m.group(4) is None:
+        return "float3"
+    return "float4"
+
+
 def _serialize_node(
     elem: ET.Element,
     node: _Node,
@@ -198,8 +234,13 @@ def _serialize_node(
     is_action: bool = False,
     in_params: bool = False,
     parent_type: str = "",
+    grandparent_tag: str = "",
 ) -> None:
     parent_tag = elem.tag
+    single_collision_radius = (
+        parent_type == "Apple::CollisionShape"
+        and sum(1 for c in elem if c.tag == "Radius") == 1
+    )
     for child in elem:
         nh = sbf4_hash(child.tag)
         off = len(data)
@@ -210,27 +251,53 @@ def _serialize_node(
             tp = "wstring"
         # Legacy <MeshPaths><item type="resource" value="..."/> is deserialized as an empty MeshPathData container
         is_legacy_meshpath = (parent_tag == "MeshPaths" and child.tag == "item" and val is not None and len(child) == 0)
-        if val is not None and len(child) == 0 and not is_legacy_meshpath:
+        # Legacy <RecommandMemberNumber type="int" value="4"/> under StageInfo is read as an associative_array container
+        is_legacy_rec_member = (
+            parent_type == "Apple::Sdb::StageInfo"
+            and child.tag == "RecommandMemberNumber"
+            and val is not None
+            and len(child) == 0
+        )
+        if val is not None and len(child) == 0 and not is_legacy_meshpath and not is_legacy_rec_member:
             if in_params and child.tag in ("key", "value"):
                 tp = "string"
+            elif grandparent_tag == "DefaultStatus" and parent_type == "pair" and child.tag in ("key", "value"):
+                tp = "wstring"
             elif (parent_type, child.tag) in NARROW_STRING_FIELDS:
                 tp = "string"
+            elif (parent_type, child.tag) in STRUCT_TAG_TYPE_FIX:
+                tp = STRUCT_TAG_TYPE_FIX[(parent_type, child.tag)]
             elif is_action and child.tag in ACTION_TAG_TYPE_FIX:
                 tp = ACTION_TAG_TYPE_FIX[child.tag]
+            elif child.tag == "HideLicenseMessage" and tp in UINT_TYPES:
+                tp = "bool"
+            elif parent_type == "pair" and (tp in INT_TYPES or tp in UINT_TYPES):
+                sv = _STRIP_RE.sub("", val)
+                if sv and not re.fullmatch(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?[fF]?)", sv):
+                    tp = "wstring"
             if not tp:
                 tp = UNTYPED_LEAF_MAP.get(child.tag, "")
                 if not tp:
                     raise ValueError(f"Untyped leaf tag <{child.tag} value={val!r}/>")
-            if tp in BOOL_TYPES and ("/" in val or "\\" in val or "." in val):
+            if tp in BOOL_TYPES and val.strip().startswith("("):
+                vec_tp = _vec_type_for(val)
+                if vec_tp:
+                    tp = vec_tp
+            elif tp in BOOL_TYPES and ("/" in val or "\\" in val or "." in val):
                 tp = "wstring"
             node.add_occ(nh, off, len(node.children))
+            if single_collision_radius and child.tag == "Radius":
+                # JFZR.exe Apple::CollisionShape::Deserialize (0x006be970) reads L"Radius" twice.
+                node.add_occ(nh, off, len(node.children))
             data.extend(encode_leaf(tp, val))
         else:
             cidx = len(node.children)
             node.add_occ(nh, off, cidx)
             cnode = _Node()
             node.children.append(cnode)
-            if not tp:
+            if is_legacy_rec_member:
+                tp = "associative_array"
+            elif not tp:
                 if child.tag in ("OverrideAnimationPathByClassList", "DecorationObjects"):
                     tp = "array"
                 elif child.tag == "item" and parent_tag == "OverrideAnimationPathByClassList":
@@ -242,7 +309,7 @@ def _serialize_node(
                 "Apple::StaticDatabase::Action::State",
                 "Apple::Sdb::Buff",
             ))
-            _serialize_node(child, cnode, data, is_action, next_in_params, canon_tp)
+            _serialize_node(child, cnode, data, is_action, next_in_params, canon_tp, parent_tag)
 
 def _write_index(node: _Node, out: bytearray) -> None:
     out.extend(struct.pack("<I", len(node.keys)))
@@ -291,11 +358,11 @@ def compile_file(src: Path, dst: Path) -> tuple[int, int]:
     return len(raw), len(out)
 
 
-# The three retail reader failures have no matching loose XML in this project.
-# Automatic overlays must keep the pinned Win11 plain-XML behaviour until verified.
+# Index/manifest XMLs loaded by direct XML parser must stay plain XML.
+# Class/Warrior.xml, NpcList/99_TestNpc/TestNpc.xml and Stage/Pop/Pop_Advent_St03.xml
+# are now compiled losslessly (dual CollisionShape Radius, legacy RecommandMemberNumber, bool-tagged float3).
 KEEP_XML = {
     "dblist.xml", "dropruleinfos.xml", "actionlist.xml", "actioncommandlist.xml", "overridecommandlist.xml",
-    "class/warrior.xml", "npclist/99_testnpc/testnpc.xml", "stage/pop/pop_advent_st03.xml",
 }
 
 

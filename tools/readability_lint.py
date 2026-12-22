@@ -66,7 +66,7 @@ def scan(files):
                 i for i, line in enumerate(text.splitlines())
                 if line.strip() and not line.lstrip().startswith(("#", "::", "REM ", "rem "))
             }
-            limits(text, active, issues)
+            limits(text, active, issues, ascii_only=(suffix == ".cmd"))
             if suffix == ".ps1":
                 scripts.append({"path": path, "code": text})
     interfaces.report(output)

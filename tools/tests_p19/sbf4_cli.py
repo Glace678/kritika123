@@ -41,13 +41,24 @@ def verify(root):
     cli("--batch", data, overlay, success=False)
     assert single.read_bytes() == out and not list(root.rglob(".sbf4-*"))
     action.unlink()
-    known = data / "Class/Warrior.xml"
-    known.parent.mkdir()
+    edge = data / "Stage" / "edge.xml"
+    edge.parent.mkdir()
+    edge.write_bytes(
+        b'<allm><CollisionShape type="Apple::CollisionShape"><Radius type="float" value="0.5"/></CollisionShape>'
+        b'<item type="Apple::Sdb::StageInfo"><RecommandMemberNumber type="int" value="4"/>'
+        b'<SectorCenterPosition type="bool" value="(1.5,2.5,3.5)"/></item></allm>'
+    )
+    edge_bin = root / "edge.bin"
+    cli(edge, edge_bin)
+    eb = edge_bin.read_bytes()
+    assert struct.pack("<fff", 1.5, 2.5, 3.5) in eb
+    assert eb.count(struct.pack("<II", 497939, 2)) == 1
+    edge.unlink()
+    known = data / "DBList.xml"
     known.write_bytes(b" " * 32768 + b"<root/>")
     cli("--batch", data, overlay)
-    stale = overlay / "Class/Warrior.xml"
+    stale = overlay / "DBList.xml"
     assert not stale.exists()
-    stale.parent.mkdir()
     stale.write_bytes(b"prior")
     cli("--batch", data, overlay, success=False)
     assert stale.read_bytes() == b"prior"
