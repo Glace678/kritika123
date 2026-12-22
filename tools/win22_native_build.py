@@ -17,13 +17,15 @@ PHYS = ROOT / "engine_physics_next"
 
 
 def run(argv, cwd, output=None):
-    p = subprocess.run([str(x) for x in argv], cwd=cwd, stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, timeout=240)
+    p = subprocess.run(
+        [str(x) for x in argv], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240
+    )
     if output:
         output.write_bytes(p.stdout)
     if p.returncode:
-        raise RuntimeError(f"{Path(argv[0]).name} exited {p.returncode}: "
-                           + p.stdout.decode("utf-8", "replace")[-2000:])
+        raise RuntimeError(
+            f"{Path(argv[0]).name} exited {p.returncode}: " + p.stdout.decode("utf-8", "replace")[-2000:]
+        )
     return p.stdout.decode("utf-8", "replace")
 
 
@@ -38,36 +40,66 @@ def build(out):
     flags = ["-std=c++20", "-O2", "-ffp-contract=off", "-fno-fast-math"]
     shared = ["-shared", "-static", "-Wl,--no-insert-timestamp"]
     results = {}
+
     def step(name, args, cwd=PHYS):
-        start=perf_counter()
+        start = perf_counter()
         try:
-            run([gpp, *flags, *args], cwd, out/(name+".log"))
-            results[name]={"ok":True,"seconds":round(perf_counter()-start,3)}
+            run([gpp, *flags, *args], cwd, out / (name + ".log"))
+            results[name] = {"ok": True, "seconds": round(perf_counter() - start, 3)}
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
-            results[name]={"ok":False,"error":str(e)}
-    step("world-object", ["-c", "zenith_world_v2.cpp", "-o", out/"world.o"])
-    step("production-world", [*shared, out/"world.o","-o",out/"world.dll"])
-    step("measured-world", [*shared, out/"world.o","windows_world_alloc_probe.cpp","-o",out/"world-counted.dll"])
-    step("geometry",[*shared,"-Wl,--export-all-symbols","zenith_slice.cpp","zenith_slice_v2.cpp",
-                     "-o",out/"geometry.dll"])
-    step("camera",["-static","zenith_camera.cpp","camera_gallery.cpp","-o",out/"p18-camera-gallery.exe"])
-    step("captions",["-static","zenith_camera.cpp","caption_layout_regression.cpp","-o",out/"caption-test.exe"])
-    step("audio",[*shared, "-fno-exceptions", "-fno-rtti", "callback.cpp","mixer.def",
-                  "-o",out/"audio.dll"],ROOT/"zenith/audio")
-    files = {p.name:sha256(p.read_bytes()).hexdigest() for p in out.iterdir() if p.suffix in (".exe",".dll",".o")}
-    receipt={"compiler":run([gpp,"--version"],PHYS).splitlines()[0],"steps":results,"sha256":files}
+            results[name] = {"ok": False, "error": str(e)}
+
+    step("world-object", ["-c", "zenith_world_v2.cpp", "-o", out / "world.o"])
+    step("production-world", [*shared, out / "world.o", "-o", out / "world.dll"])
+    step(
+        "measured-world",
+        [*shared, out / "world.o", "windows_world_alloc_probe.cpp", "-o", out / "world-counted.dll"],
+    )
+    step(
+        "geometry",
+        [
+            *shared,
+            "-Wl,--export-all-symbols",
+            "zenith_slice.cpp",
+            "zenith_slice_v2.cpp",
+            "-o",
+            out / "geometry.dll",
+        ],
+    )
+    step(
+        "camera",
+        ["-static", "zenith_camera.cpp", "camera_gallery.cpp", "-o", out / "p18-camera-gallery.exe"],
+    )
+    step(
+        "captions",
+        ["-static", "zenith_camera.cpp", "caption_layout_regression.cpp", "-o", out / "caption-test.exe"],
+    )
+    step(
+        "audio",
+        [*shared, "-fno-exceptions", "-fno-rtti", "callback.cpp", "mixer.def", "-o", out / "audio.dll"],
+        ROOT / "zenith/audio",
+    )
+    files = {
+        p.name: sha256(p.read_bytes()).hexdigest()
+        for p in out.iterdir()
+        if p.suffix in (".exe", ".dll", ".o")
+    }
+    receipt = {"compiler": run([gpp, "--version"], PHYS).splitlines()[0], "steps": results, "sha256": files}
     if results["world-object"]["ok"]:
-        receipt["world_allocation_imports"]=[l.strip() for l in run(["nm","-C","-u",out/"world.o"],PHYS).splitlines()
-            if re.search(r"operator new|\b(calloc|malloc|realloc|aligned_alloc|HeapAlloc)\b",l)]
+        receipt["world_allocation_imports"] = [
+            l.strip()
+            for l in run(["nm", "-C", "-u", out / "world.o"], PHYS).splitlines()
+            if re.search(r"operator new|\b(calloc|malloc|realloc|aligned_alloc|HeapAlloc)\b", l)
+        ]
     if results["audio"]["ok"]:
-        hdr=run(["objdump","-p",out/"audio.dll"],PHYS)
-        receipt["audio_exports"]=sorted(set(re.findall(r"\bkz_[a-z0-9_]+(?=\s|$)",hdr)))
-    (out/"native-build.json").write_text(json.dumps(receipt,indent=2),encoding="utf-8")
-    print(json.dumps(receipt,ensure_ascii=False))
+        hdr = run(["objdump", "-p", out / "audio.dll"], PHYS)
+        receipt["audio_exports"] = sorted(set(re.findall(r"\bkz_[a-z0-9_]+(?=\s|$)", hdr)))
+    (out / "native-build.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    print(json.dumps(receipt, ensure_ascii=False))
     return int(not all(v["ok"] for v in results.values()))
 
 
-if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("output",type=Path)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path)
     raise SystemExit(build(parser.parse_args().output))

@@ -135,7 +135,12 @@ class PerformanceHud {
     this.canvas = canvas;
     this.paint = paint;
     this.m = new Meter();
-    this.lines = ["perf-line", "perf-detail", "perf-extended"].map(by);
+    this.lines = ["perf-line", "perf-detail", "perf-extended"].map((id) => {
+      const element = by(id);
+      const text = document.createTextNode(element.textContent);
+      element.replaceChildren(text);
+      return text;
+    });
     this.lastLines = [null, null, null];
     this.graph = new FrameGraph(by("perf-graph").getContext("2d"));
     this.visibleMetrics = { net: {} };
@@ -217,7 +222,7 @@ class PerformanceHud {
   }
   line(index, text) {
     if (this.lastLines[index] !== text) {
-      this.lines[index].textContent = text;
+      this.lines[index].data = text;
       this.lastLines[index] = text;
     }
   }

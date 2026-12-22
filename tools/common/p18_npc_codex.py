@@ -72,6 +72,13 @@ def bake(db, raw, expected):
 
 
 def build(args):
+    if getattr(args, "database_dir", None) is not None:
+        if args.expect_archive_sha256:
+            raise ValueError("archive digest does not apply to a directory")
+        from .p22_npc_directory import build as from_directory
+        return from_directory(args.database_dir, args.output, summary)
+    if not args.expect_archive_sha256:
+        raise ValueError("a digest is required for an archive")
     raw = sources.source_bytes(args.archive, args.expect_archive_sha256)
     dest = args.output
     if dest.is_symlink() or dest.exists():
@@ -91,7 +98,9 @@ def register(sub):
     command = sub.add_parser(
         "codex-npcs", help="用原版 DBList 与明文 NPC 条件表构建只读道场索引，不猜测出招帧"
     )
-    command.add_argument("--archive", type=Path, required=True)
-    command.add_argument("--expect-archive-sha256", required=True)
+    source = command.add_mutually_exclusive_group(required=True)
+    source.add_argument("--archive", type=Path)
+    source.add_argument("--database-dir", type=Path)
+    command.add_argument("--expect-archive-sha256")
     command.add_argument("--output", type=Path, required=True)
     command.set_defaults(run=build)

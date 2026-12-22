@@ -54,6 +54,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.path.startswith("/zenith/sparring/"):
+            # The practice page measures sub-millisecond work. Require same-origin isolation;
+            # do not weaken CSP, sandboxing, or the guard that limits access to this local server.
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
@@ -245,6 +250,8 @@ def argument_parser():
     parser.add_argument("--cut-library-sha256")
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
+    parser.add_argument("--stop-on-stdin-eof", action="store_true",
+                        help="For a local test owner: cleanly close this instance when its private input pipe closes")
     p18_accessible_view.options(parser)
     p18_motion_view.options(parser)
     p18_prop_view.options(parser)
@@ -359,6 +366,15 @@ def main():
             print("Cached map: " + origin + zenith_stream_map.PAGE, flush=True)
         if author_walk is not None:
             print("Author walk: " + origin + zenith_author_walk.PAGE, flush=True)
+        if args.stop_on_stdin_eof:
+            from threading import Thread
+
+            def stop_when_parent_exits():
+                while sys.stdin.buffer.read(1):
+                    continue
+                app.shutdown()
+
+            Thread(target=stop_when_parent_exits, daemon=True, name="test-owner-lifetime").start()
         app.serve_forever()
 
 

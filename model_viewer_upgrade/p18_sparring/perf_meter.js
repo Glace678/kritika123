@@ -167,6 +167,22 @@ export class Probes {
     };
   }
 }
+// Describe clock precision independently of the measured paints. Never adjust observed durations.
+function sourceClock() {
+  let previous = performance.now();
+  let smallest = Infinity;
+  for (let i = 0; i < 2048; i++) {
+    const now = performance.now();
+    if (now > previous) {
+      smallest = Math.min(smallest, now - previous);
+    }
+    previous = now;
+  }
+  return {
+    cross_origin_isolated: globalThis.crossOriginIsolated === true,
+    smallest_observed_positive_step_ms: Number.isFinite(smallest) ? smallest : null,
+  };
+}
 export class Meter {
   constructor() {
     this.raf = new Ring(120);
@@ -249,6 +265,11 @@ export class Meter {
     });
   }
   snapshot(now) {
-    return { ...this.current(), observed_seconds: this.minute.export(now) };
+    return {
+      ...this.current(),
+      observed_seconds: this.minute.export(now),
+      hud_update_durations_ms: this.hud.chronological(),
+      clock: sourceClock(),
+    };
   }
 }

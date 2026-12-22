@@ -4,7 +4,7 @@
 【修改指南】浏览器画布提交与人眼看到像素不同；不能把软件下的分辨率/功耗当设备验收。
 """
 
-import argparse, hashlib, json, os, re, signal, subprocess, sys
+import argparse, hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from p18_perf_operator_browser import Operator
@@ -58,14 +58,14 @@ def test(page, base, folder, steady_seconds=0):
         output = folder / ("operator-report." + ext)
         one.value.save_as(str(output))
         files[ext] = digest(output)
-    payload = json.loads((folder / "operator-report.json").read_text())
+    payload = json.loads((folder / "operator-report.json").read_text(encoding="utf8"))
     assert (
         payload["net"]["wire_packet_loss"] is None
         and payload["physical_input_to_photon_ms"] is None
     )
     assert (
         (folder / "operator-report.csv")
-        .read_text()
+        .read_text(encoding="utf8")
         .startswith("relative_second,raf_intervals")
     )
     page.locator("#perf-report summary").click()
@@ -89,12 +89,14 @@ def test(page, base, folder, steady_seconds=0):
 def main(a):
     script = ROOT / "model_viewer_upgrade/p9_workshop.py"
     env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
+    env["PYTHONIOENCODING"] = "utf-8"
     args = [
         sys.executable,
         "-u",
         str(script),
         "--port",
         "0",
+        "--stop-on-stdin-eof",
         "--p18-dojo",
         str(a.java.resolve()),
         str(a.jar.resolve()),
@@ -105,7 +107,8 @@ def main(a):
     ]
     operator = Operator(a.java, a.test_classes, a.jar, a.lib)
     p = subprocess.Popen(
-        args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
+        args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding="utf8", errors="replace", env=env
     )
     try:
         line = next((s for s in p.stdout if "Open http://127.0.0.1:" in s), None)
@@ -132,22 +135,19 @@ def main(a):
                 result["steady_seconds"] = a.steady_seconds
                 result["chromium"] = b.version
                 (a.folder / "practice-ui-before-operator.json").write_text(
-                    json.dumps(result, ensure_ascii=False, indent=2)
+                    json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8"
                 )
                 result["operator_http"] = operator.verify(b)
             finally:
                 b.close()
     finally:
-        if p.poll() is None:
-            p.send_signal(signal.SIGINT)
-            try:
-                p.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
-        operator.close()
+        try:
+            p.stdin.close()
+            p.wait(timeout=8)
+        finally:
+            operator.close()
     (a.folder / "browser.json").write_text(
-        json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf8"
     )
 
 

@@ -10,12 +10,16 @@ thread_local bool armed = false;
 thread_local unsigned long long calls = 0;
 
 void *allocate(std::size_t bytes) {
-    void *p = std::malloc(bytes == 0 ? 1 : bytes);
-    if (!p) throw std::bad_alloc();
-    if (armed) ++calls;
-    return p;
+  void *p = std::malloc(bytes == 0 ? 1 : bytes);
+  if (!p) {
+    throw std::bad_alloc();
+  }
+  if (armed) {
+    ++calls;
+  }
+  return p;
 }
-}
+} // namespace
 void *operator new(std::size_t n) { return allocate(n); }
 void *operator new[](std::size_t n) { return allocate(n); }
 void operator delete(void *p) noexcept { std::free(p); }
@@ -24,10 +28,10 @@ void operator delete(void *p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 
 extern "C" __declspec(dllexport) void p22_count_begin() noexcept {
-    calls = 0;
-    armed = true;
+  calls = 0;
+  armed = true;
 }
 extern "C" __declspec(dllexport) unsigned long long p22_count_end() noexcept {
-    armed = false;
-    return calls;
+  armed = false;
+  return calls;
 }

@@ -16,9 +16,27 @@ P = ct.c_void_p
 
 class Header(ct.Structure):
     _fields_ = [(n, U) for n in ("tick", "steps", "broken", "bonds", "marks", "groups", "filled", "fault")]
-    _fields_ += [(n, D) for n in ("x", "z", "vx", "vz", "mass", "wave", "energy", "reaction",
-                                   "wet", "cloth_tip", "reed_peak", "print_peak", "volume",
-                                   "stretch", "contact_depth", "press_work")]
+    _fields_ += [
+        (n, D)
+        for n in (
+            "x",
+            "z",
+            "vx",
+            "vz",
+            "mass",
+            "wave",
+            "energy",
+            "reaction",
+            "wet",
+            "cloth_tip",
+            "reed_peak",
+            "print_peak",
+            "volume",
+            "stretch",
+            "contact_depth",
+            "press_work",
+        )
+    ]
 
 
 def function(lib, name, result, *arguments):
@@ -52,8 +70,10 @@ def measure(production, counted):
     right = b.create(1)
     positive = end()
     if not left or not right:
-        if left: a.destroy(left)
-        if right: b.destroy(right)
+        if left:
+            a.destroy(left)
+        if right:
+            b.destroy(right)
         raise RuntimeError("native world creation failed")
     try:
         if a.size != b.size or positive != 1:
@@ -65,15 +85,15 @@ def measure(production, counted):
 
 
 def compare(a, b, left, right, begin, end, positive):
-    if not a.control(left, .9, 0, 1, 1) or not b.control(right, .9, 0, 1, 1):
+    if not a.control(left, 0.9, 0, 1, 1) or not b.control(right, 0.9, 0, 1, 1):
         raise RuntimeError("native controls rejected")
     initial = Header.from_buffer_copy(a.snapshot(left))
     counts = []
     for frame in range(72):
-        if not a.step(left, 1/60):
+        if not a.step(left, 1 / 60):
             raise RuntimeError(f"production step {frame}")
         begin()
-        ok = b.step(right, 1/60)
+        ok = b.step(right, 1 / 60)
         counts.append(end())
         if not ok or a.snapshot(left) != b.snapshot(right):
             raise RuntimeError(f"native state differs at frame {frame}")
@@ -82,12 +102,22 @@ def compare(a, b, left, right, begin, end, positive):
         raise RuntimeError(f"ticks={final.tick}, steps={final.steps}, active allocations={sum(counts)}")
     if not math.isclose(initial.mass, final.mass, rel_tol=1e-8, abs_tol=1e-8):
         raise ValueError("water mass drift exceeds tolerance")
-    return dict(frames=final.tick, substeps=final.steps, positive_control=positive,
-                active_cpp_allocations=sum(counts), per_frame=counts, equal_views=72,
-                start_mass=initial.mass, final_mass=final.mass, drift=final.mass-initial.mass,
-                broken_bonds=final.broken, cloth_tip=final.cloth_tip, world_bytes=a.size,
-                dll_sha256=sha256(a.path.read_bytes()).hexdigest(),
-                measured_dll_sha256=sha256(b.path.read_bytes()).hexdigest())
+    return dict(
+        frames=final.tick,
+        substeps=final.steps,
+        positive_control=positive,
+        active_cpp_allocations=sum(counts),
+        per_frame=counts,
+        equal_views=72,
+        start_mass=initial.mass,
+        final_mass=final.mass,
+        drift=final.mass - initial.mass,
+        broken_bonds=final.broken,
+        cloth_tip=final.cloth_tip,
+        world_bytes=a.size,
+        dll_sha256=sha256(a.path.read_bytes()).hexdigest(),
+        measured_dll_sha256=sha256(b.path.read_bytes()).hexdigest(),
+    )
 
 
 if __name__ == "__main__":

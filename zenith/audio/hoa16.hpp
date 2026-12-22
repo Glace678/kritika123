@@ -9,34 +9,51 @@
 namespace zenith::audio {
 class Hoa16 {
 public:
-    static constexpr unsigned mode = 16;
-    static constexpr int monoTo16 = -16;  // Explicitly promises a 16 * frames output buffer.
+  static constexpr unsigned mode = 16;
+  static constexpr int monoTo16 = -16; // Explicitly promises a 16 * frames output buffer.
 
-    Hoa16() { point(1., 0., 0.); }
+  Hoa16() { point(1., 0., 0.); }
 
-    bool point(double x, double y, double z) {
-        const double length = std::hypot(std::hypot(x, y), z);
-        if (!std::isfinite(length) || length == 0.) return false;
-        x /= length; y /= length; z /= length;
-        const double xx = x*x, yy = y*y, zz = z*z;
-        const double rt3 = std::sqrt(3.), rt15 = std::sqrt(15.);
-        const double k3 = std::sqrt(3./8.), k5 = std::sqrt(5./8.);
-        weights = {1., y, z, x,
-            rt3*x*y, rt3*y*z, .5*(3.*zz-1.), rt3*x*z, .5*rt3*(xx-yy),
-            k5*y*(3.*xx-yy), rt15*x*y*z, k3*y*(5.*zz-1.),
-            .5*z*(5.*zz-3.), k3*x*(5.*zz-1.), .5*rt15*z*(xx-yy), k5*x*(xx-3.*yy)};
-        return true;
+  bool point(double x, double y, double z) {
+    const double length = std::hypot(std::hypot(x, y), z);
+    if (!std::isfinite(length) || length == 0.) {
+      return false;
     }
+    x /= length;
+    y /= length;
+    z /= length;
+    const double xx = x * x, yy = y * y, zz = z * z;
+    const double rt3 = std::sqrt(3.), rt15 = std::sqrt(15.);
+    const double k3 = std::sqrt(3. / 8.), k5 = std::sqrt(5. / 8.);
+    weights = {1.,
+               y,
+               z,
+               x,
+               rt3 * x * y,
+               rt3 * y * z,
+               .5 * (3. * zz - 1.),
+               rt3 * x * z,
+               .5 * rt3 * (xx - yy),
+               k5 * y * (3. * xx - yy),
+               rt15 * x * y * z,
+               k3 * y * (5. * zz - 1.),
+               .5 * z * (5. * zz - 3.),
+               k3 * x * (5. * zz - 1.),
+               .5 * rt15 * z * (xx - yy),
+               k5 * x * (xx - 3. * yy)};
+    return true;
+  }
 
-    void encode(const float* stereo, float* output, unsigned frames) const {
-        for (unsigned i=0; i<frames; ++i) {
-            const double sample = .5*(double(stereo[2*i])+stereo[2*i+1]);
-            for (unsigned channel=0; channel<weights.size(); ++channel)
-                output[16*i+channel] = static_cast<float>(sample*weights[channel]);
-        }
+  void encode(const float *stereo, float *output, unsigned frames) const {
+    for (unsigned i = 0; i < frames; ++i) {
+      const double sample = .5 * (double(stereo[2 * i]) + stereo[2 * i + 1]);
+      for (unsigned channel = 0; channel < weights.size(); ++channel) {
+        output[16 * i + channel] = static_cast<float>(sample * weights[channel]);
+      }
     }
+  }
 
 private:
-    std::array<double,16> weights{};
+  std::array<double, 16> weights{};
 };
-}
+} // namespace zenith::audio
