@@ -100,14 +100,14 @@ WINDOWS_COMMON = {
     "kz_p18_intensity",
     "kz_p18_read",
 }
-LEGACY_ELF_ONLY = {"kz_start_pair", "kz_start_reflection", "kz_strike_at", "kz_reflect_at"}
+SPATIAL_EXPORTS = {"kz_start_pair", "kz_start_reflection", "kz_strike_at", "kz_reflect_at"}
 
 
 def check_exports(a, b, c):
-    if set(a["exports"]) != WINDOWS_COMMON | LEGACY_ELF_ONLY or set(b["exports"]) != WINDOWS_COMMON:
-        raise ValueError("ELF or PE exports differ from the explicit baseline plus P18")
-    if b["exports"] != c["exports"]:
-        raise ValueError("the two Windows exports differ")
+    required = WINDOWS_COMMON | SPATIAL_EXPORTS
+    for target in (a, b, c):
+        if set(target["exports"]) != required:
+            raise ValueError("audio ABI differs from the sixteen declared symbols")
 
 
 def inspect_existing(tool, out):
@@ -144,8 +144,7 @@ def inspect_existing(tool, out):
             max(x.stat().st_mtime for x in out.glob("*.dll")) - lib.stat().st_mtime, 4
         ),
         "audit": (
-            "First check assumed equal platform exports. "
-            "Four prior ELF-only symbols were confirmed in the baseline, then rechecked without recompilation."
+            "ELF, PE32 and PE64 use the same sixteen asset-owned mixer entries."
         ),
     }
     (out / "build.json").write_text(json.dumps(r, indent=2) + "\n")

@@ -5,13 +5,13 @@
 """本机只读空间图册统一 CLI；不执行地图、跳转、解锁或游戏命令。"""
 
 from pathlib import Path
-from .p18_atlas_bake import bake
-from .p18_atlas_query import inventory, open_atlas, stage, stages, sector
 
 
 def run(a):
     if a.command == "atlas-bake":
+        from .p18_atlas_bake import bake
         return bake(a.cache, a.output)
+    from .p18_atlas_query import inventory, open_atlas, stage, stages, sector
     with open_atlas(a.atlas) as db:
         if a.mode == "summary":
             return inventory(db)

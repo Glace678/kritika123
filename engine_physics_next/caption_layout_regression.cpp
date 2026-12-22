@@ -3,6 +3,7 @@
 // 【不变量】每个成功图框均可读、无超界，拒绝时保留全部输入字节。
 // 【复核】make caption-layout-regression OUT=...；延时阈值另用完整双房时间记录。
 #include "zenith_bridge.h"
+#include "../native_runtime_bridge/camera_director/golden_direction.hpp"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -50,8 +51,30 @@ static bool refuses(Labels test, double width, double height)
            !std::memcmp(test.data(), before.data(), sizeof(test));
 }
 
+static bool agreesWithAnalyticDirection(std::uint32_t serial)
+{
+    const auto value = zenith::golden::direction(serial);
+    constexpr double goldenAngle = 2.39996322972865332;
+    const long double phase = static_cast<long double>(goldenAngle) * serial;
+    return std::abs(value.x - std::cos(phase)) < 1.5e-6 &&
+           std::abs(value.y - std::sin(phase)) < 1.5e-6 &&
+           std::abs(std::hypot(value.x, value.y) - 1.) < 1.e-11;
+}
+
+static bool directionRange()
+{
+    std::uint32_t sample = 12345;
+    for (std::uint32_t i = 0; i < 8192; ++i) {
+        sample = sample * 1664525u + 1013904223u;
+        if (!agreesWithAnalyticDirection(i) || !agreesWithAnalyticDirection(sample))
+            return false;
+    }
+    return agreesWithAnalyticDirection(UINT32_MAX);
+}
+
 int main()
 {
+    if (!directionRange()) return 5;
     auto labels = crowded();
     if (kpu_hud_relax(labels.data(), labels.size(), 640., 360.) != 1)
     {

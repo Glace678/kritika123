@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】在独立进程验证单声道、立体声和解绑，Win32 必须核对 stdcall 参数个数。不要把混音后总线反解成单声源。
 
 #include "bus.hpp"
+#include "hoa16.hpp"
 #include "p18_acoustic_bus.hpp"
 #include <optional>
 #include <new>
@@ -19,6 +20,7 @@ using ReadPcm = void (*)(const float*, float*, std::uint32_t, int, int);
 using Registrar = void (*)(ReadPcm);
 #endif
 std::optional<Mixer> bus;
+std::optional<Hoa16> hoa;
 std::optional<zenith::acoustic18::RoomBus> acoustic;
 Registrar attached{};
 Mode selected = Mode::pass;
@@ -43,11 +45,13 @@ constexpr ReadPcm callback = forward;
 #endif
 
 extern "C" int kz_start(unsigned mode, unsigned rate) noexcept {
-    if (attached || rate != sample_rate || mode > unsigned(Mode::music)) {
+    if (attached || rate != sample_rate || (mode > unsigned(Mode::music) && mode != Hoa16::mode)) {
         return 0;
     }
     acoustic.reset();
-    selected = static_cast<Mode>(mode);
+    hoa.reset();
+    if (mode == Hoa16::mode) hoa.emplace();
+    selected = hoa ? Mode::source : static_cast<Mode>(mode);
     bus.emplace(selected);
     return 1;
 }
@@ -68,6 +72,7 @@ extern "C" void kz_stop() noexcept {
     }
     acoustic.reset();
     bus.reset();
+    hoa.reset();
     selected = Mode::pass;
 }
 
@@ -80,7 +85,11 @@ extern "C" int kz_scene(double front, double left, double up, double meters, dou
     if (!bus->head.configure(event.spatial, {front, left, up}, meters, speed)) {
         return 0;
     }
-    return bus->events.push(event);
+    if (!hoa) return bus->events.push(event);
+    auto next = *hoa;
+    if (!next.point(front, left, up) || !bus->events.push(event)) return 0;
+    *hoa = next;
+    return 1;
 }
 
 extern "C" int kz_strike(unsigned surface, double impulse, unsigned combo, unsigned breaking) noexcept {
@@ -95,8 +104,7 @@ extern "C" int kz_strike(unsigned surface, double impulse, unsigned combo, unsig
     return bus->events.push(event);
 }
 
-#if !defined(_WIN32)
-// 只供自有 Linux 本机练习；原宿主的启动编号、导出和回调保持不变。
+// 由调用者显式初始化的独立空间声源；保留历史启动编号和回调布局。
 static int start_spatial(unsigned rate, bool reflects) noexcept {
     if (attached || rate != sample_rate) {
         return 0;
@@ -113,6 +121,8 @@ static int start_spatial(unsigned rate, bool reflects) noexcept {
             return 0;
         }
     }
+    acoustic.reset();
+    hoa.reset();
     selected = Mode::impact_pair;
     bus.emplace(selected, std::move(space), std::move(reflected));
     return 1;
@@ -155,8 +165,6 @@ extern "C" int kz_reflect_at(unsigned lane, double front, double left, double up
     return spatial_strike(lane + 2, front, left, up, meters, 0., surface, impulse, combo, 0);
 }
 
-#endif
-
 extern "C" int kz_accent() noexcept {
     if (!bus || (selected != Mode::music && selected != Mode::impact)) {
         return 0;
@@ -176,6 +184,17 @@ extern "C" double kz_read(unsigned index) noexcept {
 extern "C" int kz_pcm(const float* input, float* out, unsigned frames, int channels) noexcept {
     if (!bus || attached || !input || !out || frames < 1 || frames > 65536) {
         return 0;
+    }
+    if (hoa) {
+        if (channels != Hoa16::monoTo16 || input == out) return 0;
+        std::array<float,512> stereo{};
+        for (unsigned start=0; start<frames; start+=256) {
+            const unsigned block = std::min(256u, frames-start);
+            bus->process(input+start, stereo.data(), block, 1, 2);
+            if (acoustic) acoustic->process(stereo.data(), block);
+            hoa->encode(stereo.data(), out+16*start, block);
+        }
+        return 1;
     }
     const bool mono = selected == Mode::source;
     if ((mono && (channels != 1 || input == out)) || (!mono && channels != 2)) {

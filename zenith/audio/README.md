@@ -158,3 +158,9 @@ HP 变化和计分总量均一致的命中。最终汇合 48 kHz PCM，仍限制
 ## Phase 18：自有单声源声学与触觉
 
 增加 `kz_p18_mesh/scene/intensity/read`；新 32 位 API 使用 stdcall，旧 ABI 保持。见[三平台构建、信号和有限范围](../../docs/PHASE18_ACOUSTIC_ROOM.md)。
+
+## Windows 原生 16 声道离线输出（Phase 22）
+
+kz_start(16, 48000) 选择三阶 ACN/SN3D。在一个线程串行调用 kz_scene(front, left, up, meters, radialSpeed) 放置声源，调用 kz_pcm(input, output, frames, -16)，最后 kz_stop()。输入是 frames 个单声道 float；输出必须是完全不重叠、至少 16 × frames 个 float 的交错缓冲区。没有显式选择新模式与 -16，旧版双耳 ABI 不会向立体声缓冲区写入 16 声道。ACN 不是 16 扬声器布局；真实音箱需要对应布局的解码器。
+
+Windows 构建现也导出 kz_p18_mesh、kz_p18_scene、kz_p18_intensity、kz_p18_read，供同一所有者在配置/离线阶段串行使用。win22_native_build.py、win22_hoa16_witness.py、win22_acoustic_witness.py 分别构建 DLL、独立回读 16 声道 WAV、测量八个校准声场。软件输出不代表商业游戏音频总线或实体声卡验收。

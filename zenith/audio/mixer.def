@@ -11,3 +11,7 @@ EXPORTS
     kz_p18_scene
     kz_p18_intensity
     kz_p18_read
+    kz_start_pair
+    kz_start_reflection
+    kz_strike_at
+    kz_reflect_at

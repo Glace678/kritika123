@@ -209,3 +209,18 @@ def export(target, geometry, tile_width, band_height, *, reference=None, camera=
     return {"width": width, "height": height, "subpixelGrid": [SAMPLES, SAMPLES], "apertureSamples": samples,
             "tileWidth": tile_width, "bandHeight": band_height, "rgbSha256": rendered,
             "scope": "offline diagnostic colors, not game materials or temporal effects"}
+
+
+def calibration_cli():
+    """Export the existing calibration scene without importing the HTTP workshop."""
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Write a new offscreen 8K calibration PNG.")
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(export(args.destination, original_scene(True), 512, 96), sort_keys=True))
+
+
+if __name__ == "__main__":
+    calibration_cli()

@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】极小屏的保守格可能无解，交由上层换行或错峰，失败不能标作排版成功。
 #pragma once
 #include "../../engine_physics_next/zenith_bridge.h"
+#include "golden_direction.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -61,25 +62,6 @@ inline void tint(KpuHudLabel &label)
     label.outline = special ? 0xFFC44FFFu : 0x25172AFFu;
 }
 
-// 序号决定螺线的方位，不依赖窗口、年龄或字体；碰槽只重算，绝不复用别人的方向。
-inline Point spiralDirection(std::uint32_t serial)
-{
-    struct Entry
-    {
-        std::uint32_t serial;
-        Point direction;
-    };
-    static thread_local std::array<Entry, 128> cache{};
-    const auto mixed = serial ^ (serial >> 7) ^ (serial >> 17);
-    auto &entry = cache[mixed % cache.size()];
-    if (entry.serial != serial)
-    {
-        const double angle = double(serial) * 2.39996322972865332;
-        entry = {serial, {std::cos(angle), std::sin(angle)}};
-    }
-    return entry.direction;
-}
-
 struct Glyph
 {
     Point at;
@@ -103,9 +85,11 @@ struct Glyph
         }
         scale = labelScale(label);
         half = Point{label.size[0], label.size[1]} * (.5 * scale);
-        const double radius = 2.4 * half.y * std::sqrt(double(label.serial % 12));
+        constexpr double radial[] = {0.0, 1.0, 1.4142135623730951, 1.7320508075688772, 2.0, 2.23606797749979, 2.449489742783178, 2.6457513110645907, 2.8284271247461903, 3.0, 3.1622776601683795, 3.3166247903554};
+        const double radius = 2.4 * half.y * radial[label.serial % 12];
         const Point origin{label.anchor[0], label.anchor[1]};
-        const Point target = origin + spiralDirection(label.serial) * radius;
+        const auto direction = zenith::golden::direction(label.serial);
+        const Point target = origin + Point{direction.x, direction.y} * radius;
         at = label.placed ? Point{label.center[0], label.center[1]} : target;
         force = (target - at) * .18;
         return at.norm2() <= 1.e12 && target.norm2() <= 1.e12;

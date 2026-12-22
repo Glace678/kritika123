@@ -133,9 +133,10 @@ def studio_still(args):
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     target = directory / ("studio-" + stamp + ".png")
-    workshop = ASSETS.parent / "p9_workshop.py"
-    process = subprocess.run([sys.executable, "-B", str(workshop), "--photo8k", str(target),
-                              "--photo-calibration"], capture_output=True, text=True, cwd=ASSETS.parents[1])
+    process = subprocess.run(
+        [sys.executable, "-B", "-m", "zenith.optics.tiled_photo", str(target)],
+        capture_output=True, text=True, cwd=ASSETS.parents[1],
+    )
     if process.returncode:
         detail = process.stderr.strip().splitlines()
         raise ValueError(detail[-1] if detail else "8K 样片导出失败")
