@@ -6,7 +6,7 @@
 param(
     [int]$Port = 8765,
     [string]$Root = "C:\KritikaMCP",
-    [ValidateSet("auto", "cloudflared", "ssh")]
+    [ValidateSet("auto", "cloudflared", "ssh", "pinggy")]
     [string]$Tunnel = "auto"
 )
 
@@ -52,7 +52,11 @@ Write-Host "[OK] Python: $pyExe" -ForegroundColor Green
 $serverPy = Join-Path $Root "win_mcp_server.py"
 if (-not (Test-Path $serverPy)) {
     $ok = Get-FileWithMirrors @(
-        "https://ghfast.top/https://raw.githubusercontent.com/Glace678/kritika123/main/tools/win_cloud_mcp/win_mcp_server.py",
+        "https://cdn.jsdelivr.net/gh/Glace678/kritika123@main/tools/win_cloud_mcp/win_mcp_server.py",
+        "https://fastly.jsdelivr.net/gh/Glace678/kritika123@main/tools/win_cloud_mcp/win_mcp_server.py",
+        "https://gcore.jsdelivr.net/gh/Glace678/kritika123@main/tools/win_cloud_mcp/win_mcp_server.py",
+        "https://ghproxy.net/https://raw.githubusercontent.com/Glace678/kritika123/main/tools/win_cloud_mcp/win_mcp_server.py",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Glace678/kritika123/main/tools/win_cloud_mcp/win_mcp_server.py",
         "https://raw.githubusercontent.com/Glace678/kritika123/main/tools/win_cloud_mcp/win_mcp_server.py"
     ) $serverPy
     if (-not $ok) { throw "Failed to fetch win_mcp_server.py" }
@@ -92,7 +96,7 @@ Write-Host "[OK] Local MCP running on http://127.0.0.1:$Port/mcp" -ForegroundCol
 function Start-CloudflaredTunnel([string]$BinPath, [string]$LogFile) {
     if (-not (Test-Path $BinPath)) {
         $ok = Get-FileWithMirrors @(
-            "https://ghfast.top/https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
+            "https://ghproxy.net/https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
             "https://gh-proxy.com/https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
             "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
         ) $BinPath
@@ -114,18 +118,18 @@ function Start-CloudflaredTunnel([string]$BinPath, [string]$LogFile) {
     return $null
 }
 
-function Start-SshTunnel([string]$LogFile) {
+function Start-SshProvider([string]$Mode, [string]$ArgStr, [string]$UrlRegex, [string]$LogFile) {
     $ssh = (Get-Command ssh.exe -ErrorAction SilentlyContinue).Source
     if (-not $ssh) { return $null }
     Remove-Item -Force $LogFile -ErrorAction SilentlyContinue
-    $p = Start-Process -FilePath $ssh -ArgumentList "-o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R 80:127.0.0.1:$Port nokey@localhost.run" -WindowStyle Hidden -RedirectStandardOutput $LogFile -PassThru
+    $p = Start-Process -FilePath $ssh -ArgumentList $ArgStr -WindowStyle Hidden -RedirectStandardOutput $LogFile -PassThru
     for ($i = 0; $i -lt 35; $i++) {
         Start-Sleep -Milliseconds 500
         if ($p.HasExited) { return $null }
         if (Test-Path $LogFile) {
             $txt = Get-Content $LogFile -Raw -ErrorAction SilentlyContinue
-            if ($txt -match 'https://[a-z0-9.-]+\.(?:lhr\.life|localhost\.run)') {
-                return @{ Proc = $p; Url = $Matches[0]; Mode = "ssh-localhost.run" }
+            if ($txt -match $UrlRegex) {
+                return @{ Proc = $p; Url = $Matches[0]; Mode = $Mode }
             }
         }
     }
@@ -140,10 +144,14 @@ try {
         $tun = Start-CloudflaredTunnel (Join-Path $Root "cloudflared.exe") (Join-Path $Root "tunnel_cf.log")
     }
     if (-not $tun -and $Tunnel -in @("auto", "ssh")) {
-        Write-Host "[Tunnel] Cloudflare unavailable; falling back to built-in SSH tunnel (localhost.run) ..." -ForegroundColor Yellow
-        $tun = Start-SshTunnel (Join-Path $Root "tunnel_ssh.log")
+        Write-Host "[Tunnel] Trying built-in SSH tunnel (localhost.run) ..." -ForegroundColor Yellow
+        $tun = Start-SshProvider "ssh-localhost.run" "-n -T -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o ServerAliveInterval=30 -R 80:127.0.0.1:$Port nokey@localhost.run" 'https://[a-z0-9.-]+\.lhr\.life' (Join-Path $Root "tunnel_lhr.log")
     }
-    if (-not $tun) { throw "Both Cloudflare and SSH tunnels failed. Check internet/firewall on Cloud PC." }
+    if (-not $tun -and $Tunnel -in @("auto", "ssh", "pinggy")) {
+        Write-Host "[Tunnel] Trying 443-port SSH tunnel (pinggy.io) ..." -ForegroundColor Yellow
+        $tun = Start-SshProvider "ssh-pinggy-443" "-n -T -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -R 0:127.0.0.1:$Port a.pinggy.io" 'https://[a-z0-9-]+\.(?:free\.pinggy\.net|a\.free\.pinggy\.link|run\.pinggy-free\.link)' (Join-Path $Root "tunnel_pinggy.log")
+    }
+    if (-not $tun) { throw "All tunnels (Cloudflare / localhost.run / Pinggy:443) failed. Check internet/firewall." }
 
     $pub = $tun.Url.TrimEnd("/")
     $info = @"
