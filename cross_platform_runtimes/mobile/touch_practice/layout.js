@@ -73,11 +73,12 @@
     l.buttons[key] = { x: point.x, y: point.y };
     return true;
   }
+  function insideSafe(layout, point) {
+    return layout.playable && point.x >= edge && point.y >= edge &&
+      point.x <= layout.w - edge && point.y <= layout.h - edge;
+  }
   function pick(layout, point) {
-    if (!layout.playable || point.x < edge || point.y < edge) {
-      return "edge";
-    }
-    if (point.x > layout.w - edge || point.y > layout.h - edge) {
+    if (!insideSafe(layout, point)) {
       return "edge";
     }
     for (const key of Object.keys(layout.buttons)) {
@@ -116,5 +117,5 @@
     }
     return { x: (dx / length) * mag, y: (dy / length) * mag };
   }
-  window.P18Layout = { make, pick, aim, axis, relocate, heading, names, radius, cap };
+  window.P18Layout = { make, pick, aim, axis, relocate, heading, names, radius, cap, insideSafe };
 }

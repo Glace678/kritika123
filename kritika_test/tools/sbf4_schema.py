@@ -1,0 +1,316 @@
+# 【模块职责】集中定义既有 SBF4 的结构顾名、窄串和字段类型映射。
+# 【上游入口与下游输出】明文 XML 编译器和独立回读器共用字段契约，不共用字节读写。
+# 【线程模型与不变量】只有纯字段计算和名称缓存；不猜测没有类型依据的字段。
+# 【安全修改指南】保留原 Action/Params 窄串与镜像 Radius，未知类型先核对原生读取证据。
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+import math
+import re
+import xml.etree.ElementTree as ET
+from sbf4_source_types import restore_declared_peers
+
+SBF4_MAGIC = 0x000FE126
+
+# Canonical container type fixes (matches JFZR.exe C++ expectedTypeName exactly)
+CONTAINER_TYPE_MAP = {
+    "Apple::Sdb::ActionInfo::State": "Apple::StaticDatabase::Action::State",
+    "Appdle::Sdb::ActionInfo::State": "Apple::StaticDatabase::Action::State",
+    "Apple::ActsionInfo::State": "Apple::StaticDatabase::Action::State",
+    "Apple::Sdb::ActsionInfo::State": "Apple::StaticDatabase::Action::State",
+    "Aspple::Sdb::ActionInfo::State": "Apple::StaticDatabase::Action::State",
+    "Apple::Sdb::ActionInfo::Stand": "Apple::StaticDatabase::Action::State",
+    "Apple::Sdb::Start": "Apple::StaticDatabase::Action::State",
+    "Apple::Sd`b::ActionInfo": "Apple::Sdb::ActionInfo",
+    "Apple::Sdb::3ActionInfo": "Apple::Sdb::ActionInfo",
+    "Apple::Sdb::Actio nInfo": "Apple::Sdb::ActionInfo",
+    "Apple::Sdb::ActionInfow": "Apple::Sdb::ActionInfo",
+    "Apple::Sdb::ActsionInfo": "Apple::Sdb::ActionInfo",
+    "AppleCN_banshee_Atk03a_d_PSdb::ActionInfo": "Apple::Sdb::ActionInfo",
+    "Apple::Sdb::ActionkCommand": "Apple::Sdb::ActionCommand",
+    "Apple::Sdbk::ActionCommand": "Apple::Sdb::ActionCommand",
+    "Apple: db::ActionInfo::FadeEffectInfo": "Apple::Sdb::ActionInfo::FadeEffectInfo",
+    "Apple:Sdb::ActionInfo::NpcFadeInfo": "Apple::Sdb::ActionInfo::FadeEffectInfo",
+    "Apple::Sdb::Effectinfo": "Apple::Sdb::EffectInfo",
+    "Apple::PlayerInfoState": "array",
+    "ardray": "array",
+    "array>": "array",
+    "arrary": "array",
+    "apair": "pair",
+    "associtive_array": "associative_array",
+    "assosiative_array": "associative_array",
+    "associahtive_array": "associative_array",
+    "associative_a11rray": "associative_array",
+    "associative_ar": "associative_array",
+    "associative_arhray": "associative_array",
+    "associative_array>": "associative_array",
+    "associatived_array": "associative_array",
+    "associatsive_array": "associative_array",
+}
+
+FLOAT_TYPES = {"float", "falot", "fapdloat", "fl111oat"}
+INT_TYPES = {"int", "Int", "int32", "long"}
+UINT_TYPES = {"uint", "uint32", "ulong", "unsigned int", "unit32=", "usint32"}
+SHORT_TYPES = {"short", "int16"}
+USHORT_TYPES = {"ushort", "uint16"}
+INT64_TYPES = {"int64", "__int64"}
+UINT64_TYPES = {"uint64", "unsigned __int64"}
+DOUBLE_TYPES = {"double"}
+BOOL_TYPES = {"bool", "boolean", "IsFixedSudden"}
+FLOAT4_TYPES = {"float4", "AllM::float4", "floatquat"}
+UNTYPED_LEAF_MAP = {
+    "CanBeCounterAttacked": "bool",
+    "SyncEffect": "bool",
+    "UseDefaultTimeType": "bool",
+    "Id": "wstring",
+    "FootprintEffectId": "wstring",
+}
+# Exact C++ tag-type overrides for hand-edited Korean XML typos (verified by full 2,798-file audit)
+ACTION_TAG_TYPE_FIX = {
+    "FilePath": "wstring",
+    "PositionType": "wstring",
+    "DirectionType": "wstring",
+    "ScaleType": "wstring",
+    "PauseWhenFreeze": "bool",
+    "StartActionId": "wstring",
+    "AttackPowerRate": "uint32",
+    "ExpectedHitCount": "int",
+    "FixedZoom": "bool",
+    "Interval": "float2",
+}
+# Exact C++ tag-type overrides verified across Class / NpcList / Stage SBF4 audits
+STRUCT_TAG_TYPE_FIX = {
+    ("Apple::CollisionShape", "BoxSize"): "float3",
+    ("Apple::Sdb::CharacterCreateInfo::CharacterInfo", "ClassGuideStatus"): "wstring",
+    ("Apple::Sdb::SectorInfo::AdditionalNpcPopInfo::PopGroupInfo", "RateValue"): "float",
+}
+# Exact C++ narrow std::string fields verified from JFZR.exe FUN_0042ae30 (+0x28)
+NARROW_STRING_FIELDS = {
+    ("Apple::StaticDatabase::Action::State", "Id"),
+    ("Apple::Sdb::Buff", "StateId"),
+    ("EventSystem::OnGmEventInfo", "GmEventType"),
+    ("ShaderParams", "Name"),
+    ("AllM::Net::Address", "Ip"),
+    ("Apple::Client::Audio::FmodEvent", "Name"),
+    ("Apple::Client::Audio::FmodGroup", "Name"),
+    ("Apple::Client::Audio::FmodCategory", "Name"),
+    ("Apple::Client::Audio::FmodReverb", "Name"),
+    ("Apple::Client::Audio::FmodMusicCue", "Name"),
+    ("Apple::Client::Audio::FmodMusicParameter", "Name"),
+}
+
+FLOAT_LEAD_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+VEC_RE = re.compile(
+    r"^\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^,)]+))?(?:\s*,\s*([^,)]+))?\s*,?\s*\)\s*$"
+)
+STRIP_NUMERIC = re.compile(r"[\u202a-\u202e\ufeff\s]+")
+DECIMAL_INTEGER = re.compile(r"[+-]?[0-9]+")
+SIGNED_DECIMAL = re.compile(r"[+-]?[0-9]+\.[0-9]+[fF]?")
+PAIR_NUMERIC = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?[fF]?)")
+XML_DECLARATION = re.compile(r"^\s*<\?xml\b[^?]*\?>")
+VECTOR_ARITY = {"float2": 2, "float3": 3, "int2": 2, **dict.fromkeys(FLOAT4_TYPES, 4)}
+INTEGER_FORMATS = {
+    **dict.fromkeys(INT_TYPES, ("i", None)),
+    **dict.fromkeys(UINT_TYPES, ("I", 0xFFFFFFFF)),
+    **dict.fromkeys(INT64_TYPES, ("q", None)),
+    **dict.fromkeys(UINT64_TYPES, ("Q", 0xFFFFFFFFFFFFFFFF)),
+    **dict.fromkeys(SHORT_TYPES, ("h", None)),
+    **dict.fromkeys(USHORT_TYPES, ("H", 0xFFFF)),
+}
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    parent_tag: str
+    parent_type: str = ""
+    ancestor_tag: str = ""
+    action: bool = False
+    parameters: bool = False
+
+    def inside(self, tag: str, kind: str) -> Context:
+        new_params = tag == "Params" and self.parent_type in (
+            "Apple::StaticDatabase::Action::State", "Apple::Sdb::Buff"
+        )
+        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params)
+
+
+@dataclass(frozen=True, slots=True)
+class Field:
+    kind: str
+    value: str | None
+
+    def is_leaf(self) -> bool:
+        return self.value is not None
+
+
+def parse_xml(raw: bytes) -> ET.Element:
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16")
+    else:
+        text = raw.decode("utf-8-sig")
+    root = ET.fromstring(XML_DECLARATION.sub("", text, count=1))
+    restore_declared_peers(root, UNTYPED_LEAF_MAP)
+    return root
+
+
+@lru_cache(maxsize=8192)
+def sbf4_hash(name: str) -> int:
+    value = 0
+    units = name.encode("utf-16-le")
+    for i in range(0, len(units), 2):
+        unit = units[i] | units[i + 1] << 8
+        value = (value * 31 + unit % 31) % 64_000_000
+    return value
+
+
+def version(text: str | None) -> tuple[int, int]:
+    match = VEC_RE.match(text) if text else None
+    return (int(match[1]), int(match[2])) if match else (0, 0)
+
+
+def field_for(child: ET.Element, scope: Context) -> Field:
+    value = child.get("value")
+    label = child.tag
+    kind = child.get("type", "").strip()
+    if value is None and not len(child) and scope.action and label == "AnimationPath":
+        return Field("wstring", "")
+    if value is not None and not len(child):
+        legacy = legacy_container(scope, label, kind)
+        if legacy is not None:
+            return Field(legacy, None)
+        return Field(leaf_kind(label, kind, value, scope), value)
+    return Field(container_kind(label, kind, scope.parent_tag), None)
+
+
+def legacy_container(scope: Context, label: str, declared: str) -> str | None:
+    if scope.parent_tag == "MeshPaths" and label == "item":
+        return container_kind(label, declared, scope.parent_tag)
+    if scope.parent_type == "Apple::Sdb::StageInfo" and label == "RecommandMemberNumber":
+        return "associative_array"
+    return None
+
+
+def container_kind(label: str, kind: str, parent_tag: str) -> str:
+    if not kind:
+        if label in ("OverrideAnimationPathByClassList", "DecorationObjects"):
+            return "array"
+        if label == "item" and parent_tag == "OverrideAnimationPathByClassList":
+            return "Apple::Sdb::ActionInfo::OverrideAnimationPathByClass"
+    return CONTAINER_TYPE_MAP.get(kind, kind)
+
+
+def declared_leaf_kind(label: str, declared: str, value: str, scope: Context) -> str:
+    key = (scope.parent_type, label)
+    if scope.parameters and label in ("key", "value"):
+        return "string"
+    if scope.ancestor_tag == "DefaultStatus" and scope.parent_type == "pair" and label in ("key", "value"):
+        return "wstring"
+    if key in NARROW_STRING_FIELDS:
+        return "string"
+    if key in STRUCT_TAG_TYPE_FIX:
+        return STRUCT_TAG_TYPE_FIX[key]
+    if scope.action and label in ACTION_TAG_TYPE_FIX:
+        return ACTION_TAG_TYPE_FIX[label]
+    if label == "HideLicenseMessage" and declared in UINT_TYPES:
+        return "bool"
+    if scope.parent_type == "pair" and declared in INT_TYPES | UINT_TYPES:
+        return pair_number_kind(declared, value)
+    return declared
+
+
+def leaf_kind(label: str, declared: str, value: str, scope: Context) -> str:
+    kind = declared_leaf_kind(label, declared, value, scope) or UNTYPED_LEAF_MAP.get(label)
+    if not kind:
+        raise ValueError(f"Untyped leaf {scope.parent_type}/{label}")
+    if kind in BOOL_TYPES:
+        return bool_field_type(kind, value)
+    return kind
+
+
+def pair_number_kind(declared: str, value: str) -> str:
+    number = STRIP_NUMERIC.sub("", value)
+    return "wstring" if number and not PAIR_NUMERIC.fullmatch(number) else declared
+
+
+def bool_field_type(kind: str, value: str) -> str:
+    if value.strip().startswith("("):
+        match = VEC_RE.match(value)
+        if match:
+            components = sum(part is not None for part in match.groups())
+            return f"float{components}"
+    elif any(mark in value for mark in ("/", "\\", ".")):
+        return "wstring"
+    return kind
+
+
+def mirror_radius(element: ET.Element, scope: Context) -> bool:
+    return scope.parent_type == "Apple::CollisionShape" and sum(c.tag == "Radius" for c in element) == 1
+
+
+def as_float(text: str) -> float:
+    value = STRIP_NUMERIC.sub("", text)
+    if not value:
+        return 0.0
+    if value.endswith(("f", "F")) and len(value) > 1 and (value[-2].isdigit() or value[-2] == "."):
+        value = value[:-1]
+    try:
+        return float(value)
+    except ValueError:
+        match = FLOAT_LEAD_RE.match(value)
+        if match:
+            return float(match[0])
+        raise ValueError("Unrecognized float spelling") from None
+
+
+def as_int(text: str) -> int:
+    value = STRIP_NUMERIC.sub("", text)
+    if not value:
+        return 0
+    if DECIMAL_INTEGER.fullmatch(value):
+        return int(value, 10)
+    if SIGNED_DECIMAL.fullmatch(value):
+        return int(float(value.rstrip("fF")))
+    try:
+        return int(value, 0)
+    except ValueError:
+        raise ValueError("Unrecognized integer spelling") from None
+
+
+def vector_values(kind: str, value: str) -> tuple:
+    size = VECTOR_ARITY[kind]
+    match = VEC_RE.match(value)
+    if not match:
+        if kind in ("float2", "float3") and FLOAT_LEAD_RE.match(STRIP_NUMERIC.sub("", value)):
+            return (as_float(value),) + (0.0,) * (size - 1)
+        raise ValueError(f"Unrecognized {kind} vector spelling")
+    parse = as_int if kind == "int2" else as_float
+    return tuple(parse(part) if part is not None else 0.0 for part in match.groups()[:size])
+
+
+def number_field(kind: str, value: str) -> tuple[str, tuple] | None:
+    if kind in INTEGER_FORMATS:
+        fmt, mask = INTEGER_FORMATS[kind]
+        number = as_int(value)
+        return fmt, (number if mask is None else number & mask,)
+    if kind in BOOL_TYPES:
+        return "B", (int(value.strip().lower() in ("true", "1")),)
+    if kind in DOUBLE_TYPES:
+        return "d", (as_float(value),)
+    if kind in FLOAT_TYPES:
+        match = VEC_RE.match(value)
+        if match and match[4] is None:
+            parts = tuple(as_float(part) for part in match.groups() if part is not None)
+            return "f" * len(parts), parts
+        return "f", (as_float(value),)
+    if kind in VECTOR_ARITY:
+        fmt = "i" if kind == "int2" else "f"
+        return fmt * VECTOR_ARITY[kind], vector_values(kind, value)
+    return None
+
+
+def string_encoding(kind: str) -> tuple[str, int]:
+    return ("utf-8", 1) if kind == "string" else ("utf-16-le", 2)
+
+
+def finite_values(values: tuple) -> bool:
+    return all(not isinstance(value, float) or math.isfinite(value) for value in values)

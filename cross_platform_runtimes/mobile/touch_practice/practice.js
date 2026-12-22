@@ -237,6 +237,9 @@
       }
       return ok;
     }
+    if (!c.active.has(id) && !touches.has(id)) {
+      return false;
+    }
     if (editing && phase !== "move") {
       finishEdit(id, p, phase === "cancel");
       return true;
@@ -262,10 +265,15 @@
       svg.addEventListener(
         name,
         e => {
-          e.preventDefault();
+          let owned = false;
           for (let i = 0; i < e.changedTouches.length; i++) {
             const t = e.changedTouches[i];
-            input(events[name], t.identifier, t.clientX, t.clientY);
+            if (input(events[name], t.identifier, t.clientX, t.clientY)) {
+              owned = true;
+            }
+          }
+          if (owned && e.cancelable) {
+            e.preventDefault();
           }
         },
         { passive: false }

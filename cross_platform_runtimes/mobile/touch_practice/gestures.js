@@ -110,15 +110,16 @@
     }
     releaseWheel(e, point) {
       const aim = L.aim(this.layout, e.start, point);
-      if (aim.cancel || !aim.slot) {
+      if (!L.insideSafe(this.layout, point) || aim.cancel || !aim.slot) {
         this.intent("skill-cancel", {});
         return;
       }
       this.intent("skill", { slot: aim.slot, x: aim.x, y: aim.y });
     }
     releaseEX(e, point, time) {
-      const inward = (e.start.x - point.x) * this.layout.positive;
-      if (time - e.time >= 260 && inward >= 32) {
+      const side = Math.sign(e.start.x - this.layout.w * .5) || this.layout.positive;
+      const inward = (e.start.x - point.x) * side;
+      if (L.insideSafe(this.layout, point) && time - e.time >= 260 && inward >= 32) {
         this.intent("ex", {});
       }
     }

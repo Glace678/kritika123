@@ -65,23 +65,48 @@ function extended(s) {
     " ms · GPU/显存/温度/按键到光子：未测"
   );
 }
-function graph(g, history) {
-  if (!g) {
-    return;
+export class FrameGraph {
+  constructor(context) {
+    this.context = context;
+    this.heights = new Float64Array(120);
+    this.drawn = -1;
+    if (context) {
+      context.strokeStyle = "#80d9bd";
+    }
   }
-  g.clearRect(0, 0, 120, 20);
-  g.strokeStyle = "#80d9bd";
-  g.beginPath();
-  history.forEachChronological((value, i) => {
-    const y = 19 - Math.min(18, value / 3);
-    if (i === 0) {
-      g.moveTo(i, y);
+  draw(history) {
+    const g = this.context;
+    if (!g) {
+      return;
     }
-    else {
-      g.lineTo(i, y);
+    const count = history.length, size = history.values.length;
+    let slot = (history.next - count + size) % size;
+    let changed = count !== this.drawn;
+    for (let x = 0; x < count; ++x) {
+      const y = 19 - Math.min(18, history.values[slot] / 3);
+      changed ||= this.heights[x] !== y;
+      this.heights[x] = y;
+      if (++slot === size) {
+        slot = 0;
+      }
     }
-  });
-  g.stroke();
+    if (!changed) {
+      return;
+    }
+    this.drawn = count;
+    g.clearRect(0, 0, 120, 20);
+    g.beginPath();
+    if (count) {
+      g.moveTo(0, this.heights[0]);
+    }
+    for (let x = 1; x < count; ++x) {
+      if (x + 1 < count && this.heights[x - 1] === this.heights[x] && this.heights[x] === this.heights[x + 1]) {
+        continue;
+      }
+      g.lineTo(x, this.heights[x]);
+    }
+    g.stroke();
+  }
 }
 function saveReport(s, format) {
   if (!s) {
@@ -112,7 +137,8 @@ class PerformanceHud {
     this.m = new Meter();
     this.lines = ["perf-line", "perf-detail", "perf-extended"].map(by);
     this.lastLines = [null, null, null];
-    this.graphContext = by("perf-graph").getContext("2d");
+    this.graph = new FrameGraph(by("perf-graph").getContext("2d"));
+    this.visibleMetrics = { net: {} };
     this.level = 0;
     this.stamp = 0;
     this.probeId = 0;
@@ -197,11 +223,11 @@ class PerformanceHud {
   }
   paintHud(now) {
     const begin = performance.now(),
-      s = this.m.current();
+      s = this.m.display(this.visibleMetrics, this.level);
     this.line(0, simple(s));
     if (this.level >= 2) {
       this.line(1, detailed(s));
-      graph(this.graphContext, this.m.raf);
+      this.graph.draw(this.m.raf);
     }
     if (this.level === 3) {
       this.line(2, extended(s));

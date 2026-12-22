@@ -22,18 +22,15 @@ namespace KritikaOfflineLauncher
 {
 internal sealed class FileCacheWarmer : IDisposable
 {
-    private readonly Queue<Work> jobs = new Queue<Work>();
-    private readonly Thread[] threads;
+    private readonly Thread worker;
+    private readonly string baseDir;
+    private readonly string resource;
+    private readonly bool fast;
+    private readonly long byteBudget;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private volatile bool stopped;
     private long readBytes;
     private int completeFiles;
-
-    private sealed class Work
-    {
-        public string Path;
-        public long Bytes;
-    }
 
     private readonly ThermalMonitor thermal;
     [DllImport("kernel32.dll")]
@@ -94,15 +91,26 @@ internal sealed class FileCacheWarmer : IDisposable
     }
     public FileCacheWarmer(string baseDir, bool fast, int budgetMiB, ThermalMonitor sensor)
     {
-        string resource = Path.GetFullPath(Path.Combine(baseDir, "..", "Resource"));
+        this.baseDir = baseDir;
+        this.fast = fast;
+        resource = Path.GetFullPath(Path.Combine(baseDir, "..", "Resource"));
         thermal = sensor;
         string root = Path.GetPathRoot(resource);
         if (budgetMiB <= 0 || string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal) ||
             new DriveInfo(root).DriveType == DriveType.Network)
         {
-            threads = new Thread[0];
             return;
         }
+
+        byteBudget = P9Adapter.Warmup(budgetMiB) * 1024L * 1024L;
+        worker = new Thread(Run);
+        worker.IsBackground = true;
+        worker.Priority = ThreadPriority.BelowNormal;
+        worker.Start();
+    }
+
+    private IEnumerable<string> Candidates()
+    {
         string overlay = Path.Combine(baseDir, fast ? "fast_overlay_p4" : "fast_overlay");
         string database = Path.Combine(resource, "Common", "Database");
         string apple = Path.Combine(resource, "AppleMain");
@@ -117,59 +125,16 @@ internal sealed class FileCacheWarmer : IDisposable
                           Pick(Path.Combine(overlay, "Database", "FontConfig.txt"),
                                Path.Combine(database, "FontConfig.txt")),
                           Path.Combine(database, "DBList.xml") };
-        long budget = P9Adapter.Warmup(budgetMiB) * 1024L * 1024L;
-        var items = new List<string>(keys);
-        try
+        foreach (string key in keys)
         {
-            items.AddRange(Indexed(baseDir, resource));
-        }
-        catch (IOException)
-        {
-            FallbackJournal.Observe(FallbackKind.Warmup);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            FallbackJournal.Observe(FallbackKind.Warmup);
-        }
-        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in items)
-        {
-            if (budget <= 0 || path == null || !seen.Add(path))
+            if (key != null)
             {
-                continue;
-            }
-
-            try
-            {
-                FileInfo info = new FileInfo(path);
-                if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    continue;
-                }
-
-                long bytesToRead = Math.Min(budget, Math.Min(info.Length, 40L * 1024 * 1024));
-                if (bytesToRead > 0)
-                {
-                    jobs.Enqueue(new Work { Path = path, Bytes = bytesToRead });
-                    budget -= bytesToRead;
-                }
-            }
-            catch (IOException)
-            {
-                FallbackJournal.Observe(FallbackKind.Warmup);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                FallbackJournal.Observe(FallbackKind.Warmup);
+                yield return key;
             }
         }
-        threads = new Thread[Math.Min(1, jobs.Count)];
-        for (int workerIndex = 0; workerIndex < threads.Length; workerIndex++)
+        foreach (string file in Indexed(baseDir, resource))
         {
-            threads[workerIndex] = new Thread(Run);
-            threads[workerIndex].IsBackground = true;
-            threads[workerIndex].Priority = ThreadPriority.BelowNormal;
-            threads[workerIndex].Start();
+            yield return file;
         }
     }
 
@@ -204,41 +169,76 @@ internal sealed class FileCacheWarmer : IDisposable
 
     private void RunSequential()
     {
+        long remaining = byteBudget;
         byte[] buffer = new byte[1024 * 1024];
-        while (!stopped && thermal.Level < 2 && clock.ElapsedMilliseconds < 9000)
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            Work work;
-            lock (jobs)
+            foreach (string path in Candidates())
             {
-                if (jobs.Count == 0)
+                if (!IsActive())
                 {
                     return;
                 }
-                work = jobs.Dequeue();
+                if (seen.Add(path))
+                {
+                    remaining -= ReadCandidate(path, remaining, buffer);
+                }
+                if (remaining == 0)
+                {
+                    return;
+                }
             }
-            try
-            {
-                ReadWarmupFile(work, buffer);
-            }
-            catch (IOException)
-            {
-                FallbackJournal.Observe(FallbackKind.FileRead);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                FallbackJournal.Observe(FallbackKind.FileRead);
-            }
+        }
+        catch (IOException)
+        {
+            FallbackJournal.Observe(FallbackKind.Warmup);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.Warmup);
         }
     }
 
-    private void ReadWarmupFile(Work work, byte[] buffer)
+    private bool IsActive()
     {
-        using (FileStream stream = new FileStream(work.Path, FileMode.Open, FileAccess.Read,
+        return !stopped && thermal.Level < 2 && clock.ElapsedMilliseconds < 9000;
+    }
+
+    private long ReadCandidate(string path, long remaining, byte[] buffer)
+    {
+        long size = 0;
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) == 0)
+            {
+                size = Math.Min(remaining, Math.Min(info.Length, 40L * 1024 * 1024));
+                if (size > 0)
+                {
+                    ReadWarmupFile(path, size, buffer);
+                }
+            }
+        }
+        catch (IOException)
+        {
+            FallbackJournal.Observe(FallbackKind.FileRead);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.FileRead);
+        }
+        return size;
+    }
+
+    private void ReadWarmupFile(string path, long size, byte[] buffer)
+    {
+        using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                                                   FileShare.ReadWrite | FileShare.Delete, buffer.Length,
                                                   FileOptions.SequentialScan))
         {
-            long left = work.Bytes;
-            while (left > 0 && !stopped && thermal.Level < 2 && clock.ElapsedMilliseconds < 9000)
+            long left = size;
+            while (left > 0 && IsActive())
             {
                 int bytesRead = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                 if (bytesRead == 0)
@@ -271,9 +271,9 @@ internal sealed class FileCacheWarmer : IDisposable
     public void Dispose()
     {
         stopped = true;
-        foreach (Thread thread in threads)
+        if (worker != null)
         {
-            thread.Join(100);
+            worker.Join(100);
         }
     }
 }

@@ -166,7 +166,7 @@ extern "C" int kpu_hud_relax(KpuHudLabel *labels, uint32_t count, double width, 
     Layout layout;
     layout.count = static_cast<int>(count);
     layout.viewport = {width, height};
-    if (!layout.prepare(labels) || !layout.distinctSerials())
+    if (!layout.prepare(labels))
     {
         return -1;
     }

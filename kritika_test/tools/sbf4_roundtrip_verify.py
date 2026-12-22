@@ -1,0 +1,290 @@
+# 【模块职责】逐字段回读 SBF4，对照明文 XML 的实际顺序、字节范围和类型。
+# 【上游入口与下游输出】单文件/目录验证输出结构证据与 SHA-256，不输出商业字段内容。
+# 【线程模型与不变量】索引和载荷各有独立受限游标；所有字段、偏移、记录和字节都须消耗完。
+# 【安全修改指南】不得用重新编译替代独立读取；原生游戏语义仍需 Windows W07 复验。
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+from struct import Struct
+import sys
+import xml.etree.ElementTree as ET
+
+from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
+from sbf4_schema import (
+    Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
+    parse_xml, string_encoding, version,
+)
+
+U32 = Struct("<I")
+PAIR = Struct("<II")
+FIELD = Struct("<III")
+MAX_INDEX_DEPTH = 64
+BUCKET_LIMIT = 64_000_000
+
+
+class InvalidSbf4(ValueError):
+    pass
+
+
+class Cursor:
+    def __init__(self, data: bytes, start: int, end: int):
+        self.data = memoryview(data)
+        self.offset = start
+        self.end = end
+
+    def take(self, count: int) -> memoryview:
+        end = self.offset + count
+        if count < 0 or end > self.end:
+            raise InvalidSbf4(f"byte range outside section at {self.offset}")
+        chunk = self.data[self.offset:end]
+        self.offset = end
+        return chunk
+
+    def read(self, shape: Struct) -> tuple:
+        return shape.unpack(self.take(shape.size))
+
+    def word(self) -> int:
+        return self.read(U32)[0]
+
+    def remaining(self) -> int:
+        return self.end - self.offset
+
+    def finish(self, label: str) -> None:
+        if self.remaining():
+            raise InvalidSbf4(f"unconsumed {label} bytes at {self.offset}")
+
+
+@dataclass(frozen=True, slots=True)
+class Slot:
+    offsets: tuple[int, ...]
+    children: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Index:
+    slots: dict[int, Slot]
+    children: tuple[Index, ...]
+
+
+def hash_name(label: str) -> int:
+    total = 0
+    for (unit,) in U32_HALF.iter_unpack(label.encode("utf-16-le")):
+        total = (31 * total + unit % 31) % BUCKET_LIMIT
+    return total
+
+
+U32_HALF = Struct("<H")
+
+
+def read_index(cursor: Cursor, payload_end: int, depth: int = 0) -> Index:
+    if depth > MAX_INDEX_DEPTH:
+        raise InvalidSbf4(f"index nesting exceeds {MAX_INDEX_DEPTH}")
+    slot_count = cursor.word()
+    if slot_count > cursor.remaining() // 20:
+        raise InvalidSbf4("slot count exceeds available index bytes")
+    slots = {}
+    for _ in range(slot_count):
+        key, slot = read_slot(cursor, payload_end)
+        if key in slots:
+            raise InvalidSbf4("index contains duplicate key slots")
+        slots[key] = slot
+    children = cursor.word()
+    if children > cursor.remaining() // 8:
+        raise InvalidSbf4("child count exceeds available index bytes")
+    return Index(slots, tuple(read_index(cursor, payload_end, depth + 1) for _ in range(children)))
+
+
+def read_slot(cursor: Cursor, payload_end: int) -> tuple[int, Slot]:
+    key, offset_count, child_count = cursor.read(FIELD)
+    if key >= BUCKET_LIMIT or offset_count != child_count or not offset_count:
+        raise InvalidSbf4("invalid slot key or inconsistent occurrence counts")
+    if offset_count > cursor.remaining() // 8:
+        raise InvalidSbf4("occurrence count exceeds available vector bytes")
+    offsets = vector_words(cursor, offset_count)
+    if any(not 8 <= offset < payload_end for offset in offsets):
+        raise InvalidSbf4("index occurrence points outside the payload")
+    return key, Slot(offsets, vector_words(cursor, child_count))
+
+
+def vector_words(cursor: Cursor, count: int) -> tuple[int, ...]:
+    return tuple(item[0] for item in U32.iter_unpack(cursor.take(count * U32.size)))
+
+
+def check_tree(element: ET.Element, scope: Context, index: Index, payload: Cursor) -> None:
+    consumed: dict[int, int] = {}
+    names: dict[int, str] = {}
+    next_child = 0
+    mirrored = mirror_radius(element, scope)
+    for child in element:
+        field = field_for(child, scope)
+        key = hash_name(child.tag)
+        if names.setdefault(key, child.tag) != child.tag:
+            raise InvalidSbf4(f"name hash collision for {scope.parent_tag}/{child.tag}")
+        copies = 2 if mirrored and field.is_leaf() and child.tag == "Radius" else 1
+        consume_slot(index, consumed, key, next_child, payload.offset, copies)
+        if field.is_leaf():
+            check_leaf(payload, field.kind, field.value)
+        else:
+            check_child(index, payload, child, field.kind, next_child, scope)
+            next_child += 1
+    if next_child != len(index.children):
+        raise InvalidSbf4("extra nested index records")
+    check_exhausted_slots(index, consumed)
+
+
+def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int, copies: int) -> None:
+    slot = index.slots.get(key)
+    occurrence = consumed.get(key, 0)
+    if slot is None or occurrence + copies > len(slot.offsets):
+        raise InvalidSbf4(f"missing index occurrence at payload byte {offset}")
+    end = occurrence + copies
+    if slot.offsets[occurrence:end] != (offset,) * copies or slot.children[occurrence:end] != (child,) * copies:
+        raise InvalidSbf4(f"wrong data cursor or child index at payload byte {offset}")
+    consumed[key] = end
+
+
+def check_exhausted_slots(index: Index, consumed: dict) -> None:
+    if tuple(index.slots) != tuple(consumed):
+        raise InvalidSbf4("index key order or key count differs from XML")
+    if any(consumed[key] != len(slot.offsets) for key, slot in index.slots.items()):
+        raise InvalidSbf4("extra field occurrences in an index slot")
+
+
+def check_child(
+    index: Index, payload: Cursor, element: ET.Element, kind: str, pointer: int, scope: Context
+) -> None:
+    if pointer >= len(index.children):
+        raise InvalidSbf4("missing child index")
+    expected = (hash_name(kind), *version(element.get("version")))
+    if payload.read(FIELD) != expected:
+        raise InvalidSbf4(f"wrong container header for {element.tag}")
+    check_tree(element, scope.inside(element.tag, kind), index.children[pointer], payload)
+
+
+def check_leaf(cursor: Cursor, kind: str, value: str) -> None:
+    numeric = number_field(kind, value)
+    if numeric is None:
+        check_string(cursor, kind, value)
+        return
+    fmt, values = numeric
+    shape = Struct("<" + fmt)
+    actual = cursor.read(shape)
+    if not finite_values(values) or not finite_values(actual):
+        raise InvalidSbf4(f"nonfinite number ending at byte {cursor.offset}")
+    expect = shape.unpack(shape.pack(*values))
+    if actual != expect or zero_signs(actual) != zero_signs(expect):
+        raise InvalidSbf4(f"numeric value differs at byte {cursor.offset - shape.size}")
+
+
+def zero_signs(values: tuple) -> tuple:
+    return tuple(math.copysign(1, val) for val in values if isinstance(val, float) and val == 0.0)
+
+
+def check_string(cursor: Cursor, kind: str, value: str) -> None:
+    encoding, terminator = string_encoding(kind)
+    byte_count = cursor.word()
+    raw = cursor.take(byte_count)
+    if byte_count < terminator or byte_count % terminator or any(raw[-terminator:]):
+        raise InvalidSbf4(f"invalid {encoding} length or terminator at byte {cursor.offset - byte_count}")
+    text = bytes(raw[:-terminator]).decode(encoding, errors="strict")
+    if "\0" in text or text != value:
+        raise InvalidSbf4(f"string payload differs at byte {cursor.offset - byte_count}")
+
+
+def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool) -> None:
+    header = Cursor(binary, 0, len(binary))
+    magic, start = header.read(PAIR)
+    if magic != SBF4_MAGIC or not 8 <= start <= len(binary) - 8:
+        raise InvalidSbf4("invalid envelope magic or index start")
+    index_cursor = Cursor(binary, start, len(binary))
+    index = read_index(index_cursor, start)
+    index_cursor.finish("index")
+    payload = Cursor(binary, 8, start)
+    root = parse_xml(xml)
+    check_tree(root, Context(root.tag, action=is_action), index, payload)
+    payload.finish("payload")
+
+
+def proof(source: Path, binary: Path) -> dict:
+    raw, output = source.read_bytes(), binary.read_bytes()
+    verify_bytes(raw, output, is_action=action_path(source.resolve()))
+    return {
+        "source_bytes": len(raw),
+        "output_bytes": len(output),
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "output_sha256": hashlib.sha256(output).hexdigest(),
+    }
+
+
+def verify_tree(source: Path, output: Path) -> dict:
+    source, output = distinct_roots(source, output)
+    if not output.is_dir():
+        raise ValueError(f"overlay directory not found: {output}")
+    report = {"verified": 0, "plain_xml": 0, "errors": [], "directories": {}}
+    expected = set()
+    for path in xml_paths(source):
+        relative = path.relative_to(source)
+        directory = relative.parts[0] if len(relative.parts) > 1 else "."
+        entry = report["directories"].setdefault(directory, {"verified": 0, "plain_xml": 0, "files": []})
+        if must_keep_xml(relative):
+            check_plain(path, relative, output, report, entry)
+            continue
+        expected.add(relative)
+        check_compiled(path, relative, output, report, entry)
+    for path in xml_paths(output):
+        if path.relative_to(output) not in expected and not must_keep_xml(path.relative_to(output)):
+            report["errors"].append(f"unexpected overlay XML: {path.relative_to(output).as_posix()}")
+    return report
+
+
+def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: dict) -> None:
+    label = relative.as_posix()
+    if (output / relative).exists():
+        report["errors"].append(f"plain XML must remain active: {label}")
+        return
+    with path.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    entry["files"].append({"path": label, "source_sha256": digest, "kind": "plain XML index"})
+    entry["plain_xml"] += 1
+    report["plain_xml"] += 1
+
+
+def check_compiled(path: Path, relative: Path, output: Path, report: dict, entry: dict) -> None:
+    label = relative.as_posix()
+    try:
+        details = proof(path, output / relative)
+    except (OSError, ValueError, OverflowError, ET.ParseError) as error:
+        report["errors"].append(f"{label}: {error}")
+        return
+    entry["files"].append({"path": label, "kind": "SBF4", **details})
+    entry["verified"] += 1
+    report["verified"] += 1
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Independently verify SBF4 field/index layout and SHA-256.")
+    p.add_argument("source", type=Path)
+    p.add_argument("output", type=Path)
+    p.add_argument("--report", type=Path)
+    args = p.parse_args()
+    try:
+        result = verify_tree(args.source, args.output) if args.source.is_dir() else proof(args.source, args.output)
+        payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+        if args.report:
+            with args.report.open("x", encoding="utf-8") as handle:
+                handle.write(payload)
+        else:
+            print(payload, end="")
+        return int(bool(result.get("errors")))
+    except (OSError, ValueError, OverflowError, ET.ParseError) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

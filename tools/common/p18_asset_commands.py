@@ -4,11 +4,34 @@
 【安全修改指南】只安装项目资源集，绝不将旧版安装器及其中的启动配置接入此入口。
 """
 from pathlib import Path
+import subprocess
+import sys
 from . import p18_shaders, p18_stock_assets, p18_tuning_cli
 
 
 def stock(args):
+    if args.xml_source is not None:
+        if args.server_root is not None or args.compare_legacy_actions:
+            raise ValueError("--server-root / --compare-legacy-actions belong to --stock-runtime")
+        return xml_database(args)
+    if args.audit_only or args.server_root is None:
+        raise ValueError("--stock-runtime requires --server-root; --audit-only is for --xml-source")
     return p18_stock_assets.build(args.server_root, args.stock_runtime, args.output, args.compare_legacy_actions)
+
+
+def xml_database(args):
+    tools = Path(__file__).resolve().parents[2] / "kritika_test/tools"
+    if args.audit_only:
+        program = tools / "sbf4_audit.py"
+        options = [args.xml_source, "--report", args.output]
+        action = "audit"
+    else:
+        program = tools / "compile_sbf4.py"
+        options = ["--batch", "--all-xml", args.xml_source, args.output]
+        action = "build"
+    command = [sys.executable, str(program), "--jobs", str(args.jobs), *options]
+    result = subprocess.run(command, check=False)
+    return {"operation": action, "output": str(args.output), "exit_code": result.returncode}
 
 
 def shaders(args):
@@ -18,7 +41,9 @@ def shaders(args):
 def install(args):
     if args.apply and args.backup_root is None:
         raise ValueError("--apply requires --backup-root outside the game directory")
-    return p18_shaders.install_package(args.game_root, args.package, args.manifest_sha256, args.backup_root, args.apply)
+    return p18_shaders.install_package(
+        args.game_root, args.package, args.manifest_sha256, args.backup_root, args.apply
+    )
 
 
 def tune(args):
@@ -35,8 +60,12 @@ def tune(args):
 
 def asset_commands(commands):
     build = commands.add_parser("build-turbo", help="构建原字节业务表及可寻址 SQLite 索引；从不改原版目录")
-    build.add_argument("--server-root", required=True, type=Path)
-    build.add_argument("--stock-runtime", required=True, type=Path)
+    inputs = build.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--stock-runtime", type=Path)
+    inputs.add_argument("--xml-source", type=Path, help="Database 明文目录；整库输出到全新覆盖目录")
+    build.add_argument("--server-root", type=Path)
+    build.add_argument("--audit-only", action="store_true", help="只读核验每份 XML，--output 为新的私有 JSON 明细")
+    build.add_argument("--jobs", type=int, choices=(1, 2), default=2)
     build.add_argument("--output", required=True, type=Path)
     build.add_argument("--compare-legacy-actions", action="store_true", help="只读比较两份旧索引的数据覆盖，不执行旧工具")
     build.set_defaults(run=stock)

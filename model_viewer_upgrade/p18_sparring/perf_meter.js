@@ -51,7 +51,9 @@ export class Ring {
   }
   chronological() {
     const values = new Array(this.length);
-    this.forEachChronological((value, index) => { values[index] = value; });
+    this.forEachChronological((value, index) => {
+      values[index] = value;
+    });
     return values;
   }
   sorted() {
@@ -206,35 +208,45 @@ export class Meter {
     this.acks.push(ack - at);
     this.armed = { on, at };
   }
-  current() {
+  display(into, level) {
     const frames = this.raf.length;
-    const p99 = this.raf.quantile(0.99);
-    const sum = this.raf.total;
-    return {
+    into.raf_fps = this.raf.total > 0 ? 1000 * frames / this.raf.total : null;
+    const net = this.net, count = net.answers.length;
+    into.net.median_rtt_ms = net.rtt.quantile(0.5);
+    into.net.http_failure_fraction = count ? (count - net.answers.total) / count : null;
+    if (level >= 2) {
+      const p99 = this.raf.quantile(0.99);
+      into.raf_1pct_low_fps = p99 > 0 ? 1000 / p99 : null;
+      into.cpu_draw_p50_ms = this.draws.quantile(0.5);
+      into.net.interarrival_jitter_ms = net.rtt.length > 1 ? net.jitter : null;
+    }
+    if (level >= 3) {
+      into.hud_update_p95_ms = this.hud.quantile(0.95);
+      into.guard_command_ack_p50_ms = this.acks.quantile(0.5);
+      into.guard_ack_state_to_canvas_submit_p50_ms = this.input.quantile(0.5);
+      into.authoritative_owner = this.owner;
+    }
+    return into;
+  }
+  current() {
+    const report = this.display({ net: this.net.data() }, 3);
+    return Object.assign(report, {
       source: "independent local practice telemetry",
       maximum_retention_seconds: 60,
-      raf_fps: sum > 0 ? (1000 * frames) / sum : null,
-      raf_1pct_low_fps: p99 > 0 ? 1000 / p99 : null,
-      frame_intervals_collected: frames,
+      frame_intervals_collected: this.raf.length,
       dojo_draws: this.drawn,
-      cpu_draw_p50_ms: this.draws.quantile(0.5),
       hud_update_samples: this.hud.length,
       hud_update_p50_ms: this.hud.quantile(0.5),
-      hud_update_p95_ms: this.hud.quantile(0.95),
-      guard_command_ack_p50_ms: this.acks.quantile(0.5),
-      guard_ack_state_to_canvas_submit_p50_ms: this.input.quantile(0.5),
       input_metric_origin:
         "local accepted guard action dispatch until matching guard state painted to Canvas2D; not photons",
-      authoritative_owner: this.owner,
       snapshot_queue_max: 1,
       replaced_stale_snapshots: this.replaced,
-      net: this.net.data(),
       gpu_frame_ms: null,
       gpu_frame_reason: "Canvas2D does not expose timing for this scene",
       vram_bytes: null,
       temperature_c: null,
       physical_input_to_photon_ms: null,
-    };
+    });
   }
   snapshot(now) {
     return { ...this.current(), observed_seconds: this.minute.export(now) };

@@ -1,0 +1,82 @@
+# 【模块职责】用自造 XML 见证 SBF4 字节回读、索引边界及批处理原子发布。
+# 【上游入口与下游输出】单独运行本文件；仅用系统临时目录，不读取用户私有配置。
+# 【线程模型与不变量】修改副本的载荷不影响原文件；每个坏样本必须失败。
+# 【安全修改指南】别改坏样本来绕过回读；分别保留字节相等与错误拒绝断言。
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
+sys.path.insert(0, str(TOOLS))
+from compile_sbf4 import compile_xml_bytes
+from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes, verify_tree
+
+ACTION = b"""<allm><Action type="Apple::Sdb::ActionInfo::State">
+  <Id type="wstring" value="Walk_Narrow"/><Params type="associative_array">
+    <item type="pair"><key type="string" value="Speed"/><value type="string" value="At1"/></item>
+  </Params>
+</Action><Shape type="Apple::CollisionShape"><Radius type="float" value="0.5"/></Shape>
+<MeshPaths><item type="resource" value="old.mesh"/></MeshPaths></allm>"""
+
+
+def expect_invalid(xml: bytes, binary: bytes, label: str):
+    try:
+        verify_bytes(xml, binary, is_action=True)
+    except InvalidSbf4:
+        return
+    raise AssertionError(label)
+
+
+def check_corruption():
+    binary = compile_xml_bytes(ACTION, is_action=True)
+    verify_bytes(ACTION, binary, is_action=True)
+    assert b"Walk_Narrow\0" in binary and "Walk_Narrow".encode("utf-16-le") not in binary
+    assert b"Speed\0" in binary and b"At1\0" in binary
+    bad = bytearray(binary)
+    bad[bad.index(b"Walk_Narrow\0") + len(b"Walk_Narrow")] = 7
+    expect_invalid(ACTION, bytes(bad), "accepted a damaged narrow terminator")
+    bad = bytearray(binary)
+    (index,) = struct.unpack_from("<I", bad, 4)
+    struct.pack_into("<I", bad, index + 16, len(binary))
+    expect_invalid(ACTION, bytes(bad), "accepted an index offset past the payload")
+    expect_invalid(ACTION, binary + b"\0", "accepted an unindexed byte")
+    expect_invalid(ACTION.replace(b"0.5", b"0.25"), binary, "accepted altered source")
+    expect_invalid(b"<x><v type='float' value='nan'/></x>",
+        compile_xml_bytes(b"<x><v type='float' value='nan'/></x>"), "accepted a nonfinite scalar")
+
+
+def full_cli(source: Path, output: Path):
+    return subprocess.run(
+        [sys.executable, str(TOOLS / "compile_sbf4.py"), "--batch", "--all-xml", "--jobs", "1", source, output],
+        capture_output=True, check=False,
+    )
+
+
+def check_batch(work: Path):
+    source, output = work / "source", work / "overlay"
+    source.mkdir()
+    small = source / "small.xml"
+    small.write_bytes(b"<x><v type='uint16' value='007'/></x>")
+    manifests = ("StageList.xml", "ItemList.XML", "qUeStLiSt.xml")
+    for manifest in manifests:
+        (source / manifest).write_bytes(b"<allm><Paths/></allm>")
+    damaged = source / "bad.xml"
+    damaged.write_bytes(b"<x")
+    assert full_cli(source, output).returncode == 1
+    assert not output.exists()
+    damaged.unlink()
+    run = full_cli(source, output)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert not any((output / name).exists() for name in manifests)
+    report = verify_tree(source, output)
+    assert (report["verified"], report["plain_xml"], report["errors"]) == (1, len(manifests), [])
+    assert full_cli(source, output).returncode == 1
+
+
+if __name__ == "__main__":
+    check_corruption()
+    with tempfile.TemporaryDirectory() as temporary:
+        check_batch(Path(temporary))
+    print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")

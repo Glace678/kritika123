@@ -24,3 +24,10 @@
 ### 自有几何、姿态与回滚
 
 [带孔道具剖面](PHASE18_PROP_SECTIONS.md)：原生半边几何、体积惯量与本机展示。 [倒带与幽灵](PHASE18_TIMEBOX_AND_FOOT_IK.md)：独立 60 Hz Java 所有者、原生 DLR1 复算、专用 SQLite 录像及非战斗双足 IK。均不修改正式会话或游戏资产。
+
+
+## Phase 20 快查
+
+- 私有 XML 审计：`python tools/kritika_ctl.py build-turbo --xml-source <Database> --audit-only --output <新 JSON>`。实装不带 `--audit-only`，输出为全新覆盖目录。编译器、逐字段回读器与同文件显式类型证据位于 `kritika_test/tools/sbf4_*.py`；损坏 XML 和有歧义的字段不跳过。该命令不安装、不更改来源。
+- 启动预读：`kritika_test/tools/Launcher/AssetPrewarmer.cs` 在独立低优先线程按预算读取，保留热、超时、重解析点和取消边界。没有原游戏 Windows 冷启动测量时，不得承诺秒数。
+- 字幕和 F9：`native_runtime_bridge/camera_director/coulomb_damage_hud.hpp` 负责排版；`model_viewer_upgrade/p18_sparring/perf_hud.js` 负责实际绘图，`perf_meter.js` 保留完整采样和导出。夹具位于 `tools/tests_p20/`，不能替代原生或浏览器性能测量。

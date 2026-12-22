@@ -37,7 +37,20 @@ struct Point
     }
 };
 
-inline void style(KpuHudLabel &label)
+inline double labelScale(const KpuHudLabel &label)
+{
+    if (!(label.style & 16))
+    {
+        return 1.;
+    }
+    if (label.age == 0.)
+    {
+        return 1.55;
+    }
+    return 1. + .55 * std::exp(-14. * label.age) * std::cos(28. * label.age);
+}
+
+inline void tint(KpuHudLabel &label)
 {
     constexpr std::uint32_t top[]{0xFFFFFFFFu, 0xFFF79CFFu, 0xE5FFFFFFu, 0xF9E8FFFFu, 0xD8ABFFFFu};
     constexpr std::uint32_t bottom[]{0xEFF1F6FFu, 0xFF4025FFu, 0x4CD9FFFFu, 0xA160FFFFu, 0x582CA1FFu};
@@ -46,12 +59,25 @@ inline void style(KpuHudLabel &label)
     label.top = top[kind];
     label.bottom = bottom[kind];
     label.outline = special ? 0xFFC44FFFu : 0x25172AFFu;
-    label.scale = 1.;
-    if (special)
+}
+
+// 序号决定螺线的方位，不依赖窗口、年龄或字体；碰槽只重算，绝不复用别人的方向。
+inline Point spiralDirection(std::uint32_t serial)
+{
+    struct Entry
     {
-        label.scale = label.age == 0 ? 1.55
-            : 1. + .55 * std::exp(-14. * label.age) * std::cos(28. * label.age);
+        std::uint32_t serial;
+        Point direction;
+    };
+    static thread_local std::array<Entry, 128> cache{};
+    const auto mixed = serial ^ (serial >> 7) ^ (serial >> 17);
+    auto &entry = cache[mixed % cache.size()];
+    if (entry.serial != serial)
+    {
+        const double angle = double(serial) * 2.39996322972865332;
+        entry = {serial, {std::cos(angle), std::sin(angle)}};
     }
+    return entry.direction;
 }
 
 struct Glyph
@@ -59,8 +85,9 @@ struct Glyph
     Point at;
     Point half;
     Point force;
+    double scale;
 
-    bool prepare(KpuHudLabel &label)
+    bool prepare(const KpuHudLabel &label)
     {
         if (!label.serial || label.placed > 1 || label.style >= 32 || (label.style & 7) >= 5)
         {
@@ -74,12 +101,11 @@ struct Glyph
         {
             return false;
         }
-        style(label);
-        half = Point{label.size[0], label.size[1]} * (.5 * label.scale);
-        const double angle = double(label.serial) * 2.39996322972865332;
+        scale = labelScale(label);
+        half = Point{label.size[0], label.size[1]} * (.5 * scale);
         const double radius = 2.4 * half.y * std::sqrt(double(label.serial % 12));
         const Point origin{label.anchor[0], label.anchor[1]};
-        const Point target = origin + Point{std::cos(angle), std::sin(angle)} * radius;
+        const Point target = origin + spiralDirection(label.serial) * radius;
         at = label.placed ? Point{label.center[0], label.center[1]} : target;
         force = (target - at) * .18;
         return at.norm2() <= 1.e12 && target.norm2() <= 1.e12;
@@ -199,15 +225,14 @@ struct Layout
     Point viewport;
     int count;
     Point maximum{};
-    KpuHudLabel local[limit];
     Glyph glyphs[limit];
 
     bool prepare(const KpuHudLabel *labels)
     {
+        std::array<std::uint32_t, 128> serials{};
         for (int i = 0; i < count; ++i)
         {
-            local[i] = labels[i];
-            if (!glyphs[i].prepare(local[i]))
+            if (!glyphs[i].prepare(labels[i]) || !registerSerial(serials, labels[i].serial))
             {
                 return false;
             }
@@ -217,31 +242,18 @@ struct Layout
         return true;
     }
 
-    bool repeated(int end) const
+    static bool registerSerial(std::array<std::uint32_t, 128> &slots, std::uint32_t serial)
     {
-        for (int i = 0; i < end; ++i)
+        auto cell = (serial ^ (serial >> 7) ^ (serial >> 17)) % slots.size();
+        while (slots[cell] && slots[cell] != serial)
         {
-            if (local[end].serial == local[i].serial)
-            {
-                return true;
-            }
+            cell = (cell + 1) % slots.size();
         }
-        return false;
-    }
-
-    bool distinctSerials()
-    {
-        // 标记低六位只作快筛；相同槽仍须逐字核查完整序号。
-        Bits seen = Bits{1} << (local[0].serial % 64);
-        for (int i = 1; i < count; ++i)
+        if (slots[cell] == serial)
         {
-            const Bits slot = Bits{1} << (local[i].serial % 64);
-            if ((seen & slot) && repeated(i))
-            {
-                return false;
-            }
-            seen |= slot;
+            return false;
         }
+        slots[cell] = serial;
         return true;
     }
 
@@ -362,10 +374,12 @@ struct Layout
     {
         for (int i = 0; i < count; ++i)
         {
-            local[i].center[0] = glyphs[i].at.x;
-            local[i].center[1] = glyphs[i].at.y;
-            local[i].placed = 1;
-            labels[i] = local[i];
+            auto &label = labels[i];
+            label.center[0] = glyphs[i].at.x;
+            label.center[1] = glyphs[i].at.y;
+            label.scale = glyphs[i].scale;
+            tint(label);
+            label.placed = 1;
         }
     }
 };
