@@ -1,8 +1,40 @@
 ﻿[CmdletBinding()]
-param([int]$TimeoutSeconds = 45, [switch]$AssistIntro, [switch]$KeepFocus, [switch]$Preflight)
+param([int]$TimeoutSeconds = 45, [switch]$AssistIntro, [switch]$KeepFocus, [switch]$Preflight, [switch]$PrepareResourceProfile)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+function Test-ResourceMount([string]$Path) {
+    if (Test-Path -LiteralPath $Path -PathType Container) { return $true }
+    return (Test-Path -LiteralPath ($Path + '.alp') -PathType Leaf) -and
+        (Test-Path -LiteralPath ($Path + '.alph') -PathType Leaf)
+}
+function New-ClientResourceProfile([string]$Root) {
+    $source = Join-Path $Root 'systemconfig.xml'
+    $xml = New-Object Xml.XmlDocument
+    $xml.PreserveWhitespace = $true
+    $xml.XmlResolver = $null
+    $reader = [Xml.XmlReader]::Create($source)
+    try { $xml.Load($reader) } finally { $reader.Dispose() }
+    $changed = $false
+    foreach ($node in $xml.SelectNodes('/config/resource/*[@value]')) {
+        $raw = $node.GetAttribute('value').Replace('\', '/')
+        if ($node.Name -notmatch '^path_[0-9]+$' -or $raw -notmatch '^\.\./Resource/([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)$') { continue }
+        $relative = 'resource/' + $Matches[1]
+        if (Test-ResourceMount (Join-Path $Root $raw)) { continue }
+        if (!(Test-ResourceMount (Join-Path $Root $relative))) { continue }
+        $node.SetAttribute('value', $relative)
+        $changed = $true
+    }
+    if (!$changed) { return 'systemconfig.xml' }
+    $name = 'systemconfig.local-' + [Guid]::NewGuid().ToString('N') + '.xml'
+    $output = [IO.File]::Open((Join-Path $Root $name), [IO.FileMode]::CreateNew)
+    try { $xml.Save($output) } finally { $output.Dispose() }
+    return $name
+}
+if ($PrepareResourceProfile) {
+    New-ClientResourceProfile $PSScriptRoot
+    return
+}
 function Test-Port([int]$Port) {
     $client = New-Object Net.Sockets.TcpClient
     try {
@@ -76,10 +108,12 @@ if ($Preflight) {
             'mode; run diagnose-local-env.ps1 for details.')
     }
 }
-$game = Start-Process -FilePath $exe -ArgumentList '--config', 'systemconfig.xml' -WorkingDirectory `
-    $PSScriptRoot -PassThru
+$profileName = New-ClientResourceProfile $PSScriptRoot
+$game = $null
 $helpers = @()
 try {
+    $game = Start-Process -FilePath $exe -ArgumentList '--config', $profileName -WorkingDirectory `
+        $PSScriptRoot -PassThru
     # Helpers are opt-in. Never steal focus, synthesize keystrokes or start a second client by default.
     foreach ($helper in @(@($AssistIntro, 'skip-intro.ps1'), @($KeepFocus, 'focus-keep.ps1'))) {
         if ([bool]$helper[0]) {
@@ -101,7 +135,10 @@ try {
             $h.Dispose()
         }
     }
-    $game.Dispose()
+    if ($null -ne $game) { $game.Dispose() }
+    if ($profileName -ne 'systemconfig.xml') {
+        [IO.File]::Delete((Join-Path $PSScriptRoot $profileName))
+    }
 }
 if ($Preflight) {
     $after = (& $doctor -GameRoot $root -Json) | ConvertFrom-Json
