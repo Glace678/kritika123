@@ -3,7 +3,10 @@
 【线程模型与不变量】单个只读连接；不把金币字段当成交价，不用纹章费用代替装备强化费。
 【安全修改指南】覆盖率必须同时保留分母、空值和未证实的边界，不能把静态关系称为通关收入。"""
 
+import json
 import re
+import subprocess
+import sys
 import sqlite3
 from contextlib import closing
 from decimal import Decimal
@@ -109,9 +112,7 @@ def static_sources(db):
     ).fetchone()
     ranks = [
         interval(r[0])
-        for r in db.execute(
-            "SELECT GoldRange FROM StageRewardGoldElement WHERE _parent_table IS NULL"
-        )
+        for r in db.execute("SELECT GoldRange FROM StageRewardGoldElement WHERE _parent_table IS NULL")
     ]
     return {
         "items": dict(zip(("definitions", "explicit_sell", "positive_sell"), prices, strict=True)),
@@ -142,12 +143,42 @@ def inspect_sources(args):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA temp_store=MEMORY")
-        return static_sources(db)
+        result = static_sources(db)
+    output = getattr(args, "write_market_inputs", None)
+    if output is not None:
+        if args.resource is None or args.compare_resource is None:
+            raise ValueError("写出市场报价需要显式 --resource 与 --compare-resource")
+        tool = Path(__file__).resolve().parents[3] / "kritika_zero/tools/win22_market_inputs.py"
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-X",
+                "utf8",
+                "-B",
+                str(tool),
+                "--database",
+                str(path),
+                "--resource",
+                str(args.resource),
+                "--compare-resource",
+                str(args.compare_resource),
+                "--output",
+                str(output),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=180,
+        )
+        result["market_inputs"] = json.loads(completed.stdout)
+    return result
 
 
 def command(parsers):
-    view = parsers.add_parser(
-        "economy-sources", help="只读核对真实静态经济表，只输出聚合证据及缺口"
-    )
+    view = parsers.add_parser("economy-sources", help="只读核对真实静态经济表，只输出聚合证据及缺口")
     view.add_argument("--database", type=Path, required=True)
+    view.add_argument(
+        "--write-market-inputs", type=Path, help="写出新的原价输入，供 economy-stock-ledger 使用"
+    )
+    view.add_argument("--resource", type=Path, help="同版只读原始资源目录")
+    view.add_argument("--compare-resource", type=Path, help="运行时对照资源目录")
     view.set_defaults(run=inspect_sources)

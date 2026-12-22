@@ -1,6 +1,9 @@
-"""真实回环页面：通过正常 UI 移动、保存自己的匿名轨迹、倒带、播放原分支并切换 IK 地表。"""
+"""【职责】从真实页面保存、回退并重播自己的训练轨迹。
+【输入输出】自有 Java、原生 IK 和公开步态 → Edge 实测 JSON 和页面截图。
+【不变量】保持 CSP 和浏览器沙箱；只操作启动的本地训练室。
+【复核】检查 600 帧、10 秒、两个分支和 238 号源帧。"""
 
-import argparse, hashlib, json, os, re, signal, subprocess, sys
+import argparse, hashlib, json, os, re, subprocess, sys
 from contextlib import contextmanager
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -23,6 +26,7 @@ def workshop(a):
         str(script),
         "--port",
         "0",
+        "--stop-on-stdin-eof",
         "--p18-timebox",
         str(a.java),
         str(a.jar),
@@ -38,9 +42,11 @@ def workshop(a):
     proc = subprocess.Popen(
         argv,
         env=dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent)),
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        encoding="utf8",
+        errors="replace",
     )
     try:
         for line in proc.stdout:
@@ -50,13 +56,8 @@ def workshop(a):
                 return
         raise RuntimeError("practice time room did not start")
     finally:
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGINT)
-            try:
-                proc.wait(timeout=1.5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        proc.stdin.close()
+        proc.wait(timeout=12)
 
 
 def enter(page, text):
@@ -73,14 +74,13 @@ def observe(page, url, out):
     page.locator("#command").fill("")
     page.locator("h1").click()
     page.keyboard.down("d")
-    page.wait_for_function(
-        "parseInt((document.querySelector('#clock').textContent.match(/当前 (\\d+)/)||[])[1])>=65"
-    )
+    page.locator("#clock").filter(has_text="可保存 600 帧").wait_for(timeout=35000)
+    full = page.locator("#clock").inner_text()
     page.keyboard.up("d")
     enter(page, "/ghost save 练习一")
     page.locator("#reply").filter(has_text="已存").wait_for()
     saved = page.locator("#reply").inner_text()
-    enter(page, "/rewind 1")
+    enter(page, "/rewind 10")
     page.locator("#clock").filter(has_text="分叉 1").wait_for()
     branch = page.locator("#clock").inner_text()
     enter(page, "/ghost play 练习一")
@@ -89,15 +89,14 @@ def observe(page, url, out):
     state = page.request.get(url + "/zenith/time-room/state").json()
     page.locator("#surface").select_option("steps")
     page.locator("#foot-text").filter(has_text="steps").wait_for()
-    before = page.locator("#foot-text").inner_text()
     page.locator("#row").press("End")
-    page.wait_for_function(
-        "document.querySelector('#foot-text').textContent!==" + json.dumps(before)
-    )
+    page.locator("#foot-text").filter(has_text=re.compile(r"源帧 238[｜|]")).wait_for()
     foot = page.locator("#foot-text").inner_text()
     page.screenshot(path=str(out / "timebox-room.png"))
     return dict(
         home_link=True,
+        full_window=full,
+        requested_rewind_seconds=10,
         saved=saved,
         branch=branch,
         ghost=clock,
@@ -118,14 +117,12 @@ def main(a):
             args=["--disable-background-networking", "--disable-component-update"],
         )
         try:
-            doc = observe(
-                browser.new_page(viewport={"width": 1020, "height": 790}), url, a.out
-            )
+            doc = observe(browser.new_page(viewport={"width": 1020, "height": 790}), url, a.out)
             doc["chromium"] = browser.version
         finally:
             browser.close()
     doc["sha256"] = sha(a.out / "timebox-room.png")
-    (a.out / "browser.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2))
+    (a.out / "browser.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf8")
 
 
 if __name__ == "__main__":

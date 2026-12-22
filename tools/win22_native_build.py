@@ -49,6 +49,11 @@ def build(out):
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
             results[name] = {"ok": False, "error": str(e)}
 
+    native_targets(step, shared, out)
+    return build_receipt(out, results, gpp)
+
+
+def native_targets(step, shared, out):
     step("world-object", ["-c", "zenith_world_v2.cpp", "-o", out / "world.o"])
     step("production-world", [*shared, out / "world.o", "-o", out / "world.dll"])
     step(
@@ -67,6 +72,11 @@ def build(out):
         ],
     )
     step(
+        "world-host",
+        ["-static", "-municode", "windows_world_heap_witness.cpp", "-o", out / "world-proof.exe"],
+    )
+    step("ground", [*shared, "zenith_ground_v2.cpp", "zenith_gaze_v2.cpp", "-o", out / "ground.dll"])
+    step(
         "camera",
         ["-static", "zenith_camera.cpp", "camera_gallery.cpp", "-o", out / "p18-camera-gallery.exe"],
     )
@@ -79,6 +89,9 @@ def build(out):
         [*shared, "-fno-exceptions", "-fno-rtti", "callback.cpp", "mixer.def", "-o", out / "audio.dll"],
         ROOT / "zenith/audio",
     )
+
+
+def build_receipt(out, results, gpp):
     files = {
         p.name: sha256(p.read_bytes()).hexdigest()
         for p in out.iterdir()

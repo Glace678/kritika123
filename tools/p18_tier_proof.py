@@ -1,12 +1,13 @@
 """【模块职责】用十六组明确标为合成的数据验证分流，再真实运行本机工坊预算。
 【上游入口与下游输出】读生产 16 XML 和实际宿主探测；执行一次真实数组保留与淘汰，给独立 JSON。
 【线程模型与不变量】不模拟实体机读数；合成目标帧率不是手机帧率，数组字节不是进程 RSS。
-【安全修改指南】不能把运行于 Linux 的样例称作任何具体手机、PC GPU 或热传感器的验收。
+【安全修改指南】不能把本机合成样例称作任何具体手机、PC GPU 或热传感器的验收。
 """
 
 import argparse
 import json
 from pathlib import Path
+import platform
 import sys
 import tempfile
 import threading
@@ -119,7 +120,7 @@ def main():
     host = probe_hardware()
     data["actual_host"] = {
         "probe": host,
-        "phase18": policy.resolve(device.from_host(host), origin="actual Linux probe"),
+        "phase18": policy.resolve(device.from_host(host), origin="actual " + platform.system() + " probe"),
     }
     with tempfile.TemporaryDirectory() as folder:
         data["actual_local_workshop"] = run_studio(Path(folder))

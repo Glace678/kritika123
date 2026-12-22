@@ -9,7 +9,9 @@
 #include <immintrin.h>
 #define ZENITH_FABRIC_SSE2 1
 #endif
-#if defined(ZENITH_FABRIC_SSE2) && defined(__GNUC__) && !defined(__clang__)
+// The GNU AVX2 rod path faults across ordinary Windows host layouts. Keep SSE2 edges and the
+// existing double-precision rod solve on Windows; do not change materials or simulation steps.
+#if defined(ZENITH_FABRIC_SSE2) && defined(__GNUC__) && !defined(__clang__) && !defined(_WIN32)
 #define ZENITH_ROD_LANES 1
 #endif
 

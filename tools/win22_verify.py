@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from win22_verify_time_room import launcher_ui, time_room
 
 PENDING = {
     "W01": "environment and working trees",
@@ -114,7 +115,11 @@ def environment(r):
 
 
 def source_manifest(root, name):
-    return [root / line.strip() for line in (root / name).read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    return [
+        root / line.strip()
+        for line in (root / name).read_text(encoding="utf-8-sig").splitlines()
+        if line.strip()
+    ]
 
 
 def build(r):
@@ -224,6 +229,7 @@ def runtime(r):
     tools = r.client / "tools"
     n = r.out / "native"
     tests = [
+        ("frame-heap-native", [n / "world-proof.exe", n / "world.dll", n / "world-counted.dll"]),
         ("frame-heap", r.python(tools / "win22_world_heap.py", n / "world.dll", n / "world-counted.dll")),
         ("geometry", r.python(tools / "win22_geometry_witness.py", n, r.out / "geometry.json")),
         ("hoa16", r.python(tools / "win22_hoa16_witness.py", n / "audio.dll", r.out / "hoa16")),
@@ -321,6 +327,26 @@ def browser(r):
         Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
         / "Microsoft/Edge/Application/msedge.exe"
     )
+    if not ok:
+        r.mark("W09", "failed", "Operator witness did not compile.")
+        return
+    samples = sample_edge(r, tools, jar, libs, npc, edge, classes)
+    if samples is None:
+        r.mark("W09", "failed", "Real Edge workflow did not finish; see logs.")
+        return
+    r.mark(
+        "W09",
+        "partial" if samples[-1] <= 0.08 else "failed",
+        {
+            "short_p95_ms": samples[0],
+            "steady_p95_ms": samples[1],
+            "limit_ms": 0.08,
+            "rewind_and_ik": "not run by this entry",
+        },
+    )
+
+
+def sample_edge(r, tools, jar, libs, npc, edge, classes):
     samples = []
     for seconds, name in ((0, "short"), (20, "steady")):
         folder = r.out / ("edge-" + name)
@@ -343,22 +369,12 @@ def browser(r):
             "--steady-seconds",
             str(seconds),
         ]
-        if not ok or not r.step("W09", "edge-" + name, r.python(tools / "p18_perf_browser.py", *args), 180):
-            r.mark("W09", "failed", "Real Edge workflow did not finish; see logs.")
-            return
+        if not r.step("W09", "edge-" + name, r.python(tools / "p18_perf_browser.py", *args), 180):
+            return None
         samples.append(
             json.loads((folder / "browser.json").read_text(encoding="utf8"))["report"]["hud_update_p95_ms"]
         )
-    r.mark(
-        "W09",
-        "partial" if samples[-1] <= 0.08 else "failed",
-        {
-            "short_p95_ms": samples[0],
-            "steady_p95_ms": samples[1],
-            "limit_ms": 0.08,
-            "rewind_and_ik": "not run by this entry",
-        },
-    )
+    return samples
 
 
 def main():
@@ -369,7 +385,7 @@ def main():
     p.add_argument("--quick", action="store_true")
     r = Run(p.parse_args())
     r.save()
-    for action in (environment, build, catalog, runtime, browser):
+    for action in (environment, build, launcher_ui, catalog, runtime, browser, time_room):
         try:
             action(r)
         except (ValueError, KeyError, ImportError, OSError, subprocess.SubprocessError) as exc:
