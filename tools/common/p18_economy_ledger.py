@@ -12,7 +12,7 @@ AGENTS = 24
 INITIAL = 160_000
 
 
-def trade(wallets, stock, day, good, catalog):
+def order_book(wallets, stock, day, good, catalog):
     """单件限价单、独立买卖方；价格来自可执行双方报价而非把标价抄作 CPI。"""
     sell, buy = [], []
     for i, money in enumerate(wallets):
@@ -20,20 +20,25 @@ def trade(wallets, stock, day, good, catalog):
         wealth = sqrt(money / INITIAL)
         if (i + day + good) % 2:
             if stock[i][good]:
-                sell.append(
-                    (max(1, round(catalog * (0.52 + pulse + 0.24 * wealth))), i)
-                )
+                sell.append((max(1, round(catalog * (0.52 + pulse + 0.24 * wealth))), i))
         else:
             bid = min(money, round(catalog * (0.50 + pulse + 0.69 * wealth)))
             if bid > 0:
                 buy.append((bid, i))
+    return sorted(sell), sorted(buy, reverse=True)
+
+
+def trade(wallets, stock, day, good, catalog, net):
+    sells, buys = order_book(wallets, stock, day, good, catalog)
     spends = []
-    for (ask, owner), (bid, customer) in zip(sorted(sell), sorted(buy, reverse=True)):
+    for (ask, owner), (bid, customer) in zip(sells, buys):
         if ask > bid:
             break
         price = (ask + bid) // 2
         wallets[owner] += price
         wallets[customer] -= price
+        net[owner] += price
+        net[customer] -= price
         stock[owner][good] -= 1
         stock[customer][good] += 1
         spends.append(price)
@@ -54,63 +59,69 @@ def service_cost(balance, row, actor, day):
     return paid
 
 
-def cash_flows(wallets, table, day, rewards, payout):
-    awarded = dropped = sold = sunk = 0
-    for i in range(len(wallets)):
-        lv, grade = BASKET[(i + day) % len(BASKET)]
-        row = table[(lv, grade, (0, 7, 15)[(i // 3 + day) % 3])]
-        gold = payout * int(row["monster"]) * (1 + i % 3)
-        vendor = int(row["equip"]) if (i + day) % 11 == 0 else 0
-        # 一个合成人物在六个作者指定日各领一次；不是每日重复发放。
-        quest = rewards.get(day, 0)
-        wallets[i] += gold + vendor + quest
-        fee = service_cost(wallets[i], row, i, day)
-        wallets[i] -= fee
-        awarded += quest
-        dropped += gold
-        sold += vendor
-        sunk += fee
-    return awarded, dropped, sold, sunk
+def actor_flows(opening, actor, day, table, rewards, payout):
+    level, grade = BASKET[(actor + day) % len(BASKET)]
+    row = table[(level, grade, (0, 7, 15)[(actor // 3 + day) % 3])]
+    gold = payout * int(row["monster"]) * (1 + actor % 3)
+    vendor = 0
+    if (actor + day) % 11 == 0:
+        vendor = int(row["equip"])
+    quest = rewards.get(day, 0)
+    fee = service_cost(opening + gold + vendor + quest, row, actor, day)
+    return quest, gold, vendor, fee
 
 
-def simulate(table, quest_gold, payout=1):
-    """每档提交完整 365 本逐日账簿；所有价格从成交记录计算，交易不增发金币。"""
+def settle_actors(wallets, stock, day, table, rewards, payout):
+    flows = []
+    for actor, balance in enumerate(wallets):
+        posting = actor_flows(balance, actor, day, table, rewards, payout)
+        quest, gold, vendor, fee = posting
+        wallets[actor] += quest + gold + vendor - fee
+        stock[actor][(actor + day) % 3] += 1
+        flows.append(posting)
+    return flows
+
+
+def reconcile(opening, wallets, postings, transfers):
+    if sum(transfers) != 0:
+        raise ValueError("买卖双方净转账不守恒")
+    for actor, entry in enumerate(postings):
+        quest, gold, vendor, fee = entry
+        expected = opening[actor] + quest + gold + vendor - fee + transfers[actor]
+        if wallets[actor] != expected or expected < 0:
+            raise ValueError(f"合成角色 {actor} 的日账不守恒")
+    return tuple(map(sum, zip(*postings, strict=True)))
+
+
+def simulate(table, quest_gold, payout=1, *, days=365):
+    """原计价和下单次序不变；逐日独立核对 24 位合成角色再汇总，物价不钳位。"""
     if len(quest_gold) != len(QUEST_DAYS):
         raise ValueError("本情景需要六条已核验的任务金币记录")
+    if days not in (365, 730):
+        raise ValueError("经济实验天数须为 365 或 730")
     rewards = dict(zip(QUEST_DAYS, quest_gold, strict=True))
     anchor = [max(1, table[(lv, g, 0)]["common"]) for lv, g in BASKET]
     wallets = [INITIAL + 1000 * (i % 4) for i in range(AGENTS)]
     stock = [[3, 3, 3] for _ in wallets]
     rows, previous, base = [], list(anchor), None
-    for day in range(1, 366):
-        opened = sum(wallets)
-        award, drop, sale, fees = cash_flows(wallets, table, day, rewards, payout)
-        for i, bag in enumerate(stock):
-            bag[(i + day) % 3] += 1
-        issued = sum(wallets)
-        matches = [trade(wallets, stock, day, k, p) for k, p in enumerate(anchor)]
-        prices = [sum(t) / len(t) if t else old for t, old in zip(matches, previous)]
+    for day in range(1, days + 1):
+        opening = list(wallets)
+        postings = settle_actors(wallets, stock, day, table, rewards, payout)
+        transfers = [0] * len(wallets)
+        matches = [trade(wallets, stock, day, k, p, transfers) for k, p in enumerate(anchor)]
+        prices = [sum(t) / len(t) if t else old for t, old in zip(matches, previous, strict=True)]
         cost = sum(w * p for w, p in zip(WEIGHTS, prices, strict=True))
         if base is None:
             base = cost
-        closed = sum(wallets)
-        if (
-            closed != opened + award + drop + sale - fees
-            or closed != issued
-            or min(wallets) < 0
-        ):
-            raise ValueError("合成账本不守恒")
+        flows = reconcile(opening, wallets, postings, transfers)
         rows.append(
             (
                 day,
-                opened,
-                award,
-                drop,
-                sale,
-                fees,
+                sum(opening),
+                *flows,
                 sum(map(len, matches)),
                 sum(map(sum, matches)),
-                closed,
+                sum(wallets),
                 cost / base * 100,
                 *prices,
                 sum(not m for m in matches),

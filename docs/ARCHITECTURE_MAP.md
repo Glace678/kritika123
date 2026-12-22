@@ -31,3 +31,8 @@
 - 私有 XML 审计：`python tools/kritika_ctl.py build-turbo --xml-source <Database> --audit-only --output <新 JSON>`。实装不带 `--audit-only`，输出为全新覆盖目录。编译器、逐字段回读器与同文件显式类型证据位于 `kritika_test/tools/sbf4_*.py`；损坏 XML 和有歧义的字段不跳过。该命令不安装、不更改来源。
 - 启动预读：`kritika_test/tools/Launcher/AssetPrewarmer.cs` 在独立低优先线程按预算读取，保留热、超时、重解析点和取消边界。没有原游戏 Windows 冷启动测量时，不得承诺秒数。
 - 字幕和 F9：`native_runtime_bridge/camera_director/coulomb_damage_hud.hpp` 负责排版；`model_viewer_upgrade/p18_sparring/perf_hud.js` 负责实际绘图，`perf_meter.js` 保留完整采样和导出。夹具位于 `tools/tests_p20/`，不能替代原生或浏览器性能测量。
+
+### Phase 20：核对来源与两年市场账本
+- `tools/kritika_ctl.py economy-sources --database STATIC.sqlite` 只读静态输入，区分装备、商店、按级任务金、NPC 掉落组件及拆解材料。非空金币字段并不说明该物品能掉落。
+- `economy-bake --days 365|730` 与旧采样及年度前缀兼容；`economy-stock-ledger --inputs 报价.json --output 新目录 --days 730` 使用服务端报价器的独立输出，生成每日和逐合成角色 CSV。
+- 查看 CPI 时同时查看三个商品各自的成交天数和沿用报价次数。没有成交的商品按旧价显示，不可据总指数宣布全部篮子真实达标。模拟参数不改变原游戏。

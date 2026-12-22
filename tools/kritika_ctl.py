@@ -10,6 +10,8 @@ from pathlib import Path
 from common.p18_section_command import command as section_command
 from common.p18_foot_command import command as foot_command
 from common.p18_economy_lab import command as economy_command
+from common.p20_economy_sources import command as economy_sources_command
+from common.p20_stock_market import command as stock_market_command
 from common.p18_shore_room import command as shore_command
 from common.p18_stage_command import command as stage_stream_command
 from common.p18_atlas_command import command as atlas_command
@@ -90,6 +92,8 @@ def main():
     section_command(commands)
     foot_command(commands)
     economy_command(commands)
+    economy_sources_command(commands)
+    stock_market_command(commands)
     shore_command(commands)
     stage_stream_command(commands)
     atlas_command(commands)

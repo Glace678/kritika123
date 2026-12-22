@@ -1,4 +1,7 @@
-"""普通 1.5.93 价格与独立合成经济实验。写且只写全新派生 SQLite；不发布或复制原 XML/Lua。"""
+"""【模块职责】核对普通 1.5.93 原版公式报价并建立离线经济实验库。
+【上游入口与下游输出】economy-bake 读登记公式和任务；economy-lab 查新建的独立 SQLite。
+【线程模型与不变量】单写事务，绝不覆写目标或写入游戏存档；只读查询不改市场。
+【安全修改指南】改变现金流水先对比逐人账本和基线；禁止改动原 Lua 或把合成 CPI 当实服物价。"""
 
 import csv
 import hashlib
@@ -9,6 +12,7 @@ import os
 import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from .p18_economy_ledger import simulate
@@ -102,7 +106,7 @@ def quest_rewards(path):
     ]
 
 
-def fill(db, values, rewards, sources):
+def fill(db, values, rewards, sources, days=365):
     db.executescript(
         f"PRAGMA application_id={APP};CREATE TABLE native({NATIVE_SCHEMA});"
         f"CREATE TABLE daily({DAILY_SCHEMA});CREATE TABLE source(name TEXT PRIMARY KEY, sha256 TEXT);"
@@ -118,7 +122,7 @@ def fill(db, values, rewards, sources):
         ((*key, *row.values()) for key, row in values.items()),
     )
     for scenario, multiplier in (("reference", 1), ("drop_stress", 4)):
-        ledger = simulate(values, [g for _, g in rewards], multiplier)
+        ledger = simulate(values, [g for _, g in rewards], multiplier, days=days)
         db.executemany(
             "INSERT INTO daily VALUES(" + ",".join("?" * 15) + ")",
             ((scenario, *row) for row in ledger),
@@ -136,16 +140,12 @@ def bake(a):
         dir=a.output.parent, prefix=".p18-economy-"
     ) as tmp:
         fresh = Path(tmp) / "study.sqlite"
-        db = sqlite3.connect(fresh)
-        try:
-            with db:
-                fill(db, values, rewards, sources)
-                if a.rules:
-                    from .p18_enhance_rules import populate
+        with closing(sqlite3.connect(fresh)) as db, db:
+            fill(db, values, rewards, sources, a.days)
+            if a.rules:
+                from .p18_enhance_rules import populate
 
-                    extra_rules = populate(db, a.rules)
-        finally:
-            db.close()
+                extra_rules = populate(db, a.rules)
         os.link(fresh, a.output)
     return {
         "native_rows": len(values),
@@ -154,7 +154,7 @@ def bake(a):
         "quest_entries": len(rewards),
         "enhancement_registration": extra_rules,
         "scenarios": 2,
-        "simulated_days_each": 365,
+        "simulated_days_each": a.days,
         "database_sha256": digest(a.output),
         "scope": "只读原版普通公式；不是真实玩家经济、实际账号、原版 RNG 或 18 项全通过",
     }
@@ -218,9 +218,10 @@ def command(p):
     mk.add_argument(
         "--rules", type=Path, help="含原 DBList、强化索引、基础表、点数表和补偿表的目录"
     )
+    mk.add_argument("--days", type=int, choices=(365, 730), default=365)
     mk.set_defaults(run=bake)
     rd = p.add_parser(
-        "economy-lab", help="查询原版经济格点及 365 天合成市场；可导出单页图"
+        "economy-lab", help="查询原版经济格点及 365/730 天合成市场；可导出单页图"
     )
     rd.add_argument("--database", type=Path, required=True)
     rd.add_argument(

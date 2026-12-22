@@ -1,0 +1,237 @@
+"""【模块职责】按真实静态报价运行离线多角色市场，对照 365/730 天资产、费用与成交 CPI。
+【上游入口与下游输出】读取配套服务端经济报价 JSON，可写每人逐日 CSV；不接触玩家数据库。
+【线程模型与不变量】先按余额逐笔结算，再以玩家间双边成交定价；拆解材料永不直接折现。
+【安全修改指南】公布人为的出勤、耐久损耗、避险和供货规则；不得调参数或钳住 CPI 假装通过。"""
+
+import csv
+import hashlib
+import json
+from collections import Counter
+from dataclasses import dataclass
+from math import ceil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
+
+FLOWS = ("quest", "clear", "resale", "purchase", "repair", "enhance", "salvage")
+ACTOR_HEADER = ("day", "actor", "opening", *FLOWS, "net_market", "closing", "material_units")
+
+
+@dataclass
+class Gear:
+    durability: float
+    spares: int = 3
+
+
+def salvage_materials(weapon, day, actor, materials):
+    # 可复现的分层采样，不使用或模拟游戏内部随机数；不伪造保底掉落。
+    sample = ((day * 313 + actor * 479) % 10000) / 10000
+    boundary = 0
+    for recipe in weapon["recipes"]:
+        boundary += recipe["probability"]
+        if sample < boundary:
+            for item, low, high in recipe["outputs"]:
+                materials[item] += (low + high) // 2
+            return
+    raise ValueError("已登记分解配方概率不足一")
+
+
+def service(balance, gear, weapon, day, actor, wear, materials):
+    maximum = weapon["max_durability"]
+    gear.durability = max(0, gear.durability - wear * (20 + 3 * ((day + actor) % 14)))
+    repair = enhance = salvage = 0
+    if (day + actor) % 7 == 0:
+        fee = ceil(
+            weapon["equip_price"] * weapon["repair_rate"] * ((maximum - gear.durability) / maximum)
+        )
+        if fee <= balance:
+            repair = fee
+            gear.durability = maximum
+    if (day + actor) % 5 == 0:
+        fee = ceil(weapon["upgrade_fee"])
+        if fee <= balance - repair:
+            enhance = fee
+    if gear.spares and (day + actor) % 11 == 0:
+        fee = weapon["salvage_fee"]
+        if fee <= balance - repair - enhance:
+            salvage = fee
+            gear.spares -= 1
+            salvage_materials(weapon, day, actor, materials)
+    return repair, enhance, salvage
+
+
+def npc_shop(balance, bag, lots, day, actor):
+    kind = (day + actor) % len(lots)
+    lot = lots[kind]
+    spent = sold = bought_units = sold_units = 0
+    if (day + actor) % 4 == 0 and lot["gold"] <= balance:
+        spent = lot["gold"]
+        bought_units = lot["stack"]
+        bag[kind] += bought_units
+    if (day + actor) % 13 == 0 and bag[kind]:
+        sold = lot["vendor"]
+        sold_units = 1
+        bag[kind] -= 1
+    return spent, sold, kind, bought_units - sold_units
+
+
+def daily_postings(state, day):
+    cfg, opening, wallets, bags, gear, materials, quests = state
+    lots = cfg["shop_lots"]
+    units = [0] * len(lots)
+    details, cash = [], []
+    for actor, start in enumerate(opening):
+        w = cfg["weapons"][actor % len(cfg["weapons"])]
+        low, high = w["clear_gold"]
+        # 一次合成 A 评定通关，区间端点来自同级原表；不从怪物再虚构金币。
+        clear = low + (high - low) * ((day + actor) % 7) // 6
+        quest = quests.get(day, 0)
+        available = start + quest + clear
+        buy, sale, kind, count = npc_shop(available, bags[actor], lots, day, actor)
+        units[kind] += count
+        repair, enhance, salvage = service(
+            available + sale - buy,
+            gear[actor],
+            w,
+            day,
+            actor,
+            cfg["wear_per_hit"],
+            materials[actor],
+        )
+        expenses = buy + repair + enhance + salvage
+        wallets[actor] = available + sale - expenses
+        details.append((quest, clear, sale, buy, repair, enhance, salvage))
+        cash.append((quest, clear, sale, expenses))
+    return details, cash, units
+
+
+def exchange(wallets, bags, day, anchors, previous):
+    transfers = [0] * len(wallets)
+    deals = [trade(wallets, bags, day, k, anchor, transfers) for k, anchor in enumerate(anchors)]
+    prices = [sum(d) / len(d) if d else prev for d, prev in zip(deals, previous, strict=True)]
+    return transfers, prices, tuple(map(len, deals))
+
+
+def totals(bags):
+    return tuple(map(sum, zip(*bags, strict=True)))
+
+
+def run_market(cfg, days, actor_out):
+    if cfg["format"] != "p20-static-market-v1" or len(cfg["shop_lots"]) != len(WEIGHTS):
+        raise ValueError("不是对应的三商品原件报价")
+    wallets = [INITIAL + 1000 * (i % 4) for i in range(AGENTS)]
+    bags = [[3] * len(WEIGHTS) for _ in wallets]
+    gear = [Gear(cfg["weapons"][i % len(cfg["weapons"])]["max_durability"]) for i in range(AGENTS)]
+    mats = [Counter() for _ in wallets]
+    quests = dict(zip(QUEST_DAYS, cfg["quest_rewards"], strict=True))
+    anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
+    previous, base, daily = anchors, None, []
+    for day in range(1, days + 1):
+        opening, inventory = list(wallets), totals(bags)
+        detail, money, stock_delta = daily_postings(
+            (cfg, opening, wallets, bags, gear, mats, quests), day
+        )
+        net, prices, volumes = exchange(wallets, bags, day, anchors, previous)
+        reconcile(opening, wallets, money, net)
+        if totals(bags) != tuple(a + b for a, b in zip(inventory, stock_delta, strict=True)):
+            raise ValueError("商品在玩家间换手后不守恒")
+        for i, amounts in enumerate(detail):
+            actor_out.writerow(
+                (day, i, opening[i], *amounts, net[i], wallets[i], sum(mats[i].values()))
+            )
+        cost = sum(w * p for w, p in zip(WEIGHTS, prices, strict=True))
+        if base is None:
+            base = cost
+        daily.append(
+            (
+                day,
+                sum(opening),
+                *map(sum, zip(*detail, strict=True)),
+                sum(wallets),
+                100 * cost / base,
+                sum(volumes),
+                sum(not n for n in volumes),
+                *volumes,
+                sum(sum(m.values()) for m in mats),
+            )
+        )
+        previous = prices
+    return daily
+
+
+def report(rows):
+    cpi = [r[10] for r in rows]
+    return dict(
+        days=len(rows),
+        actor_days=len(rows) * AGENTS,
+        cpi_low=min(cpi),
+        cpi_high=max(cpi),
+        outside_12pct_days=sum(not 88 <= p <= 112 for p in cpi),
+        trades=sum(r[11] for r in rows),
+        carried_commodity_days=sum(r[12] for r in rows),
+        trades_per_commodity=[sum(r[col] for r in rows) for col in (13, 14, 15)],
+        days_with_trade_per_commodity=[sum(r[col] > 0 for r in rows) for col in (13, 14, 15)],
+        cumulative_material_units=rows[-1][-1],
+        sinks=dict(zip(FLOWS[3:], (sum(r[c] for r in rows) for c in range(5, 9)), strict=True)),
+    )
+
+
+def write_rows(directory, cfg, days):
+    with (directory / "actors.csv").open("x", newline="", encoding="utf-8") as writer:
+        actors = csv.writer(writer)
+        actors.writerow(ACTOR_HEADER)
+        rows = run_market(cfg, days, actors)
+    with (directory / "daily.csv").open("x", newline="", encoding="utf-8") as writer:
+        daily = csv.writer(writer)
+        daily.writerow(
+            (
+                "day",
+                "opening",
+                *FLOWS,
+                "closing",
+                "cpi",
+                "trades",
+                "carry",
+                "volume_1",
+                "volume_2",
+                "volume_3",
+                "material_units",
+            )
+        )
+        daily.writerows(rows)
+    return rows
+
+
+def command_run(args):
+    raw = args.inputs.read_bytes()
+    cfg = json.loads(raw)
+    if args.output.exists():
+        raise ValueError("请选择全新输出目录，不覆盖已有账本")
+    with TemporaryDirectory(dir=args.output.parent) as tmp:
+        staged = Path(tmp) / "ledger"
+        staged.mkdir()
+        rows = write_rows(staged, cfg, args.days)
+        # 先取得专属目标目录再移动两份已完整关闭的 CSV，绝不覆盖旧目录。
+        args.output.mkdir()
+        for filename in ("actors.csv", "daily.csv"):
+            (staged / filename).rename(args.output / filename)
+    return {
+        "inputs_sha256": hashlib.sha256(raw).hexdigest(),
+        "first_365": report(rows[:365]),
+        "full": report(rows),
+        "scope": (
+            "单机合成角色；一天一次 A 评定、明示纯金币商品、每种武器固定档报价。"
+            "普通怪掉金未硬接关卡，强化只记尝试费，材料不折现；不代表实服通胀。"
+        ),
+    }
+
+
+def command(parsers):
+    parser = parsers.add_parser(
+        "economy-stock-ledger", help="以私有真实报价核对多角色收支、材料和合成成交 CPI"
+    )
+    parser.add_argument("--inputs", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--days", type=int, choices=(365, 730), default=730)
+    parser.set_defaults(run=command_run)

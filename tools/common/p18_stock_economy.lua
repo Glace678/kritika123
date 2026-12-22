@@ -6,8 +6,14 @@ local env = {math={floor=math.floor, max=math.max, min=math.min}, string={find=s
 env.Random = function() return 0.5 end
 for _,name in ipairs({"PriceTable","GetPrice","GetDisassembleFee","Enhance","GetPartyExp","HowMuchGold",
                       "GetBackAttackDamageRate","GetCriticalDamageRate"}) do
-    local code = assert(loadfile(root .. "/" .. name .. ".lua"))
-    setfenv(code,env)
+    local path = root .. "/" .. name .. ".lua"
+    local code
+    if _VERSION == "Lua 5.1" then
+        code = assert(loadfile(path))
+        setfenv(code,env)
+    else
+        code = assert(loadfile(path, "t", env))
+    end
     code()
 end
 local grades = {"LOW","MIDDLE","HIGH","RARE","RARE1","RARE2","RARE3","LEGENDARY","MYTH","HEAVEN"}

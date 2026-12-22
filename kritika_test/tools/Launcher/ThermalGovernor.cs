@@ -76,6 +76,8 @@ internal sealed class ThermalMonitor
             }
             catch (Exception)
             {
+                // WMI is optional. Keep the last measured level; never treat a failed poll as cold.
+                FallbackJournal.Observe(FallbackKind.Capability);
                 return;
             }
             Thread.Sleep(7500);
