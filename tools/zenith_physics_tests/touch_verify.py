@@ -120,7 +120,7 @@ def sample(output, terrain, index):
     row = json.loads(invoke(output, cmd, f"touch-{index}"))
     row["stream_sha256"] = verify_streams(trace, row)
     raw = [x for x, in struct.iter_unpack("<q", durations.read_bytes())]
-    require(len(raw) == COUNT and min(raw) > 0, "bad raw timing")
+    require(len(raw) == COUNT and min(raw) >= 0 and max(raw) > 0, "bad raw timing")
     require(row["streams"] == row["previews"] == row["repurposed"] == COUNT, "incomplete streams")
     require(row["stages"] == 3 * COUNT and row["controls"] >= 19, "stages or controls missing")
     require(row["aimed"] == int(3.7 * COUNT) and row["commands"] == int(5.7 * COUNT), "commands lost")
@@ -128,7 +128,7 @@ def sample(output, terrain, index):
     values = sorted(raw)
     quantiles = {str(n): values[(len(raw) * n - 1) // 100] for n in (50, 95, 99, 100)}
     pid = row.pop("pid")
-    return row, dict(pid=pid, samples_ns=raw, percentiles_ns=quantiles)
+    return row, dict(pid=pid, samples_ns=raw, percentiles_ns=quantiles, below_clock_resolution=raw.count(0))
 
 
 def reproduce(output, terrain):

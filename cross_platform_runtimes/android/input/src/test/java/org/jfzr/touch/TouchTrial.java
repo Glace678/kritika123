@@ -45,6 +45,7 @@ final class TouchTrial {
   }
 
   private void setup(int seed) {
+    cpu = -1;
     random.setSeed(seed);
     frame.time = 100;
     frame.length = 0;
@@ -252,7 +253,8 @@ final class TouchTrial {
     gesture();
     combo();
     finish(seed);
-    check(cpu > 0, "invalid timer");
+    // 同一时钟刻度内完成属于有效样本；-1 表示本轮未采集。
+    check(cpu >= 0, "missing or negative timer");
     return cpu;
   }
 }
