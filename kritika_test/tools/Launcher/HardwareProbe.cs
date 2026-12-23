@@ -3,20 +3,12 @@
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
 using System;
-using System.Diagnostics;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Drawing;
 using System.IO;
-using System.Net.Sockets;
-using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Windows.Forms;
-using System.Xml;
 
 namespace KritikaOfflineLauncher
 {
@@ -170,10 +162,11 @@ internal static partial class P9Adapter
         }
         catch (Exception error)
         {
-            if (error is OutOfMemoryException)
+            if (!IsUnavailableWmi(error))
             {
                 throw;
             }
+            FallbackJournal.Observe(FallbackKind.Capability);
         }
         if (best >= 0)
         {
@@ -197,6 +190,24 @@ internal static partial class P9Adapter
         }
         return Choose(battery, adapters);
     }
+    internal static bool IsUnavailableWmi(Exception error)
+    {
+        return error is System.Management.ManagementException || error is COMException ||
+               error is UnauthorizedAccessException || error is System.Security.SecurityException;
+    }
+
+    internal static uint ControllerBytes(object raw)
+    {
+        if (raw is uint)
+        {
+            return (uint)raw;
+        }
+        uint bytes;
+        return UInt32.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture),
+                              NumberStyles.Integer, CultureInfo.InvariantCulture, out bytes)
+            ? bytes : 0U;
+    }
+
     private static void ScoreVideoControllers(bool battery, int ram, ref int best)
     {
         using (var searcher = new System.Management.ManagementObjectSearcher(
@@ -209,8 +220,11 @@ internal static partial class P9Adapter
                     using (item)
                     {
                         string label = Convert.ToString(item["Name"], CultureInfo.InvariantCulture);
-                        uint bytes =
-                            Convert.ToUInt32(item["AdapterRAM"] ?? 0U, CultureInfo.InvariantCulture);
+                        if (String.IsNullOrWhiteSpace(label))
+                        {
+                            continue;
+                        }
+                        uint bytes = ControllerBytes(item["AdapterRAM"]);
                         best = Math.Max(best, Score(label, Dedicated(label, bytes), battery, ram));
                     }
                 }

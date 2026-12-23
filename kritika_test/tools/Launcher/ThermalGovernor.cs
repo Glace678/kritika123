@@ -13,7 +13,8 @@ namespace KritikaOfflineLauncher
 // ACPI reports a thermal zone, not necessarily the GPU. Missing sensors never become fake zero readings.
 internal sealed class ThermalMonitor
 {
-    private volatile bool stopped;
+    private readonly object stopSignal = new object();
+    private bool stopped;
     private int level;
     internal int Level
     {
@@ -52,25 +53,46 @@ internal sealed class ThermalMonitor
     }
     private void Poll()
     {
-        while (!stopped)
+        int delay = 0;
+        while (WaitForNext(delay))
         {
+            double hottest;
             try
             {
-                double hottest = ReadHottestAcpiZone();
-                if (Double.IsNaN(hottest))
-                {
-                    return;
-                }
-
-                Interlocked.Exchange(ref level, Step(Level, hottest));
+                hottest = ReadHottestAcpiZone();
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                // WMI is optional. Keep the last measured level; never treat a failed poll as cold.
+                if (!P9Adapter.IsUnavailableWmi(error))
+                {
+                    throw;
+                }
                 FallbackJournal.Observe(FallbackKind.Capability);
-                return;
+                hottest = Double.NaN;
             }
-            Thread.Sleep(7500);
+            delay = ObserveHottest(hottest);
+        }
+    }
+
+    internal int ObserveHottest(double hottest)
+    {
+        if (Double.IsNaN(hottest) || hottest < 0 || hottest > 125)
+        {
+            return 300000; // An absent WMI sensor is optional; don't poll it every few seconds.
+        }
+        Interlocked.Exchange(ref level, Step(Level, hottest));
+        return 7500;
+    }
+
+    internal bool WaitForNext(int milliseconds)
+    {
+        lock (stopSignal)
+        {
+            if (!stopped && milliseconds > 0)
+            {
+                Monitor.Wait(stopSignal, milliseconds);
+            }
+            return !stopped;
         }
     }
 
@@ -86,7 +108,7 @@ internal sealed class ThermalMonitor
                 {
                     using (thermalZone)
                     {
-                        hottest = MaxValidTemperature(hottest, thermalZone);
+                        hottest = MaxValidTemperature(hottest, thermalZone["CurrentTemperature"]);
                     }
                 }
             }
@@ -95,10 +117,15 @@ internal sealed class ThermalMonitor
         return hottest;
     }
 
-    private static double MaxValidTemperature(double hottest, System.Management.ManagementObject thermalZone)
+    internal static double MaxValidTemperature(double hottest, object raw)
     {
-        double celsius = Convert.ToDouble(thermalZone["CurrentTemperature"], CultureInfo.InvariantCulture)
-            / 10.0 - 273.15;
+        double tenthsKelvin;
+        if (!Double.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture), NumberStyles.Float,
+                             CultureInfo.InvariantCulture, out tenthsKelvin))
+        {
+            return hottest;
+        }
+        double celsius = tenthsKelvin / 10.0 - 273.15;
         if (celsius >= 0 && celsius <= 125 && (Double.IsNaN(hottest) || celsius > hottest))
         {
             return celsius;
@@ -112,7 +139,11 @@ internal sealed class ThermalMonitor
     }
     public void Stop()
     {
-        stopped = true;
+        lock (stopSignal)
+        {
+            stopped = true;
+            Monitor.PulseAll(stopSignal);
+        }
     }
     public static int FrameReport(string path, string destination)
     {
