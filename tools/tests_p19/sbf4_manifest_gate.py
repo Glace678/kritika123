@@ -43,13 +43,16 @@ class FullXmlGate(unittest.TestCase):
 
     def test_independent_directory_proof_rejects_wrapped_integer(self):
         xml = self.source / "wrapped.xml"
-        xml.write_bytes(b"<root><v type='uint32' value='4294967296'/></root>")
+        # Build the exact bytes for zero, then pair them with the incompatible historical source.
+        # This preserves the independent verifier's negative control without an unsafe publish mode.
+        xml.write_bytes(b"<root><v type='uint32' value='0'/></root>")
         self.output.mkdir()
-        legacy = subprocess.run(
+        compiled_zero = subprocess.run(
             [sys.executable, TOOLS / "compile_sbf4.py", xml, self.output / xml.name],
             capture_output=True
         )
-        self.assertEqual(legacy.returncode, 0)
+        self.assertEqual(compiled_zero.returncode, 0)
+        xml.write_bytes(b"<root><v type='uint32' value='4294967296'/></root>")
         proof = self.verify()
         self.assertNotEqual(proof.returncode, 0)
         self.assertIn("integer_truncated_or_wrapped", json.loads(proof.stdout)["errors"][0])

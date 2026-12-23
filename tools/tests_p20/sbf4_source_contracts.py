@@ -119,6 +119,32 @@ class CatalogEvidence(unittest.TestCase):
                 compile_xml_bytes(raw)
         self.assertEqual(integer_issue("5.25f", 5), "integer_truncated_or_wrapped")
 
+    def test_single_and_selected_batch_preserve_unrepresentable_sources(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source = root / "source" / "Action"
+            source.mkdir(parents=True)
+            bad = source / "ordinary.xml"
+            bad.write_bytes(b'<root><Cost type="uint" value="0.5"/></root>')
+            single = root / "single.bin"
+            overlay = root / "overlay"
+            (overlay / "Action").mkdir(parents=True)
+            selected = overlay / "Action/ordinary.xml"
+            command = [sys.executable, TOOLS / "compile_sbf4.py"]
+            for args, target in (([bad, single], single),
+                                 (["--batch", "--jobs", "1", source.parent, overlay], selected)):
+                with self.subTest(args=args):
+                    target.write_bytes(b"last good asset")
+                    proc = subprocess.run([*command, *args], capture_output=True)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn(b"integer_truncated_or_wrapped", proc.stderr)
+                    self.assertEqual(target.read_bytes(), b"last good asset")
+            bad.write_bytes(b'<root><Range type="int2" value="(1200,99999999999)"/></root>')
+            result = subprocess.run([*command, bad, single], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"Range: source number outside int2 range", result.stderr)
+            self.assertEqual(single.read_bytes(), b"last good asset")
+
     def test_full_batch_records_real_file_and_preserves_failures(self):
         with tempfile.TemporaryDirectory() as name:
             base = Path(name)

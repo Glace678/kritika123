@@ -44,11 +44,14 @@ class Node:
         children.extend([len(self.children)] * copies)
 
 
-def encode_leaf(kind: str, value: str) -> bytes:
+def encode_leaf(kind: str, value: str, label: str) -> bytes:
     numeric = number_field(kind, value)
     if numeric is not None:
         fmt, values = numeric
-        return struct.pack("<" + fmt, *values)
+        try:
+            return struct.pack("<" + fmt, *values)
+        except (struct.error, OverflowError) as failure:
+            raise ValueError(f"{label}: source number outside {kind} range") from failure
     encoding, terminator = string_encoding(kind)
     encoded = value.encode(encoding) + bytes(terminator)
     return struct.pack("<I", len(encoded)) + encoded
@@ -61,7 +64,7 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
         copies = 2 if mirrored and child.tag == "Radius" and field.is_leaf() else 1
         node.add(child.tag, len(data), copies)
         if field.is_leaf():
-            data.extend(encode_leaf(field.kind, field.value))
+            data.extend(encode_leaf(field.kind, field.value, child.tag))
         else:
             nested = Node()
             node.children.append(nested)
@@ -166,7 +169,7 @@ def save_batch_receipt(path, rows, published):
             temp.unlink(missing_ok=True)
 
 
-def compile_proof(src: Path, dst: Path, strict_source: bool) -> dict:
+def compile_proof(src: Path, dst: Path) -> dict:
     from sbf4_roundtrip_verify import verify_bytes
     if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
         raise ValueError("source and output must be distinct")
@@ -176,7 +179,7 @@ def compile_proof(src: Path, dst: Path, strict_source: bool) -> dict:
     binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
 
     def verify(actual):
-        review = Counter() if strict_source else None
+        review = Counter()
         verify_bytes(raw, actual, is_action=is_action, source_review=review)
         if review:
             raise ValueError(f"numeric source needs native evidence: {dict(sorted(review.items()))}")
@@ -189,8 +192,8 @@ def compile_proof(src: Path, dst: Path, strict_source: bool) -> dict:
     }
 
 
-def compile_file(src: Path, dst: Path, strict_source=False) -> tuple[int, int]:
-    proof = compile_proof(src, dst, strict_source)
+def compile_file(src: Path, dst: Path) -> tuple[int, int]:
+    proof = compile_proof(src, dst)
     return proof["source_bytes"], proof["binary_bytes"]
 
 
@@ -227,9 +230,9 @@ def batch_inputs(source: Path, destination: Path, complete: bool = False):
 
 
 def compile_job(paths):
-    src, dst, strict_source = paths
+    src, dst = paths
     try:
-        return compile_proof(src, dst, strict_source)
+        return compile_proof(src, dst)
     except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
         return {"status": "failed", "reason": str(error)}
 
@@ -261,7 +264,7 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sbf4-batch-") as work:
         staged = Path(work)
         staging_jobs = [(xml, staged / out.relative_to(destination)) for xml, out in jobs]
-        failed = run_jobs(staging_jobs, workers, strict_source=True, root=source, rows=rows)
+        failed = run_jobs(staging_jobs, workers, root=source, rows=rows)
         if failed or bad_plain:
             save_batch_receipt(receipt, rows, False)
             print("No full overlay published: a file failed to compile.", file=sys.stderr)
@@ -281,11 +284,10 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     return 0
 
 
-def run_jobs(jobs, workers: int, strict_source=False, root=None, rows=None) -> int:
-    requests = ((src, dst, strict_source) for src, dst in jobs)
+def run_jobs(jobs, workers: int, root=None, rows=None) -> int:
     ok = fail = raw_bytes = result_bytes = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for (src, _), record in zip(jobs, pool.map(compile_job, requests, chunksize=2)):
+        for (src, _), record in zip(jobs, pool.map(compile_job, jobs, chunksize=2)):
             if record["status"] == "failed":
                 print(f"{src}: {record['reason']}", file=sys.stderr)
                 fail += 1
