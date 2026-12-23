@@ -91,7 +91,10 @@ internal sealed partial class GMApp
         var guides = new Button();
         Style(guides, "本机职业攻略");
         guides.AccessibleName = "OpenLocalGuides";
-        guides.Click += delegate { new GuideWindow(null).Show(this); };
+        guides.Click += delegate
+        {
+            new GuideWindow(null).Show(this);
+        };
         top.Controls.AddRange(new Control[] { server, save, user, password, login, guides });
         LoadBookmarks();
         save.Click += delegate
