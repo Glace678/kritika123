@@ -203,6 +203,36 @@ def grid(size, perturbation, seed):
     return mesh_at(vertices, triangles), np.asarray(materials, dtype=int)
 
 
+def test_quantized_mesh():
+    raw, _ = grid(5, 0.0, 0)
+    world = np.rint(raw[0] * 4).astype(np.int64)
+    faces = raw[1]
+    chart = world[:, :2].copy()
+    world[:, 2] = (world[:, 0] ** 2 + world[:, 1] ** 2) % 3
+    bones = np.zeros((len(world), 2), dtype=np.int64)
+    bones[np.arange(len(world)), (world[:, 0] + world[:, 1]) % 2] = 1
+    integer_mesh = (world, faces, chart, bones)
+    float_mesh = tuple(value if index == 1 else value.astype(np.float64)
+                       for index, value in enumerate(integer_mesh))
+    quantized, stats = QEM(integer_mesh, enforce_phase9_budgets=False).reduce(18)
+    reference, _ = QEM(float_mesh, enforce_phase9_budgets=False).reduce(18)
+    require(stats["merges"] > 0, "actually simplify the quantized mesh")
+    require(all(np.array_equal(a, b) for a, b in zip(quantized, reference)),
+            "integer and floating-point representations produce identical LOD attributes")
+    require(np.allclose(quantized[3].sum(axis=1), 1), "interpolated skin remains normalized")
+    invalid = [(world, faces.astype(float), chart, bones), (world, faces[:, :2], chart, bones)]
+    too_large = world.copy()
+    too_large[0, 0] = 2**53 + 1
+    invalid.append((too_large, faces, chart, bones))
+    for malformed in invalid:
+        try:
+            QEM(malformed, enforce_phase9_budgets=False)
+        except ValueError:
+            continue
+        raise AssertionError("invalid face or inexact integer accepted")
+    return {"merges": stats["merges"], "triangles": len(quantized[1]), "attributesMatched": 4}
+
+
 def test_material_disks():
     cases = []
     for seed in range(12):
@@ -392,6 +422,7 @@ def main():
         "rationalDistances": test_rational_distances(),
         "continuousGeometry": test_continuous_error(),
         "halfEdge": test_halfedge_counterexamples(),
+        "quantizedInputs": test_quantized_mesh(),
         "materialsAndTopology": test_material_disks(),
         "regularizedQem": test_regularization(),
         "animatedSeamWedges": test_animated_seam_wedges(),
