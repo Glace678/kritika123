@@ -34,6 +34,7 @@ internal static partial class Program
                 {
                     if (!wait.WaitOne(500, false))
                     {
+                        FallbackJournal.Observe(FallbackKind.Connection);
                         return false;
                     }
                 }
@@ -42,8 +43,9 @@ internal static partial class Program
                 return tcp.Connected;
             }
         }
-        catch
+        catch (SocketException)
         {
+            FallbackJournal.Observe(FallbackKind.Connection);
             return false;
         }
     }
@@ -102,6 +104,7 @@ internal static partial class Program
                 {
                     if (!wait.WaitOne(1500, false))
                     {
+                        FallbackJournal.Observe(FallbackKind.Connection);
                         return false;
                     }
                 }
@@ -120,8 +123,19 @@ internal static partial class Program
                 }
             }
         }
-        catch
+        catch (SocketException)
         {
+            FallbackJournal.Observe(FallbackKind.Connection);
+            return false;
+        }
+        catch (IOException)
+        {
+            FallbackJournal.Observe(FallbackKind.FileRead);
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.FileRead);
             return false;
         }
     }

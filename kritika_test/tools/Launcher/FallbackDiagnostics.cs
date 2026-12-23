@@ -37,6 +37,7 @@ internal enum FallbackKind
     Output,
     Closing,
     ProcessView,
+    Connection,
     Count
 }
 
@@ -79,6 +80,7 @@ internal static class FallbackJournal
         Append(target, FallbackKind.Output, "输出或内存监测");
         Append(target, FallbackKind.Closing, "会话关闭与资源释放");
         Append(target, FallbackKind.ProcessView, "活动窗口查询");
+        Append(target, FallbackKind.Connection, "服务端连接暂不可用");
         return target.ToString();
     }
 }
