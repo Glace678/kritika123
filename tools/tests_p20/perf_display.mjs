@@ -64,7 +64,9 @@ async function checkVisibilityAndReport() {
   globalThis.document = {
     hidden: false,
     getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, element());
+      if (!nodes.has(id)) {
+        nodes.set(id, element());
+      }
       return nodes.get(id);
     },
     createTextNode: text => ({ data: text }),
@@ -169,7 +171,9 @@ function checkUnmeasurableAttemptWindow() {
       net.recordAttempt(outcome === 1);
     }
     attempts.push({outcome, duration});
-    if (attempts.length > 60) attempts.shift();
+    if (attempts.length > 60) {
+      attempts.shift();
+    }
     const delays = attempts.filter(q => q.outcome === 2).map(q => q.duration).sort((a, b) => a - b);
     const report = net.data();
     assert.equal(report.probe_samples, attempts.length);
@@ -188,8 +192,12 @@ function replyToProbe(request, response) {
     response.writeHead(503);
   }
   const record = {sequence, received_ms: now, sending_ms: now};
-  if (sequence === 1) record.sending_ms += 60_000;
-  if (sequence === 4) record.sequence = 0;
+  if (sequence === 1) {
+    record.sending_ms += 60_000;
+  }
+  if (sequence === 4) {
+    record.sequence = 0;
+  }
   response.end(sequence === 2 ? "not-json" : JSON.stringify(record));
 }
 
@@ -201,7 +209,9 @@ async function checkActualLoopbackReplies() {
   pane.set(1);
   globalThis.fetch = (path, options) => nativeFetch(new URL(path, base), options);
   try {
-    for (let i = 0; i < 4; i++) await pane.probe();
+    for (let i = 0; i < 4; i++) {
+      await pane.probe();
+    }
     const before = pane.m.net.data();
     assert.equal(before.median_rtt_ms, null, "an HTTP 200 with impossible server timing is not zero latency");
     assert.equal(before.http_failure_fraction, 1 / 4);
@@ -222,4 +232,5 @@ async function checkActualLoopbackReplies() {
 
 await checkActualLoopbackReplies();
 checkUnmeasurableAttemptWindow();
-console.log("actual owned loopback HTTP replies, bad clock vs HTTP failure, 60-attempt eviction and recovery pass");
+console.log("actual owned loopback HTTP replies, bad clock vs HTTP failure," +
+  " 60-attempt eviction and recovery pass");
