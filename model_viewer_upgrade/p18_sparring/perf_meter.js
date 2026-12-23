@@ -43,6 +43,18 @@ export class Ring {
     this.next = (this.next + 1) % size;
     this.total += value;
   }
+  // Remove the oldest successful RTT when its matching attempt leaves the 60-request window.
+  dropOldest() {
+    if (!this.length) {
+      return;
+    }
+    const slot = (this.next - this.length + this.values.length) % this.values.length;
+    const value = this.values[slot];
+    const sorted = this.lower(value, this.length);
+    this.order.copyWithin(sorted, sorted + 1, this.length);
+    this.total -= value;
+    this.length--;
+  }
   replaceSorted(old, value) {
     const oldSlot = this.lower(old, this.length);
     let newSlot = this.lower(value, this.length);
@@ -133,8 +145,22 @@ export class Probes {
     this.offset = null;
     this.drift = null;
   }
+  recordAttempt(success) {
+    const attempts = this.answers;
+    if (attempts.length === attempts.values.length && attempts.values[attempts.next] === 1) {
+      this.rtt.dropOldest();
+    }
+    if (!this.rtt.length) {
+      this.lastTransit = null;
+      this.jitter = 0;
+      this.best = null;
+      this.offset = null;
+      this.drift = null;
+    }
+    attempts.push(success ? 1 : 0);
+  }
   fail() {
-    this.answers.push(0);
+    this.recordAttempt(false);
   }
   accept(t0, t1, t2, t3) {
     if (![t0, t1, t2, t3].every(Number.isFinite) || t2 < t1 || t3 < t0) {
@@ -143,7 +169,7 @@ export class Probes {
     const delay = Math.max(0, t3 - t0 - (t2 - t1)),
       arrivalTransit = t3 - t2,
       middle = (t0 + t3) * 0.5;
-    this.answers.push(1);
+    this.recordAttempt(true);
     this.rtt.push(delay);
     if (this.lastTransit !== null) {
       this.jitter +=
@@ -173,8 +199,8 @@ export class Probes {
       median_rtt_ms: this.rtt.quantile(0.5),
       interarrival_jitter_ms: this.rtt.length > 1 ? this.jitter : null,
       clock_offset_change_ms:
-        this.best && this.offset !== null ? this.offset - this.best.ms : null,
-      clock_rate_estimate_ppm: this.drift,
+        this.rtt.length > 1 && this.best && this.offset !== null ? this.offset - this.best.ms : null,
+      clock_rate_estimate_ppm: this.rtt.length > 1 ? this.drift : null,
       wire_packet_loss: null,
       scope: "same-origin loopback HTTP; no wire loss inference",
     };

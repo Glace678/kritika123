@@ -14,7 +14,7 @@ const csvKeys = [
 ];
 function label(q) {
   if (q.median_rtt_ms === null) {
-    return "尚无探针";
+    return q.http_failure_fraction === 1 ? "请求均失败" : "尚无探针";
   }
   if (q.median_rtt_ms > 80 || q.http_failure_fraction > 0.01) {
     return "延迟或请求失败";
@@ -299,10 +299,12 @@ class PerformanceHud {
         cache: "no-store",
         signal: AbortSignal.timeout(750),
       });
-      if (response.ok) {
-        this.m.owner = await response.json();
+      if (!response.ok) {
+        throw new Error("Dojo owner report unavailable");
       }
+      this.m.owner = await response.json();
     } catch (e) {
+      this.m.owner = null;
       by("perf-notice").textContent =
         "道场服务端摘要未响应；仍可查看本机观察。";
     }

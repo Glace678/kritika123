@@ -109,6 +109,45 @@ async function checkVisibilityAndReport() {
   );
   await pane.report();
   assert.equal(requests, 2, "the next completed report can be refreshed normally");
+  globalThis.fetch = async () => ({ok: false});
+  await pane.report();
+  assert.equal(pane.frozen.authoritative_owner, null,
+    "a failed fresh report cannot present the last owner's sample as current");
 }
 await checkVisibilityAndReport();
 console.log("paused/hidden guard, next visible guard, single in-flight report and fresh report pass");
+
+function checkRecentProbeAttempts() {
+  const meter = new Meter();
+  const recent = [];
+  const view = {net: {}};
+  for (let index = 0; index < 310; index++) {
+    const delay = index === 202 ? 9 : 1 + index % 59;
+    const ok = index < 61 || index >= 202 && index % 7 !== 0;
+    if (ok) {
+      const at = index * 360;
+      assert(meter.net.accept(at, at + 1, at + 1, at + delay));
+    } else {
+      meter.net.fail();
+    }
+    recent.push(ok ? delay : null);
+    if (recent.length > 60) {
+      recent.shift();
+    }
+    const current = recent.filter(value => value !== null).sort((a, b) => a - b);
+    // The shipped report uses nearest rank; preserve that convention for even sample counts.
+    const median = current.length ? current[Math.ceil(current.length / 2) - 1] : null;
+    meter.display(view, 3);
+    const report = meter.net.data();
+    assert.equal(report.median_rtt_ms, median);
+    assert.equal(view.net.median_rtt_ms, median);
+    assert.equal(report.http_failure_fraction, (recent.length - current.length) / recent.length);
+    if (!current.length) {
+      assert.equal(report.interarrival_jitter_ms, null);
+      assert.equal(report.clock_rate_estimate_ppm, null);
+      assert.equal(report.clock_offset_change_ms, null);
+    }
+  }
+}
+checkRecentProbeAttempts();
+console.log("last 60 real attempts own the displayed RTT sample set; complete outage and recovery pass");

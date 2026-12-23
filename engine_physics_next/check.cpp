@@ -46,7 +46,7 @@ static void checkBroadphase()
     }
     assert(tree.nodes.size() == static_cast<std::size_t>(internal + leaves));
     assert(internal + 1 == leaves && leaves > 1);
-    std::printf("broadphase internal=%d leaves=%d topology=%llu\\n", internal, leaves,
+    std::printf("broadphase internal=%d leaves=%d topology=%llu\n", internal, leaves,
                 static_cast<unsigned long long>(topology));
 }
 
