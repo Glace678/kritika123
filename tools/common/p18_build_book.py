@@ -105,30 +105,34 @@ def bake_directory(directory, static, target, expected=None):
     return publish(target, expected, lambda db: directory_rows(directory, db), static)
 
 
+def populate_book(db, populate, expected, static):
+    schema(db, "" if static is not None else expected)
+    manifest = populate(db)
+    if static is not None:
+        if expected and expected != manifest:
+            raise ValueError("registered directory manifest differs from --sha256")
+        expected = manifest
+        db.execute("UPDATE meta SET value=? WHERE key='source_sha256'", (expected,))
+    db.executescript(INDEXES)
+    generate(db)
+    report = summary(db)
+    report["reference_guides"] = count(db, "preset")
+    if static is not None:
+        from .p18_build_directory import static_check
+
+        report["static_check"] = static_check(db, static)
+        report["source_mode"] = "registered_loose_xml_and_read_only_static_database"
+    db.commit()
+    return report, expected
+
+
 def publish(target, expected, populate, static=None):
     if target.exists() or target.is_symlink():
         raise ValueError("new private destination required")
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         stage = Path(tmp) / "guide.sqlite"
         with closing(sqlite3.connect(stage)) as db:
-            # An optional expectation must not change the physical bytes of a directory build.
-            schema(db, "" if static is not None else expected)
-            verified = populate(db)
-            if static is not None:
-                if expected and expected != verified:
-                    raise ValueError("registered directory manifest differs from --sha256")
-                expected = verified
-                db.execute("UPDATE meta SET value=? WHERE key='source_sha256'", (expected,))
-            db.executescript(INDEXES)
-            generate(db)
-            report = summary(db)
-            report["reference_guides"] = count(db, "preset")
-            if static is not None:
-                from .p18_build_directory import static_check
-
-                report["static_check"] = static_check(db, static)
-                report["source_mode"] = "registered_loose_xml_and_read_only_static_database"
-            db.commit()
+            report, expected = populate_book(db, populate, expected, static)
         os.chmod(stage, 0o600)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
         os.link(stage, target)

@@ -38,32 +38,42 @@ class SourceBytes:
         return data
 
 
-def record_source(db, path, kind, name, declared, match):
-    special = kind in ("souls", "chaos")
-    group, types = (DIRECT[kind][2], ()) if special else GROUPS[kind]
+def take_record(db, kind, name, node, types):
+    if kind not in ("souls", "chaos"):
+        return visit_record(db, kind, name, node, types)
+    db.execute("INSERT INTO support VALUES(?,?,?,?)", (kind, name, node.tag, len(node)))
+    return 1
+
+
+def stream_records(db, source, kind, name, group, types):
     stack = []
     count = 0
     seen = False
-    with path.open("rb") as raw:
-        source = SourceBytes(raw)
-        for event, node in ET.iterparse(source, events=("start", "end")):
-            if event == "start":
-                stack.append(node)
-                if len(stack) == 2 and node.tag == group:
-                    seen = True
-                continue
-            if len(stack) == 3:
-                parent = stack[-2]
-                if parent.tag == group:
-                    if special:
-                        db.execute("INSERT INTO support VALUES(?,?,?,?)", (kind, name, node.tag, len(node)))
-                        count += 1
-                    else:
-                        count += visit_record(db, kind, name, node, types)
-                parent.remove(node)
-            stack.pop()
+    for event, node in ET.iterparse(source, events=("start", "end")):
+        if event == "start":
+            stack.append(node)
+            if len(stack) == 2 and node.tag == group:
+                seen = True
+            continue
+        if len(stack) == 3:
+            parent = stack[-2]
+            if parent.tag == group:
+                count += take_record(db, kind, name, node, types)
+            parent.remove(node)
+        stack.pop()
     if not seen:
         raise ValueError(f"missing stock group {group} in {name}")
+    return count
+
+
+def record_source(db, path, kind, name, declared, match):
+    if kind in ("souls", "chaos"):
+        group, types = DIRECT[kind][2], ()
+    else:
+        group, types = GROUPS[kind]
+    with path.open("rb") as raw:
+        source = SourceBytes(raw)
+        count = stream_records(db, source, kind, name, group, types)
     db.execute("INSERT INTO source VALUES(?,?,?,?,?,?,?)",
                (kind, declared, name, match, source.count, source.digest.hexdigest(), count))
 
@@ -109,35 +119,48 @@ def used_ids(db):
     return used
 
 
+def stock_rows(other, native, source_names):
+    result = Counter()
+    query = "SELECT Id,src_file FROM " + native + " WHERE Id IS NOT NULL AND Id<>''"
+    for key, path in other.execute(query):
+        original = "/database/" + str(path).replace("\\", "/").casefold()
+        if original in source_names:
+            result[(str(key), original)] += 1
+    return result
+
+
+def verify_preset_rows(table, selected, xml, stock):
+    matches = {key: [] for key in selected}
+    for pair, copies in xml.items():
+        if pair[0] in matches:
+            matches[pair[0]].append((copies, stock[pair]))
+    totals = Counter()
+    for (key, _), copies in stock.items():
+        if key in matches:
+            totals[key] += copies
+    bad = [key for key, rows in matches.items() if rows != [(1, 1)] or totals[key] != 1]
+    if bad:
+        raise ValueError(f"{table}: {len(bad)} preset IDs lack a unique matching static row")
+
+
+def compare_table(db, other, table, kind, native, selected):
+    source_query = "SELECT actual FROM source WHERE kind=? AND actual IS NOT NULL"
+    names = {path.casefold() for (path,) in db.execute(source_query, (kind,))}
+    xml = Counter((str(key), path.casefold()) for key, path in db.execute("SELECT id,src FROM " + table))
+    stock = stock_rows(other, native, names)
+    verify_preset_rows(table, selected, xml, stock)
+    return {"registered_xml_rows": sum(xml.values()),
+            "registered_static_rows": sum(stock.values()),
+            "xml_only_rows": sum((xml - stock).values()),
+            "static_only_rows": sum((stock - xml).values()),
+            "verified_distinct_preset_ids": len(selected)}
+
+
 def static_check(db, static):
     reference = static.resolve(strict=True).as_uri() + "?mode=ro"
     used = used_ids(db)
-    checks = {}
     with closing(sqlite3.connect(reference, uri=True)) as other:
         other.execute("PRAGMA query_only=ON")
         other.execute("BEGIN")
-        for table, (kind, native) in TABLES.items():
-            source_names = {path.casefold() for (path,) in db.execute(
-                "SELECT actual FROM source WHERE kind=? AND actual IS NOT NULL", (kind,))}
-            xml = Counter((str(key), path.casefold()) for key, path in db.execute("SELECT id,src FROM " + table))
-            stock = Counter()
-            for key, path in other.execute("SELECT Id,src_file FROM " + native + " WHERE Id IS NOT NULL AND Id<>''"):
-                original = "/database/" + str(path).replace("\\", "/").casefold()
-                if original in source_names:
-                    stock[(str(key), original)] += 1
-            selected = {key: [] for key in used[table]}
-            for pair, copies in xml.items():
-                if pair[0] in selected:
-                    selected[pair[0]].append((copies, stock[pair]))
-            static_counts = Counter()
-            for (key, _), copies in stock.items():
-                if key in selected:
-                    static_counts[key] += copies
-            unsupported = [key for key, matches in selected.items()
-                           if matches != [(1, 1)] or static_counts[key] != 1]
-            if unsupported:
-                raise ValueError(f"{table}: {len(unsupported)} preset IDs lack a unique matching static row")
-            checks[table] = {"registered_xml_rows": sum(xml.values()), "registered_static_rows": sum(stock.values()),
-                             "xml_only_rows": sum((xml - stock).values()), "static_only_rows": sum((stock - xml).values()),
-                             "verified_distinct_preset_ids": len(selected)}
-    return checks
+        return {table: compare_table(db, other, table, kind, native, used[table])
+                for table, (kind, native) in TABLES.items()}

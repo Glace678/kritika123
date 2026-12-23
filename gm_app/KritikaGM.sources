@@ -8,3 +8,6 @@ GM/GmMainForm.cs
 GM/GmPracticePanel.cs
 GM/GmTelemetryPlot.cs
 GM/GmViewDiagnostics.cs
+GM/GuidePathsAndProcess.cs
+GM/GuideSetupDialog.cs
+GM/GuideWindow.cs

@@ -1,4 +1,4 @@
-﻿// 【模块职责】选择命令行模式和主线程入口。
+// 【模块职责】选择命令行模式和主线程入口。
 // 【上游入口与下游输出】窗口事件驱动 Connection 向授权服务 api/ 发请求，结果回传界面。
 // 【线程模型与不变量】UI 更新与后台请求分离，旧连接流不能当作当前响应；不写真实存档。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改传输约定须用 IsolatedTransport 夹具复核，不连接真实账户。
@@ -74,10 +74,15 @@ internal sealed partial class GMApp : Form
         AcceptButton = login;
     }
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length > 0 && args[0] == "--guides")
+        {
+            Application.Run(new GuideWindow(args.Length == 2 ? args[1] : null));
+            return;
+        }
         Application.Run(new GMApp());
     }
 }
