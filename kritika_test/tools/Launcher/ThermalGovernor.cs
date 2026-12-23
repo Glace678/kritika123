@@ -3,20 +3,10 @@
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
 using System;
-using System.Diagnostics;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Drawing;
 using System.IO;
-using System.Net.Sockets;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Forms;
-using System.Xml;
 
 namespace KritikaOfflineLauncher
 {
@@ -132,12 +122,12 @@ internal sealed class ThermalMonitor
             return 9;
         }
 
-        var samples = new List<double>();
+        var samples = new FrameTimeTail();
         foreach (string row in File.ReadLines(path))
         {
             double ms;
             if (!Double.TryParse(row, NumberStyles.Float, CultureInfo.InvariantCulture, out ms) ||
-                !(ms >= 0.001 && ms < 60000) || samples.Count >= 1000000)
+                !(ms >= 0.001 && ms < 60000) || samples.Count >= FrameTimeTail.MaxFrames)
             {
                 return 9;
             }
@@ -149,8 +139,7 @@ internal sealed class ThermalMonitor
             return 9;
         }
 
-        samples.Sort();
-        samples.Reverse();
+        samples.SortRetained();
         using (var stream = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
@@ -158,20 +147,83 @@ internal sealed class ThermalMonitor
                 writer.WriteLine("{" +
                                  String.Format(CultureInfo.InvariantCulture,
                                                "\"frames\":{0},\"low_1pct\":{1:F3},\"low_0_1pct\":{2:F3}",
-                                               samples.Count, Slow(samples, .01), Slow(samples, .001)) +
+                                               samples.Count, samples.SlowFraction(.01), samples.SlowFraction(.001)) +
                                  "}");
             }
         }
 
         return 0;
     }
-    private static double Slow(List<double> times, double fraction)
+}
+
+// Only the worst 1% can contribute to either exported statistic. Before the
+// final record count is known, retain the worst 10,000 of at most one million.
+internal sealed class FrameTimeTail
+{
+    internal const int MaxFrames = 1000000;
+    private const int Limit = MaxFrames / 100;
+    private double[] worst = new double[1024];
+    private int retained;
+    internal int Count { get; private set; }
+    internal int Retained { get { return retained; } }
+
+    internal void Add(double duration)
     {
-        int tailCount = (int)Math.Ceiling(fraction * times.Count);
-        double sum = 0;
-        for (int tailIndex = 0; tailIndex < tailCount; tailIndex++)
+        Count++;
+        if (retained < Limit)
         {
-            sum += times[tailIndex];
+            if (retained == worst.Length)
+            {
+                Array.Resize(ref worst, Math.Min(Limit, retained * 2));
+            }
+            worst[retained++] = duration;
+            if (retained == Limit)
+            {
+                for (int parent = retained / 2 - 1; parent >= 0; parent--)
+                {
+                    SiftDown(parent);
+                }
+            }
+            return;
+        }
+        if (duration > worst[0])
+        {
+            worst[0] = duration;
+            SiftDown(0);
+        }
+    }
+
+    private void SiftDown(int root)
+    {
+        double entry = worst[root];
+        for (int child = root * 2 + 1; child < retained; child = root * 2 + 1)
+        {
+            if (child + 1 < retained && worst[child + 1] < worst[child])
+            {
+                child++;
+            }
+            if (entry <= worst[child])
+            {
+                break;
+            }
+            worst[root] = worst[child];
+            root = child;
+        }
+        worst[root] = entry;
+    }
+
+    internal void SortRetained()
+    {
+        Array.Sort(worst, 0, retained);
+    }
+
+    internal double SlowFraction(double fraction)
+    {
+        int tailCount = (int)Math.Ceiling(fraction * Count);
+        double sum = 0;
+        for (int offset = 0; offset < tailCount; offset++)
+        {
+            sum += worst[retained - 1 - offset];
         }
         return 1000 * tailCount / sum;
     }

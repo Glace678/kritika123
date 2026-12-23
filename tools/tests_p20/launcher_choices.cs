@@ -49,8 +49,35 @@ public static class P20LauncherChoicesRegression
         Need(!PlayerVideoChoices.Apply(root, native.DocumentElement), "unchanged settings rewrote DOM");
         Need(Directory.GetFiles(root).Length == 1, "temp/backup retained");
         Power();
+        FrameTails();
         return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
             + "game XML isolated, AC/thermal policy OK";
+    }
+
+    private static void FrameTails()
+    {
+        var tail = new FrameTimeTail();
+        int length = 40001;
+        var all = new double[length];
+        for (int index = 0; index < length; index++)
+        {
+            double ms = 1.0 + ((long)index * 1907 % 251) * .125;
+            all[index] = ms;
+            tail.Add(ms);
+        }
+        Need(tail.Count == length && tail.Retained == 10000, "frame retention is bounded");
+        Array.Sort(all);
+        tail.SortRetained();
+        foreach (double fraction in new double[] { .01, .001 })
+        {
+            int needed = (int)Math.Ceiling(fraction * length);
+            double sum = 0;
+            for (int offset = 0; offset < needed; offset++)
+            {
+                sum += all[length - 1 - offset];
+            }
+            Need(tail.SlowFraction(fraction) == 1000 * needed / sum, "exact descending slow tail");
+        }
     }
 
     private static void Power()
