@@ -118,12 +118,25 @@ def totals(bags):
     return tuple(map(sum, zip(*bags, strict=True)))
 
 
-def run_market(cfg, days, actor_out, observed):
-    if cfg["format"] != "p20-static-market-v1" or len(cfg["shop_lots"]) != len(WEIGHTS):
-        raise ValueError("不是对应的三商品原件报价")
-    wallets = [INITIAL + 1000 * (i % 4) for i in range(AGENTS)]
+def check_trade_basket(cfg):
+    if cfg.get("format") != "p20-static-market-v2":
+        raise ValueError("此报价未证明玩家可交易；请重新运行 economy-sources 生成 v2 原件报价")
+    lots = cfg["shop_lots"]
+    if len(lots) != len(WEIGHTS) or len({lot.get("item") for lot in lots}) != len(lots):
+        raise ValueError("需要三件不同且有来源的商品")
+    for lot in lots:
+        sources = lot.get("item_definition_xml")
+        if not lot.get("item") or lot.get("bind_type") != "NONE" or not isinstance(sources, list) or not sources:
+            raise ValueError("绑定、未知绑定或缺少物品定义的商品不能进入玩家交易篮子")
+
+
+def run_market(cfg, days, actor_out, observed, actors=AGENTS):
+    check_trade_basket(cfg)
+    if actors not in (AGENTS, 500):
+        raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
+    wallets = [INITIAL + 1000 * (i % 4) for i in range(actors)]
     bags = [[3] * len(WEIGHTS) for _ in wallets]
-    gear = [Gear(cfg["weapons"][i % len(cfg["weapons"])]["max_durability"]) for i in range(AGENTS)]
+    gear = [Gear(cfg["weapons"][i % len(cfg["weapons"])]["max_durability"]) for i in range(actors)]
     mats = [Counter() for _ in wallets]
     quests = dict(zip(QUEST_DAYS, cfg["quest_rewards"], strict=True))
     anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
@@ -162,12 +175,13 @@ def run_market(cfg, days, actor_out, observed):
     return daily
 
 
-def report(rows, observed):
+def report(rows, observed, actors=AGENTS):
     cpi = [r[10] for r in rows]
     return dict(
         days=len(rows),
         price_coverage=coverage(observed, WEIGHTS),
-        actor_days=len(rows) * AGENTS,
+        actors=actors,
+        actor_days=len(rows) * actors,
         cpi_low=min(cpi),
         cpi_high=max(cpi),
         outside_12pct_days=sum(not 88 <= p <= 112 for p in cpi),
@@ -180,12 +194,12 @@ def report(rows, observed):
     )
 
 
-def write_rows(directory, cfg, days):
+def write_rows(directory, cfg, days, actors):
     observed = []
     with (directory / "actors.csv").open("x", newline="", encoding="utf-8") as writer:
-        actors = csv.writer(writer)
-        actors.writerow(ACTOR_HEADER)
-        rows = run_market(cfg, days, actors, observed)
+        output = csv.writer(writer)
+        output.writerow(ACTOR_HEADER)
+        rows = run_market(cfg, days, output, observed, actors)
     with (directory / "daily.csv").open("x", newline="", encoding="utf-8") as writer:
         daily = csv.writer(writer)
         daily.writerow(
@@ -211,20 +225,21 @@ def write_rows(directory, cfg, days):
 def command_run(args):
     raw = args.inputs.read_bytes()
     cfg = json.loads(raw)
+    actors = getattr(args, "actors", AGENTS)
     if args.output.exists():
         raise ValueError("请选择全新输出目录，不覆盖已有账本")
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         staged = Path(tmp) / "ledger"
         staged.mkdir()
-        rows, observed = write_rows(staged, cfg, args.days)
+        rows, observed = write_rows(staged, cfg, args.days, actors)
         # 完整写出所有账本后只发布到专属新目录，不覆盖旧目录。
         args.output.mkdir()
         for filename in ("actors.csv", "daily.csv", "prices.csv"):
             (staged / filename).rename(args.output / filename)
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
-        "first_365": report(rows[:365], observed[:365]),
-        "full": report(rows, observed),
+        "first_365": report(rows[:365], observed[:365], actors),
+        "full": report(rows, observed, actors),
         "scope": (
             "单机合成角色；一天一次 A 评定、明示纯金币商品、每种武器固定档报价。"
             "普通怪掉金未硬接关卡，强化只记尝试费，材料不折现；不代表实服通胀。"
@@ -239,4 +254,6 @@ def command(parsers):
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--days", type=int, choices=(365, 730), default=730)
+    parser.add_argument("--actors", type=int, choices=(AGENTS, 500), default=AGENTS,
+                        help="24 人对照或历史 500 人市场；保持同一报价、起始钱包及订单规则")
     parser.set_defaults(run=command_run)

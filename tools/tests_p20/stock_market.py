@@ -24,9 +24,11 @@ def fixture():
         clear_gold=[15, 25],
         recipes=[dict(probability=1, outputs=[["fixture", 2, 4]])],
     )
-    lots = [dict(gold=p, stack=1, vendor=1) for p in (100, 150, 1_000_000_000)]
+    lots = [dict(item=f"sample_{index}", gold=price, stack=1, vendor=1,
+                 bind_type="NONE", item_definition_xml=["Item/fixture.xml"])
+            for index, price in enumerate((100, 150, 1_000_000_000))]
     return dict(
-        format="p20-static-market-v1",
+        format="p20-static-market-v2",
         weapons=[weapon],
         shop_lots=lots,
         wear_per_hit=0.01,
@@ -64,11 +66,33 @@ def verify_coverage():
     assert missing["subbasket_low"] is None and missing["subbasket_outside_12pct_days"] is None
 
 
+def reject_unverified_trades(root, inputs):
+    for condition in ("legacy", "BIND_ON_PICKUP", "unconfirmed", "duplicate"):
+        case = fixture()
+        if condition == "legacy":
+            case["format"] = "p20-static-market-v1"
+        elif condition == "unconfirmed":
+            del case["shop_lots"][0]["item_definition_xml"]
+        elif condition == "duplicate":
+            case["shop_lots"][1]["item"] = case["shop_lots"][0]["item"]
+        else:
+            case["shop_lots"][0]["bind_type"] = condition
+        inputs.write_text(json.dumps(case))
+        output = root / condition
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+        except ValueError as failure:
+            assert str(failure) and not output.exists()
+        else:
+            raise AssertionError(f"unverified or duplicate tradable good was accepted: {condition}")
+
+
 def main():
     verify_coverage()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         inputs = root / "data.json"
+        reject_unverified_trades(root, inputs)
         inputs.write_text(json.dumps(fixture()))
         for days in (365, 730):
             result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
@@ -76,6 +100,10 @@ def main():
         for name in ("actors.csv", "daily.csv"):
             assert (root / "730" / name).read_bytes().startswith((root / "365" / name).read_bytes())
         verify(root / "730" / "actors.csv")
+        stress = command_run(SimpleNamespace(inputs=inputs, output=root / "large", days=365, actors=500))
+        assert stress["full"]["actors"] == 500 and stress["full"]["actor_days"] == 182500
+        with (root / "large/actors.csv").open() as stream:
+            assert sum(1 for _ in stream) == 182501
     print("Stock-ledger 17,520 synthetic actor-days, replay prefix and untraded good: PASS")
 
 
