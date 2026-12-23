@@ -8,24 +8,27 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
-import time
 
+from tempfile import TemporaryDirectory
+import os
+from zenith_pad_arguments import add_pad_command
+from zenith_pad_live_input import course_neutral_epoch, live
+from zenith_pad_presentation import (
+    arena_window_size, attach_practice_bot, camera_metadata, ghost_events, live_descriptor,
+    present_rate, set_overlays, show_ghost,
+)
 from zenith_pad import bindings
 from zenith_pad_audio import live_audio
-from zenith_pad_bot import DefenseCourse, PracticeBot, TacticalBot
 from zenith_pad_camera import live_camera
 from zenith_pad_ghost import load_ghost, load_round_ghost
-from zenith_pad_mount import LEFT_STICK, MountLean
-from zenith_pad_frame_data import FrameData
 from zenith_pad_feedback import MAX_CONFIG_BYTES, load_feedback, parse_feedback
-from zenith_dojo_view import relative_cast_bounds
 from zenith_linux_volume import loose_bytes
 from zenith_pad_page import select_page
-from zenith_pad_practice import RESTART, practice
+from zenith_pad_practice import practice
 from zenith_pad_rumble import rumble_output
-from zenith_pad_sdl import START, Disconnected, open_device, poll_devices, runtime
+from zenith_pad_sdl import open_device, runtime
 from zenith_pad_strike_probe import StrikeProbe
-from zenith_pad_window import arena_output, capture_seats, screen
+from zenith_pad_window import arena_output, screen
 from zenith_physics import bind, integer
 from zenith_physics_duel import owners
 from zenith_practice_ladder import accepted_match, validate as validate_tape
@@ -69,265 +72,6 @@ def rows(data):
         if total > 50000:
             raise ValueError("recording limit reached")
         yield batch, integer(row["second"], 0, 2**32 - 1)
-
-
-def start_seats(devices, window):
-    poll_devices(devices, window)
-    return tuple(device.state(window) for device in devices)
-
-
-class StartEdges:
-    def __init__(self, devices):
-        self.held = [True] * len(devices)
-        for device in devices:
-            device.restart_enabled = True
-
-    def filter(self, batches):
-        fresh = False
-        cleaned = []
-        for seat, batch in enumerate(batches):
-            reset = any(event == ("focus", False) for event in batch)
-            if reset:
-                self.held[seat] = True
-            commands = []
-            for event in batch:
-                if event[0] == "restart":
-                    down = event[1]
-                    fresh |= down and not self.held[seat] and not reset
-                    self.held[seat] = down
-                else:
-                    commands.append(event)
-            cleaned.append(commands)
-        return tuple(cleaned), fresh
-
-
-def course_neutral_epoch(device, window, descriptor):
-    epoch = window.focus_epoch
-    if "stopped" in descriptor or not window.focused() or window.last_focus_gained_epoch != epoch:
-        return None
-    try:
-        state = device.state(window)
-    except Disconnected:
-        descriptor["stopped"] = "controller-disconnected-or-remapped"
-        return None
-    if state[-1] == ("focus", True) and not any(event[-1] for event in state[1:-1]):
-        # Start 没启用绑定时仍检查实际按住；不能将新课误判为闲置。
-        start = device.lib.SDL_GameControllerGetButton(device.handle, START)
-        if not start and window.focused():
-            return epoch
-    return None
-
-
-def released_branch_controls(devices, window, restart, descriptor):
-    try:
-        batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
-    except Disconnected:
-        descriptor["stopped"] = "controller-disconnected-or-remapped"
-        return None
-    if any(event[-1] for batch in batches for event in batch[1:-1]) or any(restart.held):
-        return None
-    return batches
-
-
-def branch_interrupted(branch, window, descriptor):
-    if not branch or (not window.focus_lost and window.focused() and "stopped" not in descriptor):
-        return False
-    descriptor.setdefault("stopped", "branch-focus-lost")
-    return True
-
-
-def start_branch(descriptor, branch, fresh, index):
-    if not branch or not fresh or index < branch or "branchTriggered" in descriptor:
-        return False
-    descriptor["branchTriggered"] = True
-    return True
-
-
-def scheduled_frames(ticks):
-    start = time.perf_counter_ns()
-    for index in range(ticks):
-        scheduled = start + index * 1_000_000_000 // 60
-        remaining = scheduled - time.perf_counter_ns()
-        if remaining > 0:
-            time.sleep(remaining / 1e9)
-        if time.perf_counter_ns() - scheduled > 250_000_000:
-            raise RuntimeError("practice clock overrun")
-        yield index
-
-
-def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
-    devices = (device, opponent) if opponent is not None else (device,)
-    mount_switch = getattr(window, "mount_switch", None)
-    branch = descriptor.get("branchOnStart")
-    restart = StartEdges(devices) if descriptor.get("restartOnStart") or branch else None
-    handoff = False
-    if descriptor.get("parryShoulder", False):
-        for seat in devices:
-            seat.parry_enabled = True
-    initial = start_seats(devices, window)
-    complete = descriptor.get("complete_local_match", False)
-    total = 0
-    for index in scheduled_frames(ticks):
-        changes = capture_seats(window, devices, descriptor)
-        if complete and (window.focus_lost or not window.focused() or "stopped" in descriptor):
-            raise ValueError("local practice interrupted: no tape or score")
-        batches = tuple(fresh + change for fresh, change in zip(initial, changes, strict=True))
-        if "stopped" in descriptor:
-            batches = changes
-        if not arena and index % 15 == 0:
-            window.tick(index + 1, ticks)
-        initial = tuple([] for _ in devices)
-        total += sum(map(len, batches))
-        if total > 50000 or any(len(batch) > 4096 for batch in batches):
-            raise ValueError("live recording limit reached")
-        if mount_switch is not None:
-            focused = window.focused() and not window.focus_lost and "stopped" not in descriptor
-            down = focused and bool(device.lib.SDL_GameControllerGetButton(device.handle, LEFT_STICK))
-            mount_switch.toggle_button(down, focused)
-        if branch_interrupted(branch, window, descriptor):
-            break
-        if handoff:
-            batches = released_branch_controls(devices, window, restart, descriptor)
-            if batches is None:
-                continue
-            handoff = False
-        if restart is not None:
-            batches, fresh = restart.filter(batches)
-            if start_branch(descriptor, branch, fresh, index):
-                handoff = True
-                yield RESTART, 0
-                continue
-            if not branch and fresh and index and window.focused() and "stopped" not in descriptor:
-                batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
-                if hasattr(window, "frame_data"):
-                    window.frame_data.clear()
-                if mount_switch is not None:
-                    mount_switch.toggle_button(False, False)
-                yield RESTART, 0
-        other = batches[1] if opponent is not None else 0
-        if descriptor.get("defenseCourse"):
-            other = course_neutral_epoch(device, window, descriptor)
-            if "stopped" in descriptor:
-                batches = ([("focus", False)],)
-        yield batches[0], other
-        if "stopped" in descriptor:
-            break
-
-
-def present_rate(args):
-    setting = getattr(args, "arena_present_hz", None)
-    if setting in (None, 60):
-        return 60
-    conflict = ("save_tape", "judge_jar", "fork_tape", "branch_on_start")
-    warnings = ("defense_course", "practice_bot", "restart_on_start")
-    if (args.input is not None or not args.arena or args.device is None
-            or any(getattr(args, name, None) is not None for name in conflict)
-            or any(getattr(args, name, False) for name in warnings)):
-        raise ValueError("--arena-present-hz 30 requires ordinary unranked practice without bot warnings")
-    return setting
-
-
-def set_overlays(args, view, window, descriptor):
-    if present_rate(args) == 30:
-        view.present_hz = 30
-        descriptor["arenaPresentHz"] = 30
-    if getattr(args, "show_mount_lean", False):
-        view.mount = MountLean()
-        descriptor["mountLean"] = "first-party sled visualization only"
-    if getattr(args, "mount_switch", False):
-        view.mount = MountLean(toggle=True)
-        window.mount_switch = view.mount
-        descriptor["mountLean"] = "first-party sled visualization, toggle with Player 1 left stick"
-    if getattr(args, "frame_data", False):
-        view.frame_data = FrameData()
-        window.frame_data = view.frame_data
-        descriptor["frameData"] = dict(hz=60, rollingDamageSeconds=60, skill="native local skill")
-
-
-def ground_cue_scope(slopes):
-    if slopes:
-        return "authored floor or one slope up to 25 degrees; warning timing, not attack range"
-    return "authored floor warning timing, not attack range"
-
-
-def attach_practice_bot(args, window, view, native, descriptor, mounted):
-    if getattr(args, "defense_course", False):
-        bot = DefenseCourse(window)
-    elif getattr(args, "practice_tactics", False):
-        bot = TacticalBot(window)
-    elif getattr(args, "practice_bot", False):
-        bot = PracticeBot(window, getattr(args, "adaptive_bot", False))
-    else:
-        return None
-    view.bot = bot
-    if getattr(args, "defense_ground", False):
-        view.ground_cue = True
-        view.ground_cue_slopes = getattr(args, "defense_ground_slopes", False)
-        descriptor["defenseGround"] = ground_cue_scope(view.ground_cue_slopes)
-        view.ground_cue_patch = getattr(args, "defense_ground_patch", None)
-        if view.ground_cue_patch is not None:
-            descriptor["defenseGround"] = "connected authored pair; warning timing, not attack range"
-            descriptor["defenseGroundFaces"] = view.ground_cue_patch
-    attach_warning_bounds(native, view, descriptor, mounted)
-    return bot
-
-
-def camera_metadata(descriptor, camera, wire, hit_spring):
-    descriptor["dualFocusSceneSha256"] = camera[1]
-    if hit_spring:
-        descriptor["cameraHitSpring"] = "confirmed hits alter native orbit before collision"
-    if wire:
-        descriptor["cameraSceneWire"] = "authored x-ray reference; native actor-anchor occlusion"
-    if camera[2]:
-        descriptor["cameraHudSafeArea"] = True
-    if camera[3]:
-        descriptor["cameraMsdf"] = "local native RGB distance field"
-
-
-def live_descriptor(args, version, complete):
-    descriptor = {"source": "sdl2", "version": version, "controller_only": True}
-    if getattr(args, "parry_shoulder", False) or getattr(args, "defense_course", False):
-        descriptor["parryShoulder"] = True
-    if getattr(args, "defense_course", False):
-        descriptor["defenseCourse"] = True
-    if complete:
-        descriptor["complete_local_match"] = True
-    if getattr(args, "restart_on_start", False):
-        descriptor["restartOnStart"] = True
-    branch = getattr(args, "branch_on_start", None)
-    if branch is not None:
-        descriptor["branchOnStart"] = branch
-    return descriptor
-
-
-def ghost_events(ghost, events, window, descriptor):
-    if descriptor.get("restartOnStart"):
-        return ghost.retries(events, window, descriptor, RESTART)
-    return ghost.play(events, window, descriptor)
-
-
-def arena_window_size(args, complete):
-    raw = getattr(args, "arena_size", None)
-    if raw is None:
-        return None
-    if complete or args.input is not None or not args.arena or args.device is None:
-        raise ValueError("--arena-size needs ordinary local --device --arena")
-    width, sep, height = raw.partition("x")
-    values = (width, height)
-    if not sep or not all(3 <= len(value) <= 4 and value.isascii() and value.isdigit() for value in values):
-        raise ValueError("--arena-size requires WIDTHxHEIGHT")
-    return integer(int(width), 640, 1920), integer(int(height), 360, 1200)
-
-
-def show_ghost(ghost, view, descriptor):
-    details = dict(tapeSha256=ghost.tape_sha, nativeHistorySha256=ghost.history_sha, seat=2, ranked=False)
-    if ghost.round_index is not None:
-        details["round"] = ghost.round_index
-        details["roundExportSha256"] = details.pop("tapeSha256")
-    if ghost.guide:
-        view.ghost_guide = ghost.guide
-        details["guide"] = "seat-1 native history; display only"
-    descriptor["ghost"] = details
 
 
 @contextmanager
@@ -385,17 +129,6 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:
             descriptor["rumble"] = rumble.report()
-
-
-def attach_warning_bounds(api, view, descriptor, mounted):
-    projection = "isometric" if mounted is None else "checked-native-perspective"
-    try:
-        limits = relative_cast_bounds(api.library)
-    except ValueError:
-        return
-    if limits is not None:
-        view.warning_bounds = limits
-        descriptor["warningBounds"] = dict(radius=limits[0], halfHeight=limits[1], projection=projection)
 
 
 def validate_msdf(args):
@@ -617,14 +350,25 @@ def select_mode(args):
     return convert(args)
 
 
+def save_new_result(target, data):
+    """Publish a new, complete local receipt. A failed write must not block a later retry."""
+    with TemporaryDirectory(prefix=".pad-output-", dir=target.parent) as scratch:
+        staged = Path(scratch) / "practice.json"
+        with staged.open("x", encoding="utf-8") as stream:
+            stream.write(data + "\n")
+        if os.name == "nt":
+            staged.rename(target)  # Win32 rename cannot replace an existing name.
+        else:
+            os.link(staged, target)  # Create-new publication on the same filesystem.
+
+
 def run(args):
     try:
         if args.output.exists() or args.output.is_symlink():
             raise ValueError("use an unused output path")
         result = select_mode(args)
         data = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        with args.output.open("x", encoding="utf-8") as stream:
-            stream.write(data + "\n")
+        save_new_result(args.output, data)
         if result.get("schema") == "zenith-live-same-window-branch-v1":
             print(json.dumps(dict(source="local-native-branch", branched=result["branch"] is not None)))
             return 0
@@ -641,100 +385,5 @@ def run(args):
         return 2
 
 
-def audio_arguments(parser):
-    parser.add_argument("--audio-reflection-face", type=int, metavar="INDEX",
-                        help="optional zero-based authored camera triangle for local early reflections")
-    parser.add_argument("--audio-device", help="opt in to one exact named SDL2 playback device")
-    parser.add_argument("--audio-mixer", type=Path, help="first-party native 48 kHz strike mixer")
-    parser.add_argument("--audio-mixer-sha256", help="pinned lowercase SHA-256 of --audio-mixer")
-    parser.add_argument("--audio-authored-occlusion", action="store_true",
-                        help="attenuate obstructed paired impacts using the pinned authored scene")
-    parser.add_argument("--audio-spatial-pair", action="store_true",
-                        help="optional local Linux dual-seat impact spatialization")
-
-
-def fork_arguments(parser):
-    parser.add_argument("--fork-tape", type=Path, help="verified local tape prefix; single-seat sandbox, unranked")
-    parser.add_argument("--fork-tape-sha256", help="pinned SHA-256 of --fork-tape")
-    parser.add_argument("--fork-accepted-sha256", help="pinned accepted digest of the original complete tape")
-    parser.add_argument("--fork-tick", type=int, help="last source tick included before fresh controller input")
-
-
-def camera_arguments(parser):
-    parser.add_argument("--camera-scene", type=Path, help="optional authored dual-focus camera mesh JSON")
-    parser.add_argument("--camera-scene-sha256", help="pinned lowercase SHA-256 of the camera scene")
-    parser.add_argument("--camera-hud-safe", action="store_true",
-                        help="keep confirmed damage labels in the native dual-focus safe area; color by victim")
-    parser.add_argument("--camera-hit-spring", action="store_true",
-                        help="recoil from confirmed local hits through the collision-tested native camera")
-    parser.add_argument("--camera-scene-wire", action="store_true",
-                        help="show the pinned authored camera mesh as x-ray lines")
-    parser.add_argument("--camera-msdf", action="store_true",
-                        help="use the native RGB caption atlas with --camera-hud-safe")
-
-
-def arena_arguments(parser):
-    parser.add_argument("--arena-present-hz", type=int, choices=(30, 60),
-                        help="optional 30 Hz SDL display; native input, combat and sound stay at 60 Hz")
-    parser.add_argument("--arena", action="store_true",
-                        help="show the actual local practice in a software SDL2 window")
-    parser.add_argument("--arena-size", metavar="WIDTHxHEIGHT",
-                        help="local window size (640–1920 x 360–1200), fixed 800x450 logical arena")
-
-
 def register(subparsers):
-    parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
-    parser.add_argument("--profile", required=True, type=Path)
-    parser.add_argument("--catalog", type=Path, help="optional static practice catalog")
-    parser.add_argument("--catalog-sha256", help="pinned lowercase SHA-256 of --catalog")
-    parser.add_argument("--library", required=True, type=Path)
-    feedback = parser.add_mutually_exclusive_group()
-    feedback.add_argument("--feedback", type=Path, help="optional GamepadInfo.xml: calculate motor values only")
-    feedback.add_argument("--feedback-root", type=Path, help="Linux: case-fold from a loose Resource directory")
-    parser.add_argument("--output", required=True, type=Path)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--input", type=Path)
-    source.add_argument("--device", type=int)
-    parser.add_argument("--opponent-device", type=int, help="second local SDL2 controller index")
-    parser.add_argument("--opponent-bindings", type=Path, help="second seat JSON array of sixteen local skill IDs")
-    audio_arguments(parser)
-    parser.add_argument("--ticks", type=int)
-    parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
-    parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")
-    parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
-    arena_arguments(parser)
-    camera_arguments(parser)
-    parser.add_argument("--restart-on-start", action="store_true",
-                        help="restart local dual-controller, defense course or ordinary ghost round")
-    parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
-    fork_arguments(parser)
-    parser.add_argument("--branch-on-start", type=int, metavar="TICK",
-                        help="unranked dual arena: press Start to branch once from this accepted tick")
-    parser.add_argument("--ghost-tape", type=Path, help="verified complete local practice tape for seat 2")
-    parser.add_argument("--ghost-tape-sha256", help="pinned lowercase SHA-256 of the local ghost tape")
-    parser.add_argument("--mount-switch", action="store_true",
-                        help="Player 1 left-stick press enters/exits the authored visual sled")
-    parser.add_argument("--show-mount-lean", action="store_true",
-                        help="show first-party leaning sled in the arena")
-    parser.add_argument("--defense-ground", action="store_true",
-                        help="show the defense warning time on a verified authored floor, not its attack range")
-    parser.add_argument("--defense-ground-slopes", action="store_true",
-                        help="allow one verified authored slope up to 25 degrees for --defense-ground")
-    parser.add_argument("--defense-ground-patch", type=int, nargs=2, metavar=("FACE_A", "FACE_B"),
-                        help="opt into two connected face indices from the same pinned scene")
-    parser.add_argument("--defense-course", action="store_true",
-                        help="local real timed-defense drill; right shoulder parries the warned strike")
-    parser.add_argument("--practice-tactics", action="store_true",
-                        help="let the local bot guard in response to past visible casts")
-    parser.add_argument("--practice-bot", action="store_true", help="optional local delayed rule opponent")
-    parser.add_argument("--strike-probe", action="store_true", help="show actual local zero-lag strike checks")
-    parser.add_argument("--frame-data", action="store_true", help="show real frame states and recent local damage")
-    parser.add_argument("--parry-shoulder", action="store_true", help="opt in to right-shoulder local parry")
-    parser.add_argument("--ghost-round", type=Path, help="verified complete local ordinary round export")
-    parser.add_argument("--ghost-round-sha256", help="pinned SHA-256 of --ghost-round")
-    parser.add_argument("--ghost-round-index", type=int, help="one-based round from that exact export")
-    parser.add_argument("--ghost-guide", action="store_true",
-                        help="show verified seat-1 reference in the ordinary local ghost arena")
-    parser.add_argument("--adaptive-bot", action="store_true",
-                        help="opt in to delayed Fisher movement of practice bot")
-    parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)
+    add_pad_command(subparsers, run)

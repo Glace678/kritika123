@@ -140,5 +140,55 @@ class Groups(unittest.TestCase):
             load_profile(args)
 
 
+class PracticeOutput(unittest.TestCase):
+    def test_interrupted_file_write_leaves_no_receipt_and_can_retry(self):
+        from contextlib import contextmanager, redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from zenith_pad_command import run
+
+        valid = {"source": {"source": "controller-event-replay"}, "frames": [{}],
+                 "simultaneous_trigger_rejections": 0, "unprojected_at_end": []}
+        open_file = Path.open
+
+        @contextmanager
+        def interrupted(path, mode="r", *args, **kwargs):
+            with open_file(path, mode, *args, **kwargs) as file:
+                class Interrupted:
+                    def write(self, text):
+                        file.write(text[:3])
+                        raise OSError("test: local volume stopped during write")
+                yield Interrupted() if mode == "x" else file
+
+        with TemporaryDirectory() as folder, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            dest = Path(folder) / "result.json"
+            args = SimpleNamespace(output=dest)
+            with patch("zenith_pad_command.select_mode", return_value=valid):
+                with patch.object(Path, "open", interrupted):
+                    self.assertEqual(run(args), 2)
+                self.assertFalse(dest.exists(), "a failed write published a partial receipt")
+                self.assertFalse(list(Path(folder).iterdir()), "an unfinished staging file remained")
+                self.assertEqual(run(args), 0)
+                self.assertEqual(json.loads(dest.read_text(encoding="utf-8")), valid)
+                before = dest.read_bytes()
+                self.assertEqual(run(args), 2)
+                self.assertEqual(dest.read_bytes(), before)
+
+    def test_concurrent_completed_file_is_never_overwritten(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        from zenith_pad_command import run
+        with TemporaryDirectory() as folder, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            dest = Path(folder) / "result.json"
+            def finish_other(_):
+                dest.write_text("other completed result", encoding="utf-8")
+                return {"source": {}, "frames": [], "simultaneous_trigger_rejections": 0,
+                        "unprojected_at_end": []}
+            with patch("zenith_pad_command.select_mode", side_effect=finish_other):
+                self.assertEqual(run(SimpleNamespace(output=dest)), 2)
+            self.assertEqual(dest.read_text(encoding="utf-8"), "other completed result")
+
+
 if __name__ == "__main__":
     unittest.main()
