@@ -3,6 +3,7 @@
 // 【线程模型与不变量】不调启动器主方法、不创建 GUI；两个合成线程只增加固定字段。
 // 【安全修改指南】不加真实配置、异常正文、网络和进程恢复操作。
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using KritikaOfflineLauncher;
@@ -79,8 +80,49 @@ internal static class ZenithLauncherDiagnosticsTest
         Check(rows.Length == (int)FallbackKind.Count);
     }
 
+    private static void MergeSettings(string root)
+    {
+        Check(Directory.Exists(root) && Directory.GetFileSystemEntries(root).Length == 0);
+        var initial = PlayerVideoChoices.Read(root);
+        var foreground = new Dictionary<string, string>(initial);
+        var background = new Dictionary<string, string>(initial);
+        foreground["ForegroundMaxFrameRate"] = "120";
+        background["BackgroundMaxFrameRate"] = "20";
+        PlayerVideoChoices.SaveChanges(root, initial, foreground);
+        PlayerVideoChoices.SaveChanges(root, initial, background);
+        var merged = PlayerVideoChoices.Read(root);
+        Check(merged.Count == 2 && merged["ForegroundMaxFrameRate"] == "120");
+        Check(merged["BackgroundMaxFrameRate"] == "20");
+        var conflict = new Dictionary<string, string>(initial);
+        conflict["ForegroundMaxFrameRate"] = "60";
+        bool refused = false;
+        try
+        {
+            PlayerVideoChoices.SaveChanges(root, initial, conflict);
+        }
+        catch (IOException error)
+        {
+            refused = error.Message.Contains("另一窗口");
+        }
+        Check(refused && PlayerVideoChoices.Read(root)["ForegroundMaxFrameRate"] == "120");
+        PlayerVideoChoices.SaveChanges(root, initial, foreground); // Same edit is idempotent.
+        var inherited = new Dictionary<string, string>(merged);
+        inherited.Remove("BackgroundMaxFrameRate");
+        PlayerVideoChoices.SaveChanges(root, merged, inherited);
+        Check(!PlayerVideoChoices.Read(root).ContainsKey("BackgroundMaxFrameRate"));
+        PlayerVideoChoices.SaveChanges(root, merged, merged); // A stale unedited window must not restore it.
+        Check(PlayerVideoChoices.Read(root).Count == 1);
+        Check(Directory.GetFileSystemEntries(root).Length == 1);
+        Console.WriteLine("PASS independent settings, same-field conflict, inherited value and stale no-op");
+    }
+
     private static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--player-settings-merge")
+        {
+            MergeSettings(args[1]);
+            return;
+        }
         Check(args.Length == 1 && LaunchOptions.Names.Length == 19);
         foreach (string name in LaunchOptions.Names)
         {

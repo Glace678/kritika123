@@ -1,4 +1,8 @@
-"""Feature quadrics, edge placements and wedge correspondence for skinned LOD meshes."""
+"""【模块职责】计算蒙皮网格的边折叠候选、代价与 UV 接缝配对。
+【上游入口与下游输出】p9_qem 的逐级 LOD 简化器传入几何/材质，按稳定顺序返回候选。
+【线程模型与不变量】无共享状态；钉扎特征、材质边与接缝拓扑，不改业务预算。
+【安全修改指南】改变候选前复跑整数/浮点等价、材质和拓扑自测。
+"""
 
 from dataclasses import dataclass
 

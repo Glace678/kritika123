@@ -43,6 +43,7 @@ internal static partial class Program
 internal sealed class PlayerSettingsWindow : Form
 {
     private readonly string root;
+    private readonly Dictionary<string, string> openedChoices;
     private readonly Dictionary<string, ComboBox> selectors = new Dictionary<string, ComboBox>();
     private const string Inherit = "沿用原设置 / 当前硬件档";
 
@@ -63,7 +64,7 @@ internal sealed class PlayerSettingsWindow : Form
         var controls = AddTab(tabs, "操作与快捷键");
         string audioNote;
         XmlElement options = ReadAudioOptions(root, out audioNote);
-        var values = PlayerVideoChoices.Read(root);
+        openedChoices = PlayerVideoChoices.Read(root);
         foreach (var field in PlayerVideoChoices.Fields)
         {
             var target = field.IsVolume ? audio : video;
@@ -72,7 +73,7 @@ internal sealed class PlayerSettingsWindow : Form
                 target = controls;
             }
             bool enabled = !field.IsVolume || PlayerVideoChoices.VolumeNode(options, field.Key) != null;
-            AddChoice(target, field, values, enabled);
+            AddChoice(target, field, openedChoices, enabled);
         }
         var audioStatus = new Label { Text = audioNote, AutoSize = true, MaximumSize = new Size(400, 0) };
         audio.Controls.Add(audioStatus, 0, audio.RowCount++);
@@ -185,7 +186,7 @@ internal sealed class PlayerSettingsWindow : Form
         }
         try
         {
-            PlayerVideoChoices.Write(root, selected);
+            PlayerVideoChoices.SaveChanges(root, openedChoices, selected);
             DialogResult = DialogResult.OK;
             Close();
         }
@@ -194,6 +195,12 @@ internal sealed class PlayerSettingsWindow : Form
         }
         catch (UnauthorizedAccessException error) {
             MessageBox.Show(this, error.Message, "保存失败");
+        }
+        catch (FormatException error) {
+            MessageBox.Show(this, error.Message, "保存失败：未覆盖原文件");
+        }
+        catch (XmlException error) {
+            MessageBox.Show(this, error.Message, "保存失败：未覆盖原文件");
         }
     }
 }

@@ -96,6 +96,54 @@ internal static class PlayerVideoChoices
         return choices;
     }
 
+    // Both the tray and --settings can edit this file. Apply only edits made in this window.
+    internal static void SaveChanges(string root, IDictionary<string, string> opened,
+                                     IDictionary<string, string> edited)
+    {
+        var changed = new List<VideoChoice>();
+        foreach (var field in Fields)
+        {
+            if (ChoiceValue(opened, field.Key) != ChoiceValue(edited, field.Key))
+            {
+                changed.Add(field);
+            }
+        }
+        if (changed.Count == 0)
+        {
+            return;
+        }
+        string lockPath = FileName(root) + ".edit-lock";
+        using (var editLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                                             FileShare.None, 1, FileOptions.DeleteOnClose))
+        {
+            var latest = Read(root);
+            foreach (var field in changed)
+            {
+                string next = ChoiceValue(edited, field.Key);
+                string onDisk = ChoiceValue(latest, field.Key);
+                if (onDisk != ChoiceValue(opened, field.Key) && onDisk != next)
+                {
+                    throw new IOException("“" + field.Label + "”已在另一窗口更改。请重新打开后选择此项。");
+                }
+                if (next == null)
+                {
+                    latest.Remove(field.Key);
+                }
+                else
+                {
+                    latest[field.Key] = next;
+                }
+            }
+            Write(root, latest);
+        }
+    }
+
+    private static string ChoiceValue(IDictionary<string, string> choices, string key)
+    {
+        string value;
+        return choices.TryGetValue(key, out value) ? value : null;
+    }
+
     internal static void Write(string root, IDictionary<string, string> choices)
     {
         var doc = new XmlDocument();
