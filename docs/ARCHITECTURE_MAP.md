@@ -53,3 +53,7 @@
   后台 EcoQoS 日志只记录实际 API 结果。优先级不是实际 FPS 或电池功耗。
 - **自有物理**：滨水样例的堆分配见证器分开收集和报告原始 72 帧样本，保留正对照；
   64 字幕网格仍按既有回退顺序就近占空位。Linux 的时延、帧字段及堆样本不能替代 Windows 真机。
+
+### 统一运维入口
+
+从 `tools/kritika_ctl.py --help` 开始。八个常用入口是 switch-lang、rollback、build-turbo、bake-shaders、install、tune-hardware、lint-all 和 verify-all；其他原有工坊命令保留原名。按选中的命令族才加载依赖，因此无图像/科学计算包的 Python 仍可预览、还原和选档。工坊专用依赖缺失会报告模块名并返回非零。`verify-all --plan` 仅列计划，不能代替实机完整模式；硬件策略建议不是设备实测。
