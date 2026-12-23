@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 #include <array>
 #include <limits>
@@ -48,6 +49,33 @@ static void checkBroadphase()
     assert(internal + 1 == leaves && leaves > 1);
     std::printf("broadphase internal=%d leaves=%d topology=%llu\n", internal, leaves,
                 static_cast<unsigned long long>(topology));
+}
+
+static void checkWaterNormals(const kp_world *world)
+{
+    constexpr int side = KP_N, cells = side * side;
+    constexpr float spacing = .05f;
+    std::vector<char> snapshot(kp_snapshot(world, nullptr, 0));
+    kp_snapshot(world, snapshot.data(), snapshot.size());
+    std::vector<float> height(cells), normal(3 * cells);
+    std::memcpy(height.data(), snapshot.data() + 2 * sizeof(uint32_t), cells * sizeof(float));
+    std::memcpy(normal.data(), snapshot.data() + 2 * sizeof(uint32_t) + 2 * cells * sizeof(float),
+                3 * cells * sizeof(float));
+    for (int z = 0; z < side; ++z)
+    {
+        for (int x = 0; x < side; ++x)
+        {
+            const int left = std::max(0, x - 1), right = std::min(side - 1, x + 1);
+            const int top = std::max(0, z - 1), bottom = std::min(side - 1, z + 1);
+            const float sx = (height[z * side + right] - height[z * side + left]) / ((right - left) * spacing);
+            const float sz = (height[bottom * side + x] - height[top * side + x]) / ((bottom - top) * spacing);
+            const float inv = 1.f / std::sqrt(1.f + sx * sx + sz * sz);
+            const float *actual = normal.data() + 3 * (z * side + x);
+            assert(std::abs(actual[0] + sx * inv) < 2.e-5f);
+            assert(std::abs(actual[1] - inv) < 2.e-5f);
+            assert(std::abs(actual[2] + sz * inv) < 2.e-5f);
+        }
+    }
 }
 
 int main()
@@ -97,6 +125,7 @@ int main()
     assert(!body::sweep({-9, 3, 0}, {20, 0, 0}, {.1f, 1, 1}, enter, n));
     auto a = kp_create(7, 0), b = kp_create(7, 1);
     assert(a && b);
+    checkWaterNormals(a);
     assert(!kp_splash(a, -1, 128, 1) && !kp_splash(a, 128, 128, std::numeric_limits<float>::quiet_NaN()));
     for (int i = 0; i < 300; ++i)
     {
@@ -106,6 +135,7 @@ int main()
     kp_snapshot(a, sa.data(), sa.size());
     kp_snapshot(b, sb.data(), sb.size());
     assert(sa == sb);
+    checkWaterNormals(b);
     std::vector<char> shortBuffer(sa.size() - 1, static_cast<char>(0x5a));
     const auto beforeQuery = shortBuffer;
     assert(kp_snapshot(a, shortBuffer.data(), shortBuffer.size()) == sa.size());

@@ -48,6 +48,7 @@ struct Water
     }
     explicit Water(Rand &rng)
     {
+        std::fill_n(normals, size, V{0.f, 1.f, 0.f});
         for (int z = 0; z < N; ++z)
         {
             for (int x = 0; x < N; ++x)
@@ -135,9 +136,33 @@ struct Water
             h[i] = (h[i] + dt * w[i]) * (.9f + .1f * damp[i]);
         }
 
-        for (int j = N + 1; j < size - N - 1; ++j)
+        refreshNormals();
+    }
+
+    void edgeNormal(int x, int z)
+    {
+        const int left = std::max(x - 1, 0), right = std::min(x + 1, N - 1);
+        const int above = std::max(z - 1, 0), below = std::min(z + 1, N - 1);
+        const float horizontal = (h[z * N + left] - h[z * N + right]) * (2.f / (right - left));
+        const float vertical = (h[above * N + x] - h[below * N + x]) * (2.f / (below - above));
+        normals[z * N + x] = unit({horizontal, 2 * dx, vertical});
+    }
+
+    void refreshNormals()
+    {
+        for (int x = 0; x < N; ++x)
         {
-            normals[j] = unit({h[j - 1] - h[j + 1], 2 * dx, h[j - N] - h[j + N]});
+            edgeNormal(x, 0);
+            edgeNormal(x, N - 1);
+        }
+        for (int z = 1; z < N - 1; ++z)
+        {
+            edgeNormal(0, z);
+            edgeNormal(N - 1, z);
+            for (int cell = z * N + 1; cell < (z + 1) * N - 1; ++cell)
+            {
+                normals[cell] = unit({h[cell - 1] - h[cell + 1], 2 * dx, h[cell - N] - h[cell + N]});
+            }
         }
     }
     void step(uint32_t frame, Rand &rng)
