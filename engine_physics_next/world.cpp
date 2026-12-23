@@ -309,59 +309,46 @@ extern "C" int kp_splash(kp_world *w, int x, int z, float e)
     w->water.impulse(x, z, e);
     return 1;
 }
-extern "C" uint64_t kp_counter(const kp_world *w, int i)
+extern "C" uint64_t kp_counter(const kp_world *world, int index)
 {
-    if (!w)
+    if (!world)
     {
         return 0;
     }
-
-    if (i == 0)
+    switch (index)
     {
-        return w->tick;
+    case 0: return world->tick;
+    case 1: return world->water.landings;
+    case 2: return world->rigid.collisions;
+    default: return 0;
     }
-    if (i == 1)
-    {
-        return w->water.landings;
-    }
-    return w->rigid.collisions;
 }
-extern "C" size_t kp_snapshot(const kp_world *w, void *out, size_t count)
+
+namespace
 {
-    if (!w)
-    {
-        return 0;
-    }
-
+template <class Sink>
+void visitSnapshot(const kp_world &world, Sink put)
+{
     static_assert(sizeof(V) == 12 && sizeof(Drop) == 24);
-    size_t offset = 0;
-    auto put = [&](const auto &data) {
-        if (out && count >= offset + sizeof(data))
-        {
-            std::memcpy(static_cast<char *>(out) + offset, &data, sizeof(data));
-        }
-
-        offset += sizeof(data);
-    };
-    put(w->tick);
-    put(w->rng.bits);
-    put(w->water.h);
-    put(w->water.w);
-    put(w->water.normals);
-    put(w->water.drop);
-    put(w->cloth.p);
-    put(w->cloth.old);
-    put(w->cloth.hair);
-    put(w->cloth.last);
-    for (auto &axis : w->rigid.p.c)
+    put(world.tick);
+    put(world.rng.bits);
+    put(world.water.h);
+    put(world.water.w);
+    put(world.water.normals);
+    put(world.water.drop);
+    put(world.cloth.p);
+    put(world.cloth.old);
+    put(world.cloth.hair);
+    put(world.cloth.last);
+    for (auto &axis : world.rigid.p.c)
     {
         put(axis.f);
     }
 
     // kp_snapshot 为旧显示/对比接口；保持字节序与单精度字段宽度。
-    w->rigid.v.preview(put);
+    world.rigid.v.preview(put);
 
-    for (auto &c : w->rigid.cache)
+    for (auto &c : world.rigid.cache)
     {
         put(c.a);
         put(c.b);
@@ -370,7 +357,37 @@ extern "C" size_t kp_snapshot(const kp_world *w, void *out, size_t count)
         put(float(c.impulse));
         put(ultra::renderValue(c.friction));
     }
-    put(w->rigid.collisions);
-    put(w->water.landings);
-    return offset;
+    put(world.rigid.collisions);
+    put(world.water.landings);
+}
+
+// All array extents belong to the public fixed snapshot layout, never to a simulation value.
+size_t snapshotSize(const kp_world &world)
+{
+    static const size_t required = [&world] {
+        size_t bytes = 0;
+        visitSnapshot(world, [&bytes](const auto &field) { bytes += sizeof(field); });
+        return bytes;
+    }();
+    return required;
+}
+} // namespace
+
+extern "C" size_t kp_snapshot(const kp_world *world, void *output, size_t capacity)
+{
+    if (!world)
+    {
+        return 0;
+    }
+    const size_t required = snapshotSize(*world);
+    if (!output || capacity < required)
+    {
+        return required;
+    }
+    auto *next = static_cast<char *>(output);
+    visitSnapshot(*world, [&next](const auto &field) {
+        std::memcpy(next, &field, sizeof(field));
+        next += sizeof(field);
+    });
+    return required;
 }

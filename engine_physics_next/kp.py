@@ -13,7 +13,6 @@ import math
 import statistics
 import time
 import platform
-import array
 
 def default_library():
     names = {
@@ -60,10 +59,14 @@ class World:
             self.kernel.kp_destroy(self.w)
             self.w = None
 
-    def state(self):
+    def _snapshot_view(self):
         if not self.w or self.kernel.kp_snapshot(self.w, self.buf, len(self.buf)) != len(self.buf):
             raise RuntimeError("physics snapshot did not fill the owned buffer")
-        return self.buf.raw
+        return memoryview(self.buf).cast("B").toreadonly()
+
+    def state(self):
+        """Return an immutable snapshot that remains valid after this world takes another step."""
+        return bytes(self._snapshot_view())
 
     def run(self, steps, output):
         if steps <= 0:
@@ -75,12 +78,16 @@ class World:
             timing.append((time.perf_counter_ns() - start) / 1e6)
             if not valid:
                 raise ValueError("step failed")
-            if frame in (6, 14, 25, 42, 60, 77, 95, 111, 147) and output:
-                (output / f"{frame:04d}.bin").write_bytes(self.state())
-            if frame % 100 == 0 or frame == steps:
-                checksums.append(hashlib.sha256(self.state()).hexdigest())
-        data = self.state()
-        values = array.array("f", data[8:-160016])
+            write_frame = bool(output) and frame in (6, 14, 25, 42, 60, 77, 95, 111, 147)
+            checksum_frame = frame % 100 == 0 or frame == steps
+            if write_frame or checksum_frame:
+                data = self._snapshot_view()
+                if write_frame:
+                    (output / f"{frame:04d}.bin").write_bytes(data)
+                if checksum_frame:
+                    checksums.append(hashlib.sha256(data).hexdigest())
+        # The last step is always a checksum frame; scan the same immutable-in-this-scope buffer.
+        values = data[8:-160016].cast("f")
         if not all(map(math.isfinite, values)):
             raise ValueError("non-finite field")
         if max(map(abs, values[:65536])) > 2:

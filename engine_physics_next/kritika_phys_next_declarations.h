@@ -17,7 +17,9 @@ int kp_simd(const kp_world *world);
 /* One fixed step, 1/120 s. Snapshot serialization never includes C++ padding. */
 int kp_step(kp_world *world);
 int kp_splash(kp_world *world, int x, int z, float energy);
+/* Returns the full byte count. A null or undersized buffer is a size query and is not changed. */
 size_t kp_snapshot(const kp_world *world, void *output, size_t size);
+/* Index 0: ticks; 1: water landings; 2: rigid collisions. Unknown counter: zero. */
 uint64_t kp_counter(const kp_world *world, int index);
 /* Convex hulls: packed XYZ triples, no transform is applied. Returns
  * 1 + unit XYZ normal and depth, 0 separated, -1 malformed, -2 degenerate. */

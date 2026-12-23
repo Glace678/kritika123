@@ -63,6 +63,11 @@ int main()
     kp_snapshot(a, sa.data(), sa.size());
     kp_snapshot(b, sb.data(), sb.size());
     assert(sa == sb);
+    std::vector<char> shortBuffer(sa.size() - 1, static_cast<char>(0x5a));
+    const auto beforeQuery = shortBuffer;
+    assert(kp_snapshot(a, shortBuffer.data(), shortBuffer.size()) == sa.size());
+    assert(shortBuffer == beforeQuery);
+    assert(kp_counter(a, 0) == 300 && kp_counter(a, 3) == 0);
     assert(kp_counter(a, 1) > 4000 && kp_counter(a, 2) > 1000);
     std::printf("convex, CCD, water, cold scalar vs %d-wide SIMD identical after 300 ticks\n", kp_simd(a));
     kp_destroy(a);
