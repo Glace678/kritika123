@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】校验交换骨骼、权重与动画；向用户命令行呈现原有审计和导出入口。
+# 【上游入口与下游输出】当前素材工具和角色 LOD 构建器沿用 audit / write_glb 公共调用。
+# 【线程模型与不变量】不修改原版目录，不猜骨骼配对，不改变顶点、动画与关节顺序。
+# 【安全修改指南】改交换格式验算时保留常规网格测试、独立 GLB 内容回读。
 """Skin/animation QA on a declared viewer interchange. Unknown native encodings are never guessed.
 The optional source-bound map applies checked float replacements to NEW files, never to the input.
 """
@@ -7,67 +11,8 @@ import argparse, copy, json, math, struct, sys, tempfile
 from pathlib import Path, PurePosixPath
 from p6_assets import Source, digest, js, key
 from combat_feel_install import checked
-
-
-def require(ok, msg):
-    if not ok:
-        raise ValueError(msg)
-
-
-def vec(v, n):
-    require(
-        isinstance(v, list)
-        and len(v) == n
-        and all(type(x) in (float, int) and math.isfinite(x) for x in v),
-        "invalid vector",
-    )
-    return v
-
-
-def dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
-
-
-def unit(v):
-    d = math.sqrt(dot(v, v))
-    require(d > 1e-12 and math.isfinite(d), "zero or invalid vector")
-    return [x / d for x in v]
-
-
-def cross(a, b):
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-
-
-def diff(a, b):
-    return [x - y for x, y in zip(a, b)]
-
-
-def skeleton(doc):
-    bones = doc["bones"]
-    require(0 < len(bones) <= 65535, "invalid joint count")
-    children = [[] for b in bones]
-    roots = []
-    names = set()
-    for i, b in enumerate(bones):
-        n = b["name"]
-        p = b["parent"]
-        require(isinstance(n, str) and n and n not in names, "duplicate or empty bone name")
-        names.add(n)
-        require(type(p) is int and -1 <= p < len(bones) and p != i, "invalid parent")
-        (roots if p == -1 else children[p]).append(i)
-        vec(b.get("translation", [0, 0, 0]), 3)
-        unit(vec(b.get("rotation", [0, 0, 0, 1]), 4))
-        vec(b.get("scale", [1, 1, 1]), 3)
-        vec(b["inverseBindMatrix"], 16)
-    seen = set()
-    stack = roots[:]
-    while stack:
-        i = stack.pop()
-        require(i not in seen, "hierarchy cycle")
-        seen.add(i)
-        stack.extend(children[i])
-    require(len(seen) == len(bones), "unreachable or cyclic skin")
-    return roots, children, names
+from p6_skeleton_values import cross, diff, dot, require, skeleton, unit, vec
+from p6_gltf_export import write_glb
 
 
 def topology(prim, nb):
@@ -227,136 +172,6 @@ def native_output(src, dest, doc, edits):
             }
         (tree / "repairs.json").write_bytes(js(receipt))
         tree.rename(dest)
-
-
-def pack_mesh_primitives(doc, binary):
-    primitives = []
-    for p in doc["primitives"]:
-
-        def joint_palette_rows():
-            result = []
-            for j in p["joints"]:
-                result.append([p["palette"][x] for x in j])
-            return result
-
-        js0 = joint_palette_rows()
-
-        def normalized_weights():
-            result = []
-            for row in p["weights"]:
-                result.append([x / sum(row) for x in row])
-            return result
-
-        attrs = {
-            "POSITION": binary(p["positions"], 3, "f", 5126, "VEC3", True, 34962),
-            "NORMAL": binary([unit(q) for q in p["normals"]], 3, "f", 5126, "VEC3", target=34962),
-            "WEIGHTS_0": binary(normalized_weights(), 4, "f", 5126, "VEC4", target=34962),
-            "JOINTS_0": binary(js0, 4, "H", 5123, "VEC4", target=34962),
-        }
-        for key, label, width in [("uv", "TEXCOORD_0", 2), ("smooth", "_SMOOTH_NORMAL", 3)]:
-            if key not in p:
-                continue
-            require(len(p[key]) == len(p["positions"]), "attribute length")
-            for row in p[key]:
-                vec(row, width)
-            attrs[label] = binary(p[key], width, "f", 5126, "VEC" + str(width), target=34962)
-        primitives.append(
-            {
-                "attributes": attrs,
-                "indices": binary([[x] for x in p["indices"]], 1, "I", 5125, "SCALAR", target=34963),
-            }
-        )
-    return primitives
-
-
-def pack_animation_channels(doc, binary):
-    anims = []
-    for a in doc.get("animations", []):
-        channels = []
-        samplers = []
-        for t in a["tracks"]:
-            inp = binary([[x] for x in t["times"]], 1, "f", 5126, "SCALAR", True)
-            k = 4 if t["path"] == "rotation" else 3
-            out = binary(t["values"], k, "f", 5126, "VEC" + str(k))
-            channels.append({"sampler": len(samplers), "target": {"node": t["bone"], "path": t["path"]}})
-            samplers.append({"input": inp, "output": out, "interpolation": "LINEAR"})
-        if channels:
-            anims.append({"name": a.get("name", ""), "samplers": samplers, "channels": channels})
-    return anims
-
-
-def write_glb_container(path, data, buf):
-    b = json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
-    b += b" " * (-len(b) % 4)
-    buf += bytes(-len(buf) % 4)
-    require(not path.exists(), "refuse to overwrite an existing GLB")
-    path.write_bytes(
-        struct.pack("<4sIIII", b"glTF", 2, 28 + len(b) + len(buf), len(b), 0x4E4F534A)
-        + b
-        + struct.pack("<II", len(buf), 0x004E4942)
-        + buf
-    )
-
-
-def write_glb(doc, path):
-    """glTF 2.0: per-mesh local palette indices expand into a shared skin; data is 4-byte aligned."""
-    nodes = []
-    roots, children, _ = skeleton(doc)
-    buf = bytearray()
-    views = []
-    access = []
-
-    def binary(rows, n, fmt, ctype, typ, lmm=False, target=None):
-        while len(buf) % 4:
-            buf.append(0)
-        start = len(buf)
-        for row in rows:
-            buf.extend(struct.pack("<" + fmt * n, *row))
-        view = {"buffer": 0, "byteOffset": start, "byteLength": len(buf) - start}
-        if target:
-            view["target"] = target
-        views.append(view)
-        acc = {"bufferView": len(views) - 1, "componentType": ctype, "count": len(rows), "type": typ}
-        if lmm:
-            acc.update(min=[min(a) for a in zip(*rows)], max=[max(a) for a in zip(*rows)])
-        access.append(acc)
-        return len(access) - 1
-
-    for i, b in enumerate(doc["bones"]):
-        node = {
-            "name": b["name"],
-            "translation": b.get("translation", [0, 0, 0]),
-            "rotation": unit(b.get("rotation", [0, 0, 0, 1])),
-            "scale": b.get("scale", [1, 1, 1]),
-        }
-        if children[i]:
-            node["children"] = children[i]
-        nodes.append(node)
-    primitives = pack_mesh_primitives(doc, binary)
-    require(primitives, "empty mesh")
-    ibm = binary([b["inverseBindMatrix"] for b in doc["bones"]], 16, "f", 5126, "MAT4")
-    anims = pack_animation_channels(doc, binary)
-    bone_count = len(nodes)
-    if len(roots) > 1:
-        parent = len(nodes)
-        nodes.append({"name": "SkinRoot", "children": roots})
-        roots = [parent]
-    mesh = len(nodes)
-    nodes.append({"name": "Preview", "mesh": 0, "skin": 0})
-    data = {
-        "asset": {"version": "2.0", "generator": "Kritika P6 interchange exporter"},
-        "scene": 0,
-        "scenes": [{"nodes": roots + [mesh]}],
-        "nodes": nodes,
-        "meshes": [{"primitives": primitives}],
-        "skins": [{"joints": list(range(bone_count)), "skeleton": roots[0], "inverseBindMatrices": ibm}],
-        "accessors": access,
-        "bufferViews": views,
-        "buffers": [{"byteLength": len(buf)}],
-    }
-    if anims:
-        data["animations"] = anims
-    write_glb_container(path, data, buf)
 
 
 def inventory(path):

@@ -106,6 +106,33 @@ class P6(unittest.TestCase):
                 native_output(src, root / "refused", raw, edits)
             self.assertFalse((root / "refused").exists())
 
+    def test_glb_bounds_match_stored_floats(self):
+        source = fixture()
+        for point in source["primitives"][0]["positions"]:
+            point[:] = [coordinate + shift for coordinate, shift in zip(point, (0.1, -0.3, 0.2))]
+        source["animations"][0]["tracks"][0]["times"] = [0.0, 0.1]
+        mesh, _, _ = audit(source)
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "decimal.glb"
+            write_glb(mesh, target)
+            contents = target.read_bytes()
+            with self.assertRaises((ValueError, FileExistsError)):
+                write_glb(mesh, target)
+            self.assertEqual(target.read_bytes(), contents)
+        metadata_length = struct.unpack_from("<I", contents, 12)[0]
+        metadata = json.loads(contents[20 : 20 + metadata_length])
+        binary = contents[28 + metadata_length :]
+        limits = [accessor for accessor in metadata["accessors"] if "min" in accessor]
+        self.assertEqual([accessor["type"] for accessor in limits], ["VEC3", "SCALAR"])
+        for accessor in limits:
+            view = metadata["bufferViews"][accessor["bufferView"]]
+            start = view["byteOffset"]
+            packed = binary[start : start + view["byteLength"]]
+            width = {"VEC3": 3, "SCALAR": 1}[accessor["type"]]
+            columns = list(zip(*struct.iter_unpack("<" + "f" * width, packed)))
+            self.assertEqual(accessor["min"], [min(column) for column in columns])
+            self.assertEqual(accessor["max"], [max(column) for column in columns])
+
     def test_bad_rig(self):
         for mut in (
             lambda j: j["bones"][0].update(parent=1),

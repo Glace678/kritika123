@@ -25,6 +25,8 @@
 | 桌面、手柄与触控：`cross_platform_runtimes/`、`tools/zenith_pad_command.py` | `fold` 校验目录映射，不直接修改游戏目录；`pad` 比较按压、释放、切页。Android 查看 `TouchController.java` 和 `DuelPad.java`。 | 先查坐标变换和页面焦点，再看指针取消、断开后释放。主机回放不是四系统真机验收。 |
 | 启动和管理：`kritika_test/tools/KritikaLauncher.cs`、`gm_app/KritikaGM.cs` | C# 5、.NET 4.0、x86 编译，逐项检查 PE 头、导入和桥导出；管理写测试只能指向新建的测试库。 | 查配置来源和工作目录；检查 `tools/zenith_install_tests/` 下的安装与回滚脚本时用隔离副本。用 `tools/find_zenith_cn_settlement.py` 清点授权资源候选，运行 `tools/test_find_zenith_cn_settlement.py`，不改玩家目录。 |
 
+Windows 手柄练习入口：单独运行时，将 `KRITIKA_SDL2_DLL` 设为与 Python 位数一致的[官方 SDL2](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.10) DLL 绝对路径；已随工具打包的 `tools/native/SDL2.dll` 可直接使用。Linux 保留系统 SDL2，不应让独立工具接管已在运行的游戏事件泵。在仓库根执行 `python tools/test_zenith_pad_sdl.py` 可用两个软件手柄验证按压、释放和拔出；该结果不是实体手柄、触屏或原游戏实测。
+
 ### 两端同时改时
 
 1. **先写对照表。** 一行一个真实输入，列明接口版本、字段宽度、单位、坐标系、无效值、更新时机。

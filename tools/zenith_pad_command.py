@@ -6,11 +6,9 @@
 from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 import json
-from pathlib import Path
 import sys
 
-from tempfile import TemporaryDirectory
-import os
+from common.new_output import new_output_path
 from zenith_pad_arguments import add_pad_command
 from zenith_pad_live_input import course_neutral_epoch, live
 from zenith_pad_presentation import (
@@ -352,14 +350,9 @@ def select_mode(args):
 
 def save_new_result(target, data):
     """Publish a new, complete local receipt. A failed write must not block a later retry."""
-    with TemporaryDirectory(prefix=".pad-output-", dir=target.parent) as scratch:
-        staged = Path(scratch) / "practice.json"
+    with new_output_path(target, ".pad-output-", "practice.json") as staged:
         with staged.open("x", encoding="utf-8") as stream:
             stream.write(data + "\n")
-        if os.name == "nt":
-            staged.rename(target)  # Win32 rename cannot replace an existing name.
-        else:
-            os.link(staged, target)  # Create-new publication on the same filesystem.
 
 
 def run(args):

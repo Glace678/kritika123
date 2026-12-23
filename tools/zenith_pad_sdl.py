@@ -1,10 +1,12 @@
-# 【模块职责】Linux 独立练习进程的 SDL2 手柄事件桥，只读指定设备，不抓键盘、不向其他窗口发送按键。
+# 【模块职责】Windows/Linux 独立练习进程的 SDL2 手柄事件桥，只读指定设备，不抓键盘、不向其他窗口发送按键。
 # 【上游入口与下游输出】显式打开本次选择的设备索引，启动后仅按实例编号取事件，返回标准轴和按键值。
 # 【线程模型与不变量】在主线程独占 SDL 事件泵。宿主已有 SDL 时直接调用翻译函数，不创建第二个事件泵。
 # 【安全修改指南（供人类与轻量 AI 阅读）】按官方 SDL2 事件布局解释；虚拟回归和物理手柄验收分开记录。
 
 from contextlib import contextmanager
 import ctypes as ct
+import os
+from pathlib import Path
 import struct
 import sys
 import threading
@@ -30,10 +32,23 @@ def bind(lib, name, result, *args):
     return endpoint
 
 
+def controller_library():
+    if sys.platform.startswith("linux"):
+        return ct.CDLL("libSDL2-2.0.so.0")
+    if sys.platform == "win32":
+        bundled = Path(__file__).resolve().parent / "native" / "SDL2.dll"
+        path = Path(os.environ.get("KRITIKA_SDL2_DLL", bundled))
+        if not path.is_absolute() or not path.is_file():
+            raise RuntimeError("set KRITIKA_SDL2_DLL to the absolute path of the matching official SDL2.dll")
+        # Resolve this copy's own dependencies and Windows system DLLs, not the working directory.
+        return ct.CDLL(str(path), winmode=0x00000100 | 0x00000800)
+    raise RuntimeError("standalone adapter requires Windows or Linux with SDL2")
+
+
 def api():
-    if not sys.platform.startswith("linux") or ct.sizeof(ct.c_void_p) not in (4, 8):
-        raise RuntimeError("standalone adapter requires Linux with SDL2")
-    lib = ct.CDLL("libSDL2-2.0.so.0")
+    if ct.sizeof(ct.c_void_p) not in (4, 8):
+        raise RuntimeError("unsupported SDL2 pointer size")
+    lib = controller_library()
     ptr, value, flags = ct.c_void_p, ct.c_int, ct.c_uint32
     version = (ct.c_uint8 * 3)()
     bind(lib, "GetVersion", None, ptr)(ct.byref(version))
