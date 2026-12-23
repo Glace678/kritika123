@@ -1,4 +1,4 @@
-# Read-only native display enumeration and windowed/fullscreen settings; no process is launched.
+﻿# Read-only native display enumeration and windowed/fullscreen settings; no process is launched.
 $native = @'
 using System;
 using System.Collections.Generic;

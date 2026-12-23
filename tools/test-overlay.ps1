@@ -93,7 +93,7 @@ function Test-FreshCheckout([string]$Source, [string]$Work) {
         'Fresh checkout rollback lost original bytes.'
     Verify ((Get-FileHash -LiteralPath $priorPatch).Hash -ceq $priorPatchHash) `
         'Patch config did not roll back byte-for-byte.'
-    foreach ($restored in @('kritika_test/diagnose-local-env.ps1', `
+    foreach ($restored in @('kritika_test/diagnose-local-env.ps1', 'kritika_test/offline-display.ps1', `
         'Resource/Common/Script/Formula/GetDisassembleFee.lua', 'kritika_test/profiles/balanced-144hz.xml', `
             'kritika_test/tools/build-native-launcher.ps1')) {
         Verify (![IO.File]::Exists((Join-Path $fixture $restored))) ('Fresh rollback left ' + $restored)
