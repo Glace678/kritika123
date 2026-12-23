@@ -4,7 +4,7 @@
 // 【复核】node tools/tests_p20/perf_display.mjs；真实 F9 另测。
 import assert from "node:assert/strict";
 import { Meter, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
-import { FrameGraph } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
+import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
 
 const pen = {
   draws: 0, points: [],
@@ -51,3 +51,51 @@ for (let i = 0; i < 452; i++) {
   }
 }
 console.log("frame graph: all x/y coordinates, scrolling/steady traces, and report-to-display equality pass");
+
+async function checkVisibilityAndReport() {
+  const nodes = new Map();
+  const element = () => ({
+    textContent: "", dataset: {}, replaceChildren() {}, setAttribute() {},
+    getContext() { return null; }
+  });
+  globalThis.document = {
+    hidden: false,
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id);
+    },
+    createTextNode: text => ({ data: text }),
+    addEventListener() {}
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  const pane = performanceHud({}, () => {});
+  pane.set(1);
+  pane.guard(true, 10, 15);
+  pane.set(0);
+  pane.set(1);
+  pane.m.draw(12_010, 1, { player_guard: true });
+  const afterPause = pane.m.current().guard_ack_state_to_canvas_submit_p50_ms;
+  document.hidden = true;
+  pane.guard(false, 12_011, 12_012);
+  document.hidden = false;
+  pane.m.draw(14_011, 1, { player_guard: false });
+  const afterHidden = pane.m.input.length;
+  pane.guard(true, 14_020, 14_022);
+  pane.m.draw(14_025, 1, { player_guard: true });
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    return { ok: true, json: async () => ({ samples: 1 }) };
+  };
+  await Promise.all([pane.report(), pane.report()]);
+  assert.deepEqual(
+    [afterPause, afterHidden, pane.m.input.chronological(), requests],
+    [null, 0, [5], 1],
+    "do not time hidden intervals or fetch the same in-flight report twice"
+  );
+  await pane.report();
+  assert.equal(requests, 2, "the next completed report can be refreshed normally");
+}
+await checkVisibilityAndReport();
+console.log("paused/hidden guard, next visible guard, single in-flight report and fresh report pass");

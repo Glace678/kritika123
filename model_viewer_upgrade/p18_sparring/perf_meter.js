@@ -233,6 +233,11 @@ export class Meter {
       this.armed = null;
     }
   }
+  pause() {
+    // A hidden or disabled HUD cannot witness the first matching visible canvas.
+    this.last = null;
+    this.armed = null;
+  }
   guardApplied(on, at, ack) {
     this.acks.push(ack - at);
     this.armed = { on, at };

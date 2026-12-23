@@ -154,6 +154,7 @@ class PerformanceHud {
     this.lastPaint = -Infinity;
     this.lastProbe = -Infinity;
     this.frozen = null;
+    this.pendingReport = null;
     this.observe = this.observe.bind(this);
     this.canvasFrame = this.canvasFrame.bind(this);
     this.bind();
@@ -167,7 +168,7 @@ class PerformanceHud {
     }
     const t = performance.now();
     this.paint(this.canvas, state);
-    if (this.level) {
+    if (this.level && !document.hidden) {
       const end = performance.now();
       this.m.draw(end, end - t, state);
     }
@@ -183,7 +184,7 @@ class PerformanceHud {
     }
   }
   guard(on, at, ack) {
-    if (this.level) {
+    if (this.level && !document.hidden) {
       this.m.guardApplied(on, at, ack);
     }
   }
@@ -268,14 +269,24 @@ class PerformanceHud {
     if (this.observer) {
       cancelAnimationFrame(this.observer);
     }
-    this.m.last = null;
+    if (!this.level || document.hidden) {
+      this.m.pause();
+    } else {
+      this.m.last = null;
+    }
     this.observer = 0;
     if (this.level && !document.hidden) {
       this.paintHud(performance.now());
       this.observer = requestAnimationFrame(this.observe);
     }
   }
-  async report() {
+  report() {
+    if (!this.pendingReport) {
+      this.pendingReport = this.refreshReport().finally(() => { this.pendingReport = null; });
+    }
+    return this.pendingReport;
+  }
+  async refreshReport() {
     try {
       const response = await fetch("owner-perf", {
         cache: "no-store",
