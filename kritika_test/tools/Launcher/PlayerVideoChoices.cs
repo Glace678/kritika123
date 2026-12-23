@@ -26,6 +26,15 @@ internal sealed class VideoChoice
         Values = values;
     }
 
+    internal bool IsPicture
+    {
+        get
+        {
+            return !IsVolume && Type != "launcher" && Key != "RefreshRateLock" &&
+                Key != "ForegroundMaxFrameRate" && Key != "BackgroundMaxFrameRate";
+        }
+    }
+
     internal static VideoChoice Volume(string key, string label)
     {
         return new VideoChoice(key, label, "float", true,
@@ -54,6 +63,18 @@ internal static class PlayerVideoChoices
         new VideoChoice("FXAAEnable", "快速抗锯齿", "uint32", "0", "1"),
         new VideoChoice("ShadowRendering", "阴影", "uint32", "0", "1"),
         new VideoChoice("BlurEffect", "模糊效果", "uint32", "0", "1"),
+        new VideoChoice("BackGlowEffect", "背光效果", "uint32", "0", "1"),
+        new VideoChoice("DofEffect", "景深", "uint32", "0", "1"),
+        new VideoChoice("DynamicLight", "动态光照", "uint32", "0", "1"),
+        new VideoChoice("ClimateEffect", "天气效果", "uint32", "0", "1"),
+        new VideoChoice("EnableOffScreenEffect", "屏幕外特效", "bool", "false", "true"),
+        new VideoChoice("BillboardRendering", "公告板渲染", "uint32", "0", "1"),
+        new VideoChoice("LightMapQuality", "光照贴图档位", "uint32", "0", "1", "2", "3"),
+        new VideoChoice("ObjectQuantity", "场景物体数量", "uint32", "0", "1", "2"),
+        new VideoChoice("RenderingDistance", "可视距离", "float",
+                        "580", "620", "720", "750", "760", "900", "920", "960", "1000"),
+        new VideoChoice("StarFilterQuality", "星光滤镜档位", "int32", "0", "1", "2", "3"),
+        new VideoChoice("BloomQuality", "泛光档位", "int32", "0", "1", "2", "3"),
         VideoChoice.Volume("MasterVolume", "总音量"),
         VideoChoice.Volume("EffectVolume", "音效音量"),
         VideoChoice.Volume("StreamVolume", "背景音量（流式）"),

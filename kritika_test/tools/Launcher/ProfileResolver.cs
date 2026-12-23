@@ -102,6 +102,14 @@ internal sealed partial class ProfileSettings
             throw new FormatException("XML 大小超限。");
         }
 
+        using (var file = File.OpenRead(path))
+        {
+            return ReadXml(file, limit);
+        }
+    }
+
+    private static XmlDocument ReadXml(Stream source, long limit)
+    {
         XmlReaderSettings settings = new XmlReaderSettings();
         settings.DtdProcessing = DtdProcessing.Prohibit;
         settings.XmlResolver = null;
@@ -109,12 +117,41 @@ internal sealed partial class ProfileSettings
         XmlDocument doc = new XmlDocument();
         doc.PreserveWhitespace = true;
         doc.XmlResolver = null;
-        using (XmlReader reader = XmlReader.Create(path, settings))
+        using (XmlReader reader = XmlReader.Create(source, settings))
         {
             doc.Load(reader);
         }
 
         return doc;
+    }
+
+    internal static XmlElement ReadPictureOptions(string root, string name)
+    {
+        string file = Path.Combine(root, "profiles", "p9", name + ".xml");
+        XmlElement spec;
+        if (File.Exists(file))
+        {
+            spec = ReadXml(file, 65536).DocumentElement;
+        }
+        else
+        {
+            string resource = "Kritika.Picture." + name;
+            using (Stream input = typeof(ProfileSettings).Assembly.GetManifestResourceStream(resource))
+            {
+                if (input == null)
+                {
+                    throw new FileNotFoundException("此安装缺少画质预设：" + name);
+                }
+                spec = ReadXml(input, 65536).DocumentElement;
+            }
+        }
+        if (spec == null || spec.Name != "KritikaProfile" || spec.GetAttribute("name") != name)
+        {
+            throw new FormatException("画质预设与名称不匹配。");
+        }
+        XmlElement options = RequiredChild(spec, "Option");
+        ValidateOption(options);
+        return options;
     }
 
     private static bool OneOf(string input, params string[] values)

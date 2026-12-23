@@ -53,14 +53,65 @@ internal sealed class PlayerOptionsProof
             doc.Load(Path.Combine(directory, profile));
             var option = doc.DocumentElement["Option"];
             string other = option["Audio"]["dopplerfactor"].OuterXml;
+            XmlElement volume = option["Audio"]["volume"];
+            bool hasAmbience = volume["AmbienceVolume"] != null;
             Need(Apply(option) && !Apply(option), "first application or repeat: " + profile);
             foreach (string name in names)
             {
-                Need(option["Audio"]["volume"][name].GetAttribute("value") == "0.5", name);
+                if (name == "AmbienceVolume" && !hasAmbience)
+                {
+                    Need(volume[name] == null, "unregistered stock ambience was created");
+                    continue;
+                }
+                Need(volume[name] != null && volume[name].GetAttribute("value") == "0.5", name);
             }
             Need(option["Audio"]["dopplerfactor"].OuterXml == other, "unrelated audio property");
             Need(option["ForegroundMaxFrameRate"].GetAttribute("value") == "144", "foreground FPS");
         }
+    }
+
+    private void PicturePresets(string originalRoot)
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+        Type picture = launcherAssembly.GetType("KritikaOfflineLauncher.PicturePreset", true);
+        var presets = (Array)picture.GetField("All", flags).GetValue(null);
+        Need(presets.Length == 4, "picture preset count");
+        var unique = new HashSet<string>();
+        foreach (object preset in presets)
+        {
+            string name = (string)picture.GetField("Name", flags).GetValue(preset);
+            var read = picture.GetMethod("Read", flags);
+            var installed = (Dictionary<string, string>)read.Invoke(preset, new object[] { originalRoot });
+            var portable = (Dictionary<string, string>)read.Invoke(preset, new object[] { root });
+            var original = new XmlDocument();
+            original.Load(Path.Combine(originalRoot, "profiles", "p9", name + ".xml"));
+            var controls = new SortedDictionary<string, string>();
+            foreach (XmlElement field in original.SelectNodes("/KritikaProfile/Option/*"))
+            {
+                if (field.Name == "RefreshRateLock" || field.Name.EndsWith("FrameRate"))
+                {
+                    continue;
+                }
+                string expected = field.GetAttribute("value");
+                Need(installed[field.Name] == expected && portable[field.Name] == expected, name + field.Name);
+                controls.Add(field.Name, expected);
+            }
+            Need(installed.Count == 16 && portable.Count == controls.Count, "graphics-only fields");
+            unique.Add(string.Join(";", new List<string>(controls.Values).ToArray()));
+            portable.Add("ForegroundMaxFrameRate", "165");
+            write.Invoke(null, new object[] { root, portable });
+            var stock = new XmlDocument();
+            stock.LoadXml("<Option><Custom type='uint32' value='17'/></Option>");
+            Need(Apply(stock.DocumentElement) && !Apply(stock.DocumentElement), "normal XML apply/repeat");
+            foreach (var pair in controls)
+            {
+                var expected = original.SelectSingleNode("/KritikaProfile/Option/" + pair.Key) as XmlElement;
+                Need(stock.DocumentElement[pair.Key].OuterXml == expected.OuterXml, "typed option: " + pair.Key);
+            }
+            Need(stock.DocumentElement["Custom"].GetAttribute("value") == "17", "unrelated data preserved");
+            Need(stock.DocumentElement["ForegroundMaxFrameRate"].GetAttribute("value") == "165", "frame cap");
+        }
+        Need(unique.Count == 4, "presets must actually differ");
     }
 
     private void MissingVolume()
@@ -105,8 +156,12 @@ internal sealed class PlayerOptionsProof
     {
         var proof = new PlayerOptionsProof(args[0], args[1]);
         proof.Profiles(args[2]);
+        if (args.Length == 4)
+        {
+            proof.PicturePresets(args[3]);
+        }
         proof.MissingVolume();
         proof.BaselineAndCommandLine(args[2]);
-        Console.WriteLine("PASS five volume channels in all three presets, repeat, unknown, absent, ambiguous, clean baseline and CLI order");
+        Console.WriteLine("PASS registered four/five volume channels in all three presets, repeat, unknown, absent, ambiguous, clean baseline and CLI order");
     }
 }

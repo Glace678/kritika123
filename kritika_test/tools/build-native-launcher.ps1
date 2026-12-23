@@ -26,6 +26,12 @@ try {
     if ([IO.File]::Exists($manifest)) {
         $flags += ('/win32manifest:' + $manifest)
     }
+    # Embed the same shipping XML; the portable settings entry may have no profiles directory.
+    $pictureNames = @('potato-512mb-720p-30fps', 'desktop-mid-120fps', 'desktop-high-144hz', 'desktop-ultra-240hz')
+    foreach ($name in $pictureNames) {
+        $profile = Join-Path $bin ('profiles/p9/' + $name + '.xml')
+        $flags += ('/resource:' + $profile + ',Kritika.Picture.' + $name)
+    }
     $flags += @('/out:' + $tmp) + $sources
     & $csc @flags
     if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($tmp)) {

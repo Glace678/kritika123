@@ -65,6 +65,7 @@ internal sealed class PlayerSettingsWindow : Form
         string audioNote;
         XmlElement options = ReadAudioOptions(root, out audioNote);
         openedChoices = PlayerVideoChoices.Read(root);
+        AddPicturePresets(video);
         foreach (var field in PlayerVideoChoices.Fields)
         {
             var target = field.IsVolume ? audio : video;
@@ -97,6 +98,46 @@ internal sealed class PlayerSettingsWindow : Form
         AcceptButton = save;
         CancelButton = cancel;
         Controls.Add(grid);
+    }
+
+    private void AddPicturePresets(TableLayoutPanel grid)
+    {
+        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        var status = new Label { AutoSize = true, MaximumSize = new Size(380, 0) };
+        status.Text = "画质预设只选画面项，不改帧率、音量和快捷键。";
+        foreach (PicturePreset preset in PicturePreset.All)
+        {
+            var button = new Button { Text = preset.Label, AutoSize = true, MinimumSize = new Size(44, 0) };
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.AccessibleName = "画质预设：" + preset.Label;
+            button.Click += delegate { ChoosePicturePreset(preset, status); };
+            buttons.Controls.Add(button);
+        }
+        grid.Controls.Add(buttons, 0, grid.RowCount++);
+        grid.SetColumnSpan(buttons, 2);
+        grid.Controls.Add(status, 0, grid.RowCount++);
+        grid.SetColumnSpan(status, 2);
+    }
+
+    private void ChoosePicturePreset(PicturePreset preset, Label status)
+    {
+        try
+        {
+            var values = preset.Read(root);
+            foreach (var field in PlayerVideoChoices.Fields)
+            {
+                string value;
+                if (values.TryGetValue(field.Key, out value))
+                {
+                    selectors[field.Key].SelectedIndex = Array.IndexOf(field.Values, value) + 1;
+                }
+            }
+            status.Text = "已选择“" + preset.Label + "”，保存后下次启动生效。";
+        }
+        catch (IOException error) { status.Text = error.Message; }
+        catch (UnauthorizedAccessException error) { status.Text = error.Message; }
+        catch (FormatException error) { status.Text = error.Message; }
+        catch (XmlException error) { status.Text = error.Message; }
     }
 
     private static TableLayoutPanel AddTab(TabControl tabs, string name)
@@ -147,6 +188,7 @@ internal sealed class PlayerSettingsWindow : Form
         int row = grid.RowCount++;
         var name = new Label { Text = field.Label, AutoSize = true, Anchor = AnchorStyles.Left };
         var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 184 };
+        box.AccessibleName = field.Label;
         box.Items.Add(Inherit);
         if (field.Key == PlayerVideoChoices.ShortcutKey)
         {
