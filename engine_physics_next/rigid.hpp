@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】改碰撞或缓存后运行 make check 及 tools/zenith_physics_tests/verify.py。
 #pragma once
 #include "math3.hpp"
+#include "rigid_broadphase.hpp"
 #include "surface_frame.hpp"
 #include "kritika_phys_next.h"
 #include <array>
@@ -17,152 +18,9 @@
 namespace body
 {
 using ultra::Motion;
-constexpr int B = KP_BODY_COUNT;
 using Translation = ultra::Rates<B>;
 constexpr float step = 1.f / 120.f;
 constexpr V radius{.155f, .155f, .155f};
-struct Box
-{
-    V lo, hi;
-    float area() const
-    {
-        V e = hi - lo;
-        return e.x * e.y + e.y * e.z + e.z * e.x;
-    }
-    Box join(Box b) const
-    {
-        return {low(lo, b.lo), high(hi, b.hi)};
-    }
-    bool meets(Box b) const
-    {
-        return lo.x <= b.hi.x && lo.y <= b.hi.y && lo.z <= b.hi.z && hi.x >= b.lo.x && hi.y >= b.lo.y &&
-               hi.z >= b.lo.z;
-    }
-};
-struct Node
-{
-    Box box;
-    int left = -1, right = -1, start = 0, end = 0;
-};
-struct Accel
-{
-    std::array<Box, B> boxes{};
-    std::array<int, B> order{};
-    std::vector<Node> nodes;
-    int build(int start, int end)
-    {
-        int index = static_cast<int>(nodes.size());
-        Box whole = boxes[order[start]];
-        for (int j = start + 1; j < end; ++j)
-        {
-            whole = whole.join(boxes[order[j]]);
-        }
-
-        nodes.push_back({whole, -1, -1, start, end});
-        if (end - start <= 4)
-        {
-            return index;
-        }
-
-        // Exact surface-area splits; build infrequently and refit swept bounds every tick.
-        int axis = 0, cut = (start + end) / 2;
-        float best = std::numeric_limits<float>::max();
-        std::vector<Box> suffix(end - start);
-        auto sort = [&](int a) {
-            std::sort(order.begin() + start, order.begin() + end, [&](int i, int j) {
-                float x = boxes[i].lo.axis(a), y = boxes[j].lo.axis(a);
-                return x == y ? i < j : x < y;
-            });
-        };
-        for (int a = 0; a < 3; ++a)
-        {
-            sort(a);
-            Box tail = boxes[order[end - 1]];
-            for (int i = end - 1; i > start; --i)
-            {
-                suffix[i - start] = tail = tail.join(boxes[order[i]]);
-            }
-
-            Box head = boxes[order[start]];
-            for (int i = start + 1; i < end; ++i)
-            {
-                head = head.join(boxes[order[i - 1]]);
-                float score = (i - start) * head.area() + (end - i) * suffix[i - start].area();
-                if (score < best)
-                {
-                    axis = a;
-                    cut = i;
-                    best = score;
-                }
-            }
-        }
-        sort(axis);
-        int left = build(start, cut), right = build(cut, end);
-        nodes[index].left = left;
-        nodes[index].right = right;
-        return index;
-    }
-    void refit()
-    {
-        for (auto it = nodes.rbegin(); it != nodes.rend(); ++it)
-        {
-            Node &n = *it;
-            if (n.left >= 0)
-            {
-                n.box = nodes[n.left].box.join(nodes[n.right].box);
-            }
-
-            else
-            {
-                n.box = boxes[order[n.start]];
-                for (int i = n.start + 1; i < n.end; ++i)
-                {
-                    n.box = n.box.join(boxes[order[i]]);
-                }
-            }
-        }
-    }
-    template <class F> void pairs(int first, int second, F &f) const
-    {
-        const Node &a = nodes[first];
-        const Node &b = nodes[second];
-        if (!a.box.meets(b.box))
-        {
-            return;
-        }
-
-        if (first == second && a.left >= 0)
-        {
-            pairs(a.left, a.left, f);
-            pairs(a.left, a.right, f);
-            pairs(a.right, a.right, f);
-        }
-        else if (a.left >= 0 && (b.left < 0 || a.end - a.start > b.end - b.start))
-        {
-            pairs(a.left, second, f);
-            pairs(a.right, second, f);
-        }
-        else if (b.left >= 0)
-        {
-            pairs(first, b.left, f);
-            pairs(first, b.right, f);
-        }
-        else
-        {
-            for (int i = a.start; i < a.end; ++i)
-            {
-                for (int j = first == second ? i + 1 : b.start; j < b.end; ++j)
-                {
-                    if (boxes[order[i]].meets(boxes[order[j]]))
-                    {
-                        f(order[i], order[j]);
-                    }
-                }
-            }
-        }
-    }
-};
-
 // 本帧重力先推进双精度速度，再把单步位移投影到旧的单精度位置。
 // 标量与两条 SIMD 路径在同一个表达式位置舍入，不能把量化结果写回速度。
 inline void scalar(float *position, double *rate, double gravity, int start = 0)

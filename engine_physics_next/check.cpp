@@ -4,12 +4,55 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】调整刚体算法后重编并运行 check 测试，不以编译代替执行。
 #include "rigid.hpp"
 #include <cassert>
+#include <bit>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 #include <array>
 #include <limits>
+static void checkBroadphase()
+{
+    body::Rigid room(true);
+    const auto &tree = room.tree;
+    int internal = 0, leaves = 0;
+    std::uint64_t topology = 1469598103934665603ULL;
+    auto record = [&](std::uint32_t value) {
+        topology ^= static_cast<std::uint32_t>(value);
+        topology *= 1099511628211ULL;
+    };
+    for (const auto &node : tree.nodes)
+    {
+        record(node.left);
+        record(node.right);
+        record(node.start);
+        record(node.end);
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            record(std::bit_cast<std::uint32_t>(node.box.lo.axis(axis)));
+            record(std::bit_cast<std::uint32_t>(node.box.hi.axis(axis)));
+        }
+        if (node.left >= 0)
+        {
+            ++internal;
+        }
+        else
+        {
+            ++leaves;
+        }
+    }
+    for (auto index : tree.order)
+    {
+        record(index);
+    }
+    assert(tree.nodes.size() == static_cast<std::size_t>(internal + leaves));
+    assert(internal + 1 == leaves && leaves > 1);
+    std::printf("broadphase internal=%d leaves=%d topology=%llu\\n", internal, leaves,
+                static_cast<unsigned long long>(topology));
+}
+
 int main()
 {
+    checkBroadphase();
     float cube[24], other[24], out[4];
     for (int i = 0; i < 8; ++i)
     {
