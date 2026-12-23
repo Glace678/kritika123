@@ -24,6 +24,17 @@ class DirectTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             translated("等级 70.1", "等级 70.10")
 
+    def test_decimal_percent_and_sign_stay_bound_to_the_same_effect(self):
+        original = "1.5% 2.5초"
+        valid = "持续 2.5 秒，提升 1.5%"
+        self.assertEqual(translated(original, valid), valid)
+        with self.assertRaisesRegex(ValueError, "Changed percentage"):
+            translated(original, "持续 1.5 秒，提升 2.5%")
+        with self.assertRaisesRegex(ValueError, "Changed percentage"):
+            translated("-2.5% 8초", "持续 8 秒，提升 2.5%")
+        self.assertEqual(translated("−2.5% 8초", "持续 8 秒，−2.5％"), "持续 8 秒，−2.5％")
+        self.assertEqual(translated("7-9% 5초", "7～9% 持续 5 秒"), "7～9% 持续 5 秒")
+
     def test_lists_are_not_thousands(self):
         self.assertEqual(translated("1,2 세트", "套装 1、2"), "套装 1、2")
         with self.assertRaises(ValueError):

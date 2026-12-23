@@ -104,6 +104,14 @@ def numbers(value):
     return sorted(re.findall(r"[0-9]+(?:\.[0-9]+)?", value))
 
 
+PERCENTAGE = re.compile(r"(?<![0-9.])([+\-−]?[0-9]+(?:\.[0-9]+)?)\s*[%％]")
+
+
+def percentages(value):
+    # Keep decimal precision and a negative sign; accept typographic equivalents across locales.
+    return [token.replace("−", "-").removeprefix("+") for token in PERCENTAGE.findall(value)]
+
+
 def pair(key, values):
     digest = sha256(key.encode("utf-8")).hexdigest()
     text = values.get(digest)
@@ -111,8 +119,8 @@ def pair(key, values):
         raise ValueError("Unsupported direct translation")
     if numbers(key) != numbers(text):
         raise ValueError("Numeric meaning drift")
-    original = re.findall(r"\d+%", key.replace("프로보상", "%"))
-    translated = re.findall(r"\d+%", text)
+    original = percentages(key.replace("프로보상", "%"))
+    translated = percentages(text)
     if original != translated:
         raise ValueError("Changed percentage")
     return text
