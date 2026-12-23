@@ -7,7 +7,8 @@ import { performanceHud } from "./perf_hud.js";
 const el = (id) => document.getElementById(id);
 const canvas = el("arena"),
   cues = new Cues(),
-  held = new Map();
+  held = new Map(),
+  guardSources = new Set();
 let room = null,
   enabled = false,
   sound = false,
@@ -155,7 +156,20 @@ function direction() {
   }
   input({ op: "walk", x: Math.sign(x), z: Math.sign(z) });
 }
+function guard(source, pressed) {
+  const wasPressed = guardSources.size > 0;
+  if (pressed) {
+    guardSources.add(source);
+  } else {
+    guardSources.delete(source);
+  }
+  const isPressed = guardSources.size > 0;
+  if (wasPressed !== isPressed) {
+    input({ op: "guard", on: isPressed });
+  }
+}
 function release() {
+  guardSources.clear();
   if (!room) {
     return;
   }
@@ -172,6 +186,7 @@ function begin() {
   started = false;
   room = null;
   held.clear();
+  guardSources.clear();
   lastCue = "";
   cues.reset();
   delete canvas.dataset.lastOutcome;
@@ -230,12 +245,8 @@ function manual() {
   }
   tapButton(
     el("guard"),
-    () => input({ op: "guard", on: true }),
-    (_id, count) => {
-      if (!count) {
-        input({ op: "guard", on: false });
-      }
-    }
+    (id) => guard("pointer:" + id, true),
+    (id) => guard("pointer:" + id, false)
   );
   el("left").onclick = () => input({ op: "dodge", side: "left" });
   el("right").onclick = () => input({ op: "dodge", side: "right" });
@@ -250,12 +261,19 @@ function counter() {
   input({ op: "counter", serial: marked ? marked.serial : 1 });
 }
 function keyboard(e, isDown) {
-  if (!room || /SELECT|INPUT|TEXTAREA/.test(e.target.tagName)) {
+  if (!room) {
     return;
   }
   const code = e.code;
+  const editing = /^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable;
+  const ownedRelease = !isDown && (held.has(code) || (code === "KeyG" && guardSources.has("keyboard")));
+  if (editing && !ownedRelease) {
+    return;
+  }
   if (arrows[code]) {
-    e.preventDefault();
+    if (!editing) {
+      e.preventDefault();
+    }
     if (e.repeat) {
       return;
     }
@@ -270,12 +288,14 @@ function keyboard(e, isDown) {
   if (!["KeyG", "KeyQ", "KeyE", "Space"].includes(code)) {
     return;
   }
-  e.preventDefault();
+  if (!editing) {
+    e.preventDefault();
+  }
   if (e.repeat) {
     return;
   }
   if (code === "KeyG") {
-    input({ op: "guard", on: isDown });
+    guard("keyboard", isDown);
     return;
   }
   if (!isDown) {

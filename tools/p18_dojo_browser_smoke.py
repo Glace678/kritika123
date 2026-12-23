@@ -7,7 +7,6 @@
 import argparse
 import io
 from PIL import Image
-import signal
 from contextlib import contextmanager
 import hashlib
 import json
@@ -24,7 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def snapshot_colors(page, path):
-    blob = page.locator("#arena").screenshot(timeout=1500)
+    canvas = page.locator("#arena")
+    bounds = canvas.bounding_box()
+    size = canvas.evaluate("(node) => [node.width, node.height, innerHeight]")
+    if bounds is None or bounds["width"] != size[0] or bounds["height"] != size[1]:
+        raise ValueError("exact colour evidence requires a visible one-to-one canvas")
+    if bounds["y"] < 0 or bounds["y"] + bounds["height"] > size[2]:
+        raise ValueError("canvas must be visible before the short warning starts")
+    # A locator screenshot scrolls an off-screen canvas and can miss the real warning.
+    blob = page.screenshot(clip=bounds, timeout=1500)
     with Image.open(io.BytesIO(blob)) as frame:
         pixels = {rgb: n for n, rgb in frame.convert("RGB").getcolors(frame.width * frame.height)}
     stock = {"gold": (245, 209, 123), "teal": (136, 215, 197), "peach": (230, 177, 141)}
@@ -57,13 +64,15 @@ def workshop(args):
         str(args.index),
         args.index_sha256,
     ]
-    en = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
+    en = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
     p = subprocess.Popen(
-        [sys.executable, "-u", str(script), "--port", "0", "--p18-dojo", *extra],
+        [sys.executable, "-u", str(script), "--port", "0", "--stop-on-stdin-eof", "--p18-dojo", *extra],
         env=en,
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf8",
     )
     try:
         for line in p.stdout:
@@ -74,9 +83,9 @@ def workshop(args):
             raise ValueError("practice workshop did not start")
         yield hit.group(1)
     finally:
-        p.send_signal(signal.SIGINT if os.name == "posix" else signal.SIGTERM)
+        p.stdin.close()
         try:
-            p.wait(timeout=2)
+            p.wait(timeout=8)
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
@@ -109,6 +118,63 @@ def live_signals(page, args):
         "keyboard_changed_server_z": value,
         "browser_chimes_scheduled": int(page.locator("#arena").get_attribute("data-chimes")),
     }
+
+
+def room_after_ticks(page, origin, ticks=5):
+    def view():
+        reply = page.request.get(origin + "/zenith/sparring/state")
+        assert reply.ok
+        return reply.json()["room"]
+
+    first = view()
+    target = first["tick"] + ticks
+    deadline = monotonic() + 3
+    while monotonic() < deadline:
+        page.wait_for_timeout(35)
+        room = view()
+        if room["tick"] >= target:
+            return room
+    raise ValueError("Java practice clock did not reach the requested observation tick")
+
+
+def input_sources(page, origin):
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator('#arena[data-level="10"][data-mode="STOCK_OBSERVE"]').wait_for()
+    page.keyboard.down("g")
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    button = page.locator("#guard")
+    button.hover()
+    page.mouse.down()
+    page.mouse.up()
+    key_survived = room_after_ticks(page, origin)["player_guard"]
+    page.keyboard.up("g")
+    page.locator('#arena[data-player-guard="false"]').wait_for()
+    page.mouse.down()
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    page.keyboard.down("g")
+    page.keyboard.up("g")
+    pointer_survived = room_after_ticks(page, origin)["player_guard"]
+    page.mouse.up()
+    page.locator('#arena[data-player-guard="false"]').wait_for()
+    page.locator("#begin").focus()
+    page.keyboard.down("g")
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    page.locator("#level").focus()
+    page.keyboard.up("g")
+    guard_released = not room_after_ticks(page, origin)["player_guard"]
+    page.locator("#begin").focus()
+    start = room_after_ticks(page, origin)["player_position"][0]
+    page.keyboard.down("d")
+    numeric(page, "data-player-x", lambda x: x > start + 0.1)
+    page.locator("#level").focus()
+    page.keyboard.up("d")
+    first = room_after_ticks(page, origin)["player_position"][0]
+    second = room_after_ticks(page, origin)["player_position"][0]
+    return dict(key_survived_pointer_up=key_survived, pointer_survived_key_up=pointer_survived,
+                guard_released_in_form=guard_released, walk_stopped_in_form=first == second,
+                authoritative_x_after_release=[first, second])
 
 
 def stock_and_clock(page, origin):
@@ -156,7 +222,7 @@ def proof(args, origin):
 
 
 def drive(browser, args, origin):
-    page = browser.new_page(viewport={"width": 990, "height": 730})
+    page = browser.new_page(viewport={"width": 874, "height": 1160})
     page.set_default_timeout(3700)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -168,12 +234,15 @@ def drive(browser, args, origin):
     page.locator('a[href="/zenith/sparring/"]').click()
     page.locator("#begin:not([disabled])").wait_for()
     first = live_signals(page, args)
+    inputs = input_sources(page, origin)
+    assert all(value is True for name, value in inputs.items() if name != "authoritative_x_after_release"), inputs
     second = stock_and_clock(page, origin)
     assert not errors
     return {
         "browser": browser.version,
         "scope": "real loopback Chromium and Java; no physical audio or game",
         **first,
+        "input_sources": inputs,
         **second,
         "page_errors": errors,
         "canvas_png_sha256": hashlib.sha256(args.png.read_bytes()).hexdigest(),
