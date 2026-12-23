@@ -18,6 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
     Context, NARROW_STRING_FIELDS, SBF4_MAGIC, field_for, mirror_radius,
     number_field, parse_xml, sbf4_hash, string_encoding, version,
@@ -179,10 +180,10 @@ def compile_proof(src: Path, dst: Path) -> dict:
     binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
 
     def verify(actual):
-        review = Counter()
+        review = SourceReview()
         verify_bytes(raw, actual, is_action=is_action, source_review=review)
         if review:
-            raise ValueError(f"numeric source needs native evidence: {dict(sorted(review.items()))}")
+            raise UnresolvedSourceContract(review)
 
     checksum = write_and_verify(dst, binary, verify)
     return {
@@ -233,6 +234,9 @@ def compile_job(paths):
     src, dst = paths
     try:
         return compile_proof(src, dst)
+    except UnresolvedSourceContract as error:
+        return {"status": "failed", "reason": str(error), "source_contract": error.issues,
+                "source_field_examples": error.examples}
     except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
         return {"status": "failed", "reason": str(error)}
 

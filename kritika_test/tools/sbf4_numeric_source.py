@@ -2,6 +2,7 @@
 # 【上游入口与下游输出】回读器交入声明、原始词元和实际数值；只返回不含商业数据的原因名。
 # 【线程模型与不变量】逐叶纯函数，不改原 XML 或旧热包，不能用“两个解析器同样取错”证明无损。
 # 【安全修改指南】放行非标准输入前需另有原生读值证据；失败不是擅改配置或发明默认值的许可。
+from collections import Counter
 from decimal import Decimal
 import re
 
@@ -57,3 +58,28 @@ def vector_issue(kind, text, actual):
         if issue:
             return issue
     return None
+
+class SourceReview(Counter):
+    """Count every issue, retaining only bounded schema locations, never the original scalar text."""
+
+    def __init__(self):
+        super().__init__()
+        self.examples = []
+        self.seen = set()
+
+    def locate(self, issue, scope, tag, kind, occurrence):
+        marker = (issue, scope.parent_tag, scope.parent_type, tag, kind)
+        if len(self.examples) >= 12 or marker in self.seen:
+            return
+        self.seen.add(marker)
+        self.examples.append({
+            "issue": issue, "parent": scope.parent_tag, "parent_type": scope.parent_type,
+            "field": tag, "type": kind, "child_ordinal_1based": occurrence,
+        })
+
+
+class UnresolvedSourceContract(ValueError):
+    def __init__(self, review):
+        self.issues = dict(sorted(review.items()))
+        self.examples = review.examples
+        super().__init__(f"numeric source needs native evidence: {self.issues}")

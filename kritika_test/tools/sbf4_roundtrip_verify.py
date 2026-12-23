@@ -17,7 +17,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
-from sbf4_numeric_source import numeric_issue
+from sbf4_numeric_source import SourceReview, numeric_issue
 from sbf4_schema import (
     Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
     parse_xml, string_encoding, version,
@@ -124,7 +124,7 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
     names: dict[int, str] = {}
     next_child = 0
     mirrored = mirror_radius(element, scope)
-    for child in element:
+    for ordinal, child in enumerate(element, 1):
         field = field_for(child, scope)
         key = hash_name(child.tag)
         if names.setdefault(key, child.tag) != child.tag:
@@ -132,7 +132,9 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
         copies = 2 if mirrored and field.is_leaf() and child.tag == "Radius" else 1
         consume_slot(index, consumed, key, next_child, payload.offset, copies)
         if field.is_leaf():
-            check_leaf(payload, field.kind, field.value, review)
+            issue = check_leaf(payload, field.kind, field.value, review)
+            if issue and isinstance(review, SourceReview):
+                review.locate(issue, scope, child.tag, field.kind, ordinal)
         else:
             check_child(index, payload, child, field.kind, next_child, scope, review)
             next_child += 1
@@ -170,7 +172,7 @@ def check_child(
     check_tree(element, scope.inside(element.tag, kind), index.children[pointer], payload, review)
 
 
-def check_leaf(cursor: Cursor, kind: str, value: str, review) -> None:
+def check_leaf(cursor: Cursor, kind: str, value: str, review) -> str | None:
     numeric = number_field(kind, value)
     if numeric is None:
         check_string(cursor, kind, value)
@@ -180,6 +182,7 @@ def check_leaf(cursor: Cursor, kind: str, value: str, review) -> None:
     actual = cursor.read(shape)
     if not finite_values(values) or not finite_values(actual):
         raise InvalidSbf4(f"nonfinite number ending at byte {cursor.offset}")
+    issue = None
     if review is not None:
         issue = numeric_issue(kind, value, actual)
         if issue:
@@ -187,6 +190,7 @@ def check_leaf(cursor: Cursor, kind: str, value: str, review) -> None:
     expect = shape.unpack(shape.pack(*values))
     if actual != expect or zero_signs(actual) != zero_signs(expect):
         raise InvalidSbf4(f"numeric value differs at byte {cursor.offset - shape.size}")
+    return issue
 
 
 def zero_signs(values: tuple) -> tuple:
@@ -220,7 +224,7 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
 
 def proof(source: Path, binary: Path) -> dict:
     raw, output = source.read_bytes(), binary.read_bytes()
-    issues = Counter()
+    issues = SourceReview()
     verify_bytes(raw, output, is_action=action_path(source.resolve()), source_review=issues)
     if issues:
         raise InvalidSbf4(f"numeric source needs native evidence: {dict(sorted(issues.items()))}")
