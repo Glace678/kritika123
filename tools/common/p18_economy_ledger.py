@@ -28,8 +28,10 @@ def order_book(wallets, stock, day, good, catalog):
     return sorted(sell), sorted(buy, reverse=True)
 
 
-def trade(wallets, stock, day, good, catalog, net):
+def trade(wallets, stock, day, good, catalog, net, before_match=None):
     sells, buys = order_book(wallets, stock, day, good, catalog)
+    if before_match is not None:
+        before_match(day, good, catalog, sells, buys, wallets)
     spends = []
     for (ask, owner), (bid, customer) in zip(sells, buys):
         if ask > bid:

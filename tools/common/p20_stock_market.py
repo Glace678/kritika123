@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
-from .p20_trade_coverage import coverage, write_prices
+from .p20_trade_coverage import book_coverage, coverage, observe_book, write_books, write_prices
 
 FLOWS = ("quest", "clear", "resale", "purchase", "repair", "enhance", "salvage")
 ACTOR_HEADER = ("day", "actor", "opening", *FLOWS, "net_market", "closing", "material_units")
@@ -107,9 +107,10 @@ def daily_postings(state, day):
     return details, cash, units
 
 
-def exchange(wallets, bags, day, anchors, previous):
+def exchange(wallets, bags, day, anchors, previous, before_match=None):
     transfers = [0] * len(wallets)
-    deals = [trade(wallets, bags, day, k, anchor, transfers) for k, anchor in enumerate(anchors)]
+    deals = [trade(wallets, bags, day, kind, anchor, transfers, before_match)
+             for kind, anchor in enumerate(anchors)]
     prices = [sum(d) / len(d) if d else prev for d, prev in zip(deals, previous, strict=True)]
     return transfers, prices, tuple(map(len, deals))
 
@@ -130,7 +131,7 @@ def check_trade_basket(cfg):
             raise ValueError("绑定、未知绑定或缺少物品定义的商品不能进入玩家交易篮子")
 
 
-def run_market(cfg, days, actor_out, observed, actors=AGENTS):
+def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None):
     check_trade_basket(cfg)
     if actors not in (AGENTS, 500):
         raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
@@ -146,7 +147,7 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS):
         detail, money, stock_delta = daily_postings(
             (cfg, opening, wallets, bags, gear, mats, quests), day
         )
-        net, prices, volumes = exchange(wallets, bags, day, anchors, previous)
+        net, prices, volumes = exchange(wallets, bags, day, anchors, previous, before_match)
         observed.append((day, *prices, *volumes))
         reconcile(opening, wallets, money, net)
         if totals(bags) != tuple(a + b for a, b in zip(inventory, stock_delta, strict=True)):
@@ -175,11 +176,12 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS):
     return daily
 
 
-def report(rows, observed, actors=AGENTS):
+def report(rows, observed, actors=AGENTS, books=()):
     cpi = [r[10] for r in rows]
     return dict(
         days=len(rows),
         price_coverage=coverage(observed, WEIGHTS),
+        order_book_coverage=book_coverage(books),
         actors=actors,
         actor_days=len(rows) * actors,
         cpi_low=min(cpi),
@@ -195,11 +197,15 @@ def report(rows, observed, actors=AGENTS):
 
 
 def write_rows(directory, cfg, days, actors):
-    observed = []
+    observed, books = [], []
+
+    def record(*quotes):
+        books.append(observe_book(*quotes))
+
     with (directory / "actors.csv").open("x", newline="", encoding="utf-8") as writer:
         output = csv.writer(writer)
         output.writerow(ACTOR_HEADER)
-        rows = run_market(cfg, days, output, observed, actors)
+        rows = run_market(cfg, days, output, observed, actors, record)
     with (directory / "daily.csv").open("x", newline="", encoding="utf-8") as writer:
         daily = csv.writer(writer)
         daily.writerow(
@@ -219,7 +225,8 @@ def write_rows(directory, cfg, days, actors):
         )
         daily.writerows(rows)
     write_prices(directory / "prices.csv", observed)
-    return rows, observed
+    write_books(directory / "order_books.csv", books)
+    return rows, observed, books
 
 
 def command_run(args):
@@ -231,15 +238,15 @@ def command_run(args):
     with TemporaryDirectory(dir=args.output.parent) as tmp:
         staged = Path(tmp) / "ledger"
         staged.mkdir()
-        rows, observed = write_rows(staged, cfg, args.days, actors)
+        rows, observed, books = write_rows(staged, cfg, args.days, actors)
         # 完整写出所有账本后只发布到专属新目录，不覆盖旧目录。
         args.output.mkdir()
-        for filename in ("actors.csv", "daily.csv", "prices.csv"):
+        for filename in ("actors.csv", "daily.csv", "prices.csv", "order_books.csv"):
             (staged / filename).rename(args.output / filename)
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
-        "first_365": report(rows[:365], observed[:365], actors),
-        "full": report(rows, observed, actors),
+        "first_365": report(rows[:365], observed[:365], actors, [row for row in books if row.day <= 365]),
+        "full": report(rows, observed, actors, books),
         "scope": (
             "单机合成角色；一天一次 A 评定、明示纯金币商品、每种武器固定档报价。"
             "普通怪掉金未硬接关卡，强化只记尝试费，材料不折现；不代表实服通胀。"

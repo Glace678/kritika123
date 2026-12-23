@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p20_stock_market import command_run
-from common.p20_trade_coverage import coverage
+from common.p20_trade_coverage import coverage, observe_book
 
 
 def fixture():
@@ -87,8 +87,23 @@ def reject_unverified_trades(root, inputs):
             raise AssertionError(f"unverified or duplicate tradable good was accepted: {condition}")
 
 
+def verify_order_books():
+    # day 2, first good: seats 0 and 2 can buy. An expensive seller's cash isn't buyer demand.
+    money = [11, 1000, 9, 800]
+    sales = [(12, 1), (13, 3)]
+    assert observe_book(2, 0, 10, [], [(9, 2)], money).outcome == "no_sellers"
+    short = observe_book(2, 0, 10, sales, [(11, 0), (9, 2)], money)
+    assert (short.eligible_buyers, short.richest_eligible_wallet, short.outcome) == (2, 11, "wallets_below_lowest_ask")
+    money[0] = 30
+    gap = observe_book(2, 0, 10, sales, [(10, 0)], money)
+    assert gap.outcome == "bids_below_lowest_ask" and gap.buyers_affording_lowest_ask == 1
+    assert observe_book(2, 0, 10, sales, [], money).outcome == "no_positive_bid"
+    assert observe_book(2, 0, 10, sales, [(12, 0)], money).outcome == "crossed"
+
+
 def main():
     verify_coverage()
+    verify_order_books()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         inputs = root / "data.json"
@@ -97,7 +112,7 @@ def main():
         for days in (365, 730):
             result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
             assert result["full"]["days_with_trade_per_commodity"][-1] == 0
-        for name in ("actors.csv", "daily.csv"):
+        for name in ("actors.csv", "daily.csv", "prices.csv", "order_books.csv"):
             assert (root / "730" / name).read_bytes().startswith((root / "365" / name).read_bytes())
         verify(root / "730" / "actors.csv")
         stress = command_run(SimpleNamespace(inputs=inputs, output=root / "large", days=365, actors=500))
