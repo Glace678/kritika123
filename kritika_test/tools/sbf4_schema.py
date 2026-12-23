@@ -4,7 +4,9 @@
 # 【安全修改指南】保留原 Action/Params 窄串与镜像 Radius，未知类型先核对原生读取证据。
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import lru_cache
 import math
 import re
@@ -143,12 +145,88 @@ class Field:
         return self.value is not None
 
 
-def parse_xml(raw: bytes) -> ET.Element:
+TOKEN = re.compile(
+    r"<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>"
+    r"|<[A-Za-z_:][^<>\"']*(?:(?:\"[^\"]*\"|'[^']*')[^<>\"']*)*>"
+)
+TEXT_LEAF = re.compile(
+    r'''<(?P<tag>Caution|Desc)\s+type="wstring"\s+value="(?P<value>[^"]*)"\s*/>'''
+)
+BR = re.compile(r"<br[ \t]*/?>")
+XML_SPACE = re.compile(r"[ \t\r\n]*")
+
+
+def text_breaks(token):
+    leaf = TEXT_LEAF.fullmatch(token)
+    if not leaf:
+        return token, 0
+    value = leaf["value"]
+    fixed, count = BR.subn(lambda m: "&lt;" + m[0][1:-1] + "&gt;", value)
+    if "<" in fixed or not count:
+        return token, 0
+    return token[:leaf.start("value")] + fixed + token[leaf.end("value"):], count
+
+
+def adapt_markup(token, counts):
+    if token.startswith("<!--"):
+        body = token[4:-3]
+        plain = body.replace("<!--", "")
+        if "--" in body and "<" not in plain and ">" not in plain:
+            counts["decorative_comment"] += 1
+            return "<!-- -->"
+    if token.startswith(("<Desc", "<Caution")):
+        fixed, count = text_breaks(token)
+        if count:
+            counts["literal_text_break"] += count
+        return fixed
+    return token
+
+
+def after_leading_comments(text):
+    pos = 0
+    count = 0
+    while True:
+        pos = XML_SPACE.match(text, pos).end()
+        if not text.startswith("<!--", pos):
+            break
+        close = text.find("-->", pos + 4)
+        if close < 0 or "--" in text[pos + 4:close]:
+            return 0
+        pos = close + 3
+        count += 1
+    return pos if count else 0
+
+
+DECL = re.compile(r"""<\?xml\s+version=(["'])1\.0\1(?:\s+encoding=(["'])[A-Za-z][A-Za-z0-9_.-]*\2)?\s*\?>""")
+
+
+def normalize_legacy_markup(text, counts):
+    if "<!DOCTYPE" in text:
+        return text
+    start = after_leading_comments(text)
+    decl = DECL.match(text, start) if start else None
+    if decl:
+        text = text[:start] + text[decl.end():]
+        counts["declaration_after_comments"] += 1
+    return TOKEN.sub(lambda m: adapt_markup(m[0], counts), text)
+
+
+def parse_xml(raw: bytes, normalized=None) -> ET.Element:
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         text = raw.decode("utf-16")
     else:
         text = raw.decode("utf-8-sig")
-    root = ET.fromstring(XML_DECLARATION.sub("", text, count=1))
+    text = XML_DECLARATION.sub("", text, count=1)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        counts = Counter()
+        fixed = normalize_legacy_markup(text, counts)
+        if not counts:
+            raise
+        root = ET.fromstring(fixed)
+        if normalized is not None:
+            normalized.update(counts)
     restore_declared_peers(root, UNTYPED_LEAF_MAP)
     return root
 
@@ -269,7 +347,7 @@ def as_int(text: str) -> int:
     if DECIMAL_INTEGER.fullmatch(value):
         return int(value, 10)
     if SIGNED_DECIMAL.fullmatch(value):
-        return int(float(value.rstrip("fF")))
+        return int(Decimal(value.rstrip("fF")))
     try:
         return int(value, 0)
     except ValueError:

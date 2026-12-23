@@ -10,6 +10,32 @@ SCALARS = frozenset("""
 """.split())
 
 
+# Explicit declarations from the same two original classes with no version attribute.
+# Projectile.TimeToLive: 16,684 authored uint32 values in 424 files, no conflicting kind.
+# IncreaseStatus.Value: 5,949 authored float values in 21 valid files; 965 independently
+# well-formed records in a malformed file agree. The malformed file is NOT accepted.
+CATALOG_FIELDS = {
+    ("Apple::Sdb::Projectile", "", "TimeToLive"): "uint32",
+    ("Apple::IncreaseStatus", "", "Value"): "float",
+}
+
+
+def contract_for(ancestors, label):
+    _, parent, version = ancestors[-1]
+    return parent, version, label
+
+
+def choose_kind(key, kinds, conflicts):
+    ancestors, label = key
+    contract = contract_for(ancestors, label)
+    fixed = CATALOG_FIELDS.get(contract)
+    if fixed and contract not in conflicts and all(kind == fixed for kind in kinds):
+        return fixed
+    if len(kinds) >= 2 and kinds[0] in SCALARS and all(kind == kinds[0] for kind in kinds):
+        return kinds[0]
+    return None
+
+
 def elements(parent, ancestry):
     for child in parent:
         yield ancestry, child
@@ -29,7 +55,12 @@ def restore_declared_peers(root, preserved_labels=()):
         if any("::" in entry[1] for entry in ancestors):
             missing[(ancestors, node.tag)].append(node)
     observations = defaultdict(list)
+    conflicts = set()
     for ancestors, node in elements(root, origin):
+        contract = contract_for(ancestors, node.tag)
+        fixed = CATALOG_FIELDS.get(contract)
+        if fixed and (len(node) or node.get("value") is None or node.get("type") not in (None, "", fixed)):
+            conflicts.add(contract)
         key = ancestors, node.tag
         if key not in missing:
             continue
@@ -39,10 +70,10 @@ def restore_declared_peers(root, preserved_labels=()):
             observations[key].append(node.get("type"))
     count = 0
     for key, nodes in missing.items():
-        declared = observations[key]
-        if len(declared) < 2 or declared[0] not in SCALARS or any(kind != declared[0] for kind in declared):
+        kind = choose_kind(key, observations[key], conflicts)
+        if not kind:
             continue
         for node in nodes:
-            node.set("type", declared[0])
+            node.set("type", kind)
         count += len(nodes)
     return count

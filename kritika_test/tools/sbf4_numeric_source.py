@@ -12,7 +12,7 @@ BASE = re.compile(r"[+-]?0(?:[xX][0-9a-fA-F]+|[bB][01]+|[oO][0-7]+)")
 
 
 def float_text(text):
-    number = text[:-1] if text[-1:] in ("f", "F") else text
+    number = text[:-1].rstrip(" \t") if text[-1:] in ("f", "F") else text
     return DEC.fullmatch(number) is not None
 
 

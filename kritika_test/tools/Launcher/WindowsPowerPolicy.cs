@@ -149,8 +149,19 @@ internal static partial class NativeMethods
                 return true;
             }
         }
-        catch
+        catch (IOException)
         {
+            FallbackJournal.Observe(FallbackKind.Capability);
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.Capability);
+            return false;
+        }
+        catch (System.Security.SecurityException)
+        {
+            FallbackJournal.Observe(FallbackKind.Capability);
             return false;
         }
     }

@@ -51,8 +51,14 @@ internal static partial class Program
                        ? mode.dmDisplayFrequency
                        : 0;
         }
-        catch
+        catch (TypeLoadException)
         {
+            FallbackJournal.Observe(FallbackKind.Display);
+            return 0;
+        }
+        catch (ExternalException)
+        {
+            FallbackJournal.Observe(FallbackKind.Display);
             return 0;
         }
     }

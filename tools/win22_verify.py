@@ -217,7 +217,8 @@ def catalog(r):
     whole = r.step(
         "W07",
         "compile-all-xml",
-        r.python(tool / "compile_sbf4.py", "--batch", "--all-xml", r.catalog, r.out / "overlay"),
+        r.python(tool / "compile_sbf4.py", "--batch", "--all-xml", "--receipt",
+                 r.out / "sbf4-file-receipt.json", r.catalog, r.out / "overlay"),
         7200,
     )
     verified = False

@@ -44,5 +44,89 @@ def test():
     print("SBF4: same-file typed siblings match byte-for-byte; ambiguous and mixed shapes refused")
 
 
+from collections import Counter
+from hashlib import sha256
+import json
+import subprocess
+import tempfile
+import unittest
+from xml.etree import ElementTree as ET
+from compile_sbf4 import persisted_bytes
+from sbf4_schema import parse_xml
+TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
+
+
+class CatalogEvidence(unittest.TestCase):
+    def test_lexical_forms_match_independent_canonical_documents(self):
+        expected = b'<root><Caution type="wstring" value="a&lt;br /&gt;b"/></root>'
+        authored = [
+            (b'<!-- setup -->\n<?xml version="1.0" encoding="utf-8"?>' + expected, "declaration_after_comments"),
+            (expected.replace(b"<root>", b"<root><!--------- note ------->"), "decorative_comment"),
+            (expected.replace(b"<root>", b"<root><!-- <!-- note -->"), "decorative_comment"),
+            (expected.replace(b"&lt;br /&gt;", b"<br />"), "literal_text_break"),
+        ]
+        for source, reason in authored:
+            with self.subTest(reason=reason):
+                counts = Counter()
+                tree = parse_xml(source, counts)
+                self.assertEqual(tree[0].get("value"), "a<br />b")
+                self.assertEqual(counts, {reason: 1})
+                self.assertEqual(compile_xml_bytes(source), compile_xml_bytes(expected))
+
+    def test_catalog_contract_is_scoped_by_field_class_version_and_local_evidence(self):
+        value = b'<TimeToLive value="40"/>'
+        known = b'<root><item type="Apple::Sdb::Projectile">' + value + b'</item></root>'
+        explicit = known.replace(value, b'<TimeToLive type="uint32" value="40"/>')
+        self.assertEqual(compile_xml_bytes(known), compile_xml_bytes(explicit))
+        for bad in (known.replace(b'Projectile"', b'Projectile" version="(1,0)"'),
+                    known.replace(b'Projectile', b'Other'), known.replace(b'TimeToLive', b'OtherField'),
+                    known.replace(b'</root>', b'<item type="Apple::Sdb::Projectile">'
+                                  b'<TimeToLive type="wstring" value="40"/></item></root>')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                compile_xml_bytes(bad)
+
+    def test_never_repairs_data_markup_or_ambiguous_element_boundaries(self):
+        for sample in (
+            b'<root><Desc type="wstring" value="a<other>b"/></root>',
+            b'<root><Desc type="uint" value="a<br>b"/></root>',
+            b'<root><Id type="wstring" value="<br>"/></root>',
+            b'<root><x/> <<!--comment--></root>',
+            b'<root/> <another/>',
+            b'<root><!-- <element> -- bad --></root>',
+            b'<!DOCTYPE root><root><Desc type="wstring" value="x<br>y"/></root>',
+        ):
+            with self.subTest(sample=sample):
+                with self.assertRaises(ET.ParseError):
+                    parse_xml(sample)
+
+    def test_full_batch_records_real_file_and_preserves_failures(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            src = base / "src"
+            src.mkdir()
+            good = b'<root><Gold type="int64" value="9007199254740993.0"/><Rate type="float" value="0.5 f"/></root>'
+            bad = b'<root><Cost type="uint" value="0.5"/></root>'
+            (src / "good.xml").write_bytes(good)
+            (src / "bad.xml").write_bytes(bad)
+            (src / "DBList.xml").write_bytes(b'<root/>')
+            dest, receipt = base / "overlay", base / "proof.json"
+            cmd = [sys.executable, TOOLS / "compile_sbf4.py", "--batch", "--all-xml", "--jobs", "1", "--receipt", receipt, src, dest]
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(dest.exists())
+            report = json.loads(receipt.read_text(encoding="utf8"))
+            self.assertFalse(report["published_complete_overlay"])
+            self.assertEqual(report["counts"], {"failed": 1, "keep_plain_xml": 1, "persisted_readback": 1})
+            row = next(r for r in report["entries"] if r["path"] == "good.xml")
+            canonical = good.replace(b"9007199254740993.0", b"9007199254740993").replace(b"0.5 f", b"0.5")
+            self.assertEqual(row["source_sha256"], sha256(good).hexdigest())
+            self.assertEqual(row["binary_sha256"], sha256(compile_xml_bytes(canonical)).hexdigest())
+            self.assertEqual((src / "bad.xml").read_bytes(), bad)
+            with self.assertRaises(OSError):
+                persisted_bytes(src / "bad.xml", good)
+
+
+
 if __name__ == "__main__":
     test()
+    unittest.main()

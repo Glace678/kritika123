@@ -1,4 +1,4 @@
-﻿// 【模块职责】可中断的顺序缓存预读。
+// 【模块职责】可中断的顺序缓存预读。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -93,7 +93,10 @@ internal sealed class FileCacheWarmer : IDisposable
     {
         this.baseDir = baseDir;
         this.fast = fast;
-        resource = Path.GetFullPath(Path.Combine(baseDir, "..", "Resource"));
+        string adjacent = Path.Combine(baseDir, "Resource");
+        string catalog = Path.Combine(adjacent, "Common", "Database", "DBList.xml");
+        resource = File.Exists(catalog) ? Path.GetFullPath(adjacent)
+            : Path.GetFullPath(Path.Combine(baseDir, "..", "Resource"));
         thermal = sensor;
         string root = Path.GetPathRoot(resource);
         if (budgetMiB <= 0 || string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal) ||
@@ -207,13 +210,13 @@ internal sealed class FileCacheWarmer : IDisposable
 
     private long ReadCandidate(string path, long remaining, byte[] buffer)
     {
-        long size = 0;
+        long before = Interlocked.Read(ref readBytes);
         try
         {
             var info = new FileInfo(path);
             if (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) == 0)
             {
-                size = Math.Min(remaining, Math.Min(info.Length, 40L * 1024 * 1024));
+                long size = Math.Min(remaining, Math.Min(info.Length, 40L * 1024 * 1024));
                 if (size > 0)
                 {
                     ReadWarmupFile(path, size, buffer);
@@ -228,7 +231,7 @@ internal sealed class FileCacheWarmer : IDisposable
         {
             FallbackJournal.Observe(FallbackKind.FileRead);
         }
-        return size;
+        return Interlocked.Read(ref readBytes) - before;
     }
 
     private void ReadWarmupFile(string path, long size, byte[] buffer)
@@ -254,7 +257,7 @@ internal sealed class FileCacheWarmer : IDisposable
 
                 Interlocked.Add(ref readBytes, bytesRead);
             }
-            if (left == 0)
+            if (left == 0 && size == stream.Length)
             {
                 Interlocked.Increment(ref completeFiles);
             }
@@ -268,13 +271,15 @@ internal sealed class FileCacheWarmer : IDisposable
         trace.Mark("warmup_completed_files", Interlocked.CompareExchange(ref completeFiles, 0, 0));
     }
 
+    internal bool WaitForCompletion(int milliseconds)
+    {
+        return worker == null || worker.Join(milliseconds);
+    }
+
     public void Dispose()
     {
         stopped = true;
-        if (worker != null)
-        {
-            worker.Join(100);
-        }
+        WaitForCompletion(100);
     }
 }
 }

@@ -33,8 +33,14 @@ internal sealed partial class ProfileSettings
                    (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0 && File.Exists(manifest) &&
                    (File.GetAttributes(manifest) & FileAttributes.ReparsePoint) == 0;
         }
-        catch
+        catch (IOException)
         {
+            FallbackJournal.Observe(FallbackKind.FileRead);
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.FileRead);
             return false;
         }
     }

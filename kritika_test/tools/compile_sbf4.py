@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import struct
@@ -78,8 +80,8 @@ def write_index(node: Node, data: bytearray) -> None:
         write_index(child, data)
 
 
-def compile_xml_bytes(raw: bytes, is_action: bool = False) -> bytes:
-    element = parse_xml(raw)
+def compile_xml_bytes(raw: bytes, is_action: bool = False, normalized=None) -> bytes:
+    element = parse_xml(raw, normalized)
     data = bytearray(8)
     root = Node()
     serialize(element, root, data, Context(element.tag, action=is_action))
@@ -92,33 +94,104 @@ def action_path(path: Path) -> bool:
     return any(part.casefold() == "action" for part in path.parts)
 
 
-def atomic_write(path: Path, data: bytes) -> None:
+def file_sha256(path):
+    digest = sha256()
+    with path.open("rb") as src:
+        for block in iter(lambda: src.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def persisted_bytes(temp, expected):
+    actual = temp.read_bytes()
+    if actual != expected:
+        raise OSError("staged SBF4 readback differs byte-for-byte from compiler output")
+    return actual
+
+
+def write_and_verify(path, expected, validate):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
+    temp = None
     try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".sbf4-", delete=False) as handle:
-            temporary = Path(handle.name)
-            handle.write(data)
-        os.replace(temporary, path)
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".sbf4-", delete=False) as out:
+            temp = Path(out.name)
+            out.write(expected)
+            out.flush()
+            os.fsync(out.fileno())
+        actual = persisted_bytes(temp, expected)
+        validate(actual)
+        os.replace(temp, path)
+        return sha256(actual).hexdigest()
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def plain_receipt(src, root):
+    from sbf4_schema import parse_xml
+
+    raw = src.read_bytes()
+    row = {"path": src.relative_to(root).as_posix(), "source_bytes": len(raw), "source_sha256": sha256(raw).hexdigest()}
+    try:
+        parse_xml(raw)
+        row["status"] = "keep_plain_xml"
+    except (ValueError, SyntaxError) as issue:
+        row.update(status="failed", reason=str(issue))
+    return row
+
+
+def save_batch_receipt(path, rows, published):
+    if path is None:
+        return
+    totals = Counter(row["status"] for row in rows)
+    report = {
+        "schema": "sbf4-persisted-batch-v1",
+        "scope": "Reopened flushed staging file; independent typed readback; not a power-loss or cold-disk proof.",
+        "published_complete_overlay": published,
+        "counts": dict(totals),
+        "entries": sorted(rows, key=lambda row: row["path"]),
+    }
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline="\n",
+                                         dir=path.parent, prefix=".proof-", delete=False) as out:
+            temp = Path(out.name)
+            json.dump(report, out, ensure_ascii=False, separators=(",", ":"))
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.link(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def compile_proof(src: Path, dst: Path, strict_source: bool) -> dict:
+    from sbf4_roundtrip_verify import verify_bytes
+    if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
+        raise ValueError("source and output must be distinct")
+    raw = src.read_bytes()
+    is_action = action_path(src.resolve())
+    normalized = Counter()
+    binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
+
+    def verify(actual):
+        review = Counter() if strict_source else None
+        verify_bytes(raw, actual, is_action=is_action, source_review=review)
+        if review:
+            raise ValueError(f"numeric source needs native evidence: {dict(sorted(review.items()))}")
+
+    checksum = write_and_verify(dst, binary, verify)
+    return {
+        "status": "persisted_readback", "source_bytes": len(raw), "binary_bytes": len(binary),
+        "source_sha256": sha256(raw).hexdigest(), "binary_sha256": checksum,
+        "markup_normalizations": dict(normalized),
+    }
 
 
 def compile_file(src: Path, dst: Path, strict_source=False) -> tuple[int, int]:
-    """Compile first, then atomically replace a distinct destination file."""
-    if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
-        raise ValueError("source and output must be distinct")
-    from sbf4_roundtrip_verify import verify_bytes
-    raw = src.read_bytes()
-    is_action = action_path(src.resolve())
-    binary = compile_xml_bytes(raw, is_action=is_action)
-    review = Counter() if strict_source else None
-    verify_bytes(raw, binary, is_action=is_action, source_review=review)
-    if review:
-        raise ValueError(f"numeric source needs native evidence: {dict(sorted(review.items()))}")
-    atomic_write(dst, binary)
-    return len(raw), len(binary)
+    proof = compile_proof(src, dst, strict_source)
+    return proof["source_bytes"], proof["binary_bytes"]
 
 
 def distinct_roots(source: Path, destination: Path) -> tuple[Path, Path]:
@@ -156,25 +229,41 @@ def batch_inputs(source: Path, destination: Path, complete: bool = False):
 def compile_job(paths):
     src, dst, strict_source = paths
     try:
-        size, compiled = compile_file(src, dst, strict_source)
-        return size, compiled, None
+        return compile_proof(src, dst, strict_source)
     except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
-        return 0, 0, f"{src}: {error}"
+        return {"status": "failed", "reason": str(error)}
 
 
-def run_batch(source: Path, destination: Path, workers: int, complete: bool = False) -> int:
+def full_receipt_root(source, destination, target):
+    if target is None:
+        return None
+    target = target.resolve()
+    if target.exists() or not target.parent.is_dir():
+        raise ValueError("supply a new receipt file inside an existing directory")
+    if any(root == target or root in target.parents for root in (source, destination)):
+        raise ValueError("receipt must be separate from the source and overlay")
+    return target
+
+
+def run_batch(source: Path, destination: Path, workers: int, complete: bool = False, receipt=None) -> int:
+    source, destination = distinct_roots(source, destination)
     jobs = batch_inputs(source, destination, complete)
     if not complete:
         return run_jobs(jobs, workers)
     from sbf4_roundtrip_verify import verify_tree
-    _, destination = distinct_roots(source, destination)
     if destination.exists():
         raise ValueError("full XML mode requires a new, separate overlay directory")
+    receipt = full_receipt_root(source, destination, receipt)
+    plain = [p for p in xml_paths(source) if must_keep_xml(p.relative_to(source))]
+    rows = [plain_receipt(p, source) for p in plain]
+    bad_plain = any(row["status"] == "failed" for row in rows)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sbf4-batch-") as work:
         staged = Path(work)
         staging_jobs = [(xml, staged / out.relative_to(destination)) for xml, out in jobs]
-        if run_jobs(staging_jobs, workers, strict_source=True):
+        failed = run_jobs(staging_jobs, workers, strict_source=True, root=source, rows=rows)
+        if failed or bad_plain:
+            save_batch_receipt(receipt, rows, False)
             print("No full overlay published: a file failed to compile.", file=sys.stderr)
             return 1
         report = verify_tree(source, staged)
@@ -182,26 +271,37 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
         if report["errors"]:
             for error in report["errors"]:
                 print(error, file=sys.stderr)
+            save_batch_receipt(receipt, rows, False)
             print("No full overlay published: readback failed.", file=sys.stderr)
             return 1
         if destination.exists():
             raise ValueError("overlay destination appeared during staging")
         os.replace(staged, destination)
+    save_batch_receipt(receipt, rows, True)
     return 0
 
 
-def run_jobs(jobs, workers: int, strict_source=False) -> int:
+def run_jobs(jobs, workers: int, strict_source=False, root=None, rows=None) -> int:
     requests = ((src, dst, strict_source) for src, dst in jobs)
     ok = fail = raw_bytes = result_bytes = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for size, compiled, error in pool.map(compile_job, requests, chunksize=2):
-            if error:
-                print(error, file=sys.stderr)
+        for (src, _), record in zip(jobs, pool.map(compile_job, requests, chunksize=2)):
+            if record["status"] == "failed":
+                print(f"{src}: {record['reason']}", file=sys.stderr)
                 fail += 1
             else:
                 ok += 1
-                raw_bytes += size
-                result_bytes += compiled
+                raw_bytes += record["source_bytes"]
+                result_bytes += record["binary_bytes"]
+            if rows is not None:
+                record["path"] = src.relative_to(root).as_posix()
+                if record["status"] == "failed":
+                    try:
+                        record["source_sha256"] = file_sha256(src)
+                        record["source_bytes"] = src.stat().st_size
+                    except OSError as error:
+                        record["source_read_error"] = type(error).__name__
+                rows.append(record)
     print(f"Batch SBF4: ok={ok}, errors={fail}, {raw_bytes} -> {result_bytes} bytes")
     return int(fail != 0)
 
@@ -210,6 +310,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch", action="store_true")
     parser.add_argument("--all-xml", action="store_true", help="verify all eligible XML in a fresh overlay")
+    parser.add_argument("--receipt", type=Path, help="new private per-file persisted readback manifest (full batch)")
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("destination", nargs="?", type=Path)
@@ -218,12 +319,14 @@ def main() -> int:
         parser.error("supply both source and destination")
     if args.all_xml and (not args.batch or args.source is None):
         parser.error("--all-xml requires --batch and explicit source and destination")
+    if args.receipt and not args.all_xml:
+        parser.error("--receipt requires an explicit --batch --all-xml run")
     game = Path(__file__).resolve().parents[2]
     try:
         if args.batch:
             source = args.source or game / "Resource/Common/Database"
             destination = args.destination or game / "kritika_test/fast_overlay_turbo/Database"
-            return run_batch(source, destination, args.jobs, complete=args.all_xml)
+            return run_batch(source, destination, args.jobs, complete=args.all_xml, receipt=args.receipt)
         if args.source is None:
             parser.error("supply source and destination XML paths")
         size, compiled = compile_file(args.source, args.destination)
