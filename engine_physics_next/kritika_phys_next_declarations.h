@@ -11,6 +11,12 @@ enum
     KP_CLOTH = 512
 };
 typedef struct kp_world kp_world;
+/* Per-thread result of the most recent world creation or fixed step. Other calls do not clear it. */
+enum kp_world_error {
+    KP_WORLD_OK, KP_WORLD_MISSING, KP_WORLD_NO_MEMORY, KP_WORLD_BACKEND,
+    KP_WORLD_CREATE_FAILED, KP_WORLD_STEP_FAILED
+};
+int kp_last_world_error(void);
 kp_world *kp_create(uint32_t seed, int scalar_only);
 void kp_destroy(kp_world *world);
 int kp_simd(const kp_world *world);

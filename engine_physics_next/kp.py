@@ -39,7 +39,26 @@ def load_library(path):
         native = getattr(kernel, "kp_" + name)
         native.argtypes = arguments
         native.restype = result
+    detail = getattr(kernel, "kp_last_world_error", None)
+    if detail is not None:
+        detail.argtypes = []
+        detail.restype = ct.c_int
     return kernel
+
+
+def world_error(kernel, operation):
+    """Older kernels return only failure; never label an unknown reason as out of memory."""
+    native = getattr(kernel, "kp_last_world_error", None)
+    code = native() if native is not None else 0
+    errors = {
+        1: (ValueError, "physics world is closed or missing"),
+        2: (MemoryError, "physics world allocation failed"),
+        3: (RuntimeError, "rigid body backend unavailable"),
+        4: (RuntimeError, "physics world initialization failed"),
+        5: (RuntimeError, "physics world step failed"),
+    }
+    kind, detail = errors.get(code, (RuntimeError, f"physics {operation} failed (no native detail)"))
+    return kind(detail)
 
 
 class World:
@@ -47,7 +66,7 @@ class World:
         self.kernel = kernel if kernel is not None else load_library(default_library())
         self.w = self.kernel.kp_create(seed, scalar)
         if not self.w:
-            raise MemoryError()
+            raise world_error(self.kernel, "world creation")
         try:
             self.buf = ct.create_string_buffer(self.kernel.kp_snapshot(self.w, None, 0))
         except (MemoryError, OverflowError):
@@ -77,7 +96,7 @@ class World:
             valid = self.kernel.kp_step(self.w)
             timing.append((time.perf_counter_ns() - start) / 1e6)
             if not valid:
-                raise ValueError("step failed")
+                raise world_error(self.kernel, "step")
             write_frame = bool(output) and frame in (6, 14, 25, 42, 60, 77, 95, 111, 147)
             checksum_frame = frame % 100 == 0 or frame == steps
             if write_frame or checksum_frame:

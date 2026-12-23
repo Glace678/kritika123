@@ -11,6 +11,9 @@
 
 namespace
 {
+struct UnavailableBackend {};
+thread_local kp_world_error lastWorldError = KP_WORLD_OK;
+
 constexpr int N = KP_N, size = N * N;
 constexpr float dt = body::step, dx = .05f, speed = 2.1f, courant = speed * dt / dx;
 static_assert(2 * courant * courant < 1.f);
@@ -183,20 +186,35 @@ struct kp_world
     {
         if (rigid.tree.nodes.empty() || (scalar && rigid.lane != 1))
         {
-            throw "invalid rigid body backend";
+            throw UnavailableBackend{};
         }
     }
 };
+extern "C" int kp_last_world_error(void)
+{
+    return lastWorldError;
+}
+
 extern "C" kp_world *kp_create(uint32_t seed, int scalar)
 {
+    lastWorldError = KP_WORLD_OK;
     try
     {
         return new kp_world(seed, scalar != 0);
     }
+    catch (const std::bad_alloc &)
+    {
+        lastWorldError = KP_WORLD_NO_MEMORY;
+    }
+    catch (const UnavailableBackend &)
+    {
+        lastWorldError = KP_WORLD_BACKEND;
+    }
     catch (...)
     {
-        return nullptr;
+        lastWorldError = KP_WORLD_CREATE_FAILED;
     }
+    return nullptr;
 }
 extern "C" void kp_destroy(kp_world *w)
 {
@@ -210,8 +228,10 @@ extern "C" int kp_step(kp_world *w)
 {
     if (!w)
     {
+        lastWorldError = KP_WORLD_MISSING;
         return 0;
     }
+    lastWorldError = KP_WORLD_OK;
 
     try
     {
@@ -221,10 +241,15 @@ extern "C" int kp_step(kp_world *w)
         ++w->tick;
         return 1;
     }
+    catch (const std::bad_alloc &)
+    {
+        lastWorldError = KP_WORLD_NO_MEMORY;
+    }
     catch (...)
     {
-        return 0;
+        lastWorldError = KP_WORLD_STEP_FAILED;
     }
+    return 0;
 }
 extern "C" int kp_splash(kp_world *w, int x, int z, float e)
 {

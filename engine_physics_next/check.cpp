@@ -80,6 +80,8 @@ static void checkWaterNormals(const kp_world *world)
 
 int main()
 {
+    assert(kp_step(nullptr) == 0);
+    assert(kp_last_world_error() == KP_WORLD_MISSING);
     checkBroadphase();
     float cube[24], other[24], out[4];
     for (int i = 0; i < 8; ++i)
@@ -125,6 +127,7 @@ int main()
     assert(!body::sweep({-9, 3, 0}, {20, 0, 0}, {.1f, 1, 1}, enter, n));
     auto a = kp_create(7, 0), b = kp_create(7, 1);
     assert(a && b);
+    assert(kp_last_world_error() == KP_WORLD_OK);
     checkWaterNormals(a);
     assert(!kp_splash(a, -1, 128, 1) && !kp_splash(a, 128, 128, std::numeric_limits<float>::quiet_NaN()));
     for (int i = 0; i < 300; ++i)
