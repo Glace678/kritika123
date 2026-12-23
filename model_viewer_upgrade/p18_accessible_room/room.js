@@ -18,10 +18,14 @@ function preview(save) {
   const persisted = save && writePrefs(value),
     seq = ++serial,
     img = el("frame");
+  let savedMessage = "";
+  if (save) {
+    savedMessage = persisted ? "已保存本机显示偏好；" : "本机存储不可用，仅本次预览；";
+  }
   img.onload = () => {
     if (seq === serial) {
       el("state").textContent =
-        (persisted ? "已保存本机显示偏好；" : "") +
+        savedMessage +
         "静态预览：" +
         value.mode +
         " " +
@@ -32,7 +36,7 @@ function preview(save) {
   img.onerror = () => {
     if (seq === serial) {
       el("state").textContent =
-        (persisted ? "本机偏好已保存；" : "") +
+        savedMessage +
         "未绑定可信本机着色器，未声称产生渲染。";
     }
   };

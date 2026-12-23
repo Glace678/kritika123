@@ -2,12 +2,18 @@
 const valid = new Set(["standard", "protan", "deutan", "tritan"]);
 const key = "kritika-p18-accessible-v1";
 const percent = (n) => Number.isInteger(n) && n >= 0 && n <= 100;
+function storageUnavailable(error) {
+  return error?.name === "SecurityError" || error?.name === "QuotaExceededError";
+}
+
 export function readPrefs() {
   let value = {};
   try {
     value = JSON.parse(localStorage.getItem(key) || "{}");
-  } catch {
-    value = { unavailable: true };
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && !storageUnavailable(error)) {
+      throw error;
+    }
   }
   if (!value || typeof value !== "object") {
     value = {};
@@ -32,8 +38,11 @@ export function writePrefs(x) {
       }),
     );
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (storageUnavailable(error)) {
+      return false;
+    }
+    throw error;
   }
 }
 export function warningInk(base, prefs) {
