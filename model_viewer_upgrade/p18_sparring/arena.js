@@ -58,8 +58,21 @@ function send(data) {
   pending = next.catch(report);
   return next;
 }
+// Text/attribute assignments still invalidate the live DOM when the value is unchanged.
+function showText(id, text) {
+  const node = el(id);
+  if (node.textContent !== text) {
+    node.textContent = text;
+  }
+}
+function stamp(name, value) {
+  const text = String(value);
+  if (canvas.dataset[name] !== text) {
+    canvas.dataset[name] = text;
+  }
+}
 function report(err) {
-  el("status").textContent = String(err.message || "回环工坊未响应");
+  showText("status", String(err.message || "回环工坊未响应"));
 }
 function input(data) {
   if (!room) {
@@ -80,21 +93,27 @@ function input(data) {
 function render(r) {
   room = r;
   started = true;
-  canvas.dataset.mode = r.mode;
-  canvas.dataset.level = String(r.level);
-  el("hp").textContent = "教学 HP · " + r.practice_player_hp;
-  el("tick").textContent = "第 " + r.tick + " 拍";
-  el("clock").textContent = "20 Hz · 错过 " + String(r.missed_wall_slots || 0) + " 个时隙";
-  el("wall").checked = Boolean(r.wall);
-  canvas.dataset.wall = String(r.wall);
-  el("guard").setAttribute("aria-pressed", String(r.player_guard));
-  canvas.dataset.playerX = String(r.player_position[0]);
-  canvas.dataset.playerZ = String(r.player_position[2]);
-  canvas.dataset.playerGuard = String(r.player_guard);
-  canvas.dataset.playerHp = String(r.practice_player_hp);
+  stamp("mode", r.mode);
+  stamp("level", r.level);
+  showText("hp", "教学 HP · " + r.practice_player_hp);
+  showText("tick", "第 " + r.tick + " 拍");
+  showText("clock", "20 Hz · 错过 " + String(r.missed_wall_slots || 0) + " 个时隙");
+  const wall = el("wall"), checked = Boolean(r.wall);
+  if (wall.checked !== checked) {
+    wall.checked = checked;
+  }
+  stamp("wall", r.wall);
+  const guard = el("guard"), pressed = String(r.player_guard);
+  if (guard.getAttribute("aria-pressed") !== pressed) {
+    guard.setAttribute("aria-pressed", pressed);
+  }
+  stamp("playerX", r.player_position[0]);
+  stamp("playerZ", r.player_position[2]);
+  stamp("playerGuard", r.player_guard);
+  stamp("playerHp", r.practice_player_hp);
   perf.submit(r);
   cues.recent(r, sound);
-  canvas.dataset.chimes = String(cues.played);
+  stamp("chimes", cues.played);
   const e = r.events[r.events.length - 1];
   if (!e) {
     return;
@@ -109,10 +128,13 @@ function render(r) {
   } else {
     el("cue").textContent = (reasons[e.why] || e.why) + " · " + e.hp_before + " → " + e.hp_after;
   }
-  canvas.dataset.lastOutcome = e.why;
-  const resolved = r.events.filter((row) => row.kind !== "telegraph");
-  if (resolved.length) {
-    canvas.dataset.lastResolved = resolved[resolved.length - 1].why;
+  stamp("lastOutcome", e.why);
+  for (let index = r.events.length - 1; index >= 0; index--) {
+    const prior = r.events[index];
+    if (prior.kind !== "telegraph") {
+      stamp("lastResolved", prior.why);
+      break;
+    }
   }
 }
 async function poll() {
@@ -126,16 +148,19 @@ async function poll() {
       return;
     }
     enabled = Boolean(d.enabled);
-    el("begin").disabled = !enabled;
+    const button = el("begin"), disabled = !enabled;
+    if (button.disabled !== disabled) {
+      button.disabled = disabled;
+    }
     if (!enabled) {
-      el("status").textContent = "静态说明可读。启动工坊时传入 --p18-dojo 和本地已核验构建，才会运行教学房。";
+      showText("status", "静态说明可读。启动工坊时传入 --p18-dojo 和本地已核验构建，才会运行教学房。");
       return;
     }
     if (d.room) {
       render(d.room);
-      el("status").textContent = "已连接私有道场。观察模式不会扣血，教学模式只改本房 HP。";
+      showText("status", "已连接私有道场。观察模式不会扣血，教学模式只改本房 HP。");
     } else if (!started) {
-      el("status").textContent = "道场已就绪，选好等级后开始新课。";
+      showText("status", "道场已就绪，选好等级后开始新课。");
     }
   } catch (error) {
     report(error);
@@ -270,28 +295,23 @@ function keyboard(e, isDown) {
   if (editing && !ownedRelease) {
     return;
   }
-  if (arrows[code]) {
-    if (!editing) {
-      e.preventDefault();
-    }
-    if (e.repeat) {
-      return;
-    }
-    if (isDown) {
-      held.set(code, arrows[code]);
-    } else {
-      held.delete(code);
-    }
-    direction();
-    return;
-  }
-  if (!["KeyG", "KeyQ", "KeyE", "Space"].includes(code)) {
+  const movement = arrows[code];
+  if (!movement && !["KeyG", "KeyQ", "KeyE", "Space"].includes(code)) {
     return;
   }
   if (!editing) {
     e.preventDefault();
   }
   if (e.repeat) {
+    return;
+  }
+  if (movement) {
+    if (isDown) {
+      held.set(code, movement);
+    } else {
+      held.delete(code);
+    }
+    direction();
     return;
   }
   if (code === "KeyG") {
