@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】分派七项 Cycles 演示作业并按本次命令选择输出。
+# 【上游入口与下游输出】Blender --python 传入作业与帧参数，分发给对应场景组件。
+# 【线程模型与不变量】每次调用各持有一份 StudioRun，禁止跨次沿用输出路径。
+# 【安全修改指南（供人类与轻量 AI 阅读）】修改路由后在同一解释器连续运行两个不同输出的作业。
 """Dispatch the seven P9 Cycles jobs. Path and frame arguments belong to one invocation."""
 from functools import partial
 from pathlib import Path

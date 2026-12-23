@@ -1,3 +1,7 @@
+# 【模块职责】维护自有独立覆盖层的字体、GPU、预载与尺寸清单转换。
+# 【上游入口与下游输出】build-fast-overlay 提供原始只读目录、策略与模型清单；返回待发布数据。
+# 【线程模型与不变量】不负责发布或回滚，不修改游戏基线；目录输出顺序稳定。
+# 【安全修改指南（供人类与轻量 AI 阅读）】更改清单规则后运行独立覆盖层生成、校验与回滚自测。
 """Font, GPU, preload and directory-catalog transformations for the private overlay.
 
 Publishing and rollback belong to the command entry. These transformations do not write the stock directory.

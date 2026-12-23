@@ -1,3 +1,7 @@
+# 【模块职责】生成面部距离场与作者制作的元素粒子展示。
+# 【上游入口与下游输出】Cycles 作业分派调用表面组件，使用当前场景的几何、光照与材质。
+# 【线程模型与不变量】临时取样仅用于当前帧，不更新原始模型与材质数据。
+# 【安全修改指南（供人类与轻量 AI 阅读）】改变取样、晶体或着色时检查镜头坐标及材质绑定。
 """Signed-distance face and authored particle panels.
 
 Uses the shared Cycles scene and the same first-party data as the original job.

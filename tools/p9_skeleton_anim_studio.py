@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】以交换数据校验绑定矩阵、动画与线性和双四元数蒙皮。
+# 【上游入口与下游输出】CLI 读取已声明的骨骼或自有示例，输出 GLB 及误差报告。
+# 【线程模型与不变量】单进程工作；当前顶点只受正权重骨骼影响，不修改原始输入。
+# 【安全修改指南（供人类与轻量 AI 阅读）】调整蒙皮须核对相反旋转、零权重邻骨与非刚性有效影响三种情况。
 """Kritika local skin workshop. NumPy; glTF XYZW and column-major matrices. Never writes native inputs."""
 
 from pathlib import Path
@@ -7,6 +11,7 @@ import hashlib
 import json
 import math
 import struct
+from unittest import TestCase
 import numpy as np
 from p6_skeleton_anim_engine import audit, write_glb, native_reader, checked_native, skeleton, require
 
@@ -66,8 +71,11 @@ def skin(point, transforms, weights):
     require(
         len(transforms) == len(w) > 0 and np.isfinite(w).all() and min(w) >= 0 and sum(w) > 0, "weights"
     )
-    w = w / sum(w)
-    qs = [dual(m) for m in transforms]
+    # A joint with zero influence contributes neither rotation nor scale for this vertex.
+    active = [(frame, weight) for frame, weight in zip(transforms, w) if weight > 0]
+    transforms, active_weights = zip(*active)
+    w = np.array(active_weights) / sum(active_weights)
+    qs = [dual(frame) for frame in transforms]
     reference = qs[int(np.argmax(w))][0]
     signed = np.array([k if reference @ q[0] >= 0 else -k for k, q in zip(w, qs)])
     a, b = np.tensordot(signed, np.array(qs), axes=1)
@@ -109,17 +117,12 @@ def reconcile(doc, repair=False):
     for b in fixed["bones"]:
         b["rotation"] = quat(b.get("rotation", [0, 0, 0, 1])).tolist()
 
-    def track_end_times():
-        result = []
-        for a in fixed.get("animations", []):
-            for t in a["tracks"]:
-                result.append(t["times"][-1])
-        return result
+    end_times = (track["times"][-1] for clip in fixed.get("animations", []) for track in clip["tracks"])
 
     report.update(
         max_initial_bind_error=max(errors),
         corrected_ibm=sum(e > 2e-5 for e in errors),
-        duration_s=max(track_end_times() or [0]),
+        duration_s=max(end_times, default=0),
         hemisphere_aligned=True,
     )
     return fixed, report
@@ -268,12 +271,8 @@ def sample():
 def validate(dest):
     bad = sample()
     bad["bones"][1]["inverseBindMatrix"][13] = 0.75
-    try:
+    with TestCase().assertRaisesRegex(ValueError, "bad inverseBindMatrix"):
         reconcile(bad)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("bad IBM accepted")
     good, report = reconcile(bad, True)
     assert report["corrected_ibm"] == 1 and reconcile(good)[1]["corrected_ibm"] == 0
     tracks = good["animations"][0]["tracks"][0]
@@ -295,6 +294,15 @@ def validate(dest):
     linear, dq = skin([1, 0, 0], transforms, [0.5, 0.5])
     assert abs(dq[0] - 1) < 1e-9 and abs(linear[0] - math.cos(math.radians(80))) < 1e-8
     assert abs(dq[2] - 3) < 1e-8
+    # A non-rigid neighbour affects other vertices, not this vertex with zero weight.
+    scaled = np.diag([2.0, 3.0, 1.0, 1.0])
+    expected = (transforms[0] @ [1.0, 0.0, 0.0, 1.0])[:3]
+    for frames, weights in (([transforms[0], scaled], [1.0, 0.0]), ([scaled, transforms[0]], [0.0, 1.0])):
+        linear_one, dual_one = skin([1, 0, 0], frames, weights)
+        np.testing.assert_allclose(linear_one, expected, atol=1e-12)
+        np.testing.assert_allclose(dual_one, expected, atol=1e-12)
+    with TestCase().assertRaisesRegex(ValueError, "DQS needs a rigid frame"):
+        skin([1, 0, 0], [transforms[0], scaled], [0.5, 0.5])
     report.update(
         input="generated 2-joint ribbon, not commercial",
         verified_animation_channels=1,

@@ -1,3 +1,7 @@
+# 【模块职责】创建本次 Blender 场景、相机、材质与基本几何。
+# 【上游入口与下游输出】Cycles 演示作业共享本次运行上下文，只向本次指定路径输出。
+# 【线程模型与不变量】不持久缓存上次的帧范围或目标目录；保持场景资源归属。
+# 【安全修改指南（供人类与轻量 AI 阅读）】更动单位、相机或颜色时分别核对几何输入和生成参数。
 """Common Cycles session, camera, geometry and provenance.
 
 Loaded by the existing Blender --python entry; command arguments and output paths are unchanged.

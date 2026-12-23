@@ -1,3 +1,7 @@
+# 【模块职责】测量角色绑定姿态、生成各 LOD 的比较图板。
+# 【上游入口与下游输出】从已选择的网格、骨架与场景读取数据，输出测量和图板。
+# 【线程模型与不变量】角色姿态测量局限于当前场景，不能缓存到另外一次作业。
+# 【安全修改指南（供人类与轻量 AI 阅读）】检查骨骼空间、顶点归属和 LOD 切换；无 Blender 时仅声明组件验证。
 """Author pose/LOD measurements and panel rendering.
 
 Uses the shared Cycles scene and the same first-party data as the original job.

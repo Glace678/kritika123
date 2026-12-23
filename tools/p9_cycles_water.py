@@ -1,3 +1,7 @@
+# 【模块职责】把单帧水面、布料与断裂几何组织成展示场景。
+# 【上游入口与下游输出】从作业选择的模拟帧读取顶点与索引，通过场景组件输出图像。
+# 【线程模型与不变量】帧与输出目录随本次 StudioRun；不修改模拟数据。
+# 【安全修改指南（供人类与轻量 AI 阅读）】检查帧号、坐标轴和拓扑是否一致，实际画质需 Blender 渲染。
 """Water, cloth and fracture geometry.
 
 Uses the shared Cycles scene and the same first-party data as the original job.

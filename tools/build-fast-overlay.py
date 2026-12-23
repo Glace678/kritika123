@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
+# 【模块职责】生成、校验和回滚独立图形配置覆盖层。
+# 【上游入口与下游输出】命令行读取显式资源与规格目录，只在用户指定的独立输出中生成文件。
+# 【线程模型与不变量】单进程先预检路径，再写完整目录；不覆盖游戏源资源。
+# 【安全修改指南（供人类与轻量 AI 阅读）】回归使用临时目录，必须辨别目录重叠、生成文件改动及正常还原。
 """Generate, verify, or roll back a private client overlay without changing Resource."""
 
 from __future__ import annotations
+
+from unittest import TestCase
 
 from fast_overlay_catalogs import (
     BUILD,
@@ -356,19 +362,11 @@ def self_test():
         assert x == rollback(output)
         assert old_files == {p.relative_to(output): digest(p) for p in output.rglob("*") if p.is_file()}
         assert initial == {p: digest(p) for p in initial}
-        try:
+        with TestCase().assertRaisesRegex(ValueError, "output and all source trees must be disjoint"):
             build(res, spec, app / "nope", models=graph)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("source-root writes accepted")
         (output / "DefaultHigh.xml").write_text("synthetic corruption")
-        try:
+        with TestCase().assertRaisesRegex(ValueError, r"overlay bytes changed: DefaultHigh\.xml"):
             verify(output)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("corrupted overlay accepted")
         assert not output.with_name(output.name + ".build.lock").exists()
     return {
         "self_test": True,

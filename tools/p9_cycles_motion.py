@@ -1,3 +1,7 @@
+# 【模块职责】为动作影片选帧、导入姿态及生成镜头。
+# 【上游入口与下游输出】入口传入运行参数，姿态和场景组件为各镜头提供只读输入。
+# 【线程模型与不变量】按本次帧区间顺序工作；不得把预览报告当真实影片。
+# 【安全修改指南（供人类与轻量 AI 阅读）】调整范围后验证首尾边界与角色姿态，用 Blender 实机区分渲染结果。
 """Motion-film frame selection, import and rendering.
 
 Uses the shared Cycles scene and the same first-party data as the original job.
