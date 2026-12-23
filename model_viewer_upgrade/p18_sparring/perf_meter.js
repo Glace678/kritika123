@@ -138,6 +138,7 @@ class Minutes {
 export class Probes {
   constructor() {
     this.answers = new Ring(60);
+    this.measured = new Uint8Array(this.answers.values.length);
     this.rtt = new Ring(60);
     this.lastTransit = null;
     this.jitter = 0;
@@ -145,9 +146,10 @@ export class Probes {
     this.offset = null;
     this.drift = null;
   }
-  recordAttempt(success) {
+  recordAttempt(httpOk, measured = false) {
     const attempts = this.answers;
-    if (attempts.length === attempts.values.length && attempts.values[attempts.next] === 1) {
+    const slot = attempts.next;
+    if (attempts.length === attempts.values.length && this.measured[slot]) {
       this.rtt.dropOldest();
     }
     if (!this.rtt.length) {
@@ -157,7 +159,8 @@ export class Probes {
       this.offset = null;
       this.drift = null;
     }
-    attempts.push(success ? 1 : 0);
+    this.measured[slot] = Number(measured);
+    attempts.push(Number(httpOk));
   }
   fail() {
     this.recordAttempt(false);
@@ -166,17 +169,23 @@ export class Probes {
     if (![t0, t1, t2, t3].every(Number.isFinite) || t2 < t1 || t3 < t0) {
       return false;
     }
-    const delay = Math.max(0, t3 - t0 - (t2 - t1)),
-      arrivalTransit = t3 - t2,
-      middle = (t0 + t3) * 0.5;
-    this.recordAttempt(true);
+    const elapsed = t3 - t0;
+    const delay = elapsed - (t2 - t1);
+    const arrivalTransit = t3 - t2;
+    const middle = t0 + elapsed * 0.5;
+    const offset = (t1 - t0) * 0.5 + (t2 - t3) * 0.5;
+    // The HTTP response can succeed even when its clock values cannot measure a round trip.
+    if (delay < 0 || ![delay, arrivalTransit, middle, offset].every(Number.isFinite)) {
+      return false;
+    }
+    this.recordAttempt(true, true);
     this.rtt.push(delay);
     if (this.lastTransit !== null) {
       this.jitter +=
         (Math.abs(arrivalTransit - this.lastTransit) - this.jitter) / 16;
     }
     this.lastTransit = arrivalTransit;
-    this.offset = (t1 - t0 + (t2 - t3)) * 0.5;
+    this.offset = offset;
     if (
       this.best !== null &&
       middle - this.best.t >= 5000 &&
@@ -196,6 +205,7 @@ export class Probes {
     return {
       probe_samples: count,
       http_failure_fraction: count ? miss / count : null,
+      unmeasurable_http_replies: this.answers.total - this.rtt.length,
       median_rtt_ms: this.rtt.quantile(0.5),
       interarrival_jitter_ms: this.rtt.length > 1 ? this.jitter : null,
       clock_offset_change_ms:
@@ -273,6 +283,7 @@ export class Meter {
     into.raf_fps = this.raf.total > 0 ? 1000 * frames / this.raf.total : null;
     const net = this.net, count = net.answers.length;
     into.net.median_rtt_ms = net.rtt.quantile(0.5);
+    into.net.unmeasurable_http_replies = net.answers.total - net.rtt.length;
     into.net.http_failure_fraction = count ? (count - net.answers.total) / count : null;
     if (level >= 2) {
       const p99 = this.raf.quantile(0.99);

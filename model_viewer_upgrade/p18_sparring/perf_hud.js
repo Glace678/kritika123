@@ -14,7 +14,10 @@ const csvKeys = [
 ];
 function label(q) {
   if (q.median_rtt_ms === null) {
-    return q.http_failure_fraction === 1 ? "请求均失败" : "尚无探针";
+    if (q.http_failure_fraction === 1) {
+      return "请求均失败";
+    }
+    return q.unmeasurable_http_replies > 0 ? "已有应答，暂无有效计时" : "尚无探针";
   }
   if (q.median_rtt_ms > 80 || q.http_failure_fraction > 0.01) {
     return "延迟或请求失败";
@@ -200,26 +203,25 @@ class PerformanceHud {
     const id = ++this.probeId,
       t0 = performance.now(),
       epoch = this.stamp;
+    let httpOk = false;
     try {
       const r = await fetch("perf-probe/" + id, {
         cache: "no-store",
         signal: AbortSignal.timeout(800),
       });
-      const x = await r.json();
+      httpOk = r.ok;
+      const reply = httpOk ? await r.json() : null;
       const t3 = performance.now();
       if (epoch !== this.stamp || document.hidden) {
         return;
       }
-      if (
-        !r.ok ||
-        x.sequence !== id ||
-        !this.m.net.accept(t0, x.received_ms, x.sending_ms, t3)
-      ) {
-        this.m.net.fail();
+      if (reply && reply.sequence === id && this.m.net.accept(t0, reply.received_ms, reply.sending_ms, t3)) {
+        return;
       }
+      this.m.net.recordAttempt(httpOk);
     } catch (e) {
       if (epoch === this.stamp && !document.hidden) {
-        this.m.net.fail();
+        this.m.net.recordAttempt(httpOk);
       }
     } finally {
       this.probing = false;

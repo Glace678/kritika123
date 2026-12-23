@@ -3,8 +3,11 @@
 // 【不变量】重复画面可复用，发生任何坐标变化都重画，水平段不增删像素。
 // 【复核】node tools/tests_p20/perf_display.mjs；真实 F9 另测。
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { Meter, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
 import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
+
+const nativeFetch = globalThis.fetch;
 
 const pen = {
   draws: 0, points: [],
@@ -151,3 +154,72 @@ function checkRecentProbeAttempts() {
 }
 checkRecentProbeAttempts();
 console.log("last 60 real attempts own the displayed RTT sample set; complete outage and recovery pass");
+
+function checkUnmeasurableAttemptWindow() {
+  const {net} = new Meter(), attempts = [];
+  for (let index = 0; index < 167; index++) {
+    const outcome = index < 5 || index > 128 ? index % 3 : 1;
+    const at = index * 1000, duration = 3 + index % 11;
+    if (outcome === 2) {
+      assert(net.accept(at, at + 1, at + 1, at + duration));
+    } else {
+      if (outcome === 1) {
+        assert.equal(net.accept(at, at + 1, at + 101, at + duration), false);
+      }
+      net.recordAttempt(outcome === 1);
+    }
+    attempts.push({outcome, duration});
+    if (attempts.length > 60) attempts.shift();
+    const delays = attempts.filter(q => q.outcome === 2).map(q => q.duration).sort((a, b) => a - b);
+    const report = net.data();
+    assert.equal(report.probe_samples, attempts.length);
+    assert.equal(report.http_failure_fraction, attempts.filter(q => q.outcome === 0).length / attempts.length);
+    assert.equal(report.unmeasurable_http_replies, attempts.filter(q => q.outcome === 1).length);
+    assert.equal(report.median_rtt_ms, delays.length ? delays[Math.ceil(delays.length / 2) - 1] : null);
+  }
+  assert(net.accept(0, 1, 3, 2), "an exactly zero measurable delay is valid");
+  assert.equal(net.accept(-Number.MAX_VALUE, 1, 1, Number.MAX_VALUE), false);
+}
+
+function replyToProbe(request, response) {
+  const sequence = Number(request.url.split("/").pop()), now = performance.now();
+  response.setHeader("Connection", "close");
+  if (sequence === 3) {
+    response.writeHead(503);
+  }
+  const record = {sequence, received_ms: now, sending_ms: now};
+  if (sequence === 1) record.sending_ms += 60_000;
+  if (sequence === 4) record.sequence = 0;
+  response.end(sequence === 2 ? "not-json" : JSON.stringify(record));
+}
+
+async function checkActualLoopbackReplies() {
+  const server = createServer(replyToProbe);
+  await new Promise((ready, reject) => server.once("error", reject).listen(0, "127.0.0.1", ready));
+  const base = "http://127.0.0.1:" + server.address().port + "/";
+  const pane = performanceHud({}, () => {});
+  pane.set(1);
+  globalThis.fetch = (path, options) => nativeFetch(new URL(path, base), options);
+  try {
+    for (let i = 0; i < 4; i++) await pane.probe();
+    const before = pane.m.net.data();
+    assert.equal(before.median_rtt_ms, null, "an HTTP 200 with impossible server timing is not zero latency");
+    assert.equal(before.http_failure_fraction, 1 / 4);
+    assert.equal(before.unmeasurable_http_replies, 3);
+    await pane.probe();
+    const recovered = pane.m.net.data();
+    assert.equal(recovered.probe_samples, 5);
+    assert.equal(recovered.http_failure_fraction, 1 / 5);
+    assert.equal(recovered.unmeasurable_http_replies, 3);
+    assert(recovered.median_rtt_ms >= 0);
+    assert.equal(recovered.wire_packet_loss, null);
+  } finally {
+    globalThis.fetch = nativeFetch;
+    pane.set(0);
+    await new Promise(done => server.close(done));
+  }
+}
+
+await checkActualLoopbackReplies();
+checkUnmeasurableAttemptWindow();
+console.log("actual owned loopback HTTP replies, bad clock vs HTTP failure, 60-attempt eviction and recovery pass");
