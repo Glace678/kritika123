@@ -19,15 +19,14 @@ from p9_cycles_scene import (
     mesh,
     np,
     pi,
-    root,
     save,
 )
 
 
-def draw_sdf_projection(item, k, x, z):
-    if not (root / item["path"]).is_file():
+def draw_sdf_projection(run, item, k, x, z):
+    if not (run.root / item["path"]).is_file():
         raise ValueError("mask")
-    tex = b.data.images.load(str(root / item["path"]))
+    tex = b.data.images.load(str(run.root / item["path"]))
     tex.colorspace_settings.name = "Non-Color"
     skin = colour("Band " + str(k), (0.99, 0.61, 0.48))
     nds = skin.node_tree.nodes
@@ -111,9 +110,9 @@ def draw_sdf_features(x, z, dark, ivory, mint, ink, text, rim):
         ball((x + dx, -0.194, z + 0.258 - 0.07 * abs(j - 4) / 4), (0.058, 0.055, lenZ), dark)
 
 
-def sdf():
+def sdf(run):
     init(2304, 1440, 24)
-    info = json.loads((root / "sdf.json").read_text())
+    info = json.loads((run.root / "sdf.json").read_text())
     rim = colour("Rim", (0.22, 0.75, 0.76), emit=1.3)
     text = colour("Pearl", (0.9, 0.96, 0.99), emit=1.2)
     dark = colour("Marine", (0.011, 0.035, 0.09), 0.41, 0.12)
@@ -125,7 +124,7 @@ def sdf():
     for i, item in enumerate(info["maps"]["512"]):
         x, z = (i % 4 - 1.5) * 1.43, 1.12 - 1.075 * (i // 4)
         k = item["degrees"]
-        draw_sdf_projection(item, k, x, z)
+        draw_sdf_projection(run, item, k, x, z)
         draw_sdf_features(x, z, dark, ivory, mint, ink, text, rim)
         label((x, -0.45, z - 0.505), ("%03d°" % k), text, 0.083)
         theta = math.radians(k)
@@ -139,7 +138,7 @@ def sdf():
         )
     lights(5)
     camera((0, -8, 0), (0, 0, 0), 5.85)
-    save(
+    save(run,
         "p9_r2_anime_face_sdf_360",
         dict(source="Original demonstration geometry", views=info["maps"]["512"]),
     )
@@ -198,10 +197,10 @@ def draw_element_sample(part, title, sub, rgb, bright, a, report, ink, dim):
         line([(x + 1.15, -1.1, -1.79), (x + 1.15, -1.1, 1.57)], dim, 0.002)
 
 
-def effects():
+def effects(run):
     init(2560, 1440, 20)
-    a = np.load(root / "display.npz")
-    report = json.loads((root / "vfx.json").read_text())
+    a = np.load(run.root / "display.npz")
+    report = json.loads((run.root / "vfx.json").read_text())
     bg = colour("Basalt", (0.012, 0.018, 0.035), 0.39, 0.32)
     ink = colour("Ivory", (0.77, 0.89, 1), 0.46, 0.0, 1.24)
     dim = colour("Grey", (0.19, 0.39, 0.51), 0.51, 0.1, 1.03)
@@ -229,4 +228,4 @@ def effects():
     label((4.52, -1.3, -2.28), "P9     R2    /    CPU", ink, 0.115, anchor="RIGHT")
     lights(4.2)
     camera((0, -9, 0), (0, 0, 0), 9.75)
-    save("p9_r2_vfx_curl_ribbon_elements", report)
+    save(run, "p9_r2_vfx_curl_ribbon_elements", report)

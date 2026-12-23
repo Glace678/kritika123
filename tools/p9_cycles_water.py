@@ -14,14 +14,12 @@ from p9_cycles_scene import (
     face,
     hashlib,
     init,
-    job,
     lights,
     line,
     math,
     mesh,
     np,
     pi,
-    root,
     save,
     struct,
 )
@@ -78,8 +76,8 @@ def draw_hydro_fracture(frame, ox, oy, bronze, byte, raw, rot, centers, silver, 
             edge.segments = 1
 
 
-def read_hydro_frame(frame):
-    path = root / f"ultra_{frame:04d}.bin"
+def read_hydro_frame(run, frame):
+    path = run.root / f"ultra_{frame:04d}.bin"
     raw = path.read_bytes()
     assert struct.unpack_from("<I", raw)[0] == frame
     a = np.frombuffer(raw, "<f4", offset=8)
@@ -99,12 +97,12 @@ def read_hydro_frame(frame):
     return raw, S, surf, rain, p, hair, centers, rot, byte
 
 
-def water(frame):
-    if job == "hydro-film":
+def water(run, frame):
+    if run.job == "hydro-film":
         init(1152, 648, 5)
     else:
         init(960, 540, 36)
-    raw, S, surf, rain, p, hair, centers, rot, byte = read_hydro_frame(frame)
+    raw, S, surf, rain, p, hair, centers, rot, byte = read_hydro_frame(run, frame)
     bronze = colour("Ochre", (0.84, 0.27, 0.055), 0.26, 0.68, 0.05)
     silver = colour("Pewter", (0.21, 0.43, 0.6), 0.22, 0.86)
     gold = colour("Edge", (1, 0.5, 0.06), 0.3, 0.52, 0.28)
@@ -132,12 +130,12 @@ def water(frame):
     diamonds(drops, 0.0085, glint)
     lights(4)
     camera((2.7, -7.7, 4.36), (0.0, 0.0, 0.95), 5.14)
-    if job == "hydro-film":
+    if run.job == "hydro-film":
         cam = b.context.scene.camera
         cam.location.x = 2.50 - 3.45 * ((frame - 1) / 120)
         face(cam, (0, 0.0, 0.95))
         cam.data.ortho_scale = 4.72 + 0.37 * math.cos((frame - 1) / 119 * pi)
-    save(
+    save(run,
         f"hydro_{frame:04d}",
         dict(
             frame=frame,

@@ -15,7 +15,6 @@ from p9_cycles_scene import (
     line,
     mesh,
     np,
-    root,
     save,
     struct,
 )
@@ -96,8 +95,8 @@ def draw_lod_panel(path, row, i, y, mat, ink, wire, paper):
     label((x, -0.75, y - 0.62), f"LOD {i}    /    {len(faces)} TRI", paper, 0.084)
 
 
-def draw_native_lod_row(row, key, scene, paper, frame, caption, ink, info):
-    d = root / key
+def draw_native_lod_row(run, row, key, scene, paper, frame, caption, ink, info):
+    d = run.root / key
     meta = json.loads((d / "rig-audit.json").read_text())
     xy = np.array([0.65, -0.82])
     y = xy[row]
@@ -119,7 +118,7 @@ def draw_native_lod_row(row, key, scene, paper, frame, caption, ink, info):
         draw_lod_panel(path, row, i, y, mat, ink, wire, paper)
 
 
-def native_lod():
+def native_lod(run):
     import mathutils
 
     init(2560, 1440, 12)
@@ -139,7 +138,7 @@ def native_lod():
     )
     info = {}
     for row, key in enumerate(("M_Warrior", "F_Rogue")):
-        draw_native_lod_row(row, key, scene, paper, frame, caption, ink, info)
+        draw_native_lod_row(run, row, key, scene, paper, frame, caption, ink, info)
     lights(5)
     camera((0, -8, 0), (0, 0, 0), 6.77)
-    save("p9_r2_native_characters_lod_showcase", info)
+    save(run, "p9_r2_native_characters_lod_showcase", info)

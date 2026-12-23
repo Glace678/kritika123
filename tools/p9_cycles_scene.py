@@ -9,11 +9,6 @@ import json, sys, math, struct, hashlib
 from mathutils import Vector, Quaternion
 import numpy as np
 
-argv = sys.argv[sys.argv.index("--") + 1 :]
-root = Path(argv[0]).resolve()
-out = Path(argv[1]).resolve()
-out.mkdir(parents=True, exist_ok=True)
-job = argv[2]
 pi = math.pi
 
 
@@ -135,9 +130,9 @@ def camera(pos, target, ortho):
     c.data.ortho_scale = ortho
 
 
-def save(name, info):
+def save(run, name, info):
     s = b.context.scene
-    p = out / (name + ".png")
+    p = run.out / (name + ".png")
     s.render.filepath = str(p)
     b.ops.render.render(write_still=True)
     info.update(
@@ -149,7 +144,7 @@ def save(name, info):
         height=s.render.resolution_y,
         sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
     )
-    (out / (name + ".json")).write_text(json.dumps(info, indent=2) + "\n")
+    (run.out / (name + ".json")).write_text(json.dumps(info, indent=2) + "\n")
 
 
 def diamonds(v, r, m):

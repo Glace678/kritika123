@@ -4,7 +4,6 @@ Uses the shared Cycles scene and the same first-party data as the original job.
 """
 
 from p9_cycles_scene import (
-    argv,
     b,
     camera,
     colour,
@@ -17,21 +16,20 @@ from p9_cycles_scene import (
     math,
     mesh,
     np,
-    root,
     save,
 )
 
 
-def film_range():
-    start, end = (int(x) for x in argv[3:5]) if len(argv) >= 5 else (1, 120)
+def film_range(run):
+    start, end = (int(x) for x in run.argv[3:5]) if len(run.argv) >= 5 else (1, 120)
     assert 1 <= start <= end <= 240
     return range(start, end + 1)
 
 
-def import_pose_rig(s, row, key, ivory):
-    meta = json.loads((root / key / "rig-audit.json").read_text())
+def import_pose_rig(run, s, row, key, ivory):
+    meta = json.loads((run.root / key / "rig-audit.json").read_text())
     name = meta["clip"]
-    file = root / key / (name + "_LOD0.glb")
+    file = run.root / key / (name + "_LOD0.glb")
     prior = set(b.data.objects)
     b.ops.import_scene.gltf(filepath=str(file), import_shading="NORMALS")
     imported = set(b.data.objects) - prior
@@ -62,7 +60,7 @@ def import_pose_rig(s, row, key, ivory):
     return body
 
 
-def render_pose_frame(s, bodies, frame):
+def render_pose_frame(run, s, bodies, frame):
     p = (frame - 1) / 119
     report = {}
     for g, drawn, edge, x, t0, t1, center, scale in bodies:
@@ -85,10 +83,10 @@ def render_pose_frame(s, bodies, frame):
         report[drawn.name] = dict(
             sourceFrame=t, meshHash=hashlib.sha256(pos.astype("<f4").tobytes()).hexdigest()
         )
-    save(f"pose_{frame:04d}", report)
+    save(run, f"pose_{frame:04d}", report)
 
 
-def real_pose_film():
+def real_pose_film(run):
     init(1280, 720, 6)
     s = b.context.scene
     s.render.fps = 60
@@ -98,9 +96,9 @@ def real_pose_film():
     mesh("Rear plane", [(-6, 2, -4), (6, 2, -4), (6, 2, 4), (-6, 2, 4)], [(0, 1, 2, 3)], base)
     bodies = []
     for row, key in enumerate(("M_Warrior", "F_Rogue")):
-        bodies.append(import_pose_rig(s, row, key, ivory))
+        bodies.append(import_pose_rig(run, s, row, key, ivory))
     line([(0, -0.76, -0.84), (0, -0.76, 0.84)], line_mat, 0.002)
     lights(3.4)
     camera((0, -6, 0), (0, 0, 0), 3.65)
-    for frame in film_range():
-        render_pose_frame(s, bodies, frame)
+    for frame in film_range(run):
+        render_pose_frame(run, s, bodies, frame)
