@@ -4,7 +4,7 @@
 【修改指南】浏览器画布提交与人眼看到像素不同；不能把软件下的分辨率/功耗当设备验收。
 """
 
-import argparse, hashlib, json, os, re, subprocess, sys
+import argparse, hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from p18_perf_operator_browser import Operator
@@ -17,7 +17,11 @@ def digest(path):
 
 
 def test(page, base, folder, steady_seconds=0):
-    page.goto(base + "/zenith", wait_until="domcontentloaded")
+    navigation_started = time.perf_counter()
+    response = page.goto(base + "/zenith", wait_until="domcontentloaded", timeout=20000)
+    if response is None or not response.ok:
+        raise RuntimeError("Local workshop homepage did not return a successful document")
+    navigation_ready_ms = (time.perf_counter() - navigation_started) * 1000
     page.get_by_role("link", name="实时道场").click()
     page.locator("#begin:not([disabled])").wait_for()
     page.locator("#mode").select_option("authored-practice")
@@ -76,6 +80,7 @@ def test(page, base, folder, steady_seconds=0):
     page.locator("#perf-hud[data-level='0']").wait_for(state="attached")
     return dict(
         report=fresh,
+        navigation_ready_ms=navigation_ready_ms,
         export_sha256=files,
         screenshot_sha256=digest(folder / "telemetry-hud.png"),
         actual_local_20hz_owner=True,

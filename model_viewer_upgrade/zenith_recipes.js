@@ -363,6 +363,8 @@ async function jewelPreview() {
 jewelPreview();
 
 async function bossSource() {
+    const region = document.querySelector('#boss-source-section');
+    region.hidden = true;
     try {
         const response = await fetch('/zenith/boss-source-data', {credentials: 'same-origin', cache: 'no-store'});
         if (!response.ok) {
@@ -380,9 +382,10 @@ async function bossSource() {
             data.itemId + ' · ' + data.stageId + ' / ' + data.difficulty + ' · ' + data.npcId +
             ' · 原表 ' + data.dropSource + '（物件表 ' + data.itemSource + '）' +
             '；只是静态直接来源，未验证实际掉率或拾取。';
-        document.querySelector('#boss-source-section').hidden = false;
+        region.hidden = false;
     } catch {
-        // No approved local report; keep the optional section hidden.
+        document.querySelector('#boss-source').textContent = '';
+        region.hidden = true;
     }
 }
 

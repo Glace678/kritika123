@@ -78,13 +78,17 @@ function renderPanel(summary) {
 }
 
 async function loadPanel() {
+    const panel = document.querySelector("#equipment-panel");
+    panel.hidden = true;
     try {
         const response = await fetch("/zenith/equipment-preview/panel-data", {cache: "no-store"});
-        if (response.ok) {
-            renderPanel(await response.json());
+        if (!response.ok) {
+            return;
         }
+        renderPanel(await response.json());
     } catch {
-        // Keep the independent section hidden; an unavailable panel does not hide the preset records.
+        document.querySelector("#equipment-panel-rows").replaceChildren();
+        panel.hidden = true;
     }
 }
 

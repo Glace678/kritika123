@@ -201,9 +201,9 @@ extern "C" int kpu_hud_batch(const KpuHudLabel *labels, const uint64_t *values, 
     unsigned total = 0;
     for (unsigned i = 0; i < count; ++i)
     {
-        KpuHudLabel label = labels[i];
+        const auto &label = labels[i];
         Glyph validation;
-        if (label.placed != 1 || !validation.prepare(label) || label.scale != labels[i].scale)
+        if (label.placed != 1 || !validation.prepare(label) || label.scale != validation.scale)
         {
             return -1;
         }

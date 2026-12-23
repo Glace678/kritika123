@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 using Labels = std::array<KpuHudLabel, 64>;
 
 static Labels crowded() {
@@ -64,6 +65,25 @@ static bool directionRange() {
   return agreesWithAnalyticDirection(UINT32_MAX);
 }
 
+static bool rejectsInconsistentScale(KpuHudLabel valid) {
+  std::uint64_t number = 7;
+  KpuHudSprite sprite{};
+  if (kpu_hud_batch(&valid, &number, 1, &sprite, 1) != 1 || sprite.glyph != 7) {
+    return false;
+  }
+  auto original = sprite;
+  for (double bad : {0., -1., valid.scale * 1.01, std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}) {
+    auto changed = valid;
+    changed.scale = bad;
+    if (kpu_hud_batch(&changed, &number, 1, &sprite, 1) >= 0
+        || std::memcmp(&sprite, &original, sizeof(sprite)) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 int main() {
   if (!directionRange()) {
     return 5;
@@ -82,8 +102,16 @@ int main() {
       }
     }
   }
-  auto duplicate = labels;
-  duplicate.back().serial = duplicate[0].serial;
+  if (!rejectsInconsistentScale(labels[1])) {
+    return 6;
+  }
+  auto reordered = labels;
+  std::swap(reordered[0], reordered[5]);
+  if (kpu_hud_relax(reordered.data(), reordered.size(), 640., 360.) != 1) {
+    return 7;
+  }
+  auto duplicate = reordered;
+  duplicate.back().serial = duplicate[5].serial;
   if (!refuses(duplicate, 640., 360.) || !refuses(labels, 10., 10.)) {
     return 4;
   }

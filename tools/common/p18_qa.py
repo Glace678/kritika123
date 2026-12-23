@@ -19,6 +19,10 @@ BASES = {
     "client": "baf830a6d78d61e7dc578cee14247126fbe04c6c",
     "server": "0aabe0998a99464988816b4735070836d23e06c5",
 }
+WINCLOUD_LINT_BASES = {
+    "client": "b03af370a2e11a6ffdb7fe6fc9f1639193e3b61f",
+    "server": "6c792e87cc92664e2a1a5085481965c44a587482",
+}
 CASES = tuple(f"P18-G{i:02d}" for i in range(1, 61)) + tuple(
     f"S{i:02d}" for i in range(1, 76)
 )
@@ -45,7 +49,22 @@ def checkouts(server):
     return roots
 
 
-def lint_reports(roots, output):
+def lint_pair(server):
+    """Only the current paired feature branches can select the WinCloud lint baseline."""
+    roots = {"client": CLIENT, "server": server.resolve(strict=True)}
+    if git(CLIENT, "branch", "--show-current") != "feat/p22-wincloud-client":
+        return checkouts(server), BASES
+    for side, root in roots.items():
+        if git(root, "branch", "--show-current") != "feat/p22-wincloud-" + side:
+            raise ValueError("mismatched Phase 22 feature branch: " + side)
+        check = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor",
+                                WINCLOUD_LINT_BASES[side], "HEAD"], check=False)
+        if check.returncode:
+            raise ValueError("missing Phase 21 baseline ancestry: " + side)
+    return roots, WINCLOUD_LINT_BASES
+
+
+def lint_reports(roots, output, bases=BASES, deep=False):
     results = {}
     for side, root in roots.items():
         target = output / (side + "-readability.json")
@@ -55,10 +74,12 @@ def lint_reports(roots, output):
             "--root",
             str(root),
             "--base",
-            BASES[side],
+            bases[side],
             "--output",
             str(target),
         ]
+        if deep:
+            command.append("--deep")
         ret = subprocess.run(command, capture_output=True, text=True)
         if not target.is_file():
             detail = (ret.stderr or ret.stdout).strip().splitlines()
@@ -76,11 +97,11 @@ def lint_reports(roots, output):
 
 
 def run_lint(args):
-    roots = checkouts(args.server_root)
+    roots, bases = lint_pair(args.server_root)
     if args.inventory_only:
         from .p18_ops_index import inventory
 
-        result = inventory(roots, BASES)
+        result = inventory(roots, bases)
         with new_stage(args.output) as output:
             report = output / "P18_SCRIPT_INVENTORY.json"
             report.write_text(
@@ -89,7 +110,7 @@ def run_lint(args):
             )
         return result
     with new_stage(args.output) as output:
-        results = lint_reports(roots, output)
+        results = lint_reports(roots, output, bases, deep=bases == WINCLOUD_LINT_BASES)
     return {
         "scope": "both repositories, tracked source and working changes",
         "reports": results,
@@ -178,7 +199,34 @@ def batch_results(evidence, run):
     return reports
 
 
+def wincloud_verification(args):
+    workspace = args.win11_workspace.resolve(strict=True)
+    if args.server_root or args.evidence or args.output:
+        raise ValueError("choose the Windows gate or the historical evidence audit, not both")
+    if (workspace / "kritika123").resolve(strict=True) != CLIENT:
+        raise ValueError("workspace does not own this checkout")
+    roots, bases = lint_pair(workspace / "kritika_zero")
+    if bases != WINCLOUD_LINT_BASES:
+        raise ValueError("the native verifier requires the paired Phase 22 branches")
+    if not args.catalog or not args.catalog.is_dir():
+        raise ValueError("supply --catalog for the read-only original XML directory")
+    program = CLIENT / "tools" / "WIN11_ONECLICK_VERIFY.ps1"
+    if args.plan:
+        return {"status": "plan_only_not_run", "entry": program.name, "quick": False}
+    if sys.platform != "win32":
+        raise ValueError("run native validation on Windows")
+    command = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(program),
+               "-Workspace", str(workspace), "-Catalog", str(args.catalog.resolve(strict=True))]
+    completed = subprocess.run(command, cwd=workspace, check=False)
+    return {"entry": program.name, "quick": False, "exit_code": completed.returncode,
+            "scope": "read the printed verification receipt; partial or unrun gates exit nonzero"}
+
+
 def verify(args):
+    if args.win11_workspace:
+        return wincloud_verification(args)
+    if args.catalog:
+        raise ValueError("--catalog requires --win11-workspace")
     if args.plan:
         return {
             "status": "plan_only_not_run",
@@ -241,6 +289,8 @@ def qa_commands(commands):
         "verify-all", help="阶段三执行双仓 AST，核对 60+75 项实际记录及原始证据"
     )
     check.add_argument("--plan", action="store_true")
+    check.add_argument("--win11-workspace", type=Path, help="在已配对的 Phase 22 双仓运行真实 Windows 总验")
+    check.add_argument("--catalog", type=Path, help="明文 XML 基线；只读")
     check.add_argument("--server-root", type=Path)
     check.add_argument("--evidence", type=Path)
     check.add_argument("--output", type=Path)

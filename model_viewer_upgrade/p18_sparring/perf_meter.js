@@ -22,26 +22,39 @@ export class Ring {
     }
     return low;
   }
-  push(v) {
-    if (!Number.isFinite(v)) {
+  push(value) {
+    if (!Number.isFinite(value)) {
       return;
     }
-    let active = this.length;
-    if (active === this.values.length) {
+    const size = this.values.length;
+    if (this.length < size) {
+      const slot = this.lower(value, this.length);
+      this.order.copyWithin(slot + 1, slot, this.length);
+      this.order[slot] = value;
+      this.length++;
+    } else {
       const old = this.values[this.next];
-      const remove = this.lower(old, active);
-      this.order.copyWithin(remove, remove + 1, active);
+      if (old !== value) {
+        this.replaceSorted(old, value);
+      }
       this.total -= old;
-      active--;
     }
-    const insert = this.lower(v, active);
-    this.order.copyWithin(insert + 1, insert, active);
-    this.order[insert] = v;
-    this.values[this.next] = v;
-    this.next = (this.next + 1) % this.values.length;
-    this.length = active + 1;
-    this.total += v;
+    this.values[this.next] = value;
+    this.next = (this.next + 1) % size;
+    this.total += value;
   }
+  replaceSorted(old, value) {
+    const oldSlot = this.lower(old, this.length);
+    let newSlot = this.lower(value, this.length);
+    if (value > old) {
+      newSlot--;
+      this.order.copyWithin(oldSlot, oldSlot + 1, newSlot + 1);
+    } else {
+      this.order.copyWithin(newSlot + 1, newSlot, oldSlot);
+    }
+    this.order[newSlot] = value;
+  }
+
   forEachChronological(visit) {
     let slot = (this.next - this.length + this.values.length) % this.values.length;
     for (let index = 0; index < this.length; index++) {

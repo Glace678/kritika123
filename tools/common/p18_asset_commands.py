@@ -10,6 +10,8 @@ from . import p18_shaders, p18_stock_assets, p18_tuning_cli
 
 
 def stock(args):
+    if args.receipt is not None and (args.xml_source is None or args.audit_only):
+        raise ValueError("--receipt is for a full --xml-source compilation")
     if args.xml_source is not None:
         if args.server_root is not None or args.compare_legacy_actions:
             raise ValueError("--server-root / --compare-legacy-actions belong to --stock-runtime")
@@ -28,6 +30,8 @@ def xml_database(args):
     else:
         program = tools / "compile_sbf4.py"
         options = ["--batch", "--all-xml", args.xml_source, args.output]
+        if args.receipt is not None:
+            options.extend(["--receipt", args.receipt])
         action = "build"
     command = [sys.executable, str(program), "--jobs", str(args.jobs), *options]
     result = subprocess.run(command, check=False)
@@ -64,6 +68,7 @@ def asset_commands(commands):
     inputs.add_argument("--stock-runtime", type=Path)
     inputs.add_argument("--xml-source", type=Path, help="Database 明文目录；整库输出到全新覆盖目录")
     build.add_argument("--server-root", type=Path)
+    build.add_argument("--receipt", type=Path, help="新的逐份写盘回读回执；放在源和输出目录外")
     build.add_argument("--audit-only", action="store_true", help="只读核验每份 XML，--output 为新的私有 JSON 明细")
     build.add_argument("--jobs", type=int, choices=(1, 2), default=2)
     build.add_argument("--output", required=True, type=Path)
