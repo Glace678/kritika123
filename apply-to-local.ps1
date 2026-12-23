@@ -1,4 +1,8 @@
-﻿[CmdletBinding()]
+﻿# 【职责】按发布清单安装已登记的正常客户端配套源码和档位，保留本机手工修改。
+# 【入口】指定独立的 GameRoot，也可先 DryRun；每笔写入记录其原件与新内容。
+# 【不变量】提交前校验所有输入，原版客户端本体与未登记文件永不覆写。
+# 【复核】真实发布树、完整安装、手改冲突和回滚后逐文件、逐目录比较。
+[CmdletBinding()]
 param([string]$GameRoot = 'E:\疾风之刃', [switch]$DryRun)
 . (Join-Path $PSScriptRoot 'tools/overlay-common.ps1')
 $repo = Resolve-OverlayRoot $PSScriptRoot
@@ -60,11 +64,22 @@ try {
     $backup = Checked-Child $game ('overlay-backups/' + $id)
     $null = [IO.Directory]::CreateDirectory($backup)
     $journal = [ordered]@{
-        version = 1
+        version = 2
         root = $game
         state = 'preparing'
         files = @()
+        createdDirectories = @()
     }
+    $newParents = @{}
+    foreach ($rel in $expected.Keys) {
+        foreach ($parent in (Overlay-RelativeParents $rel)) {
+            $dir = Checked-Child $game $parent
+            if (![IO.Directory]::Exists($dir)) {
+                $newParents[$parent] = $true
+            }
+        }
+    }
+    $journal.createdDirectories = @($newParents.Keys | Sort-Object)
     $file = Join-Path $backup 'manifest.json'
     foreach ($rel in ($expected.Keys | Sort-Object)) {
         $src = Overlay-Source $rel

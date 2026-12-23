@@ -1,4 +1,8 @@
-﻿Set-StrictMode -Version Latest
+﻿# 【职责】校验已声明的本地安装路径、校验值及原样恢复的文件和目录。
+# 【入口】公开 apply-to-local 与 rollback-local 共用；不包含任何玩家配置。
+# 【不变量】不跟随重解析点，不信任外部文件；未知的源文件不能安装。
+# 【复核】新建目录、原目录、手改文件、额外文档和旧版备份须分别测试。
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 function Resolve-OverlayRoot([string]$Root) {
     $r = Get-Item -Force -LiteralPath $Root
@@ -6,6 +10,14 @@ function Resolve-OverlayRoot([string]$Root) {
         throw 'Expected a real game directory.'
     }
     return [IO.Path]::GetFullPath($r.FullName)
+}
+function Overlay-RelativeParents([string]$Relative) {
+    $separator = $Relative.LastIndexOf('/')
+    while ($separator -gt 0) {
+        $Relative = $Relative.Substring(0, $separator)
+        $Relative
+        $separator = $Relative.LastIndexOf('/')
+    }
 }
 function Checked-Child([string]$Root, [string]$Rel) {
     if (!$Rel -or $Rel.Contains('\') -or $Rel.Contains(':') -or $Rel -match '(^|/)(\.{1,2}|)(/|$)' -or `
