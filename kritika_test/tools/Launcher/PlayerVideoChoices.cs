@@ -87,20 +87,31 @@ internal static class PlayerVideoChoices
         return Path.Combine(root, "launcher-player-video.xml");
     }
 
-    internal static Dictionary<string, string> Read(string root)
+    private static XmlDocument ReadDocument(string root)
     {
-        var choices = new Dictionary<string, string>(StringComparer.Ordinal);
         string path = FileName(root);
         if (!File.Exists(path))
         {
-            return choices;
+            var empty = new XmlDocument();
+            empty.AppendChild(empty.CreateElement("PlayerVideo"));
+            return empty;
         }
         var doc = ProfileSettings.ReadXml(path, 65536);
-        var element = doc.DocumentElement;
-        if (element == null || element.Name != "PlayerVideo")
+        if (doc.DocumentElement == null || doc.DocumentElement.Name != "PlayerVideo")
         {
             throw new FormatException("玩家画面设置根节点无效。");
         }
+        return doc;
+    }
+
+    internal static Dictionary<string, string> Read(string root)
+    {
+        return ReadKnownChoices(ReadDocument(root).DocumentElement);
+    }
+
+    private static Dictionary<string, string> ReadKnownChoices(XmlElement element)
+    {
+        var choices = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var field in Fields)
         {
             string value = element.GetAttribute(field.Key);
@@ -137,7 +148,8 @@ internal static class PlayerVideoChoices
         using (var editLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite,
                                              FileShare.None, 1, FileOptions.DeleteOnClose))
         {
-            var latest = Read(root);
+            var document = ReadDocument(root);
+            var latest = ReadKnownChoices(document.DocumentElement);
             foreach (var field in changed)
             {
                 string next = ChoiceValue(edited, field.Key);
@@ -155,7 +167,7 @@ internal static class PlayerVideoChoices
                     latest[field.Key] = next;
                 }
             }
-            Write(root, latest);
+            WriteKnownChoices(root, document, latest);
         }
     }
 
@@ -167,14 +179,20 @@ internal static class PlayerVideoChoices
 
     internal static void Write(string root, IDictionary<string, string> choices)
     {
-        var doc = new XmlDocument();
-        var element = doc.CreateElement("PlayerVideo");
-        doc.AppendChild(element);
+        WriteKnownChoices(root, ReadDocument(root), choices);
+    }
+
+    // Later launcher versions may own other attributes or child nodes. Change registered scalar
+    // fields only and preserve every unrelated part of the same document read under the edit lock.
+    private static void WriteKnownChoices(string root, XmlDocument doc, IDictionary<string, string> choices)
+    {
+        var element = doc.DocumentElement;
         foreach (var field in Fields)
         {
             string value;
             if (!choices.TryGetValue(field.Key, out value))
             {
+                element.RemoveAttribute(field.Key);
                 continue;
             }
             if (Array.IndexOf(field.Values, value) < 0)

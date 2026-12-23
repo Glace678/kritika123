@@ -152,6 +152,32 @@ internal sealed class PlayerOptionsProof
         Need(option["Audio"]["volume"]["MasterVolume"].GetAttribute("value") == "0", "saved volume lost");
     }
 
+    private void FuturePreferenceFields()
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var owner = launcherAssembly.GetType("KritikaOfflineLauncher.PlayerVideoChoices", true);
+        var save = owner.GetMethod("SaveChanges", flags);
+        string path = Path.Combine(root, "launcher-player-video.xml");
+        var doc = new XmlDocument();
+        doc.LoadXml("<PlayerVideo FutureLayout='preserve' ForegroundMaxFrameRate='60'>"
+                    + "<Later id='future'><Leaf>unchanged</Leaf></Later></PlayerVideo>");
+        doc.Save(path);
+        var opened = new Dictionary<string, string> { { "ForegroundMaxFrameRate", "60" } };
+        var changed = new Dictionary<string, string> { { "ForegroundMaxFrameRate", "120" } };
+        save.Invoke(null, new object[] { root, opened, changed });
+        doc.Load(path);
+        Need(doc.DocumentElement.GetAttribute("ForegroundMaxFrameRate") == "120", "known edit not saved");
+        Need(doc.DocumentElement.GetAttribute("FutureLayout") == "preserve", "lost future scalar preference");
+        Need(doc.DocumentElement["Later"] != null &&
+             doc.DocumentElement["Later"].GetAttribute("id") == "future" &&
+             doc.DocumentElement["Later"]["Leaf"].InnerText == "unchanged", "lost future preference subtree");
+        save.Invoke(null, new object[] { root, changed, new Dictionary<string, string>() });
+        doc.Load(path);
+        Need(!doc.DocumentElement.HasAttribute("ForegroundMaxFrameRate") &&
+             doc.DocumentElement.GetAttribute("FutureLayout") == "preserve" &&
+             doc.DocumentElement["Later"] != null, "reset removed unrelated options");
+    }
+
     public static void Main(string[] args)
     {
         var proof = new PlayerOptionsProof(args[0], args[1]);
@@ -162,6 +188,7 @@ internal sealed class PlayerOptionsProof
         }
         proof.MissingVolume();
         proof.BaselineAndCommandLine(args[2]);
+        proof.FuturePreferenceFields();
         Console.WriteLine("PASS registered four/five volume channels in all three presets, repeat, unknown, absent, ambiguous, clean baseline and CLI order");
     }
 }
