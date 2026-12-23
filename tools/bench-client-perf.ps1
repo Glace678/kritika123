@@ -1,4 +1,8 @@
-﻿[CmdletBinding()]
+﻿# 【模块职责】在隔离目录调度 A/B 启动、采集进程状态和可见场景标记；不把日志当画面。
+# 【上下游】使用正常启动器与 ClientPerfMetrics；输出分项时长与缺测状态。
+# 【线程模型与不变量】保留隔离、回滚和现有 32 位地址空间边界；自测不启动原版游戏。
+# 【修改指南】先运行 -SelfTest，再用独立样本与既有指标对照。
+[CmdletBinding()]
 param(
 [string]$GameRoot,
 [ValidateRange(1, 20)][int]$Pairs = 5,
@@ -17,189 +21,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'overlay-common.ps1')
 $pin = '89c09408c06ae749b5a3cfa353d476869e3c870f6c71744cdabab2e5ad5b2cd9'
-$markRegex = [ordered]@{
-    world_status = ('(?i)\bWorldStatus(?:Service)?\s*(?:(?:is\s+)?connected|[: ' + `
-        '-]+(?:connect(?:ed|ion\s+succeeded)|success))\b')
-    gateway_logon = '(?i)(?:\bGateway[ \t:./_-]*(?:System[ \t:./_-]*)?LogOn\b|\[Client\]\s+LogOn Request[. :])'
-    join_village = '(?i)(?:\bJoinVillage\b|\bRequestJoinVillage\b)(?!\s+\[ignorefirstplay\])'
-    stage_load_request = '(?i)\bStageLoadRequest\b'
-    village_load_end = `
-        '(?i)(?:\bVillageLoadEnd\b|\bvillage load end[.]|\b(?:opcode|packet|recv)\b.{0,40}\b0x305a\b)'
-}
-$traceRegex = ('^(\d+),(launcher_start|adapter_profile_index|sequential_warmup_m' + `
-    'ib|server_probe|server_start|server_ports_ready|display_option_p' + `
-    'repared|desktop_refresh_hz|client_launch_requested|client_starte' + `
-    'd|window_visible|window_timeout|warmup_bytes|warmup_completed_fi' + `
-    'les|client_exit),(-?\d+)$')
+Import-Module (Join-Path $PSScriptRoot 'ClientPerfMetrics.psm1') -DisableNameChecking -Force -Scope Local
 
-function New-Reader([string]$Path, [long]$Base = 0) {
-    return @{
-        path = $Path
-        at = $Base
-        original_at = $Base
-        tail = ''
-        decoder = $null
-        capped = $false
-    }
-}
-function Get-DiagnosticLine($Reader) {
-    if ($Reader.capped -or !$Reader.path -or ![IO.File]::Exists($Reader.path)) {
-        return
-    }
-    $stream = $null
-    try {
-        $stream = [IO.File]::Open($Reader.path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
-        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-        if ($stream.Length -lt $Reader.at) {
-            $Reader.capped = $true
-            return
-        }
-        if ($stream.Length -eq $Reader.at) {
-            return
-        }
-        $remaining = 64MB - ($Reader.at - $Reader.original_at)
-        if ($remaining -le 0) {
-            $Reader.capped = $true
-            return
-        }
-        if ($null -eq $Reader.decoder) {
-            $probe = New-Object byte[] 12
-            $n = $stream.Read($probe, 0, $probe.Length)
-            if ($n -lt 4) {
-                return
-            }
-            $enc = [Text.Encoding]::UTF8
-            if (($probe[0] -eq 255 -and $probe[1] -eq 254) -or
-            ($probe[1] -eq 0 -and $probe[3] -eq 0)) {
-                $enc = [Text.Encoding]::Unicode
-            }
-            elseif ($probe[0] -eq 254 -and $probe[1] -eq 255) {
-                $enc = [Text.Encoding]::BigEndianUnicode
-            }
-            $Reader.decoder = $enc.GetDecoder()
-            if ($Reader.at -eq 0 -and $probe[0] -eq 239 -and $probe[1] -eq 187 -and $probe[2] -eq 191) {
-                $Reader.at = 3
-            }
-            if ($Reader.at -eq 0 -and (($probe[0] -eq 255 -and $probe[1] -eq 254) -or
-            ($probe[0] -eq 254 -and $probe[1] -eq 255))) {
-                $Reader.at = 2
-            }
-        }
-        $stream.Position = $Reader.at
-        $size = [int][Math]::Min([long]262144, [Math]::Min([long]$remaining, [long]($stream.Length - $Reader.at)))
-        if ($size -le 0) {
-            return
-        }
-        $bytes = New-Object byte[] $size
-        $n = $stream.Read($bytes, 0, $size)
-        $chars = New-Object char[] ($n + 4)
-        $got = $Reader.decoder.GetChars($bytes, 0, $n, $chars, 0, $false)
-        $Reader.at += $n
-        $text = $Reader.tail + [string]::new($chars, 0, $got)
-        $lines = $text.Split([char]10)
-        $Reader.tail = $lines[$lines.Length - 1]
-        if ($Reader.tail.Length -gt 8192) {
-            $Reader.tail = ''
-        }
-        for ($i = 0; $i -lt $lines.Length - 1; $i++) {
-            if ($lines[$i].Length -le 8192) {
-                Write-Output $lines[$i].TrimEnd([char]13)
-            }
-        }
-    } catch [IO.IOException] {
-        # Native log rotation may temporarily hold an exclusive file handle.
-    } finally {
-        if ($null -ne $stream) {
-            $stream.Dispose()
-        }
-    }
-}
-function Read-Markers($Reader, [string]$Source, $Events, [long]$At) {
-    foreach ($line in @(Get-DiagnosticLine $Reader)) {
-        foreach ($name in $markRegex.Keys) {
-            if (!$Events.ContainsKey($name) -and $line -match $markRegex[$name]) {
-                $Events[$name] = [ordered]@{
-                    observed_ms = $At
-                    source = $Source
-                }
-            }
-        }
-    }
-}
-function Trace-Values([string]$Path) {
-    $map = @{}
-    if ([IO.File]::Exists($Path)) {
-        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-        $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::ASCII)
-        try {
-            while ($null -ne ($line = $reader.ReadLine())) {
-                if ($line -cmatch $traceRegex -and !$map.ContainsKey($Matches[2])) {
-                    $map[$Matches[2]] = [ordered]@{
-                        ms = [long]$Matches[1]
-                        value = [long]$Matches[3]
-                    }
-                }
-            }
-        } finally {
-            $reader.Dispose()
-        }
-    }
-    return $map
-}
-function Percentile($Samples, [double]$Ratio) {
-    $ordered = @($Samples | Sort-Object)
-    if ($ordered.Count -eq 0) {
-        return $null
-    }
-    $i = [int][Math]::Max(0, ([Math]::Ceiling($ordered.Count * $Ratio) - 1))
-    return [Math]::Round([double]$ordered[$i], 3)
-}
-function Frame-Summary([string]$Path) {
-    if (!$Path -or ![IO.File]::Exists($Path)) {
-        return $null
-    }
-    $records = @(Import-Csv -LiteralPath $Path)
-    # Exclude subsidiary swapchains from the summary when PresentMon names them.
-    $chainCount = 0
-    if ($records.Count -gt 0 -and $null -ne $records[0].PSObject.Properties['SwapChainAddress']) {
-        $chains = @($records | Group-Object -Property SwapChainAddress | Sort-Object -Property Count -Descending)
-        $chainCount = $chains.Count
-        if ($chainCount) {
-            $records = @($chains[0].Group)
-        }
-    }
-    $nums = New-Object 'System.Collections.Generic.List[double]'
-    foreach ($row in $records) {
-        $p = $row.PSObject.Properties['MsBetweenPresents']
-        if ($null -eq $p) {
-            $p = $row.PSObject.Properties['FrameTime']
-        }
-        $n = 0.0
-        if ($null -ne $p -and [double]::TryParse($p.Value, [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$n) -and $n -gt 0 -and ![double]::IsInfinity($n)) {
-            $nums.Add($n)
-        }
-    }
-    if (!$nums.Count) {
-        return $null
-    }
-    $worst = @($nums | Sort-Object -Descending | Select-Object -First ([int][Math]::Ceiling($nums.Count * 0.01)))
-    $average = ($worst | Measure-Object -Average).Average
-    $pointOne = $null
-    if ($nums.Count -ge 1000) {
-        $tail = @($nums | Sort-Object -Descending | Select-Object -First ([int][Math]::Ceiling($nums.Count * 0.001)))
-        $pointOne = [Math]::Round(1000 / (($tail | Measure-Object -Average).Average), 2)
-    }
-    return [ordered]@{
-        slowest_point_one_percent_fps = $pointOne
-        samples = $nums.Count
-        observed_swapchains = $chainCount
-        p50_ms = (Percentile $nums 0.50)
-        p95_ms = (Percentile $nums 0.95)
-        p99_ms = (Percentile $nums 0.99)
-        slowest_one_percent_fps = [Math]::Round(1000 / $average, 2)
-    }
-}
 function Check-Pe32([string]$Binary) {
     if ((File-Sha $Binary) -cne $pin) {
         throw 'The game binary is not the pinned offline client build.'
@@ -322,7 +145,8 @@ function Wait-TrialExit($Trial, $clock, $trace, $Binary, $Limit, $local, $server
 }
 
 function Format-TrialReport($Trial, $phase, $launcherProc, $Pair, $Label, $Limit, $local, $server, $frames) {
-    $missed = @($markRegex.Keys | Where-Object {
+    $markerNames = @(Get-ClientPerfMarkerNames)
+    $missed = @($markerNames | Where-Object {
         !$Trial.events.ContainsKey($_)
     })
     $clientOK = $launcherProc.ExitCode -eq 0 -and $phase.ContainsKey('client_exit') -and
@@ -330,7 +154,7 @@ function Format-TrialReport($Trial, $phase, $launcherProc, $Pair, $Label, $Limit
     $sceneOK = $clientOK -and !$missed.Count
     $toVillage = $null
     if ($sceneOK) {
-        $v = @($markRegex.Keys | ForEach-Object {
+        $v = @($markerNames | ForEach-Object {
             $Trial.events[$_].observed_ms
         })
         for ($i = 1; $i -lt $v.Count; $i++) {
@@ -371,6 +195,7 @@ function Format-TrialReport($Trial, $phase, $launcherProc, $Pair, $Label, $Limit
         })
         memory_guard_warned = ($null -ne $Trial.alert)
         log_read_limit_or_rotation = ($local.capped -or $server.capped)
+        transient_log_read_retries = ($local.read_retries + $server.read_retries)
         presentmon = (Frame-Summary $frames)
     }
 }
@@ -461,12 +286,7 @@ if ($SelfTest) {
         if ($e.Count -ne 5 -or $e['village_load_end'].observed_ms -ne 90) {
             throw 'Synthetic UTF16 marker detection failed.'
         }
-        $perf = Join-Path $dir 'frames.csv'
-        [IO.File]::WriteAllLines($perf, [string[]]@('FrameTime', '2.5', '4', '0', '10'))
-        $f = Frame-Summary $perf
-        if ($f.samples -ne 3 -or $f.p50_ms -ne 4 -or $f.p99_ms -ne 10 -or $f.slowest_one_percent_fps -ne 100) {
-            throw 'Frame-stat arithmetic failed.'
-        }
+        Test-ClientFrameMetrics $dir
         $trace = Join-Path $dir 'trace.csv'
         [IO.File]::WriteAllLines($trace, [string[]]@('0,launcher_start,0', '5,client_started,123', `
             '20,window_visible,0'))
