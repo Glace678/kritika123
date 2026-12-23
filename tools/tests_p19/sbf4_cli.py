@@ -3,6 +3,10 @@
 # 【覆盖】窄串、动作类型、失败写入、保护原 XML 及不支持的 Win11 文件。
 # 【边界】仅检验自建最小样本，不代表三份原作 XML 已被真机验证。
 from pathlib import Path
+from concurrent.futures import ProcessPoolExecutor
+from hashlib import sha256
+import json
+from unittest.mock import patch
 import struct
 import subprocess
 import sys
@@ -64,7 +68,46 @@ def verify(root):
     assert stale.read_bytes() == b"prior"
 
 
+def rejected_bytes_do_not_change_after_worker_returns(root):
+    # Use a real worker and actual NTFS source; select the instant between delivery and parent receipt assembly.
+    sys.path.insert(0, str(COMPILER.parent))
+    import compile_sbf4 as compiler
+
+    source = root / "revision-inputs"
+    source.mkdir()
+    xml = source / "change.xml"
+    old = b"<root><wrong></root>"
+    replacement = b"<root><good/></root>"
+    assert len(old) == len(replacement)
+    xml.write_bytes(old)
+    bad_receipt = root / "rejected.json"
+    overlay = root / "revision-overlay"
+    with ProcessPoolExecutor(max_workers=1) as real_pool:
+        def publish_revision(job, jobs, chunksize):
+            for record in real_pool.map(job, jobs, chunksize=chunksize):
+                assert record["status"] == "failed"
+                xml.write_bytes(replacement)
+                yield record
+
+        with patch.object(compiler, "ProcessPoolExecutor") as selected:
+            selected.return_value.__enter__.return_value.map.side_effect = publish_revision
+            assert compiler.run_batch(source, overlay, 1, complete=True, receipt=bad_receipt) == 1
+    row = json.loads(bad_receipt.read_bytes())["entries"][0]
+    assert not overlay.exists() and row["status"] == "failed" and row["xml_parser_location"]
+    assert row["source_sha256"] == sha256(old).hexdigest(), "failure was attributed to the later XML revision"
+    assert row["source_bytes"] == len(old) and xml.read_bytes() == replacement
+    good_receipt = root / "corrected.json"
+    cli("--batch", "--all-xml", "--jobs", "1", "--receipt", good_receipt, source, overlay)
+    row = json.loads(good_receipt.read_bytes())["entries"][0]
+    assert row["status"] == "persisted_readback" and row["source_sha256"] == sha256(replacement).hexdigest()
+    absent = compiler.plain_receipt(source / "DBList.xml", source)
+    assert absent["status"] == "failed" and absent["source_read_error"] == "FileNotFoundError"
+    assert "source_sha256" not in absent and "source_bytes" not in absent
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         verify(Path(tmp))
+        rejected_bytes_do_not_change_after_worker_returns(Path(tmp))
+    print("SBF4 rejected revision and corrected persisted readback are bound to their own actual bytes")
     print("SBF4: single=batch; narrow string; action override; legacy mesh; atomic failure; plain XML guards OK")

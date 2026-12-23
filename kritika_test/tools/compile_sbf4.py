@@ -128,12 +128,8 @@ def action_path(path: Path) -> bool:
     return any(part.casefold() == "action" for part in path.parts)
 
 
-def file_sha256(path):
-    digest = sha256()
-    with path.open("rb") as src:
-        for block in iter(lambda: src.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+def source_identity(raw):
+    return {"source_bytes": len(raw), "source_sha256": sha256(raw).hexdigest()}
 
 
 def persisted_bytes(temp, expected):
@@ -164,11 +160,17 @@ def write_and_verify(path, expected, validate):
 def plain_receipt(src, root):
     from sbf4_schema import parse_xml
 
-    raw = src.read_bytes()
-    row = {"path": src.relative_to(root).as_posix(), "source_bytes": len(raw), "source_sha256": sha256(raw).hexdigest()}
+    row = {"path": src.relative_to(root).as_posix()}
+    try:
+        raw = src.read_bytes()
+    except OSError as error:
+        return {**row, "status": "failed", "reason": str(error), "source_read_error": type(error).__name__}
+    row.update(source_identity(raw))
     try:
         parse_xml(raw)
         row["status"] = "keep_plain_xml"
+    except ET.ParseError as issue:
+        row.update(status="failed", reason=str(issue), xml_parser_location=parser_location(issue))
     except (ValueError, SyntaxError) as issue:
         row.update(status="failed", reason=str(issue))
     return row
@@ -200,12 +202,15 @@ def save_batch_receipt(path, rows, published):
             temp.unlink(missing_ok=True)
 
 
-def compile_proof(src: Path, dst: Path) -> dict:
-    from sbf4_roundtrip_verify import verify_bytes
-    if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
+def read_input(src: Path, dst: Path):
+    resolved = src.resolve()
+    if resolved == dst.resolve() or (dst.exists() and src.samefile(dst)):
         raise ValueError("source and output must be distinct")
-    raw = src.read_bytes()
-    is_action = action_path(src.resolve())
+    return src.read_bytes(), action_path(resolved)
+
+
+def compile_input(raw, dst, is_action, identity):
+    from sbf4_roundtrip_verify import verify_bytes
     normalized = Counter()
     binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
 
@@ -217,10 +222,14 @@ def compile_proof(src: Path, dst: Path) -> dict:
 
     checksum = write_and_verify(dst, binary, verify)
     return {
-        "status": "persisted_readback", "source_bytes": len(raw), "binary_bytes": len(binary),
-        "source_sha256": sha256(raw).hexdigest(), "binary_sha256": checksum,
+        **identity, "status": "persisted_readback", "binary_bytes": len(binary), "binary_sha256": checksum,
         "markup_normalizations": dict(normalized),
     }
+
+
+def compile_proof(src: Path, dst: Path) -> dict:
+    raw, is_action = read_input(src, dst)
+    return compile_input(raw, dst, is_action, source_identity(raw))
 
 
 def compile_file(src: Path, dst: Path) -> tuple[int, int]:
@@ -263,16 +272,21 @@ def batch_inputs(source: Path, destination: Path, complete: bool = False):
 def compile_job(paths):
     src, dst = paths
     try:
-        return compile_proof(src, dst)
+        raw, is_action = read_input(src, dst)
+    except (OSError, ValueError) as issue:
+        return {"status": "failed", "reason": str(issue), "source_read_error": type(issue).__name__}
+    identity = source_identity(raw)
+    try:
+        return compile_input(raw, dst, is_action, identity)
     except UnresolvedSourceContract as error:
-        return {"status": "failed", "reason": str(error), "source_contract": error.issues,
+        return {**identity, "status": "failed", "reason": str(error), "source_contract": error.issues,
                 "source_field_examples": error.examples}
     except InvalidSourceField as error:
-        return {"status": "failed", "reason": str(error), "source_field_location": error.location()}
+        return {**identity, "status": "failed", "reason": str(error), "source_field_location": error.location()}
     except ET.ParseError as error:
-        return {"status": "failed", "reason": str(error), "xml_parser_location": parser_location(error)}
+        return {**identity, "status": "failed", "reason": str(error), "xml_parser_location": parser_location(error)}
     except (OSError, ValueError, OverflowError, struct.error) as error:
-        return {"status": "failed", "reason": str(error)}
+        return {**identity, "status": "failed", "reason": str(error)}
 
 
 def full_receipt_root(source, destination, target):
@@ -335,12 +349,6 @@ def run_jobs(jobs, workers: int, root=None, rows=None) -> int:
                 result_bytes += record["binary_bytes"]
             if rows is not None:
                 record["path"] = src.relative_to(root).as_posix()
-                if record["status"] == "failed":
-                    try:
-                        record["source_sha256"] = file_sha256(src)
-                        record["source_bytes"] = src.stat().st_size
-                    except OSError as error:
-                        record["source_read_error"] = type(error).__name__
                 rows.append(record)
     print(f"Batch SBF4: ok={ok}, errors={fail}, {raw_bytes} -> {result_bytes} bytes")
     return int(fail != 0)
