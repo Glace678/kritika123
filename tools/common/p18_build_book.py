@@ -90,18 +90,44 @@ def count(db, e):
 
 
 def bake(archive, expected, target):
+    if not expected:
+        raise ValueError("--sha256 is required for archive input")
+    return publish(target, expected, lambda db: read_registered(source_bytes(archive, expected), db, visit))
+
+
+def bake_directory(directory, static, target, expected=None):
+    from .p18_build_directory import directory_rows
+
+    if static is None or not directory.is_dir() or not static.is_file():
+        raise ValueError("supply --database-dir and a readable --static-db")
+    if target.resolve().is_relative_to(directory.resolve()) or target.resolve() == static.resolve():
+        raise ValueError("publish outside the original sources")
+    return publish(target, expected, lambda db: directory_rows(directory, db), static)
+
+
+def publish(target, expected, populate, static=None):
     if target.exists() or target.is_symlink():
         raise ValueError("new private destination required")
-    raw = source_bytes(archive, expected)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         stage = Path(tmp) / "guide.sqlite"
         with closing(sqlite3.connect(stage)) as db:
-            schema(db, expected)
-            read_registered(raw, db, visit)
+            # An optional expectation must not change the physical bytes of a directory build.
+            schema(db, "" if static is not None else expected)
+            verified = populate(db)
+            if static is not None:
+                if expected and expected != verified:
+                    raise ValueError("registered directory manifest differs from --sha256")
+                expected = verified
+                db.execute("UPDATE meta SET value=? WHERE key='source_sha256'", (expected,))
             db.executescript(INDEXES)
             generate(db)
             report = summary(db)
             report["reference_guides"] = count(db, "preset")
+            if static is not None:
+                from .p18_build_directory import static_check
+
+                report["static_check"] = static_check(db, static)
+                report["source_mode"] = "registered_loose_xml_and_read_only_static_database"
             db.commit()
         os.chmod(stage, 0o600)
         sha = hashlib.sha256(stage.read_bytes()).hexdigest()
@@ -111,7 +137,18 @@ def bake(archive, expected, target):
 
 def register(commands):
     p = commands.add_parser("build-book", help="从正常原始 XML 注册表生成私有攻略真值对照库")
-    p.add_argument("--archive", type=Path, required=True)
-    p.add_argument("--sha256", required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--archive", type=Path)
+    source.add_argument("--database-dir", type=Path, help="原始明文 Common/Database")
+    p.add_argument("--static-db", type=Path, help="目录模式下独立只读核对 jfzr_static.db")
+    p.add_argument("--sha256", help="归档摘要，或可选的上次目录登记清单摘要")
     p.add_argument("--output", type=Path, required=True)
-    p.set_defaults(run=lambda a: bake(a.archive, a.sha256, a.output))
+    p.set_defaults(run=run)
+
+
+def run(args):
+    if args.database_dir is not None:
+        return bake_directory(args.database_dir, args.static_db, args.output, args.sha256)
+    if args.static_db is not None:
+        raise ValueError("--static-db goes with --database-dir")
+    return bake(args.archive, args.sha256, args.output)

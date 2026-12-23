@@ -85,7 +85,7 @@ def held_movement(page, touch, cap, hold_ms=650):
         p.addEventListener("pointerup", () => t.up=performance.now(), {capture:true,once:true});
     }""")
     touch.packet("touchStart", [(21, start)])
-    touch.packet("touchMove", [(21, (start[0]+40, start[1]))])
+    touch.packet("touchMove", [(21, (start[0] + 40, start[1]))])
     page.wait_for_timeout(hold_ms)
     touch.packet("touchEnd")
     page.wait_for_timeout(1000 / cap + 85)

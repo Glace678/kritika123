@@ -117,7 +117,11 @@ def native_rows(raw):
 
 
 def truth(raw, db):
-    expected, missing, blanks, skill = native_rows(raw)
+    return compare_rows(native_rows(raw), db)
+
+
+def compare_rows(source, db):
+    expected, missing, blanks, skill = source
     all_defs = []
     for table, v in expected.items():
         found = list(db.execute("SELECT id,src FROM " + table))
@@ -132,6 +136,57 @@ def truth(raw, db):
         "skipped_empty_native_ids": dict(blanks),
         "matching_all_five_identity_multisets": True,
     }, skill
+
+
+def directory_witness(directory):
+    root = directory.resolve(strict=True)
+    names = defaultdict(list)
+    for path in root.rglob("*"):
+        if path.is_file() and path.suffix.lower() == ".xml":
+            name = "/Database/" + path.relative_to(root).as_posix()
+            names[name.casefold()].append((name, path))
+    registry = parse((root / "DBList.xml").read_bytes())
+    found = defaultdict(list)
+    missing, blanks = Counter(), Counter()
+    skill = {}
+    for table, (tag, group, records, klass) in REG.items():
+        declared = singleton(registry.xpath("/allm/DatabaseList/" + tag + "/@value"))
+        if group:
+            index = parse((root / declared.removeprefix("/Database/")).read_bytes())
+            members = index.xpath("/allm/" + group + "/item[@type='resource']/@value")
+        else:
+            members = [declared]
+        for member in members:
+            neighbors = names[member.casefold()]
+            if not neighbors:
+                missing[table] += 1
+                continue
+            actual, path = next((row for row in neighbors if row[0] == member), (None, None))
+            if path is None:
+                actual, path = singleton(neighbors)
+            check_directory_table(path, actual, table, records, klass, found, blanks, skill)
+    return found, missing, blanks, skill
+
+
+def check_directory_table(path, name, table, group, klass, found, blanks, skill):
+    allowed = {klass} if klass else {"Apple::ItemInfo", "Apple::Sdb::ItemInfo"}
+    for _, row in etree.iterparse(str(path), events=("end",), tag="item", load_dtd=False,
+                                  no_network=True, resolve_entities=False):
+        parent = row.getparent()
+        if parent is None or parent.tag != group or parent.getparent() is None or parent.getparent().tag != "allm":
+            continue
+        if row.get("type") in allowed:
+            keys = row.xpath("Id/@value")
+            if keys and keys[0]:
+                found[table].append((keys[0], name))
+                if table == "skill" and keys[0] == "HandShot":
+                    for key in ("AttackPowerRate", "Cooldown", "AttackNum"):
+                        skill[key] = float(singleton(row.xpath("SkillDetailInfo/" + key + "/@value")))
+            else:
+                blanks[table] += 1
+        row.clear()
+        while row.getprevious() is not None:
+            del parent[0]
 
 
 def native_curve(path):
@@ -186,15 +241,19 @@ def gradients(witness, curve, skill):
 
 
 def verify(a):
-    raw = a.archive.read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == a.archive_sha256
+    if a.directory:
+        native = directory_witness(a.directory)
+    else:
+        raw = a.archive.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == a.archive_sha256
+        native = native_rows(raw)
     assert hashlib.sha256(a.book.read_bytes()).hexdigest() == a.book_sha256
     key = (a.out / "share.txt").read_text()
     body = key.removeprefix("KRB1-")
     plain = zlib.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
     assert plain == (a.out / "canonical.json").read_bytes() and json.loads(plain)[2] == "地面配装练习"
     with sqlite3.connect(a.book.resolve().as_uri() + "?mode=ro&immutable=1", uri=True) as db:
-        q, skill = truth(raw, db)
+        q, skill = compare_rows(native, db)
     result = json.loads((a.out / "java-witness.json").read_text())
     curve = native_curve(a.resource / "Common/Script/Formula/RequiredValueTable.lua")
     q.update(
@@ -210,8 +269,11 @@ def verify(a):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    for k in ("archive", "book", "out", "resource"):
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--archive", type=Path)
+    source.add_argument("--directory", type=Path)
+    for k in ("book", "out", "resource"):
         p.add_argument("--" + k, required=True, type=Path)
-    p.add_argument("--archive-sha256", required=True)
+    p.add_argument("--archive-sha256")
     p.add_argument("--book-sha256", required=True)
     print(json.dumps(verify(p.parse_args())))

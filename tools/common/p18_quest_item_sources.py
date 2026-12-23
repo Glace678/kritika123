@@ -13,7 +13,6 @@ import re
 import tarfile
 from xml.etree import ElementTree as ET
 
-import zstandard
 
 PREFIX = "Resource/Common"
 DBLIST = PREFIX + "/Database/DBList.xml"
@@ -25,6 +24,8 @@ MAX_TABLE = 16 * 1024**2
 
 @contextmanager
 def members(raw):
+    import zstandard
+
     with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)) as reader:
         with tarfile.open(fileobj=reader, mode="r|") as archive:
             yield archive

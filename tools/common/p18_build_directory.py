@@ -1,0 +1,143 @@
+"""【模块职责】从现成的明文 Database 目录流式生成攻略所需的登记数据，和只读静态库核账。
+【上下游】build-book 复用 DBList 与单行投影；输入是 XML 目录和 ItemInfo 等原表，输出是新私库。
+【线程模型与不变量】不拷贝整表；每份输入按实际消费字节留摘要，职业、来源和多义行分别核对。
+【安全修改指南（供人类与轻量 AI 阅读）】不可把被其他登记冠名的技能或空 ID 纳入职业证明。
+"""
+from collections import Counter
+from contextlib import closing
+import hashlib
+import json
+import sqlite3
+from xml.etree import ElementTree as ET
+
+from .p18_build_rows import GROUPS, visit_record
+from .p18_build_sources import DIRECT, LISTS, ROOT, registration_plan
+
+TABLES = {
+    "native_class": ("class", "ClassInfo"), "skill": ("skill", "Skill"),
+    "item": ("item", "ItemInfo"), "native_set": ("set", "EquipmentSetInfo"),
+    "imprint": ("imprint", "ImprintingInfo"),
+}
+
+
+class SourceBytes:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+        self.count = 0
+        self.tail = b""
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.count += len(data)
+        self.digest.update(data)
+        marker = self.tail + data.upper().replace(bytes(1), b"")
+        if b"<!DOCTYPE" in marker:
+            raise ValueError("expected standalone registered XML")
+        self.tail = marker[-8:]
+        return data
+
+
+def record_source(db, path, kind, name, declared, match):
+    special = kind in ("souls", "chaos")
+    group, types = (DIRECT[kind][2], ()) if special else GROUPS[kind]
+    stack = []
+    count = 0
+    seen = False
+    with path.open("rb") as raw:
+        source = SourceBytes(raw)
+        for event, node in ET.iterparse(source, events=("start", "end")):
+            if event == "start":
+                stack.append(node)
+                if len(stack) == 2 and node.tag == group:
+                    seen = True
+                continue
+            if len(stack) == 3:
+                parent = stack[-2]
+                if parent.tag == group:
+                    if special:
+                        db.execute("INSERT INTO support VALUES(?,?,?,?)", (kind, name, node.tag, len(node)))
+                        count += 1
+                    else:
+                        count += visit_record(db, kind, name, node, types)
+                parent.remove(node)
+            stack.pop()
+    if not seen:
+        raise ValueError(f"missing stock group {group} in {name}")
+    db.execute("INSERT INTO source VALUES(?,?,?,?,?,?,?)",
+               (kind, declared, name, match, source.count, source.digest.hexdigest(), count))
+
+
+def directory_rows(root, db):
+    root = root.resolve(strict=True)
+    paths = {"/Database/" + p.relative_to(root).as_posix(): p for p in root.rglob("*")
+             if p.is_file() and p.suffix.lower() == ".xml"}
+    anchor_names = sorted({ROOT, *(entry[1] for entry in LISTS.values())})
+    anchors = {}
+    for name in anchor_names:
+        file = paths.get(name)
+        if file is None or not file.resolve(strict=True).is_relative_to(root):
+            raise ValueError("missing registered local anchor: " + name)
+        with file.open("rb") as raw:
+            anchors[name] = SourceBytes(raw).read()
+    plan = registration_plan(anchors, paths, db)
+    for name, (kind, declared, match) in sorted(plan.items()):
+        path = paths[name]
+        if not path.resolve(strict=True).is_relative_to(root):
+            raise ValueError("registered XML outside the selected directory: " + name)
+        try:
+            record_source(db, path, kind, name, declared, match)
+        except (OSError, ET.ParseError, ValueError) as cause:
+            raise ValueError(f"{name}: {cause}") from cause
+    stamp = hashlib.sha256()
+    for query in ("SELECT path,sha256 FROM anchor ORDER BY path",
+                  "SELECT kind,declared,actual,match,sha256 FROM source ORDER BY kind,declared"):
+        for row in db.execute(query):
+            stamp.update((json.dumps(row, ensure_ascii=False) + "\n").encode("utf8"))
+    return stamp.hexdigest()
+
+
+def used_ids(db):
+    used = {key: set() for key in TABLES}
+    for role, raw in db.execute("SELECT role,card FROM preset"):
+        used["native_class"].add(role)
+        for _, skills, items, marks, sets in json.loads(raw)[3]:
+            used["skill"].update(key for key, _ in skills)
+            used["item"].update(items)
+            used["imprint"].update(marks)
+            used["native_set"].update(sets)
+    return used
+
+
+def static_check(db, static):
+    reference = static.resolve(strict=True).as_uri() + "?mode=ro"
+    used = used_ids(db)
+    checks = {}
+    with closing(sqlite3.connect(reference, uri=True)) as other:
+        other.execute("PRAGMA query_only=ON")
+        other.execute("BEGIN")
+        for table, (kind, native) in TABLES.items():
+            source_names = {path.casefold() for (path,) in db.execute(
+                "SELECT actual FROM source WHERE kind=? AND actual IS NOT NULL", (kind,))}
+            xml = Counter((str(key), path.casefold()) for key, path in db.execute("SELECT id,src FROM " + table))
+            stock = Counter()
+            for key, path in other.execute("SELECT Id,src_file FROM " + native + " WHERE Id IS NOT NULL AND Id<>''"):
+                original = "/database/" + str(path).replace("\\", "/").casefold()
+                if original in source_names:
+                    stock[(str(key), original)] += 1
+            selected = {key: [] for key in used[table]}
+            for pair, copies in xml.items():
+                if pair[0] in selected:
+                    selected[pair[0]].append((copies, stock[pair]))
+            static_counts = Counter()
+            for (key, _), copies in stock.items():
+                if key in selected:
+                    static_counts[key] += copies
+            unsupported = [key for key, matches in selected.items()
+                           if matches != [(1, 1)] or static_counts[key] != 1]
+            if unsupported:
+                raise ValueError(f"{table}: {len(unsupported)} preset IDs lack a unique matching static row")
+            checks[table] = {"registered_xml_rows": sum(xml.values()), "registered_static_rows": sum(stock.values()),
+                             "xml_only_rows": sum((xml - stock).values()), "static_only_rows": sum((stock - xml).values()),
+                             "verified_distinct_preset_ids": len(selected)}
+    return checks

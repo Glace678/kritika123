@@ -64,7 +64,10 @@ def registered(blob, group):
 
 
 def registrations(raw, db):
-    anchors, names = inspect(raw)
+    return registration_plan(*inspect(raw), db)
+
+
+def registration_plan(anchors, names, db):
     reg = ET.fromstring(anchors[ROOT]).find("DatabaseList")
     plan = {}
     for kind, (tag, path, group) in (LISTS | DIRECT).items():

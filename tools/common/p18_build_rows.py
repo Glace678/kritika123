@@ -148,24 +148,27 @@ def visit(db, kind, src, tree):
         return len(group)
     group, types = GROUPS[kind]
     rows = tree.findall(group + "/item")
-    fs = {
-        "class": native_class,
-        "skill": skill,
-        "item": item,
-        "set": equipment_set,
-        "imprint": imprint,
-        "points": points,
-    }
     count = 0
-    for r in rows:
-        if r.get("type") not in types:
-            continue
-        key = value(r, "Id")
-        if not key:
-            continue
-        if kind in fs:
-            fs[kind](db, src, key, r)
-        else:
-            db.execute("INSERT INTO attachment VALUES(?,?,?)", (kind, key, src))
-        count += 1
+    for record in rows:
+        count += visit_record(db, kind, src, record, types)
     return count
+
+
+WRITERS = {
+    "class": native_class, "skill": skill, "item": item,
+    "set": equipment_set, "imprint": imprint, "points": points,
+}
+
+
+def visit_record(db, kind, src, record, types):
+    if record.tag != "item" or record.get("type") not in types:
+        return 0
+    ident = value(record, "Id")
+    if not ident:
+        return 0
+    writer = WRITERS.get(kind)
+    if writer is None:
+        db.execute("INSERT INTO attachment VALUES(?,?,?)", (kind, ident, src))
+    else:
+        writer(db, src, ident, record)
+    return 1
