@@ -71,17 +71,30 @@ async function checkVisibilityAndReport() {
   globalThis.cancelAnimationFrame = () => {};
   const pane = performanceHud({}, () => {});
   pane.set(1);
-  pane.guard(true, 10, 15);
+  const observe = () => pane.guardObservation();
+  pane.guard(true, 10, 15, observe());
   pane.set(0);
   pane.set(1);
   pane.m.draw(12_010, 1, { player_guard: true });
   const afterPause = pane.m.current().guard_ack_state_to_canvas_submit_p50_ms;
   document.hidden = true;
-  pane.guard(false, 12_011, 12_012);
+  const hiddenInput = observe();
+  pane.guard(false, 12_011, 12_012, hiddenInput);
   document.hidden = false;
   pane.m.draw(14_011, 1, { player_guard: false });
   const afterHidden = pane.m.input.length;
-  pane.guard(true, 14_020, 14_022);
+  pane.guard(false, 12_015, 14_015, hiddenInput);
+  pane.m.draw(14_016, 1, { player_guard: false });
+  const beforeOff = observe();
+  pane.set(0);
+  pane.set(1);
+  pane.guard(true, 14_017, 14_018, beforeOff);
+  pane.m.draw(14_019, 1, { player_guard: true });
+  assert.deepEqual(pane.m.input.chronological(), [],
+    "a reply received after resuming cannot measure a previously unobserved guard");
+  const liveEpoch = observe();
+  pane.set(2);
+  pane.guard(true, 14_020, 14_022, liveEpoch);
   pane.m.draw(14_025, 1, { player_guard: true });
   let requests = 0;
   globalThis.fetch = async () => {

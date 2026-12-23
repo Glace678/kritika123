@@ -1,4 +1,4 @@
-﻿// 【模块职责】温度读取与降载。
+// 【模块职责】温度读取与降载。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -140,6 +140,8 @@ internal sealed class ThermalMonitor
         }
 
         samples.SortRetained();
+        double low = samples.SlowFraction(.01);
+        double veryLow = samples.SlowFraction(.001);
         using (var stream = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
@@ -147,7 +149,7 @@ internal sealed class ThermalMonitor
                 writer.WriteLine("{" +
                                  String.Format(CultureInfo.InvariantCulture,
                                                "\"frames\":{0},\"low_1pct\":{1:F3},\"low_0_1pct\":{2:F3}",
-                                               samples.Count, samples.SlowFraction(.01), samples.SlowFraction(.001)) +
+                                               samples.Count, low, veryLow) +
                                  "}");
             }
         }
@@ -164,8 +166,15 @@ internal sealed class FrameTimeTail
     private const int Limit = MaxFrames / 100;
     private double[] worst = new double[1024];
     private int retained;
-    internal int Count { get; private set; }
-    internal int Retained { get { return retained; } }
+    internal int Count
+    {
+        get;
+        private set;
+    }
+    internal int Retained
+    {
+        get { return retained; }
+    }
 
     internal void Add(double duration)
     {

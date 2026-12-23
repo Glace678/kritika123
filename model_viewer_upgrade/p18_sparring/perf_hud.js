@@ -146,6 +146,7 @@ class PerformanceHud {
     this.visibleMetrics = { net: {} };
     this.level = 0;
     this.stamp = 0;
+    this.observationEpoch = 0;
     this.probeId = 0;
     this.probing = false;
     this.pending = null;
@@ -183,8 +184,11 @@ class PerformanceHud {
       requestAnimationFrame(this.canvasFrame);
     }
   }
-  guard(on, at, ack) {
-    if (this.level && !document.hidden) {
+  guardObservation() {
+    return this.level && !document.hidden ? this.observationEpoch : null;
+  }
+  guard(on, at, ack, observedAtDispatch) {
+    if (observedAtDispatch !== null && observedAtDispatch === this.guardObservation()) {
       this.m.guardApplied(on, at, ack);
     }
   }
@@ -270,6 +274,7 @@ class PerformanceHud {
       cancelAnimationFrame(this.observer);
     }
     if (!this.level || document.hidden) {
+      this.observationEpoch++;
       this.m.pause();
     } else {
       this.m.last = null;
@@ -282,7 +287,9 @@ class PerformanceHud {
   }
   report() {
     if (!this.pendingReport) {
-      this.pendingReport = this.refreshReport().finally(() => { this.pendingReport = null; });
+      this.pendingReport = this.refreshReport().finally(() => {
+        this.pendingReport = null;
+      });
     }
     return this.pendingReport;
   }
