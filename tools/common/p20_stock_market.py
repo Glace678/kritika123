@@ -6,6 +6,7 @@
 import csv
 import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass
 from math import ceil
@@ -229,6 +230,22 @@ def write_rows(directory, cfg, days, actors):
     return rows, observed, books
 
 
+def publish_ledger(staged, target):
+    """Publish four finished tables as one directory. Never merge with an existing result."""
+    if os.name == "nt":
+        # Windows rename is atomic on this volume and refuses a pre-existing directory.
+        staged.rename(target)
+        return
+    # Reserve an absent name exclusively; POSIX can then replace our empty reservation.
+    target.mkdir()
+    try:
+        staged.replace(target)
+    except OSError:
+        if not any(target.iterdir()):
+            target.rmdir()
+        raise
+
+
 def command_run(args):
     raw = args.inputs.read_bytes()
     cfg = json.loads(raw)
@@ -240,9 +257,7 @@ def command_run(args):
         staged.mkdir()
         rows, observed, books = write_rows(staged, cfg, args.days, actors)
         # 完整写出所有账本后只发布到专属新目录，不覆盖旧目录。
-        args.output.mkdir()
-        for filename in ("actors.csv", "daily.csv", "prices.csv", "order_books.csv"):
-            (staged / filename).rename(args.output / filename)
+        publish_ledger(staged, args.output)
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
         "first_365": report(rows[:365], observed[:365], actors, [row for row in books if row.day <= 365]),

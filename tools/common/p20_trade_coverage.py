@@ -50,22 +50,25 @@ class Book(NamedTuple):
     outcome: str
 
 
+def match_outcome(ask, bid, affordable):
+    if ask is None:
+        return "no_sellers"
+    if not affordable:
+        return "wallets_below_lowest_ask"
+    if bid is None:
+        return "no_positive_bid"
+    if bid < ask:
+        return "bids_below_lowest_ask"
+    return "crossed"
+
+
 def observe_book(day, good, catalog, sells, buys, wallets):
     """Observe the exact sorted book already matched by trade(), before any money changes."""
     buyers = wallets[(day + good) % 2::2]
     ask = sells[0][0] if sells else None
     bid = buys[0][0] if buys else None
     affordable = sum(money >= ask for money in buyers) if ask is not None else 0
-    if ask is None:
-        state = "no_sellers"
-    elif not affordable:
-        state = "wallets_below_lowest_ask"
-    elif bid is None:
-        state = "no_positive_bid"
-    elif bid < ask:
-        state = "bids_below_lowest_ask"
-    else:
-        state = "crossed"
+    state = match_outcome(ask, bid, affordable)
     return Book(day, good + 1, catalog, len(sells), len(buys), len(buyers),
                 min(buyers, default=0), max(buyers, default=0), affordable, ask, bid, state)
 

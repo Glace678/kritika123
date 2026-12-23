@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p20_stock_market import command_run
@@ -93,12 +94,44 @@ def verify_order_books():
     sales = [(12, 1), (13, 3)]
     assert observe_book(2, 0, 10, [], [(9, 2)], money).outcome == "no_sellers"
     short = observe_book(2, 0, 10, sales, [(11, 0), (9, 2)], money)
-    assert (short.eligible_buyers, short.richest_eligible_wallet, short.outcome) == (2, 11, "wallets_below_lowest_ask")
+    assert (short.eligible_buyers, short.richest_eligible_wallet) == (2, 11)
+    assert short.outcome == "wallets_below_lowest_ask"
     money[0] = 30
     gap = observe_book(2, 0, 10, sales, [(10, 0)], money)
     assert gap.outcome == "bids_below_lowest_ask" and gap.buyers_affording_lowest_ask == 1
     assert observe_book(2, 0, 10, sales, [], money).outcome == "no_positive_bid"
     assert observe_book(2, 0, 10, sales, [(12, 0)], money).outcome == "crossed"
+
+
+def refuse_partial_publication(root, inputs):
+    """Inject ordinary disk failures; no old or partial set may become the public ledger."""
+    output = root / "cannot-publish"
+    rename, replace = Path.rename, Path.replace
+
+    def fail_publish(method):
+        def run(path, target):
+            if path.name in ("daily.csv", "ledger"):
+                raise OSError("injected final publish failure")
+            return method(path, target)
+        return run
+
+    with patch.object(Path, "rename", fail_publish(rename)), patch.object(Path, "replace", fail_publish(replace)):
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+        except OSError as error:
+            assert "injected final publish failure" in str(error)
+        else:
+            raise AssertionError("an incomplete ledger was accepted")
+    assert not output.exists(), "partial published ledger survived the failed final move"
+    output.mkdir()
+    sentinel = output / "owned.txt"
+    sentinel.write_text("leave this untouched")
+    try:
+        command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+    except ValueError:
+        assert tuple(output.iterdir()) == (sentinel,) and sentinel.read_text() == "leave this untouched"
+    else:
+        raise AssertionError("the existing destination was incorrectly replaced")
 
 
 def main():
@@ -109,6 +142,7 @@ def main():
         inputs = root / "data.json"
         reject_unverified_trades(root, inputs)
         inputs.write_text(json.dumps(fixture()))
+        refuse_partial_publication(root, inputs)
         for days in (365, 730):
             result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
             assert result["full"]["days_with_trade_per_commodity"][-1] == 0
