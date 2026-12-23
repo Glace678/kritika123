@@ -162,6 +162,13 @@ def check(pw, args, origin):
         page.goto(origin + link, wait_until="load", timeout=4500)
         native_routes = hardware_policy.routing(page)
         native_frame_sample = hardware_policy.frame_sample(page, Touch(page))
+        page.reload(wait_until="load")
+        page.wait_for_selector("[data-actor=practice]")
+        held = hardware_policy.held_movement(page, Touch(page), 10)
+        assert abs(held["fraction"] - 1.) < .10, "frame cap changed held movement"
+        permission = hardware_policy.permission_after_blur(page)
+        assert not permission["late_grant_after_blur"] and permission["fresh_grant_accepted"]
+        page.reload(wait_until="load")
         t, aim = session(page)
         result = {**multi_and_hold(t), **mirrored(t)}
         assert not failures, failures
@@ -169,7 +176,7 @@ def check(pw, args, origin):
         return dict(
             result,
             scope="Chromium synthetic touch; no physical device or game",
-            aim=aim,
+            aim=aim, held_movement=held, controlled_motion_permission=permission,
             browser=browser.version,
             viewport=[840, 425],
             local_assets=7,

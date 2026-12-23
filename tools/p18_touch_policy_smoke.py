@@ -70,3 +70,50 @@ def frame_sample(page, touch):
     sample["source"] = "synthetic native event, real DOM; not physical panel timing"
     submit(page, {})
     return sample
+
+def held_movement(page, touch, cap, hold_ms=650):
+    "Measure submitted practice displacement, not just executed rendering callbacks."
+    page.evaluate("(hz) => dispatchEvent(new CustomEvent('p18-frame-cap',{detail:hz}))", cap)
+    pad = page.locator("#pad")
+    box = pad.bounding_box()
+    start = box["x"] + box["width"] * .22, box["y"] + box["height"] * .72
+    actor = pad.locator("[data-actor=practice]")
+    before = float(actor.get_attribute("cx"))
+    page.evaluate("""() => {
+        const p=document.getElementById("pad"), t=window.__p22MotionClock={};
+        p.addEventListener("pointermove", () => t.move=performance.now(), {capture:true,once:true});
+        p.addEventListener("pointerup", () => t.up=performance.now(), {capture:true,once:true});
+    }""")
+    touch.packet("touchStart", [(21, start)])
+    touch.packet("touchMove", [(21, (start[0]+40, start[1]))])
+    page.wait_for_timeout(hold_ms)
+    touch.packet("touchEnd")
+    page.wait_for_timeout(1000 / cap + 85)
+    actual = float(actor.get_attribute("cx")) - before
+    fit = page.evaluate("""() => {
+      const t=window.__p22MotionClock;
+      return (t.up-t.move)/1000 * window.P18Layout.axis({x:0,y:0},{x:40,y:0}).x
+        * document.getElementById("pad").clientWidth * .1;
+    }""")
+    assert fit > 0, "missing real touch move/release timing"
+    return {"render_cap_hz": cap, "expected_svg_pixels": fit, "observed_svg_pixels": actual,
+            "fraction": actual / fit}
+
+
+def permission_after_blur(page):
+    "A controlled permission response exercises lifecycle; no real phone sensor is claimed."
+    page.evaluate("""() => Object.defineProperty(window,'DeviceMotionEvent',{
+      configurable:true, value:{requestPermission:()=>new Promise(r=>window.__p22Grant=r)}})""")
+    button = page.locator("#gyro")
+    button.click()
+    page.evaluate("() => { dispatchEvent(new Event('blur')); window.__p22Grant('granted'); }")
+    page.evaluate("() => Promise.resolve()")
+    late = button.get_attribute("aria-pressed")
+    if late == "true":
+        button.click()
+    button.click()
+    page.evaluate("() => window.__p22Grant('granted')")
+    page.evaluate("() => Promise.resolve()")
+    current = button.get_attribute("aria-pressed")
+    button.click()
+    return {"late_grant_after_blur": late == "true", "fresh_grant_accepted": current == "true"}

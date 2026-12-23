@@ -24,12 +24,15 @@
   let c,
     raf = 0,
     last = 0,
+    motionAt = null,
     drawDelay = 0,
     frameCap = 0,
     timer = 0,
     editing = false,
     port = null,
     gyro = false,
+    gyroRequest = 0,
+    gyroPending = false,
     gyroAt = 0,
     serial = 0;
   const now = () => performance.now();
@@ -68,13 +71,26 @@
     }
     return l;
   }
-  function draw() {
-    raf = 0;
-    const t = now(),
-      dt = Math.min(50, t - last) / 1000;
-    last = t;
+  // Integrate how long the input was held, not how often the GPU painted it.
+  function advanceMotion(at) {
+    if (motionAt === null || document.hidden) {
+      return;
+    }
+    const dt = (at - motionAt) / 1000;
     model.pos.x = L.cap(model.pos.x + model.axis.x * dt, -2, 2);
     model.pos.y = L.cap(model.pos.y + model.axis.y * dt, -1.2, 1.2);
+    motionAt = at;
+  }
+  function changeAxis(x, y) {
+    const at = now();
+    advanceMotion(at);
+    model.axis = { x, y };
+    motionAt = x || y ? at : null;
+  }
+  function draw() {
+    raf = 0;
+    last = now();
+    advanceMotion(last);
     P.drawState(svg, c, model);
     if (model.axis.x || model.axis.y) {
       schedule();
@@ -149,7 +165,7 @@
   function accepted(e) {
     serial = e.serial;
     if (e.kind === "move") {
-      model.axis = { x: e.x, y: e.y };
+      changeAxis(e.x, e.y);
       $("axes").textContent = "移动 " + e.x.toFixed(2) + "," + e.y.toFixed(2);
       schedule();
       return;
@@ -321,7 +337,7 @@
     updateLook(x * dt, y * dt);
   }
   async function toggleGyro() {
-    if (gyro) {
+    if (gyro || gyroPending) {
       stopGyro();
       return;
     }
@@ -330,8 +346,14 @@
       $("feed").textContent = "无体感接口，可滑动视角";
       return;
     }
+    const request = ++gyroRequest;
+    gyroPending = true;
     try {
-      if (sensor.requestPermission && (await sensor.requestPermission()) !== "granted") {
+      const allowed = !sensor.requestPermission || (await sensor.requestPermission()) === "granted";
+      if (request !== gyroRequest || document.hidden) {
+        return;
+      }
+      if (!allowed) {
         $("feed").textContent = "未启用传感器，可滑动视角";
         return;
       }
@@ -342,10 +364,18 @@
       $("gyro").textContent = "关闭体感视角";
       $("feed").textContent = "等待体感数据；仍可滑动视角";
     } catch (error) {
-      $("feed").textContent = "体感不可用，可滑动视角";
+      if (request === gyroRequest) {
+        $("feed").textContent = "体感不可用，可滑动视角";
+      }
+    } finally {
+      if (request === gyroRequest) {
+        gyroPending = false;
+      }
     }
   }
   function stopGyro() {
+    gyroRequest++;
+    gyroPending = false;
     gyro = false;
     window.removeEventListener("devicemotion", motion);
     $("gyro").setAttribute("aria-pressed", "false");
