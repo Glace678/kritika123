@@ -12,50 +12,66 @@ import json
 import math
 import statistics
 import time
-import subprocess
 import platform
 import array
 
-lib = ct.CDLL(str(Path(__file__).resolve().with_name("libkritika_phys_next.so")))
-ptr = ct.c_void_p
-u = ct.c_uint32
-n = ct.c_size_t
-i = ct.c_int
-for name, result, args in [
-    ("create", ptr, [u, i]),
-    ("destroy", None, [ptr]),
-    ("snapshot", n, [ptr, ptr, n]),
-    ("step", i, [ptr]),
-    ("simd", i, [ptr]),
-    ("counter", ct.c_uint64, [ptr, i]),
-    ("splash", i, [ptr, i, i, ct.c_float]),
-]:
-    fn = getattr(lib, "kp_" + name)
-    fn.argtypes = args
-    fn.restype = result
+def default_library():
+    names = {
+        "Windows": "kritika_phys_next.dll",
+        "Darwin": "libkritika_phys_next.dylib",
+    }
+    return Path(__file__).with_name(names.get(platform.system(), "libkritika_phys_next.so"))
+
+
+def load_library(path):
+    """Bind the exact caller-selected kernel; don't guess a DLL on the system path."""
+    kernel = ct.CDLL(str(Path(path).resolve(strict=True)))
+    ptr = ct.c_void_p
+    signatures = {
+        "create": (ptr, [ct.c_uint32, ct.c_int]),
+        "destroy": (None, [ptr]),
+        "snapshot": (ct.c_size_t, [ptr, ptr, ct.c_size_t]),
+        "step": (ct.c_int, [ptr]),
+        "simd": (ct.c_int, [ptr]),
+        "counter": (ct.c_uint64, [ptr, ct.c_int]),
+        "splash": (ct.c_int, [ptr, ct.c_int, ct.c_int, ct.c_float]),
+    }
+    for name, (result, arguments) in signatures.items():
+        native = getattr(kernel, "kp_" + name)
+        native.argtypes = arguments
+        native.restype = result
+    return kernel
 
 
 class World:
-    def __init__(self, seed=0xDEC13, scalar=False):
-        self.w = lib.kp_create(seed, scalar)
+    def __init__(self, seed=0xDEC13, scalar=False, kernel=None):
+        self.kernel = kernel if kernel is not None else load_library(default_library())
+        self.w = self.kernel.kp_create(seed, scalar)
         if not self.w:
             raise MemoryError()
-        self.buf = ct.create_string_buffer(lib.kp_snapshot(self.w, None, 0))
+        try:
+            self.buf = ct.create_string_buffer(self.kernel.kp_snapshot(self.w, None, 0))
+        except (MemoryError, OverflowError):
+            self.close()
+            raise
 
     def close(self):
         if self.w:
-            lib.kp_destroy(self.w)
+            self.kernel.kp_destroy(self.w)
             self.w = None
 
     def state(self):
-        assert lib.kp_snapshot(self.w, self.buf, len(self.buf)) == len(self.buf)
+        if not self.w or self.kernel.kp_snapshot(self.w, self.buf, len(self.buf)) != len(self.buf):
+            raise RuntimeError("physics snapshot did not fill the owned buffer")
         return self.buf.raw
 
     def run(self, steps, output):
+        if steps <= 0:
+            raise ValueError("physics workload must contain at least one step")
         timing, checksums = [], []
         for frame in range(1, steps + 1):
             start = time.perf_counter_ns()
-            valid = lib.kp_step(self.w)
+            valid = self.kernel.kp_step(self.w)
             timing.append((time.perf_counter_ns() - start) / 1e6)
             if not valid:
                 raise ValueError("step failed")
@@ -70,17 +86,18 @@ class World:
         if max(map(abs, values[:65536])) > 2:
             raise ValueError("unstable water")
         values = values[(65536 * 5 + 24000) :][: 512 * 3]
-        assert min(math.hypot(x, z) for x, z in zip(values[::3], values[2::3])) >= 0.2509
+        if min(math.hypot(x, z) for x, z in zip(values[::3], values[2::3])) < 0.2509:
+            raise ValueError("cloth entered the excluded inner radius")
         timing.sort()
         return dict(
             step_ms={
                 **{f"p{p}": timing[math.ceil(p / 100 * steps) - 1] for p in (50, 95, 99)},
                 "mean": statistics.mean(timing),
             },
-            frame_count=lib.kp_counter(self.w, 0),
-            landings=lib.kp_counter(self.w, 1),
-            contacts=lib.kp_counter(self.w, 2),
-            simd_lanes=lib.kp_simd(self.w),
+            frame_count=self.kernel.kp_counter(self.w, 0),
+            landings=self.kernel.kp_counter(self.w, 1),
+            contacts=self.kernel.kp_counter(self.w, 2),
+            simd_lanes=self.kernel.kp_simd(self.w),
             state_bytes=len(data),
             sha256=checksums[-1],
             every_100=checksums,
@@ -91,11 +108,17 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--steps", type=int, default=10000)
+    p.add_argument("--library", type=Path, default=default_library(),
+                   help="Exact project physics DLL, shared object or dylib produced by this build.")
     args = p.parse_args()
+    if args.steps <= 0:
+        p.error("--steps must be greater than zero")
+    library = args.library.resolve(strict=True)
+    kernel = load_library(library)
     args.output.mkdir(exist_ok=True, parents=True)
     runs = []
     for index in range(2):
-        world = World()
+        world = World(kernel=kernel)
         try:
             runs.append(world.run(args.steps, args.output if index == 0 else None))
         finally:
@@ -113,9 +136,12 @@ if __name__ == "__main__":
         step_seconds=1 / 120,
         abi=platform.machine(),
         runs=runs,
-        compiler=subprocess.check_output(["g++", "-dumpfullversion"], text=True).strip(),
+        library=library.name,
+        library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
         workloads="axis-aligned translating boxes via swept SAH BVH; convex GJK/EPA tested separately",
     )
-    (args.output / "P9_PHYSICS_BENCHMARK_RECEIPT.json").write_text(json.dumps(result, indent=2) + "\n")
+    (args.output / "P9_PHYSICS_BENCHMARK_RECEIPT.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8"
+    )
     if not ok or max(r["step_ms"]["mean"] for r in runs) >= 2.5:
         raise SystemExit("gate failed")

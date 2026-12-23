@@ -40,7 +40,7 @@ check: check.cpp $(HDR) $(BASIC_LIB)
 	$(OUT)/check
 .PHONY: all check benchmark ultra ultra_check
 benchmark: all
-	python3 kp.py --output run
+	python3 kp.py --library "$(BASIC_LIB)" --output "$(OUT)/run"
 ultra: $(ULTRA_LIB) ultra_check
 $(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp \
               water_projection.hpp solid.hpp surface_frame.hpp fracture.hpp textile.hpp scene_swing.hpp $(HDR) \
