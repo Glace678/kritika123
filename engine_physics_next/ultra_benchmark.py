@@ -10,12 +10,19 @@ import ctypes as c
 import hashlib
 import json
 import math
+import platform
 import time
 from pathlib import Path
 
 
-def load():
-    lib = c.CDLL(str(Path(__file__).resolve().parent / "libkritika_physics_next.so"))
+def default_library():
+    name = {"Windows": "kritika_physics_next.dll", "Darwin": "libkritika_physics_next.dylib"}
+    return Path(__file__).with_name(name.get(platform.system(), "libkritika_physics_next.so"))
+
+
+def load(path=None):
+    library = default_library() if path is None else Path(path)
+    lib = c.CDLL(str(library.resolve(strict=True)))
     P, I, L, F = c.c_void_p, c.c_int, c.c_uint64, c.c_float
     for name, out, types in [
         ("create", P, [c.c_uint32]),
@@ -146,13 +153,16 @@ def main():
     ap.add_argument("--steps", default=10000, type=int)
     ap.add_argument("--snapshots", type=Path)
     ap.add_argument("--cage", type=Path)
+    ap.add_argument("--library", type=Path, default=default_library(),
+                    help="Exact Ultra library built by this project")
     a = ap.parse_args()
-    lib = load()
+    if not 100 <= a.steps <= 1000000 or a.steps % 100:
+        ap.error("--steps must be a multiple of 100 in 100..1000000")
+    library = a.library.resolve(strict=True)
+    lib = load(library)
     pos = c.c_float()
     if a.snapshots:
         a.snapshots.mkdir(exist_ok=True, parents=True)
-    if not 100 <= a.steps <= 1000000 or a.steps % 100:
-        raise ValueError("steps: 100x")
     for i in range(1000):
         d = 1 if i % 2 else -1
         r = 0.01 + 0.002 * (i % 81)
@@ -163,6 +173,8 @@ def main():
     equal = x["sha256"] == y["sha256"] and x["final"] == y["final"]
     report = dict(
         seed=a.seed,
+        library=library.name,
+        library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
         ccd=dict(trials=1000, speed=100, thickness=0.05, missed=0),
         twinCheckpointsEqual=equal,
         underBudget=x["underBudget"] and y["underBudget"],

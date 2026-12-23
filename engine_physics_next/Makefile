@@ -29,31 +29,48 @@ CORE += ../zenith/physics/motion_math.hpp ../zenith/physics/ribbon.hpp
 CORE += ../zenith/physics/arena.hpp ../zenith/physics/arena_motion.hpp ../zenith/physics/arena_frame.hpp
 CORE += ../zenith/physics/duel_packet.hpp ../zenith/physics/duel_recorder.hpp
 CORE += ../zenith/physics/duel_playback.hpp
+# Match the native binary type to the host; never resolve an unrelated physics library from PATH.
+ifeq ($(OS),Windows_NT)
+PYTHON ?= python
+BASIC_LIB = $(OUT)/kritika_phys_next.dll
+ULTRA_LIB = $(OUT)/kritika_physics_next.dll
+BASIC_LINK = "$(BASIC_LIB)"
+ULTRA_LINK = "$(ULTRA_LIB)"
+DLL_RUNTIME = -static
+EXE_SUFFIX = .exe
+MAKE_OUT = $(PYTHON) -c "from pathlib import Path; import sys; Path(sys.argv[1]).mkdir(parents=True, exist_ok=True)" "$(OUT)"
+else
+PYTHON ?= python3
 BASIC_LIB = $(OUT)/libkritika_phys_next.so
 ULTRA_LIB = $(OUT)/libkritika_physics_next.so
+BASIC_LINK = -L"$(OUT)" -lkritika_phys_next -Wl,-rpath,'$$ORIGIN'
+ULTRA_LINK = -L"$(OUT)" -lkritika_physics_next -Wl,-rpath,'$$ORIGIN'
+MAKE_OUT = mkdir -p "$(OUT)"
+endif
+BENCHMARK_STEPS ?= 10000
 all: $(BASIC_LIB) check
 $(BASIC_LIB): $(SRC) $(HDR)
-	mkdir -p "$(OUT)"
-	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(SRC) -o $@
+	$(MAKE_OUT)
+	$(CXX) $(CXXFLAGS) $(STRICT) $(DLL_RUNTIME) -shared $(SRC) -o "$@"
 check: check.cpp $(HDR) $(BASIC_LIB)
-	$(CXX) $(CXXFLAGS) $(STRICT) check.cpp -L$(OUT) -lkritika_phys_next -Wl,-rpath,'$$ORIGIN' -o $(OUT)/check
-	$(OUT)/check
+	$(CXX) $(CXXFLAGS) $(STRICT) check.cpp $(BASIC_LINK) -o "$(OUT)/check$(EXE_SUFFIX)"
+	cd "$(OUT)" && ./check$(EXE_SUFFIX)
 .PHONY: all check benchmark ultra ultra_check
 benchmark: all
-	python3 kp.py --library "$(BASIC_LIB)" --output "$(OUT)/run"
+	$(PYTHON) kp.py --library "$(BASIC_LIB)" --output "$(OUT)/run" --steps $(BENCHMARK_STEPS)
 ultra: $(ULTRA_LIB) ultra_check
 $(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp \
               water_projection.hpp solid.hpp surface_frame.hpp fracture.hpp textile.hpp scene_swing.hpp $(HDR) \
               ../zenith/physics/portable_bits.hpp
-	mkdir -p "$(OUT)"
-	$(CXX) $(CXXFLAGS) $(STRICT) -shared $(ULTRA) -o $@
+	$(MAKE_OUT)
+	$(CXX) $(CXXFLAGS) $(STRICT) $(DLL_RUNTIME) -shared $(ULTRA) -o "$@"
 ultra_check: ultra_check.cpp $(ULTRA_LIB)
-	$(CXX) $(CXXFLAGS) $(STRICT) ultra_check.cpp -L$(OUT) -lkritika_physics_next -Wl,-rpath,'$$ORIGIN' -o $(OUT)/ultra_check
-	$(OUT)/ultra_check 1000
+	$(CXX) $(CXXFLAGS) $(STRICT) ultra_check.cpp $(ULTRA_LINK) -o "$(OUT)/ultra_check$(EXE_SUFFIX)"
+	cd "$(OUT)" && ./ultra_check$(EXE_SUFFIX) 1000
 PROJECTION_TEST = ../tools/zenith_physics_tests/projection_check.cpp
 .PHONY: projection_check
 projection_check: $(PROJECTION_TEST) water_projection.hpp $(HDR)
-	mkdir -p "$(OUT)"
+	$(MAKE_OUT)
 	$(CXX) $(CXXFLAGS) $(STRICT) -frounding-math $< -o "$(OUT)/water_projection"
 	"$(OUT)/water_projection"
 	$(CXX) $(CXXFLAGS) $(STRICT) -frounding-math -DZENITH_FORCE_SCALAR $< -o "$(OUT)/water_scalar"
