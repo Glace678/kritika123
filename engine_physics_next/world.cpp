@@ -3,6 +3,7 @@
 // 【线程模型与不变量】每间房仅一个写线程；快照只读取物理状态，不记录墙钟。
 // 【安全修改指南（供人类与轻量 AI 阅读）】更改 ABI 前核对 C 头和旧版 Python 读者，运行 make check。
 #include "rigid.hpp"
+#include "basic_world_cloth.hpp"
 #include <cstring>
 #include <algorithm>
 #include <numbers>
@@ -10,7 +11,7 @@
 
 namespace
 {
-constexpr int N = KP_N, size = N * N, C = KP_CLOTH;
+constexpr int N = KP_N, size = N * N;
 constexpr float dt = body::step, dx = .05f, speed = 2.1f, courant = speed * dt / dx;
 static_assert(2 * courant * courant < 1.f);
 struct Rand
@@ -73,7 +74,7 @@ struct Water
             }
         }
     }
-    void step(uint32_t frame, Rand &rng)
+    void moveDrops(uint32_t frame, Rand &rng)
     {
         // Sparse impact sources plus continuous ballistic rain, every drop remains dynamic.
         if (frame % 125 == 0)
@@ -105,6 +106,10 @@ struct Water
                 reset(d, rng, true);
             }
         }
+    }
+
+    void advanceSurface()
+    {
         constexpr float k = courant * courant / dt;
         for (int j = N + 1; j < size - N - 1; ++j)
         {
@@ -135,113 +140,10 @@ struct Water
             normals[j] = unit({h[j - 1] - h[j + 1], 2 * dx, h[j - N] - h[j + N]});
         }
     }
-};
-struct Link
-{
-    int a, b;
-    float rest, alpha, lambda;
-};
-struct Cloth
-{
-    static constexpr int cols = 32, rows = C / cols;
-    V p[C]{}, old[C]{};
-    std::vector<Link> links;
-    std::array<V, 24> hair{}, last{};
-    Cloth()
+    void step(uint32_t frame, Rand &rng)
     {
-        auto link = [&](int a, int b, float compliance) {
-            links.push_back({a, b, std::sqrt(mag2(p[a] - p[b])), compliance / (dt * dt), 0});
-        };
-        for (int i = 0; i < C; ++i)
-        {
-            int x = i % cols, y = i / cols;
-            float t = x * (2.f * std::numbers::pi_v<float> / cols), r = .285f + y * .019f;
-            p[i] = old[i] = {r * std::cos(t), 1.22f - y * .051f, r * std::sin(t)};
-        }
-        for (int i = 0; i < C; ++i)
-        {
-            int right = i / cols * cols + (i + 1) % cols;
-            link(i, right, 1.e-6f);
-            if (i >= cols)
-            {
-                link(i, i - cols, 1.e-7f);
-                link(i, right - cols, 5.e-6f);
-                link(i - cols, right, 5.e-6f);
-            }
-            if (i >= 2 * cols)
-            {
-                link(i, i - 2 * cols, 1.e-4f);
-            }
-        }
-        for (int i = 0; i < 24; ++i)
-        {
-            last[i] = hair[i] = V{0, 1.8f - i * .039f, -.3f};
-        }
-    }
-    static void project(V &q, float radius)
-    {
-        V axis{0, std::clamp(q.y, .33f, 1.46f), 0};
-        V diff = q - axis;
-        if (mag2(diff) < radius * radius)
-        {
-            q = axis + (mag2(diff) > 1.e-16f ? unit(diff) : along(0)) * radius;
-        }
-    }
-    void step(uint32_t frame)
-    {
-        float t = frame * dt, wind = 5.3f * std::sin(4 * t), swing = std::sin(7 * t);
-        // A short tangential acceleration models a fast slash; only the belt is kinematic.
-        for (int i = cols; i < C; ++i)
-        {
-            V now = p[i], a{wind, -9.81f, 1.65f};
-            if (frame % 120 < 16)
-            {
-                a += V{-now.z, 0, now.x} * (swing * 85.f);
-            }
-
-            p[i] += (now - old[i]) * .988f + a * (dt * dt);
-            old[i] = now;
-        }
-        for (int i = 1; i < 24; ++i)
-        {
-            V q = hair[i];
-            hair[i] += (q - last[i]) * .98f + V{wind + swing * 6, -9.81f, 0} * (dt * dt);
-            last[i] = q;
-        }
-        for (auto &c : links)
-        {
-            c.lambda = 0;
-        }
-
-        for (int pass = 0; pass < 4; ++pass)
-        {
-            for (auto &c : links)
-            {
-                if (c.a < cols && c.b < cols)
-                {
-                    continue;
-                }
-
-                V d = p[c.a] - p[c.b];
-                float length = std::sqrt(std::max(1.e-14f, mag2(d)));
-                float wa = c.a >= cols, wb = c.b >= cols;
-                float dl = (-length + c.rest - c.alpha * c.lambda) / (wa + wb + c.alpha);
-                c.lambda += dl;
-                V change = d * (dl / length);
-                p[c.a] += change * wa;
-                p[c.b] -= change * wb;
-            }
-            for (int i = cols; i < C; ++i)
-            {
-                project(p[i], .251f);
-            }
-
-            for (int i = 1; i < 24; ++i)
-            {
-                hair[i] = hair[i - 1] + unit(hair[i] - hair[i - 1]) * .039f;
-                project(hair[i], .27f);
-            }
-        }
+        moveDrops(frame, rng);
+        advanceSurface();
     }
 };
 } // namespace
@@ -251,7 +153,7 @@ struct kp_world
     Rand rng;
     body::Rigid rigid;
     Water water;
-    Cloth cloth;
+    basic_world::Cloth cloth;
     kp_world(uint32_t seed, bool scalar) : rng{seed}, rigid(scalar), water(rng)
     {
         if (rigid.tree.nodes.empty() || (scalar && rigid.lane != 1))

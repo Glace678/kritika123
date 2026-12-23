@@ -49,7 +49,7 @@ MAKE_OUT = mkdir -p "$(OUT)"
 endif
 BENCHMARK_STEPS ?= 10000
 all: $(BASIC_LIB) check
-$(BASIC_LIB): $(SRC) $(HDR)
+$(BASIC_LIB): $(SRC) $(HDR) basic_world_cloth.hpp
 	$(MAKE_OUT)
 	$(CXX) $(CXXFLAGS) $(STRICT) $(DLL_RUNTIME) -shared $(SRC) -o "$@"
 check: check.cpp $(HDR) $(BASIC_LIB)
