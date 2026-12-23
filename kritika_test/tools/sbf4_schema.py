@@ -108,7 +108,9 @@ VEC_RE = re.compile(
 )
 STRIP_NUMERIC = re.compile(r"[\u202a-\u202e\ufeff\s]+")
 DECIMAL_INTEGER = re.compile(r"[+-]?[0-9]+")
-SIGNED_DECIMAL = re.compile(r"[+-]?[0-9]+\.[0-9]+[fF]?")
+# Old source also writes exact integral literals with a float suffix (e.g., 5f).
+# Keep malformed tokens and base-prefixed literals out of Decimal's grammar.
+SIGNED_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.[0-9]+[fF]?|[0-9]+[fF])")
 PAIR_NUMERIC = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?[fF]?)")
 XML_DECLARATION = re.compile(r"^\s*<\?xml\b[^?]*\?>")
 VECTOR_ARITY = {"float2": 2, "float3": 3, "int2": 2, **dict.fromkeys(FLOAT4_TYPES, 4)}

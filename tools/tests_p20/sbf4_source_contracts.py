@@ -99,6 +99,26 @@ class CatalogEvidence(unittest.TestCase):
                 with self.assertRaises(ET.ParseError):
                     parse_xml(sample)
 
+    def test_integer_suffix_preserves_exact_authoritative_value(self):
+        from sbf4_numeric_source import integer_issue
+
+        for text, number in (("5f", 5), ("+0F", 0), ("-12F", -12),
+                             ("9007199254740993f", 9007199254740993)):
+            with self.subTest(text=text):
+                raw = f'<root><Count type="int64" value="{text}"/></root>'.encode()
+                canonical = raw.replace(text.encode(), str(number).encode())
+                payload = compile_xml_bytes(raw)
+                self.assertEqual(payload, compile_xml_bytes(canonical))
+                checked = Counter()
+                verify_bytes(raw, payload, is_action=False, source_review=checked)
+                self.assertFalse(checked)
+                self.assertIsNone(integer_issue(text, number))
+        for text in ("5ff", "5f1", "f"):
+            raw = f'<root><Count type="int64" value="{text}"/></root>'.encode()
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                compile_xml_bytes(raw)
+        self.assertEqual(integer_issue("5.25f", 5), "integer_truncated_or_wrapped")
+
     def test_full_batch_records_real_file_and_preserves_failures(self):
         with tempfile.TemporaryDirectory() as name:
             base = Path(name)
