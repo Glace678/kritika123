@@ -15,6 +15,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 {
     private const int HotKeyId = 19;
     private const int HotKeyMessage = 0x0312;
+    private const uint ControlShiftNoRepeat = 0x0002 | 0x0004 | 0x4000;
     private readonly Process game;
     private readonly NotifyIcon tray;
     private readonly string root;
@@ -96,20 +97,24 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
             ReleaseKey();
             return;
         }
+        TrackFocus();
+    }
+
+    private void EnsureReceiver()
+    {
         if (Handle == IntPtr.Zero)
         {
             var parameters = new CreateParams();
             parameters.Parent = new IntPtr(-3); // HWND_MESSAGE: receives just its registered chord
             CreateHandle(parameters);
         }
-        TrackFocus();
     }
 
     private bool GameInFront()
     {
         IntPtr foreground = NativeMethods.GetForegroundWindow();
         uint owner;
-        if (foreground == IntPtr.Zero || game.HasExited)
+        if (foreground == IntPtr.Zero)
         {
             return false;
         }
@@ -119,6 +124,17 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     private void TrackFocus()
     {
+        if (game.HasExited)
+        {
+            poll.Stop();
+            ReleaseKey();
+            if (Handle != IntPtr.Zero)
+            {
+                DestroyHandle();
+            }
+            toggle.Enabled = false;
+            return;
+        }
         if (!GameInFront())
         {
             ReleaseKey();
@@ -128,7 +144,8 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         {
             return;
         }
-        registered = RegisterHotKey(Handle, HotKeyId, 0x0002 | 0x0004, (uint)Keys.F10);
+        EnsureReceiver();
+        registered = RegisterHotKey(Handle, HotKeyId, ControlShiftNoRepeat, (uint)Keys.F10);
         if (!registered)
         {
             toggle.Checked = false;
@@ -140,14 +157,20 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     {
         if (registered)
         {
-            UnregisterHotKey(Handle, HotKeyId);
+            bool released = UnregisterHotKey(Handle, HotKeyId);
             registered = false;
+            if (!released && Handle != IntPtr.Zero)
+            {
+                // The message-only receiver owns the registration; retiring it also frees the chord.
+                FallbackJournal.Observe(FallbackKind.Closing);
+                DestroyHandle();
+            }
         }
     }
 
     protected override void WndProc(ref Message message)
     {
-        if (message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId && GameInFront())
+        if (message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId && !game.HasExited && GameInFront())
         {
             OpenWindow();
             return;
