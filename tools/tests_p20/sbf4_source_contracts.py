@@ -145,6 +145,31 @@ class CatalogEvidence(unittest.TestCase):
             self.assertIn(b"Range: source number outside int2 range", result.stderr)
             self.assertEqual(single.read_bytes(), b"last good asset")
 
+    def test_rejected_field_uses_absolute_sibling_indices_and_never_discloses_values(self):
+        from compile_sbf4 import compile_job
+        from sbf4_audit import inspect_one
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            src, dst = root / "data.xml", root / "output"
+            raw = (b'<Root><Other/><Group type="Owned"><Empty/><Field type="float" value="1"/>'
+                   b'<Field type="float" value="private-not-a-number"/></Group></Root>')
+            src.write_bytes(raw)
+            dst.write_bytes(b"previous verified output")
+            failed = compile_job((src, dst))
+            audited = inspect_one((root, Path("data.xml")))
+            expected = {"root": "Root", "steps": [{"element": "Group", "child_index": 2},
+                        {"element": "Field", "child_index": 3}], "parent_type": "Owned",
+                        "declared_type": "float"}
+            self.assertEqual(failed["source_field_location"], expected)
+            self.assertEqual(audited["source_field_location"], expected)
+            self.assertNotIn("private-not-a-number", json.dumps([failed, audited]))
+            self.assertEqual(dst.read_bytes(), b"previous verified output")
+            src.write_bytes(b"<Root>\n<Bad></Root>")
+            syntax = compile_job((src, dst))
+            position = syntax["xml_parser_location"]
+            self.assertEqual((position["line_1based"], position["column_0based"]), (2, 7))
+            self.assertEqual(dst.read_bytes(), b"previous verified output")
+
     def test_full_batch_records_real_file_and_preserves_failures(self):
         with tempfile.TemporaryDirectory() as name:
             base = Path(name)

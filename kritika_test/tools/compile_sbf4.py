@@ -45,6 +45,30 @@ class Node:
         children.extend([len(self.children)] * copies)
 
 
+class InvalidSourceField(ValueError):
+    """A rejected element, located by its one-based index among all sibling elements."""
+
+    def __init__(self, reason, child, ordinal, scope):
+        super().__init__(str(reason))
+        self.declared_type = child.get("type")
+        self.parent_type = scope.parent_type
+        self.steps = []
+        self.at(scope.parent_tag, child.tag, ordinal)
+
+    def at(self, parent, tag, ordinal):
+        self.root = parent
+        self.steps.append({"element": tag, "child_index": ordinal})
+
+    def location(self):
+        return {"root": self.root, "steps": self.steps[::-1], "parent_type": self.parent_type,
+                "declared_type": self.declared_type}
+
+
+def parser_location(error):
+    line, column = error.position
+    return {"line_1based": line, "column_0based": column, "basis": "decoded project parser input"}
+
+
 def encode_leaf(kind: str, value: str, label: str) -> bytes:
     numeric = number_field(kind, value)
     if numeric is not None:
@@ -60,18 +84,24 @@ def encode_leaf(kind: str, value: str, label: str) -> bytes:
 
 def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) -> None:
     mirrored = mirror_radius(element, scope)
-    for child in element:
-        field = field_for(child, scope)
-        copies = 2 if mirrored and child.tag == "Radius" and field.is_leaf() else 1
-        node.add(child.tag, len(data), copies)
-        if field.is_leaf():
-            data.extend(encode_leaf(field.kind, field.value, child.tag))
-        else:
-            nested = Node()
-            node.children.append(nested)
-            major, minor = version(child.get("version"))
-            data.extend(struct.pack("<III", sbf4_hash(field.kind), major, minor))
-            serialize(child, nested, data, scope.inside(child.tag, field.kind))
+    try:
+        for ordinal, child in enumerate(element, 1):
+            field = field_for(child, scope)
+            copies = 2 if mirrored and child.tag == "Radius" and field.is_leaf() else 1
+            node.add(child.tag, len(data), copies)
+            if field.is_leaf():
+                data.extend(encode_leaf(field.kind, field.value, child.tag))
+            else:
+                nested = Node()
+                node.children.append(nested)
+                major, minor = version(child.get("version"))
+                data.extend(struct.pack("<III", sbf4_hash(field.kind), major, minor))
+                serialize(child, nested, data, scope.inside(child.tag, field.kind))
+    except InvalidSourceField as error:
+        error.at(scope.parent_tag, child.tag, ordinal)
+        raise
+    except (ValueError, OverflowError, struct.error) as error:
+        raise InvalidSourceField(error, child, ordinal, scope) from error
 
 
 def write_index(node: Node, data: bytearray) -> None:
@@ -237,7 +267,11 @@ def compile_job(paths):
     except UnresolvedSourceContract as error:
         return {"status": "failed", "reason": str(error), "source_contract": error.issues,
                 "source_field_examples": error.examples}
-    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
+    except InvalidSourceField as error:
+        return {"status": "failed", "reason": str(error), "source_field_location": error.location()}
+    except ET.ParseError as error:
+        return {"status": "failed", "reason": str(error), "xml_parser_location": parser_location(error)}
+    except (OSError, ValueError, OverflowError, struct.error) as error:
         return {"status": "failed", "reason": str(error)}
 
 

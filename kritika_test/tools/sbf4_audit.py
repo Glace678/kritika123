@@ -15,7 +15,7 @@ from struct import error as StructError
 import sys
 from xml.etree.ElementTree import ParseError
 
-from compile_sbf4 import action_path, compile_xml_bytes, must_keep_xml, xml_paths
+from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, must_keep_xml, xml_paths
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
 from sbf4_schema import parse_xml
 from sbf4_numeric_source import SourceReview
@@ -44,6 +44,8 @@ def inspect_one(request):
         record.update(status="invalid_xml", line=error.position[0], column=error.position[1])
     except UnicodeError as error:
         record.update(status="invalid_encoding", error=type(error).__name__)
+    except InvalidSourceField as error:
+        record.update(status="not_compiled", reason=str(error), source_field_location=error.location())
     except InvalidSbf4 as error:
         record.update(status="invalid_readback", reason=str(error))
     except (OSError, ValueError, OverflowError, StructError) as error:
