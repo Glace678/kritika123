@@ -39,8 +39,35 @@ function check(fingers, left) {
   gestures.tick(1500);
   assert.equal(events.filter(e => e.kind === "attack").length, 1);
 }
+function checkSavedLayout(fingers, left) {
+  const size = [780, 400], live = layout.make(...size, fingers, left);
+  const oldDodge = {...live.buttons.dodge};
+  const future = {x: left ? 280 : 500, y: 180};
+  assert(layout.relocate(live, "dodge", future));
+  assert(layout.relocate(live, "attack", oldDodge), "the editor must accept the now-vacant position");
+  const stored = point => [left ? 1 - point.x / live.w : point.x / live.w, point.y / live.h];
+  const saved = {dodge: stored(future), attack: stored(oldDodge)};
+  const reopened = layout.make(...size, fingers, left);
+  layout.restoreButtons(reopened, saved);
+  for (const key of ["attack", "dodge"]) {
+    assert(Math.hypot(live.buttons[key].x - reopened.buttons[key].x,
+      live.buttons[key].y - reopened.buttons[key].y) < 1e-8);
+    assert.equal(layout.pick(reopened, live.buttons[key]), key);
+  }
+  const defaults = layout.make(...size, fingers, left);
+  const conflicting = {dodge: saved.dodge, attack: saved.dodge, guard: saved.attack, lock: [0.52, 0.18]};
+  layout.restoreButtons(defaults, conflicting);
+  assert.equal(layout.pick(defaults, oldDodge), "dodge", "rejected moves may restore an occupied default");
+  assert.equal(layout.pick(defaults, live.buttons.dodge), "camera");
+  assert.equal(layout.pick(defaults, {x: left ? 0.48 * 780 : 0.52 * 780, y: 0.18 * 400}), "lock");
+}
+
 for (const fingers of [2, 3, 4]) {
   check(fingers, true);
   check(fingers, false);
+  checkSavedLayout(fingers, true);
+  checkSavedLayout(fingers, false);
 }
 console.log("touch practice: six handedness/finger presets, edge releases, cancelled acknowledgements pass");
+
+console.log("saved button destinations and safe conflict rollback work in all six practice layouts");

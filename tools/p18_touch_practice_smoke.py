@@ -118,6 +118,42 @@ def mirrored(t):
     return {"mirrored_slot": 1, "saved_move_pixels": round(saved[1] - before[1]), "slide_look": looked}
 
 
+def local_button(page, key):
+    circle = page.locator('[data-key="' + key + '"]')
+    return tuple(float(circle.get_attribute(axis)) for axis in ("cx", "cy"))
+
+
+def moved_button_destinations(touch, screenshot=None):
+    page = touch.page
+    page.locator("#fingers").select_option("2")
+    page.locator("#left").uncheck()
+    page.locator("#defaults").click()
+    page.locator("#edit").click()
+    pad = page.locator("#pad").bounding_box()
+    old_dodge = local_button(page, "dodge")
+    old_attack = local_button(page, "attack")
+    target = (pad["width"] * .63, pad["height"] * .45)
+    difference = lambda to, was: (to[0] - was[0], to[1] - was[1])
+    touch.run("dodge", difference(target, old_dodge))
+    touch.run("attack", difference(old_dodge, old_attack))
+    page.locator("#edit").click()
+    edited = {key: local_button(page, key) for key in ("attack", "dodge")}
+    assert max(abs(x) for x in difference(edited["attack"], old_dodge)) < 2
+    assert max(abs(x) for x in difference(edited["dodge"], target)) < 2
+    page.reload(wait_until="load")
+    restored = {key: local_button(page, key) for key in edited}
+    assert max(abs(x) for x in difference(restored["attack"], edited["attack"])) < 2, (
+        "reloaded attack lost the vacated dodge position", edited, restored)
+    assert max(abs(x) for x in difference(restored["dodge"], edited["dodge"])) < 2
+    touch.run("attack")
+    assert touch.event()["kind"] == "attack"
+    touch.run("dodge")
+    assert touch.event()["kind"] == "dodge"
+    if screenshot is not None:
+        page.screenshot(path=str(screenshot))
+    return {"edited": edited, "restored": restored, "recovered_intents": ["attack", "dodge"]}
+
+
 def check_assets(page, origin, link, seen):
     for n in (
         "layout.js",
@@ -171,6 +207,8 @@ def check(pw, args, origin):
         page.reload(wait_until="load")
         t, aim = session(page)
         result = {**multi_and_hold(t), **mirrored(t)}
+        result["restored_two_moved_keys"] = moved_button_destinations(
+            t, args.output.with_name("touch-restored-keys.png"))
         assert not failures, failures
         check_assets(page, origin, link, seen)
         return dict(

@@ -59,7 +59,7 @@ check: check.cpp $(HDR) $(BASIC_LIB)
 benchmark: all
 	$(PYTHON) kp.py --library "$(BASIC_LIB)" --output "$(OUT)/run" --steps $(BENCHMARK_STEPS)
 ultra: $(ULTRA_LIB) ultra_check
-$(ULTRA_LIB): $(ULTRA) zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp \
+$(ULTRA_LIB): $(ULTRA) ultra_room.hpp zenith_bridge.h zenith_exports.h ultra.h ultra_declarations.h ultra_common.hpp \
               water_projection.hpp solid.hpp solid_contacts.hpp solid_solver.hpp surface_frame.hpp \
               fracture.hpp textile.hpp scene_swing.hpp $(HDR) \
               ../zenith/physics/portable_bits.hpp

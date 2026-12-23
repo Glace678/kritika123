@@ -60,15 +60,7 @@
       Number($("fingers").value),
       $("left").checked
     );
-    const v = custom[templateKey()] || {};
-    for (const k of Object.keys(l.buttons)) {
-      const pos = v[k];
-      if (!Array.isArray(pos) || pos.length !== 2 || !pos.every(Number.isFinite)) {
-        continue;
-      }
-      const x = l.w * (l.left ? 1 - pos[0] : pos[0]);
-      L.relocate(l, k, { x, y: l.h * pos[1] });
-    }
+    L.restoreButtons(l, custom[templateKey()] || {});
     return l;
   }
   // Integrate how long the input was held, not how often the GPU painted it.

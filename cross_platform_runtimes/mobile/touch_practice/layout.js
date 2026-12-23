@@ -52,26 +52,64 @@
       playable: w >= 304 && h >= 216
     };
   }
-  function relocate(l, key, point) {
-    if (!Object.prototype.hasOwnProperty.call(l.buttons, key)) {
+  function buttonFits(layout, point) {
+    return point.x >= edge + radius && point.x <= layout.w - edge - radius &&
+      point.y >= edge + radius && point.y <= layout.h - edge - radius &&
+      distance(point, layout.cancel) >= 51 && distance(point, layout.home) >= 63;
+  }
+  function relocate(layout, key, point) {
+    if (!Object.prototype.hasOwnProperty.call(layout.buttons, key) || !buttonFits(layout, point)) {
       return false;
     }
-    if (point.x < edge + radius || point.x > l.w - edge - radius) {
-      return false;
-    }
-    if (point.y < edge + radius || point.y > l.h - edge - radius) {
-      return false;
-    }
-    if (distance(point, l.cancel) < 51 || distance(point, l.home) < 63) {
-      return false;
-    }
-    for (const other of Object.keys(l.buttons)) {
-      if (other !== key && distance(point, l.buttons[other]) < 51) {
+    for (const [other, position] of Object.entries(layout.buttons)) {
+      if (other !== key && distance(point, position) < 51) {
         return false;
       }
     }
-    l.buttons[key] = { x: point.x, y: point.y };
+    layout.buttons[key] = { x: point.x, y: point.y };
     return true;
+  }
+  function savedPoint(layout, value) {
+    if (!Array.isArray(value) || value.length !== 2 || !value.every(Number.isFinite)) {
+      return null;
+    }
+    const point = { x: layout.w * (layout.left ? 1 - value[0] : value[0]), y: layout.h * value[1] };
+    return buttonFits(layout, point) ? point : null;
+  }
+  function touchingButtons(buttons) {
+    const names = Object.keys(buttons), conflicts = new Set();
+    for (let i = 0; i < names.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const first = names[i], second = names[j];
+        if (distance(buttons[first], buttons[second]) < 51) {
+          conflicts.add(first);
+          conflicts.add(second);
+        }
+      }
+    }
+    return conflicts;
+  }
+  function restoreButtons(layout, saved) {
+    // Evaluate the final arrangement, not the order properties happened to be written to storage.
+    const positions = { ...layout.buttons }, changed = new Set();
+    for (const key of Object.keys(positions)) {
+      const point = savedPoint(layout, saved[key]);
+      if (point && distance(point, positions[key]) > 0) {
+        changed.add(key);
+        positions[key] = point;
+      }
+    }
+    while (changed.size) {
+      const rejected = [...touchingButtons(positions)].filter(key => changed.has(key));
+      if (!rejected.length) {
+        break;
+      }
+      for (const key of rejected) {
+        positions[key] = layout.buttons[key];
+        changed.delete(key);
+      }
+    }
+    Object.assign(layout.buttons, positions);
   }
   function insideSafe(layout, point) {
     return layout.playable && point.x >= edge && point.y >= edge &&
@@ -117,5 +155,5 @@
     }
     return { x: (dx / length) * mag, y: (dy / length) * mag };
   }
-  window.P18Layout = { make, pick, aim, axis, relocate, heading, names, radius, cap, insideSafe };
+  window.P18Layout = { make, pick, aim, axis, relocate, restoreButtons, heading, names, radius, cap, insideSafe };
 }
