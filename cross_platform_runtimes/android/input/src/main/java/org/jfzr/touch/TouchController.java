@@ -26,6 +26,7 @@ public final class TouchController {
   private int size;
   private long active;
   private long eventTime = -1;
+  private long inputEpoch;
   private long serial;
   private long outer = -1;
   private boolean sprint;
@@ -50,7 +51,12 @@ public final class TouchController {
     cancel();
   }
 
+  long inputEpoch() {
+    return inputEpoch;
+  }
+
   public void cancel() {
+    ++inputEpoch;
     Arrays.fill(owner, -1);
     Arrays.fill(role, -1);
     active = 0;

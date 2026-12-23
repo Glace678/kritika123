@@ -53,6 +53,18 @@ public final class TouchLayout {
     validate();
   }
 
+  private TouchLayout(TouchLayout saved) {
+    left = saved.left;
+    top = saved.top;
+    right = saved.right;
+    bottom = saved.bottom;
+    mid = saved.mid;
+    stickRadius = saved.stickRadius;
+    System.arraycopy(saved.cx, 0, cx, 0, STICK);
+    System.arraycopy(saved.cy, 0, cy, 0, STICK);
+    System.arraycopy(saved.radius, 0, radius, 0, STICK);
+  }
+
   private void validate() {
     for (int i = 0; i < STICK; ++i) {
       boolean horizontal = cx[i] - radius[i] >= mid && cx[i] + radius[i] <= right;
@@ -72,10 +84,7 @@ public final class TouchLayout {
     if (button < 0 || button >= STICK || !(newRadius >= .32f * stickRadius)) {
       throw new IllegalArgumentException("invalid button");
     }
-    TouchLayout copy = new TouchLayout(left, top, right, bottom);
-    System.arraycopy(cx, 0, copy.cx, 0, STICK);
-    System.arraycopy(cy, 0, copy.cy, 0, STICK);
-    System.arraycopy(radius, 0, copy.radius, 0, STICK);
+    TouchLayout copy = new TouchLayout(this);
     copy.cx[button] = x;
     copy.cy[button] = y;
     copy.radius[button] = newRadius;

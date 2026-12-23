@@ -82,7 +82,44 @@ public final class TouchDuel {
     }
   }
 
+  private static void focusReset() {
+    var original = new TouchLayout(20, 18, 1200, 680);
+    var edited = original.edited(DODGE, original.x(DODGE), original.y(DODGE), original.radius(DODGE) * .95f);
+    var twice = edited.edited(CORE, edited.x(CORE), edited.y(CORE), edited.radius(CORE) * .96f);
+    check(edited.radius(DODGE) != original.radius(DODGE) && twice.radius(DODGE) == edited.radius(DODGE),
+        "independent layout edits must preserve prior bindings without mutating the original");
+    var ground = new TouchProjection((x, z) -> 0, 0, 0, 10);
+    var control = new TouchController(original, TouchOracle.paths(), ground);
+    var pad = new DuelPad(control);
+    var trace = new TouchTrace();
+    var readback = new TouchCommand();
+    for (int round = 0; round < 3; round++) {
+      trace.time += 100;
+      trace.down(4, control.layout().x(DODGE), control.layout().y(DODGE));
+      check(control.dispatch(trace), "ordinary dodge not captured");
+      trace.lift(4);
+      check(control.dispatch(trace), "ordinary dodge not released");
+      trace.finish();
+      check((pad.sample(40, 10) >>> 4 & 3) == 2 && pad.current(readback), "fresh touch lost");
+      if (round == 0) {
+        control.cancel();
+      } else if (round == 1) {
+        control.resize(twice);
+      } else {
+        trace.code = TouchPacket.CANCEL;
+        check(control.dispatch(trace), "platform cancel lost");
+      }
+      readback.serial = -1;
+      check(!pad.current(readback) && readback.serial == -1, "stale touch after focus, resize or cancellation");
+    }
+    System.out.println("TOUCH focus/resize/platform-cancel cleared last command; fresh contacts restored");
+  }
+
   public static void main(String[] args) throws IOException {
+    if (args.length == 1 && "--focus-reset".equals(args[0])) {
+      focusReset();
+      return;
+    }
     TouchOracle geometry = new TouchOracle(args);
     geometry.locate(.5, .5, 10);
     TouchDuel first = new TouchDuel(1, geometry);

@@ -10,6 +10,7 @@ public final class DuelPad {
   private final TouchController controller;
   private final TouchCommand current = new TouchCommand();
   private boolean delivered;
+  private long sampledEpoch;
 
   public DuelPad(TouchController controller) {
     if (controller == null) {
@@ -35,6 +36,7 @@ public final class DuelPad {
     int x = axis(controller.motionX() * cosine + controller.motionZ() * sine);
     int z = axis(controller.motionZ() * cosine - controller.motionX() * sine);
     delivered = controller.poll(current);
+    sampledEpoch = controller.inputEpoch();
     int buttons = 0;
     if (delivered) {
       buttons = current.slot == TouchLayout.DODGE ? 2 : 1;
@@ -43,9 +45,10 @@ public final class DuelPad {
   }
 
   public boolean current(TouchCommand output) {
-    if (delivered) {
-      output.copy(current);
+    if (!delivered || sampledEpoch != controller.inputEpoch()) {
+      return false;
     }
-    return delivered;
+    output.copy(current);
+    return true;
   }
 }
