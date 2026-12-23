@@ -17,7 +17,7 @@ Standard: [Khronos glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.
 
 ## R2 可独立加载的动态网格插件
 
-将同目录的 kritika_skin_addon.py 放入现有查看器插件目录，先在副本上显式启用，不覆盖原解析器。使用：
+将同目录的 kritika_skin_addon.py 与 kritika_skin_mesh.py 一起放入现有查看器插件目录，先在副本上显式启用，不覆盖原解析器。使用：
 
     import kritika_parser
     from kritika_skin_addon import install

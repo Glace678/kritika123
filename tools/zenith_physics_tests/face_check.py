@@ -186,7 +186,8 @@ def stamps(args):
     fields = (args.selection, args.identity, args.capture, args.parser / "kritika_parser.py")
     required = ("face_capture", "face_rig", "rig", "loose", "native", "oct")
     modules = [ROOT / "zenith/mesh" / (name + ".py") for name in required]
-    modules.append(ROOT / "model_viewer_upgrade/kritika_skin_addon.py")
+    modules.extend(ROOT / "model_viewer_upgrade" / (name + ".py")
+                   for name in ("kritika_skin_addon", "kritika_skin_mesh"))
     references = (args.reference / "receipt.json", args.cold / "receipt.json", args.selection.parent /
                   "maps" / face_source.GROUND)
     return dict(
