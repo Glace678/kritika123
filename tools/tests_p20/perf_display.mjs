@@ -75,7 +75,14 @@ async function checkVisibilityAndReport() {
   globalThis.requestAnimationFrame = () => 1;
   globalThis.cancelAnimationFrame = () => {};
   const pane = performanceHud({}, () => {});
+  const opened = performance.now();
   pane.set(1);
+  pane.lastProbe = opened;
+  assert.equal(pane.m.hud.length, 1, "opening paints the HUD immediately");
+  pane.observe(opened + 16);
+  assert.equal(pane.m.hud.length, 1, "the first visible frame must not repaint the same HUD");
+  pane.observe(pane.lastPaint + 226);
+  assert.equal(pane.m.hud.length, 2, "the next ordinary refresh still paints");
   const observe = () => pane.guardObservation();
   pane.guard(true, 10, 15, observe());
   pane.set(0);

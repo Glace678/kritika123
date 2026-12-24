@@ -283,7 +283,9 @@ class PerformanceHud {
     }
     this.observer = 0;
     if (this.level && !document.hidden) {
-      this.paintHud(performance.now());
+      const now = performance.now();
+      this.paintHud(now);
+      this.lastPaint = now;
       this.observer = requestAnimationFrame(this.observe);
     }
   }
