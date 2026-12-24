@@ -135,8 +135,10 @@ def hints(d, java):
             (gx - 10, gz, 1, 0),
             (gx - 10, gz, -1, 0),
             (gx - 30, gz, 1, 0),
+            (gx - 10, gz, 1e308, 0),
         ]:
             py = domain.hint(s.meta, *gate, x, z, dx, dz)
+            assert math.isfinite(py["heading_dot"])
             args = [
                 java,
                 "-XX:ActiveProcessorCount=2",
@@ -195,7 +197,7 @@ def hints(d, java):
                     "bytes_really_warmed": obs["warmed_bytes"],
                 }
             )
-        assert [v["eligible"] for v in rows] == [True, False, False]
+        assert [v["eligible"] for v in rows] == [True, False, False, True]
         return {
             "source_gate": gate,
             "source_position": pos,

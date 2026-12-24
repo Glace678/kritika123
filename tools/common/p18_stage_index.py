@@ -1,4 +1,7 @@
-"""只解析普通 Stage 配置中的 ID、扇区、门位置及已有声明连接；不加载地图体、脚本或修改移动权限。"""
+# 【模块职责】从明文 Stage 提取门、坐标与已登记的连接，并计算预热方向。
+# 【上游入口与下游输出】关卡 XML 和本地位置 → 声明的资源引用；不加载任何地图体或脚本。
+# 【线程模型与不变量】纯数据查询不改移动权限；方向长度不得改变同一射线的提示结果。
+# 【安全修改指南】修改拓扑或浮点判断时，逐表与 Java 查看入口核对近门、背门及远门。
 
 from collections import Counter
 from math import cos, hypot, isfinite, radians
@@ -27,7 +30,6 @@ def inspect(raw):
     if r.tag != "allm" or len(kinds) != 1:
         raise ValueError("仅接受一个已知 allm 普通数据根")
     kind = kinds[0]
-    rows = []
     if kind == "DatabaseList":
         links = r.xpath("DatabaseList/StageListFilePath/@value")
         if links != ["/Database/StageList.xml"]:
@@ -39,29 +41,40 @@ def inspect(raw):
             "entries": [x.get("value", "") for x in r.findall("StageList/item")],
         }
     if kind != "Stage":
-        return {"type": kind, "stages": rows}
-    for s in r.findall("Stage/item"):
-        gates = []
-        links = []
-        sectors = []
-        for sec in s.findall("Sectors/item"):
-            sector = value(sec, "Id")
-            sectors.append([sector, value(sec, "SectorPath")])
-            for gate in sec.findall("WarpGates/item"):
-                loc = point(gate)
-                if loc is not None:
-                    gates.append([sector, value(gate, "Id"), *loc])
-        for edge in s.findall("WarpGateLinkInfos/item"):
-            ends = [
-                [value(x, "StageId"), value(x, "SectorId"), value(x, "WarpGateId")]
-                for x in edge.findall("Warpgates/item")
-            ]
-            if len(ends) >= 2 and all(all(e) for e in ends):
-                links.append(ends)
-        rows.append(
-            {"id": value(s, "Id"), "sectors": sectors, "gates": gates, "links": links}
-        )
-    return {"type": kind, "stages": rows}
+        return {"type": kind, "stages": []}
+    return {"type": kind, "stages": [inspect_stage(stage) for stage in r.findall("Stage/item")]}
+
+
+def inspect_stage(stage):
+    sectors = []
+    gates = []
+    for sector in stage.findall("Sectors/item"):
+        sector_id = value(sector, "Id")
+        sectors.append([sector_id, value(sector, "SectorPath")])
+        for gate in sector.findall("WarpGates/item"):
+            position = point(gate)
+            if position is not None:
+                gates.append([sector_id, value(gate, "Id"), *position])
+    links = []
+    for edge in stage.findall("WarpGateLinkInfos/item"):
+        ends = [[value(gate, tag) for tag in ("StageId", "SectorId", "WarpGateId")]
+                for gate in edge.findall("Warpgates/item")]
+        if len(ends) >= 2 and all(all(end) for end in ends):
+            links.append(ends)
+    return {"id": value(stage, "Id"), "sectors": sectors, "gates": gates, "links": links}
+
+
+def stage_entries(meta):
+    for key, entry in meta["files"].items():
+        for stage in entry["schema"].get("stages", []):
+            yield key, stage
+
+
+def add_routes(routes, groups):
+    for ends in groups:
+        gates = list(map(tuple, ends))
+        for gate in gates:
+            routes.setdefault(gate, set()).update(other for other in gates if other != gate)
 
 
 def graph(meta):
@@ -69,18 +82,14 @@ def graph(meta):
     points = {}
     refs = {}
     files = {}
-    for key, entry in meta["files"].items():
-        for s in entry["schema"].get("stages", []):
-            sid = s["id"]
-            files.setdefault(sid, set()).add(key)
-            for sec, path in s["sectors"]:
-                refs.setdefault((sid, sec), set()).add(path)
-            for sec, tid, x, z in s["gates"]:
-                points.setdefault((sid, sec, tid), set()).add((x, z))
-            for ends in s["links"]:
-                ts = list(map(tuple, ends))
-                for p in ts:
-                    routes.setdefault(p, set()).update(q for q in ts if q != p)
+    for key, stage in stage_entries(meta):
+        stage_id = stage["id"]
+        files.setdefault(stage_id, set()).add(key)
+        for sector, path in stage["sectors"]:
+            refs.setdefault((stage_id, sector), set()).add(path)
+        for sector, gate, x, z in stage["gates"]:
+            points.setdefault((stage_id, sector, gate), set()).add((x, z))
+        add_routes(routes, stage["links"])
     return routes, points, refs, files
 
 
@@ -103,7 +112,27 @@ def reach(meta, stage, sector, gate):
                 "map_refs": maps,
             }
         )
-    return loc.pop(), result
+    return next(iter(loc)), result
+
+
+def unit_vector(x, z):
+    scale = max(abs(x), abs(z))
+    x, z = x / scale, z / scale
+    length = hypot(x, z)
+    return x / length, z / length
+
+
+def heading_dot(dx, dz, vx, vz, distance):
+    if not distance:
+        return 1.0
+    denominator = hypot(dx, dz) * distance
+    numerator = dx * vx + dz * vz
+    if denominator and isfinite(denominator) and isfinite(numerator):
+        return numerator / denominator
+    # Both inputs are finite. Scale each vector before taking an otherwise unrepresentable product.
+    ux, uz = unit_vector(dx, dz)
+    gx, gz = unit_vector(vx, vz)
+    return max(-1.0, min(1.0, ux * gx + uz * gz))
 
 
 def hint(meta, stage, sector, gate, x, z, dx, dz):
@@ -112,7 +141,9 @@ def hint(meta, stage, sector, gate, x, z, dx, dz):
     (gx, gz), nexts = reach(meta, stage, sector, gate)
     vx, vz = gx - x, gz - z
     distance = hypot(vx, vz)
-    dot = (dx * vx + dz * vz) / (hypot(dx, dz) * distance) if distance else 1.0
+    if not isfinite(distance):
+        raise ValueError("门距离超出可表示范围")
+    dot = heading_dot(dx, dz, vx, vz, distance)
     eligible = distance < 25.0 and dot > cos(radians(35))
     return {
         "eligible": eligible,
