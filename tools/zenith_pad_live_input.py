@@ -6,7 +6,7 @@ import time
 from zenith_pad_mount import LEFT_STICK
 from zenith_pad_practice import RESTART
 from zenith_pad_sdl import START, Disconnected, poll_devices
-from zenith_pad_window import capture_seats
+from zenith_pad_window import capture_seats, neutral_seats
 
 def start_seats(devices, window):
     poll_devices(devices, window)
@@ -55,7 +55,7 @@ def course_neutral_epoch(device, window, descriptor):
     return None
 
 
-def released_branch_controls(devices, window, restart, descriptor):
+def focused_snapshots(devices, window, descriptor):
     epoch = window.focus_epoch
     if not window.focused():
         return None
@@ -67,6 +67,13 @@ def released_branch_controls(devices, window, restart, descriptor):
     if not window.focused() or window.focus_epoch != epoch:
         return None
     if any(sample[-1] != ("focus", True) for sample in samples):
+        return None
+    return samples
+
+
+def released_branch_controls(devices, window, restart, descriptor):
+    samples = focused_snapshots(devices, window, descriptor)
+    if samples is None:
         return None
     # A partially unfocused scan must not release START on either seat.
     batches, _ = restart.filter(samples)
@@ -101,35 +108,55 @@ def scheduled_frames(ticks):
         yield index
 
 
+def capture_frame(window, devices, descriptor, initial, complete):
+    changes = capture_seats(window, devices, descriptor)
+    if complete and (window.focus_lost or not window.focused() or "stopped" in descriptor):
+        raise ValueError("local practice interrupted: no tape or score")
+    if "stopped" in descriptor:
+        return changes
+    return tuple(fresh + change for fresh, change in zip(initial, changes, strict=True))
+
+
+def update_mount(mount, device, window, descriptor):
+    if mount is None:
+        return
+    focused = window.focused() and not window.focus_lost and "stopped" not in descriptor
+    down = focused and bool(device.lib.SDL_GameControllerGetButton(device.handle, LEFT_STICK))
+    mount.toggle_button(down, focused)
+
+
+def reset_display(window, mount):
+    if hasattr(window, "frame_data"):
+        window.frame_data.clear()
+    if mount is not None:
+        mount.toggle_button(False, False)
+
+
+def enable_practice_buttons(devices, descriptor):
+    if descriptor.get("parryShoulder", False):
+        for seat in devices:
+            seat.parry_enabled = True
+
+
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
     mount_switch = getattr(window, "mount_switch", None)
     branch = descriptor.get("branchOnStart")
     restart = StartEdges(devices) if descriptor.get("restartOnStart") or branch else None
     handoff = False
-    if descriptor.get("parryShoulder", False):
-        for seat in devices:
-            seat.parry_enabled = True
+    enable_practice_buttons(devices, descriptor)
     initial = start_seats(devices, window)
     complete = descriptor.get("complete_local_match", False)
     total = 0
     for index in scheduled_frames(ticks):
-        changes = capture_seats(window, devices, descriptor)
-        if complete and (window.focus_lost or not window.focused() or "stopped" in descriptor):
-            raise ValueError("local practice interrupted: no tape or score")
-        batches = tuple(fresh + change for fresh, change in zip(initial, changes, strict=True))
-        if "stopped" in descriptor:
-            batches = changes
+        batches = capture_frame(window, devices, descriptor, initial, complete)
         if not arena and index % 15 == 0:
             window.tick(index + 1, ticks)
         initial = tuple([] for _ in devices)
         total += sum(map(len, batches))
         if total > 50000 or any(len(batch) > 4096 for batch in batches):
             raise ValueError("live recording limit reached")
-        if mount_switch is not None:
-            focused = window.focused() and not window.focus_lost and "stopped" not in descriptor
-            down = focused and bool(device.lib.SDL_GameControllerGetButton(device.handle, LEFT_STICK))
-            mount_switch.toggle_button(down, focused)
+        update_mount(mount_switch, device, window, descriptor)
         if branch_interrupted(branch, window, descriptor):
             break
         if handoff:
@@ -144,12 +171,15 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
                 yield RESTART, 0
                 continue
             if not branch and fresh and index and window.focused() and "stopped" not in descriptor:
-                batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
-                if hasattr(window, "frame_data"):
-                    window.frame_data.clear()
-                if mount_switch is not None:
-                    mount_switch.toggle_button(False, False)
-                yield RESTART, 0
+                samples = focused_snapshots(devices, window, descriptor)
+                if samples is None:
+                    if complete:
+                        raise ValueError("local practice interrupted: no tape or score")
+                    batches, _ = restart.filter(neutral_seats(devices))
+                else:
+                    batches, _ = restart.filter(samples)
+                    reset_display(window, mount_switch)
+                    yield RESTART, 0
         other = batches[1] if opponent is not None else 0
         if descriptor.get("defenseCourse"):
             other = course_neutral_epoch(device, window, descriptor)

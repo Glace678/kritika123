@@ -224,6 +224,23 @@ def practice_opponent(bot, opponent, previous, pad, tick, word, other, report):
     return bot.choose(tick, previous, pad.enabled or tick == 1)
 
 
+def present_frame(previous, current, seat, opponent, batch, tick, bot, sound, style, camera, observer):
+    if sound is not None:
+        enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
+        blurred = any(event[0] == "focus" and not event[1] for event in batch)
+        if bot is None and camera is None:
+            sound.frame(previous, current, enabled and not blurred)
+    if style is not None:
+        style.frame(previous, current)
+    if camera is not None:
+        camera.frame(previous, current)
+    if observer is not None:
+        observer(current)
+    if sound is not None and (bot is not None or camera is not None):
+        warning = bot is not None and bot.visible_tick == tick
+        sound.frame(previous, current, enabled and not blurred, warning=warning, camera=camera)
+
+
 def play(
     native, handle, seat, sources, feedback, rumble=None, observer=None, *,
     opponent=None, sound=None, complete=False, camera=None, style=None, bot=None, probe=None, prefix=None
@@ -257,20 +274,7 @@ def play(
         if feedback:
             report["feedback"] = feedback.observe(previous, current)
         live_rumble(rumble, feedback, seat, batch, report)
-        if sound is not None:
-            enabled = seat.pad.enabled and (opponent is None or opponent.pad.enabled)
-            blurred = any(event[0] == "focus" and not event[1] for event in batch)
-            if bot is None and camera is None:
-                sound.frame(previous, current, enabled and not blurred)
-        if style is not None:
-            style.frame(previous, current)
-        if camera is not None:
-            camera.frame(previous, current)
-        if observer is not None:
-            observer(current)
-        if sound is not None and (bot is not None or camera is not None):
-            warning = bot is not None and bot.visible_tick == tick
-            sound.frame(previous, current, enabled and not blurred, warning=warning, camera=camera)
+        present_frame(previous, current, seat, opponent, batch, tick, bot, sound, style, camera, observer)
         observations.append(report)
         digests.append(digest)
         frames.append([word, other_word])
@@ -298,13 +302,30 @@ def restart_report(data, bot, ghost_retry, rounds, archived, seats):
         data["roundReplay"] = dict(schema=SCHEMA, uids=seats, rounds=[*archived, capture_round(data)])
 
 
+def finish_discarded_round(data, bot, ghost_retry, rounds, archived, sound, rumble, camera):
+    from zenith_round_replay import capture_round
+
+    if isinstance(bot, DefenseCourse):
+        bot.clear_round()
+    if isinstance(bot, DefenseCourse) or ghost_retry:
+        rounds.append(len(data["frames"]))
+    else:
+        archived.append(capture_round(data))
+        rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
+                           sha256=data["sha256_by_tick"][-1]))
+    if sound is not None:
+        sound.reset()
+    if rumble is not None:
+        rumble.stop()
+    if camera is not None:
+        camera.restart()
+
+
 def practice(
     api, seats, skills, sources, config=None, rumble=None, observer=None, *,
     opponent_skills=None, sound=None, complete=False, camera=None, restart=False, style_view=None, bot=None,
     shoulder=False, probe=None, ghost_retry=False
 ):
-    from zenith_round_replay import capture_round
-
     rounds = []
     archived = []
     source = iter(sources)
@@ -323,20 +344,7 @@ def practice(
             break
         if not restart or complete:
             raise ValueError("unexpected restart in this room mode")
-        if isinstance(bot, DefenseCourse):
-            bot.clear_round()
-        if isinstance(bot, DefenseCourse) or ghost_retry:
-            rounds.append(len(data["frames"]))
-        else:
-            archived.append(capture_round(data))
-            rounds.append(dict(ticks=len(data["frames"]), last=data["last"],
-                               sha256=data["sha256_by_tick"][-1]))
-        if sound is not None:
-            sound.reset()
-        if rumble is not None:
-            rumble.stop()
-        if camera is not None:
-            camera.restart()
+        finish_discarded_round(data, bot, ghost_retry, rounds, archived, sound, rumble, camera)
     if restart:
         restart_report(data, bot, ghost_retry, rounds, archived, seats)
     if bot is not None:

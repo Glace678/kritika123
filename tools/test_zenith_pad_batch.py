@@ -9,12 +9,13 @@ import struct
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from test_zenith_pad_sdl import attached
 from zenith_pad import CHORD
-from zenith_pad_live_input import StartEdges, course_neutral_epoch, released_branch_controls
-from zenith_pad_practice import Seat
-from zenith_pad_sdl import bind, runtime
+from zenith_pad_live_input import StartEdges, course_neutral_epoch, live, released_branch_controls
+from zenith_pad_practice import RESTART, Seat
+from zenith_pad_sdl import Disconnected, bind, runtime
 from zenith_pad_window import capture, CLOSE, GAINED, LOST, screen, WINDOW
 
 KEYS = list(range(1, 17))
@@ -109,6 +110,48 @@ class FocusHandoff(unittest.TestCase):
         self.assertIsNone(course_neutral_epoch(device, window, {}))
         lib.SDL_GameControllerGetButton = lambda *_: 0
         self.assertEqual(course_neutral_epoch(device, window, {}), window.focus_epoch)
+
+
+class NormalRestart(unittest.TestCase):
+    def record(self, at_restart, complete=False):
+        window = SampleFocus()
+        window.focus_lost = window.closed = False
+        window.frame_data = ["existing"]
+        window.tick = lambda *_: None
+        polls = iter([False, True])
+        window.collect_seats = lambda _: ([("restart", next(polls))], [])
+        first = SimpleNamespace(state=lambda _: window.state())
+        reads = iter([lambda w: w.state(), at_restart])
+        second = SimpleNamespace(state=lambda w: next(reads)(w))
+        result = {"restartOnStart": True, "complete_local_match": complete}
+        with patch("zenith_pad_live_input.poll_devices"), patch("zenith_pad_live_input.scheduled_frames", range):
+            frames = list(live(first, 2, window, result, opponent=second))
+        return frames, window.frame_data, result
+
+    def test_confirmed_both_seats_restart_once(self):
+        frames, history, _ = self.record(lambda w: w.state())
+        self.assertEqual(sum(a is RESTART for a, _ in frames), 1)
+        self.assertEqual(history, [])
+
+    def test_focus_changed_during_second_seat_snapshot(self):
+        def regain(window):
+            window.regain()
+            return window.state()
+        frames, history, _ = self.record(regain)
+        self.assertFalse(any(a is RESTART for a, _ in frames))
+        self.assertEqual(frames[-1], ([DROP], [DROP]))
+        self.assertEqual(history, ["existing"])
+
+    def test_disconnect_while_reading_second_seat_cancels_both(self):
+        def unplug(_):
+            raise Disconnected("second seat disconnected")
+        frames, history, result = self.record(unplug)
+        self.assertFalse(any(a is RESTART for a, _ in frames))
+        self.assertEqual(frames[-1], ([DROP], [DROP]))
+        self.assertEqual(history, ["existing"])
+        self.assertEqual(result["stopped"], "controller-disconnected-or-remapped")
+        with self.assertRaisesRegex(ValueError, "no tape or score"):
+            self.record(unplug, complete=True)
 
 
 class FrameBoundary(unittest.TestCase):
