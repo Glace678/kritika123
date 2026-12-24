@@ -10,7 +10,7 @@ import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparr
 const nativeFetch = globalThis.fetch;
 
 const pen = {
-  draws: 0, points: [],
+  canvas: new EventTarget(), draws: 0, points: [],
   beginPath() {},
   clearRect() { this.points = []; },
   moveTo(x, y) { this.points.push([x, y]); },
@@ -55,6 +55,36 @@ for (let i = 0; i < 452; i++) {
 }
 console.log("frame graph: all x/y coordinates, scrolling/steady traces, and report-to-display equality pass");
 
+function checkFrameClockEpochs() {
+  const observed = new Meter();
+  for (const t of [10, 26, 1276, 1292]) observed.frame(t);
+  assert.deepEqual(observed.raf.chronological(), [16, 1250, 16]);
+  assert.equal(observed.current().raf_1pct_low_fps, 1000 / 1250);
+  const second = observed.minute.export(1292).at(-1);
+  assert.equal(second.mean_raf_interval_ms, 633);
+  observed.pause();
+  observed.frame(90_000);
+  observed.frame(90_020);
+  assert.deepEqual(observed.raf.chronological(), [16, 1250, 16, 20],
+    "a hidden interval must not be treated as a visible stall");
+}
+
+function checkRestore() {
+  const drawn = pen.draws, points = [...pen.points];
+  pen.points = [];
+  pen.strokeStyle = "#000000";
+  pen.canvas.dispatchEvent(new Event("contextrestored"));
+  graph.draw(ring);
+  assert.equal(pen.draws, drawn + 1);
+  assert.equal(pen.strokeStyle, "#80d9bd");
+  assert.deepEqual(pen.points, points);
+  graph.draw(ring);
+  assert.equal(pen.draws, drawn + 1, "steady restored data is not drawn twice");
+}
+checkFrameClockEpochs();
+checkRestore();
+console.log("visible stalls, hidden epochs and restored frame-graph pixels are accounted for");
+
 async function checkVisibilityAndReport() {
   const nodes = new Map();
   const element = () => ({
@@ -75,6 +105,13 @@ async function checkVisibilityAndReport() {
   globalThis.requestAnimationFrame = () => 1;
   globalThis.cancelAnimationFrame = () => {};
   const pane = performanceHud({}, () => {});
+  pane.set(1);
+  pane.m.frame(10);
+  pane.set(2);
+  pane.m.frame(26);
+  assert.deepEqual(pane.m.raf.chronological(), [16], "changing detail is continuously visible");
+  pane.set(0);
+  pane.m = new Meter();
   const opened = performance.now();
   pane.set(1);
   pane.lastProbe = opened;

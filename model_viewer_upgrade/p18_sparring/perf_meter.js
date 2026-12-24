@@ -250,7 +250,8 @@ export class Meter {
   frame(t) {
     if (this.last !== null) {
       const v = t - this.last;
-      if (v > 0 && v < 1000) {
+      // A visible long frame is a stall, not a pause. Hidden epochs reset last in pause().
+      if (Number.isFinite(v) && v > 0) {
         this.raf.push(v);
         this.minute.add(t, 1, 0, 0, v);
       }

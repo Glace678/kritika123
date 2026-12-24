@@ -74,8 +74,13 @@ export class FrameGraph {
     this.heights = new Float64Array(120);
     this.drawn = -1;
     if (context) {
-      context.strokeStyle = "#80d9bd";
+      this.restore();
+      context.canvas.addEventListener("contextrestored", () => this.restore());
     }
+  }
+  restore() {
+    this.drawn = -1;
+    this.context.strokeStyle = "#80d9bd";
   }
   draw(history) {
     const g = this.context;
@@ -286,8 +291,6 @@ class PerformanceHud {
       this.observationEpoch++;
       this.stopProbe();
       this.m.pause();
-    } else {
-      this.m.last = null;
     }
     this.observer = 0;
     if (this.level && !document.hidden) {
