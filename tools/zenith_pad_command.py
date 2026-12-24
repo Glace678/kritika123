@@ -72,6 +72,15 @@ def rows(data):
         yield batch, integer(row["second"], 0, 2**32 - 1)
 
 
+def replay_input(args, wants_arena):
+    if wants_arena:
+        raise ValueError("--arena requires --device")
+    if args.ticks is not None:
+        raise ValueError("--ticks applies only to --device")
+    events = rows(read(args.input, 8 << 20, getattr(args, "input_sha256", None)))
+    return events, {"source": "controller-event-replay"}, None, None, None, None, None, None
+
+
 @contextmanager
 def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     wants_rumble = getattr(args, "rumble", False)
@@ -81,13 +90,7 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
     if wants_rumble and (args.input is not None or feedback is None):
         raise ValueError("--rumble requires --device and an explicit feedback configuration")
     if args.input is not None:
-        if wants_arena:
-            raise ValueError("--arena requires --device")
-        if args.ticks is not None:
-            raise ValueError("--ticks applies only to --device")
-        digest = getattr(args, "input_sha256", None)
-        events = rows(read(args.input, 8 << 20, digest))
-        yield events, {"source": "controller-event-replay"}, None, None, None, None, None, None
+        yield replay_input(args, wants_arena)
         return
     ticks = integer(args.ticks, 1, TICKS if complete else 3600)
     with (runtime() as (lib, version), screen(lib, wants_arena, arena_size) as window,
@@ -277,6 +280,30 @@ def selected_ghost(args, camera):
     return source
 
 
+def practice_mode(args, second, complete, ghost_source):
+    if getattr(args, "adaptive_bot", False) and not getattr(args, "practice_bot", False):
+        raise ValueError("adaptive movement requires --practice-bot")
+    if getattr(args, "practice_tactics", False):
+        if not getattr(args, "practice_bot", False) or getattr(args, "adaptive_bot", False):
+            raise ValueError("practice tactics requires --practice-bot without --adaptive-bot")
+    course = getattr(args, "defense_course", False)
+    if course and getattr(args, "practice_bot", False):
+        raise ValueError("choose either --defense-course or --practice-bot")
+    if course or getattr(args, "practice_bot", False):
+        check_bot(args, second, complete, ghost_source)
+    return course
+
+
+def validate_arena_overlays(args, complete):
+    if getattr(args, "mount_switch", False):
+        if getattr(args, "show_mount_lean", False) or complete or args.input is not None or not args.arena:
+            raise ValueError("mount switch requires ordinary local --arena, without --show-mount-lean")
+    if getattr(args, "show_mount_lean", False) and (complete or args.input is not None or not args.arena):
+        raise ValueError("mount lean requires ordinary local --arena practice")
+    if getattr(args, "live_style", False) and (complete or args.input is not None or not args.arena):
+        raise ValueError("live style is only available in ordinary local --arena practice")
+
+
 def convert(args):
     if any(getattr(args, name, None) is not None for name in
            ("fork_tape", "fork_tape_sha256", "fork_accepted_sha256", "fork_tick")):
@@ -295,28 +322,13 @@ def convert(args):
     strike_probe = getattr(args, "strike_probe", False)
     if strike_probe and (complete or args.input is not None or not args.arena or ghost_source is not None):
         raise ValueError("--strike-probe needs a live ordinary local --arena")
-    if getattr(args, "adaptive_bot", False) and not getattr(args, "practice_bot", False):
-        raise ValueError("adaptive movement requires --practice-bot")
-    if getattr(args, "practice_tactics", False):
-        if not getattr(args, "practice_bot", False) or getattr(args, "adaptive_bot", False):
-            raise ValueError("practice tactics requires --practice-bot without --adaptive-bot")
-    course = getattr(args, "defense_course", False)
-    if course and getattr(args, "practice_bot", False):
-        raise ValueError("choose either --defense-course or --practice-bot")
-    if course or getattr(args, "practice_bot", False):
-        check_bot(args, second, complete, ghost_source)
+    course = practice_mode(args, second, complete, ghost_source)
     restart = getattr(args, "restart_on_start", False)
     shoulder = getattr(args, "parry_shoulder", False)
     if shoulder and (second is None or args.input is not None or not args.arena or complete):
         raise ValueError("right shoulder parry requires ordinary local dual-controller --arena")
     shoulder |= course
-    if getattr(args, "mount_switch", False):
-        if getattr(args, "show_mount_lean", False) or complete or args.input is not None or not args.arena:
-            raise ValueError("mount switch requires ordinary local --arena, without --show-mount-lean")
-    if getattr(args, "show_mount_lean", False) and (complete or args.input is not None or not args.arena):
-        raise ValueError("mount lean requires ordinary local --arena practice")
-    if getattr(args, "live_style", False) and (complete or args.input is not None or not args.arena):
-        raise ValueError("live style is only available in ordinary local --arena practice")
+    validate_arena_overlays(args, complete)
     audio_options = audio_config(args)
     if restart:
         check_restart(args, second, complete)

@@ -50,17 +50,26 @@ def course_neutral_epoch(device, window, descriptor):
     if state[-1] == ("focus", True) and not any(event[-1] for event in state[1:-1]):
         # Start 没启用绑定时仍检查实际按住；不能将新课误判为闲置。
         start = device.lib.SDL_GameControllerGetButton(device.handle, START)
-        if not start and window.focused():
+        if not start and window.focused() and window.focus_epoch == epoch:
             return epoch
     return None
 
 
 def released_branch_controls(devices, window, restart, descriptor):
+    epoch = window.focus_epoch
+    if not window.focused():
+        return None
     try:
-        batches, _ = restart.filter(tuple(seat.state(window) for seat in devices))
+        samples = tuple(seat.state(window) for seat in devices)
     except Disconnected:
         descriptor["stopped"] = "controller-disconnected-or-remapped"
         return None
+    if not window.focused() or window.focus_epoch != epoch:
+        return None
+    if any(sample[-1] != ("focus", True) for sample in samples):
+        return None
+    # A partially unfocused scan must not release START on either seat.
+    batches, _ = restart.filter(samples)
     if any(event[-1] for batch in batches for event in batch[1:-1]) or any(restart.held):
         return None
     return batches

@@ -8,9 +8,11 @@ import os
 import struct
 import unittest
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 from test_zenith_pad_sdl import attached
 from zenith_pad import CHORD
+from zenith_pad_live_input import StartEdges, course_neutral_epoch, released_branch_controls
 from zenith_pad_practice import Seat
 from zenith_pad_sdl import bind, runtime
 from zenith_pad_window import capture, CLOSE, GAINED, LOST, screen, WINDOW
@@ -45,6 +47,68 @@ def local_video():
             os.environ.pop(key, None)
         else:
             os.environ[key] = before
+
+
+class SampleFocus:
+    def __init__(self):
+        self.active = True
+        self.focus_epoch = self.last_focus_gained_epoch = 1
+
+    def focused(self):
+        return self.active
+
+    def regain(self):
+        self.focus_epoch += 2
+        self.last_focus_gained_epoch = self.focus_epoch
+
+    def state(self):
+        return [DROP, axis("lt", False), ("restart", False), ("focus", self.active)]
+
+
+class FocusHandoff(unittest.TestCase):
+    def seats(self, window, second):
+        return (SimpleNamespace(state=lambda _: window.state()), SimpleNamespace(state=second))
+
+    def test_mid_read_loss_keeps_both_start_edges_held(self):
+        window = SampleFocus()
+        def lose(_):
+            window.active = False
+            return window.state()
+        seats = self.seats(window, lose)
+        edges = StartEdges(seats)
+        self.assertIsNone(released_branch_controls(seats, window, edges, {}))
+        self.assertEqual(edges.held, [True, True])
+
+    def test_mid_read_regain_requires_a_whole_new_neutral_sample(self):
+        window = SampleFocus()
+        def regain(_):
+            window.regain()
+            return window.state()
+        seats = self.seats(window, regain)
+        edges = StartEdges(seats)
+        self.assertIsNone(released_branch_controls(seats, window, edges, {}))
+        self.assertEqual(edges.held, [True, True])
+        neutral = self.seats(window, lambda _: window.state())
+        self.assertIsNotNone(released_branch_controls(neutral, window, edges, {}))
+        self.assertEqual(edges.held, [False, False])
+
+    def test_one_unfocused_seat_cannot_consume_neutral_handoff(self):
+        window = SampleFocus()
+        seats = self.seats(window, lambda _: [DROP, ("restart", False), DROP])
+        edges = StartEdges(seats)
+        self.assertIsNone(released_branch_controls(seats, window, edges, {}))
+        self.assertEqual(edges.held, [True, True])
+
+    def test_course_epoch_changes_during_physical_start_read(self):
+        window = SampleFocus()
+        def sample_start(*_):
+            window.regain()
+            return 0
+        lib = SimpleNamespace(SDL_GameControllerGetButton=sample_start)
+        device = SimpleNamespace(lib=lib, handle=1, state=lambda _: window.state())
+        self.assertIsNone(course_neutral_epoch(device, window, {}))
+        lib.SDL_GameControllerGetButton = lambda *_: 0
+        self.assertEqual(course_neutral_epoch(device, window, {}), window.focus_epoch)
 
 
 class FrameBoundary(unittest.TestCase):
