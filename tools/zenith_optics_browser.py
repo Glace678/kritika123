@@ -11,39 +11,9 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from optics_process_memory import private_resident
 from zenith_mesh_browser import animation_frames, attributes, require
 from zenith_mesh_recovered_browser import authorized_workshop, scope_route
-
-
-def children(process):
-    ids = set()
-    try:
-        tasks = list((Path("/proc") / str(process) / "task").iterdir())
-        for thread in tasks:
-            listing = (thread / "children").read_text().split()
-            ids.update(map(int, listing))
-    except (FileNotFoundError, ProcessLookupError):
-        return ids
-    return ids
-
-
-def private_resident():
-    remaining, marked = {os.getpid()}, set()
-    memory = 0
-    while remaining:
-        process = remaining.pop()
-        if process in marked:
-            continue
-        marked.add(process)
-        try:
-            rows = (Path("/proc") / str(process) / "smaps_rollup").read_text().splitlines()
-            private = next(int(row.split()[1]) for row in rows if row.startswith("Pss:"))
-            memory += private * 1024
-        except (FileNotFoundError, PermissionError, ProcessLookupError, StopIteration):
-            pass
-        remaining.update(children(process) - marked)
-    require(memory < 1288490188, "Private concurrent browser working set exceeded 1.2 GiB")
-    return memory
 
 
 def pixel_digest(page):
