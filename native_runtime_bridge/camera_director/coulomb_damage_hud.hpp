@@ -127,6 +127,8 @@ struct Slots
     int cols = 0;
     int rows = 0;
     Bits open[limit]{};
+    double columnCenter[limit];
+    double rowCenter[limit];
 
     bool setup(Point view, Point maximum, int count)
     {
@@ -139,6 +141,12 @@ struct Slots
         cell = {view.x / cols, view.y / rows};
         const Bits available = cols == limit ? ~Bits{} : (Bits{1} << cols) - 1;
         std::fill_n(open, rows, available);
+        for (int col = 0; col < cols; ++col) {
+            columnCenter[col] = (col + .5) * cell.x;
+        }
+        for (int row = 0; row < rows; ++row) {
+            rowCenter[row] = (row + .5) * cell.y;
+        }
         return true;
     }
 
@@ -148,7 +156,7 @@ struct Slots
         {
             return;
         }
-        const double dy = (row + .5) * cell.y - at.y;
+        const double dy = rowCenter[row] - at.y;
         if (dy * dy >= choice.squared)
         {
             return;
@@ -175,7 +183,7 @@ struct Slots
 
     void consider(int column, int row, double x, double dy2, Nearest &choice) const
     {
-        const double dx = (column + .5) * cell.x - x;
+        const double dx = columnCenter[column] - x;
         const double squared = dx * dx + dy2;
         if (squared < choice.squared)
         {

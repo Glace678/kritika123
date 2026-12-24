@@ -18,6 +18,10 @@ def float_text(text):
 
 
 def integer_issue(text, stored):
+    # The common unsigned decimal spelling needs neither a general regex nor Decimal.
+    # Keep long/Unicode tokens, prefixes, signs, exponents and fractions on the original exact path.
+    if len(text) <= 20 and text.isascii() and text.isdecimal():
+        return None if int(text, 10) == stored else "integer_truncated_or_wrapped"
     if BASE.fullmatch(text):
         expected = int(text, 0)
     elif float_text(text):

@@ -57,11 +57,21 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_decimal_integer_spelling_preserves_mismatch_and_non_ascii_refusals(self):
+        from sbf4_numeric_source import integer_issue
+        for spelling, stored in [("00012", 12), ("18446744073709551615", 2**64 - 1),
+                                 ("+17", 17), ("-2", -2), ("2.0f", 2), ("0xFF", 255)]:
+            self.assertIsNone(integer_issue(spelling, stored))
+            self.assertEqual(integer_issue(spelling, stored + 1), "integer_truncated_or_wrapped")
+        for spelling in ("１２", "²", "1_2", "", "++1"):
+            self.assertEqual(integer_issue(spelling, 12), "numeric_text_not_fully_consumed")
+
     def test_rejected_numeric_leaf_path_distinguishes_repeated_siblings(self):
         from compile_sbf4 import compile_job
         header = '<root><Rows type="array">'
         good = '<item type="Game::Stage"><Count type="uint32" value="4"/></item>'
-        bad = '<item type="Game::Stage"><Name type="wstring" value="unchanged"/><Count type="uint32" value=""/></item>'
+        bad = ('<item type="Game::Stage"><Name type="wstring" value="unchanged"/>'
+               '<Count type="uint32" value=""/></item>')
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "owned.xml"
             target = Path(folder) / "compiled.sbf4"
@@ -94,7 +104,8 @@ class CatalogEvidence(unittest.TestCase):
     def test_lexical_forms_match_independent_canonical_documents(self):
         expected = b'<root><Caution type="wstring" value="a&lt;br /&gt;b"/></root>'
         authored = [
-            (b'<!-- setup -->\n<?xml version="1.0" encoding="utf-8"?>' + expected, "declaration_after_comments"),
+            (b'<!-- setup -->\n<?xml version="1.0" encoding="utf-8"?>' + expected,
+             "declaration_after_comments"),
             (expected.replace(b"<root>", b"<root><!--------- note ------->"), "decorative_comment"),
             (expected.replace(b"<root>", b"<root><!-- <!-- note -->"), "decorative_comment"),
             (expected.replace(b"&lt;br /&gt;", b"<br />"), "literal_text_break"),
@@ -209,13 +220,15 @@ class CatalogEvidence(unittest.TestCase):
             base = Path(name)
             src = base / "src"
             src.mkdir()
-            good = b'<root><Gold type="int64" value="9007199254740993.0"/><Rate type="float" value="0.5 f"/></root>'
+            good = (b'<root><Gold type="int64" value="9007199254740993.0"/>'
+                    b'<Rate type="float" value="0.5 f"/></root>')
             bad = b'<root><Cost type="uint" value="0.5"/></root>'
             (src / "good.xml").write_bytes(good)
             (src / "bad.xml").write_bytes(bad)
             (src / "DBList.xml").write_bytes(b'<root/>')
             dest, receipt = base / "overlay", base / "proof.json"
-            cmd = [sys.executable, TOOLS / "compile_sbf4.py", "--batch", "--all-xml", "--jobs", "1", "--receipt", receipt, src, dest]
+            cmd = [sys.executable, TOOLS / "compile_sbf4.py", "--batch",
+                   "--all-xml", "--jobs", "1", "--receipt", receipt, src, dest]
             result = subprocess.run(cmd, capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertFalse(dest.exists())
