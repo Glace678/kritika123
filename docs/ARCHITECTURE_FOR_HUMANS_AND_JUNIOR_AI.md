@@ -73,6 +73,12 @@ Windows 手柄练习入口：单独运行时，将 `KRITIKA_SDL2_DLL` 设为与 
 这张图是排查顺序，不代表每条消息都要写库。先在相应处理器检查实际接入。
 协议层负责字段顺序和消息边界，业务规则不应散落在编码函数中。新增处理器需要旧模式、成功、拒绝与重放四类对照。
 
+### 看清 Win11 验收回执是否真正写完
+
+用 `tools/WIN11_ONECLICK_VERIFY.ps1` 运行已配对的检出目录。`verification.json` 是进度文件：`run_state=running` 时，哪怕已有截图或个别步骤返回 0，也不是最终结果。结束后，先核对 `quick=false`、`run_state=complete` 与 `finished_utc`，再核对同目录 `environment.json` 中的两个提交与回执 `heads`、`final_heads` 全部一致。最后逐门读 `gates`：运行结束不等于验收全通过。
+
+SBF4 的 `source_field_examples[].source_path` 由根名和逐层、从 1 开始的同级子节点序号构成，不包含原字段值。拒收原件按这个位置核对原始声明；不能把空值填成 0 或用二次读取同一错误值证明无损。
+
 ## 修改前后按这个顺序重跑
 
 先准备两个干净的测试副本。以下是 Linux 或其他兼容 Bash 终端的示例。每个变量都要设为绝对路径。

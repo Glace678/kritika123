@@ -237,6 +237,40 @@ async function checkActualLoopbackReplies() {
   }
 }
 
+async function checkProbeAcrossVisibility() {
+  const pending = [];
+  globalThis.fetch = (url, options) =>
+    new Promise(resolve => pending.push({url, signal: options.signal, resolve}));
+  const pane = performanceHud({}, () => {});
+  const finish = (entry) => {
+    const sequence = Number(entry.url.split("/").pop());
+    entry.resolve({ok: true, json: async () => ({sequence, received_ms: 0, sending_ms: 0})});
+  };
+  try {
+    pane.set(1);
+    const stale = pane.probe();
+    pane.set(0);
+    pane.set(1);
+    const active = pane.probe();
+    assert.equal(pending.length, 2, "reopened HUD must not wait for a stale request");
+    assert.equal(pending[0].signal.aborted, true);
+    finish(pending[0]);
+    await stale;
+    await pane.probe();
+    assert.equal(pending.length, 2, "an old callback cannot release a newer request");
+    pane.set(2);
+    assert.equal(pending[1].signal.aborted, false, "continuous visibility preserves the sample");
+    finish(pending[1]);
+    await active;
+    assert.equal(pane.m.net.data().probe_samples, 1, "only the live response is counted");
+  } finally {
+    pane.set(0);
+    for (const entry of pending) finish(entry);
+    globalThis.fetch = nativeFetch;
+  }
+}
+
+await checkProbeAcrossVisibility();
 await checkActualLoopbackReplies();
 checkUnmeasurableAttemptWindow();
 console.log("actual owned loopback HTTP replies, bad clock vs HTTP failure," +

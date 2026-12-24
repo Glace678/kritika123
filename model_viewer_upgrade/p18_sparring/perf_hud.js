@@ -148,10 +148,9 @@ class PerformanceHud {
     this.graph = new FrameGraph(by("perf-graph").getContext("2d"));
     this.visibleMetrics = { net: {} };
     this.level = 0;
-    this.stamp = 0;
     this.observationEpoch = 0;
     this.probeId = 0;
-    this.probing = false;
+    this.activeProbe = null;
     this.pending = null;
     this.frameScheduled = false;
     this.observer = 0;
@@ -196,23 +195,23 @@ class PerformanceHud {
     }
   }
   async probe() {
-    if (!this.level || document.hidden || this.probing) {
+    if (!this.level || document.hidden || this.activeProbe) {
       return;
     }
-    this.probing = true;
-    const id = ++this.probeId,
-      t0 = performance.now(),
-      epoch = this.stamp;
+    const request = new AbortController();
+    this.activeProbe = request;
+    const timer = setTimeout(() => request.abort(), 800);
+    const id = ++this.probeId, t0 = performance.now();
     let httpOk = false;
     try {
       const r = await fetch("perf-probe/" + id, {
         cache: "no-store",
-        signal: AbortSignal.timeout(800),
+        signal: request.signal,
       });
       httpOk = r.ok;
       const reply = httpOk ? await r.json() : null;
       const t3 = performance.now();
-      if (epoch !== this.stamp || document.hidden) {
+      if (request !== this.activeProbe || document.hidden) {
         return;
       }
       if (reply && reply.sequence === id && this.m.net.accept(t0, reply.received_ms, reply.sending_ms, t3)) {
@@ -220,12 +219,21 @@ class PerformanceHud {
       }
       this.m.net.recordAttempt(httpOk);
     } catch (e) {
-      if (epoch === this.stamp && !document.hidden) {
+      if (request === this.activeProbe && !document.hidden) {
         this.m.net.recordAttempt(httpOk);
       }
     } finally {
-      this.probing = false;
+      clearTimeout(timer);
+      if (this.activeProbe === request) {
+        this.activeProbe = null;
+      }
     }
+  }
+  stopProbe() {
+    const request = this.activeProbe;
+    this.activeProbe = null;
+    this.lastProbe = -Infinity;
+    request?.abort();
   }
   line(index, text) {
     if (this.lastLines[index] !== text) {
@@ -264,7 +272,6 @@ class PerformanceHud {
   }
   set(to) {
     this.level = to;
-    this.stamp++;
     const pane = by("perf-hud");
     pane.hidden = !to;
     pane.dataset.level = String(to);
@@ -277,6 +284,7 @@ class PerformanceHud {
     }
     if (!this.level || document.hidden) {
       this.observationEpoch++;
+      this.stopProbe();
       this.m.pause();
     } else {
       this.m.last = null;

@@ -33,6 +33,22 @@ PENDING = {
 }
 
 
+def repo_git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args]).decode("utf8", "replace").strip()
+
+
+def publish_receipt(temp, target):
+    # A Windows viewer can briefly deny replacement. Readers must still see the previous intact receipt.
+    for delay in (.02, .04, .08, .16, .32, .48, None):
+        try:
+            os.replace(temp, target)
+            return
+        except PermissionError as error:
+            if delay is None or getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+
+
 class Run:
     def __init__(self, args):
         self.root = args.workspace.resolve(strict=True)
@@ -44,9 +60,18 @@ class Run:
             raise ValueError("Select a new directory under Workspace/p22-validation")
         self.out.mkdir(parents=True)
         self.quick = args.quick
+        self.initial_heads = {}
+        self.final_heads = {}
+        self.started_utc = datetime.now(timezone.utc).isoformat()
+        self.finished_utc = None
+        self.run_state = "running"
         self.steps = []
         self.status = {k: {"status": "not_run", "required": v} for k, v in PENDING.items()}
         self.cc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
+
+    def all_passed(self):
+        completed = not self.quick and self.run_state == "complete"
+        return completed and all(gate["status"] == "passed" for gate in self.status.values())
 
     def save(self):
         receipt = dict(
@@ -54,14 +79,30 @@ class Run:
             hostname=platform.node(),
             platform=platform.platform(),
             quick=self.quick,
-            all_gates_passed=all(r["status"] == "passed" for r in self.status.values()),
+            run_state=self.run_state,
+            started_utc=self.started_utc,
+            finished_utc=self.finished_utc,
+            heads=self.initial_heads,
+            final_heads=self.final_heads,
+            all_gates_passed=self.all_passed(),
             gates=self.status,
             steps=self.steps,
         )
         p = self.out / "verification.json"
         temp = p.with_suffix(".tmp")
         temp.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf8")
-        os.replace(temp, p)
+        publish_receipt(temp, p)
+
+    def finish(self):
+        for label, root in (("server", self.server), ("client", self.client)):
+            try:
+                self.final_heads[label] = repo_git(root, "rev-parse", "HEAD")
+            except (OSError, subprocess.SubprocessError) as error:
+                self.steps.append({"step": "final-revision-" + label, "error": str(error)})
+        matches = set(self.initial_heads) == {"server", "client"} and self.final_heads == self.initial_heads
+        self.run_state = "complete" if matches else "revision_mismatch"
+        self.finished_utc = datetime.now(timezone.utc).isoformat()
+        self.save()
 
     def step(self, key, name, cmd, timeout=240, cwd=None):
         row = {"gate": key, "step": name, "argv": [str(v) for v in cmd]}
@@ -94,18 +135,13 @@ class Run:
 def environment(r):
     info = {"windows": os.name == "nt", "host": platform.node(), "systems": {}}
     for label, root in (("server", r.server), ("client", r.client)):
-
-        def git(*args):
-            return (
-                subprocess.check_output(["git", "-C", str(root), *args]).decode("utf8", "replace").strip()
-            )
-
-        dirty = git("status", "--porcelain").splitlines()
+        dirty = repo_git(root, "status", "--porcelain").splitlines()
         info["systems"][label] = {
-            "commit": git("rev-parse", "HEAD"),
-            "branch": git("branch", "--show-current"),
+            "commit": repo_git(root, "rev-parse", "HEAD"),
+            "branch": repo_git(root, "branch", "--show-current"),
             "dirty_count": len(dirty),
         }
+    r.initial_heads = {label: data["commit"] for label, data in info["systems"].items()}
     (r.out / "environment.json").write_text(json.dumps(info, indent=2), encoding="utf8")
     r.mark(
         "W01",
@@ -131,11 +167,8 @@ def business_fixtures(run):
 
 
 def source_manifest(root, name):
-    return [
-        root / line.strip()
-        for line in (root / name).read_text(encoding="utf-8-sig").splitlines()
-        if line.strip()
-    ]
+    lines = (root / name).read_text(encoding="utf-8-sig").splitlines()
+    return [root / line.strip() for line in lines if line.strip()]
 
 
 def build(r):
@@ -407,9 +440,10 @@ def main():
         except (ValueError, KeyError, ImportError, OSError, subprocess.SubprocessError) as exc:
             r.steps.append({"step": action.__name__, "error": str(exc)})
             r.save()
+    r.finish()
     print(r.out / "verification.json")
     print("Exit 2 means at least one full gate is failed, partial or not run. No implicit acceptance.")
-    return 0 if all(x["status"] == "passed" for x in r.status.values()) else 2
+    return 0 if r.all_passed() else 2
 
 
 if __name__ == "__main__":
