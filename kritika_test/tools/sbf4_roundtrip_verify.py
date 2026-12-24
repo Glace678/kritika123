@@ -134,7 +134,7 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
         if field.is_leaf():
             issue = check_leaf(payload, field.kind, field.value, review)
             if issue and isinstance(review, SourceReview):
-                review.locate(issue, scope, child.tag, field.kind, ordinal)
+                review.locate(issue, scope, child, field.kind, ordinal)
         else:
             check_child(index, payload, child, field.kind, next_child, scope, review)
             next_child += 1
@@ -220,6 +220,8 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
     root = parse_xml(xml)
     check_tree(root, Context(root.tag, action=is_action), index, payload, source_review)
     payload.finish("payload")
+    if isinstance(source_review, SourceReview) and source_review:
+        source_review.trace_refused_leaves(root)
 
 
 def proof(source: Path, binary: Path) -> dict:

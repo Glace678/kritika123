@@ -57,6 +57,40 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_rejected_numeric_leaf_path_distinguishes_repeated_siblings(self):
+        from compile_sbf4 import compile_job
+        header = '<root><Rows type="array">'
+        good = '<item type="Game::Stage"><Count type="uint32" value="4"/></item>'
+        bad = '<item type="Game::Stage"><Name type="wstring" value="unchanged"/><Count type="uint32" value=""/></item>'
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "owned.xml"
+            target = Path(folder) / "compiled.sbf4"
+            source.write_bytes((header + good + bad + good + '</Rows></root>').encode())
+            receipt = compile_job((source, target))
+            self.assertEqual(receipt["status"], "failed")
+            self.assertFalse(target.exists())
+            example, = receipt["source_field_examples"]
+            self.assertEqual(example["source_path"], {"root": "root", "steps": [
+                {"element": "Rows", "child_index": 1}, {"element": "item", "child_index": 2},
+                {"element": "Count", "child_index": 2}]})
+            self.assertNotIn("unchanged", repr(example))
+            element = XML.parse(source).getroot()
+            for step in example["source_path"]["steps"]:
+                element = element[step["child_index"] - 1]
+                self.assertEqual(element.tag, step["element"])
+            self.assertEqual(element.get("value"), "")
+
+    def test_late_conflicting_peer_survives_long_agreeing_runs(self):
+        repeated = [row("uint32")] * 512
+        declared = document(*repeated, row("uint32"), *repeated)
+        missing = document(*repeated, row(), *repeated)
+        self.assertEqual(compile_xml_bytes(missing), compile_xml_bytes(declared))
+        for conflicting in (row("float"), row(container=True)):
+            for records in ((*repeated, conflicting, *repeated), (conflicting, *repeated)):
+                raw = document(row(), *records)
+                with self.subTest(kind=conflicting), self.assertRaisesRegex(ValueError, "Untyped leaf"):
+                    compile_xml_bytes(raw)
+
     def test_lexical_forms_match_independent_canonical_documents(self):
         expected = b'<root><Caution type="wstring" value="a&lt;br /&gt;b"/></root>'
         authored = [

@@ -36,6 +36,14 @@ def choose_kind(key, kinds, conflicts):
     return None
 
 
+def record_peer(kinds, kind):
+    """Two agreeing declarations suffice; keep a later disagreement permanently visible."""
+    if len(kinds) < 2:
+        kinds.append(kind)
+    elif kind != kinds[0]:
+        kinds[1] = kind
+
+
 def elements(parent, ancestry):
     for child in parent:
         yield ancestry, child
@@ -65,9 +73,9 @@ def restore_declared_peers(root, preserved_labels=()):
         if key not in missing:
             continue
         if len(node) or node.get("value") is None:
-            observations[key].append(None)
+            record_peer(observations[key], None)
         elif node.get("type"):
-            observations[key].append(node.get("type"))
+            record_peer(observations[key], node.get("type"))
     count = 0
     for key, nodes in missing.items():
         kind = choose_kind(key, observations[key], conflicts)

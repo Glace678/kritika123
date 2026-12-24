@@ -66,16 +66,43 @@ class SourceReview(Counter):
         super().__init__()
         self.examples = []
         self.seen = set()
+        self.pending_nodes = {}
 
-    def locate(self, issue, scope, tag, kind, occurrence):
+    def locate(self, issue, scope, element, kind, occurrence):
+        tag = element.tag
         marker = (issue, scope.parent_tag, scope.parent_type, tag, kind)
         if len(self.examples) >= 12 or marker in self.seen:
             return
         self.seen.add(marker)
-        self.examples.append({
+        example = {
             "issue": issue, "parent": scope.parent_tag, "parent_type": scope.parent_type,
             "field": tag, "type": kind, "child_ordinal_1based": occurrence,
-        })
+        }
+        self.examples.append(example)
+        self.pending_nodes[element] = example
+
+    def trace_refused_leaves(self, root):
+        """Resolve only retained refusals. A successful full catalog never builds an XML path."""
+        if not self.pending_nodes:
+            return
+        trail = []
+
+        def visit(parent):
+            for ordinal, child in enumerate(parent, 1):
+                trail.append((child.tag, ordinal))
+                sample = self.pending_nodes.pop(child, None)
+                if sample is not None:
+                    sample["source_path"] = {
+                        "root": root.tag,
+                        "steps": [{"element": label, "child_index": index} for label, index in trail],
+                    }
+                elif len(child):
+                    visit(child)
+                trail.pop()
+                if not self.pending_nodes:
+                    return
+
+        visit(root)
 
 
 class UnresolvedSourceContract(ValueError):
