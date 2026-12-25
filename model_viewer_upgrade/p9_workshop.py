@@ -155,32 +155,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class WorkshopServer(HTTPServer):
-    def server_close(self):
-        try:
-            self.close_captures()
-        finally:
-            motion = getattr(self, "p18_motion", None)
-            if motion is not None:
-                motion.close()
-            timebox = getattr(self, "p18_timebox", None)
-            if timebox is not None:
-                timebox.close()
-            host = getattr(self, "p18_sparring", None)
-            if host is not None:
-                host.close()
+    def close_on_exit(self, stack, *names):
+        for name in names:
+            resource = getattr(self, name, None)
+            if resource is not None:
+                stack.callback(resource.close)
 
-    def close_captures(self):
-        try:
-            shutter = getattr(self, "shutter", None)
-            if shutter is not None:
-                shutter.close()
-        finally:
-            try:
-                cutter = getattr(self, "zenith_cut", None)
-                if cutter is not None:
-                    cutter.close()
-            finally:
-                super().server_close()
+    def server_close(self):
+        # ExitStack unwinds last-in first-out; preserve the ordinary ownership order.
+        with ExitStack() as cleanup:
+            self.close_on_exit(cleanup, "p18_sparring", "p18_timebox", "p18_motion")
+            cleanup.callback(super().server_close)
+            self.close_on_exit(cleanup, "zenith_cut", "shutter")
 
 
 def server(port=0, recovery=None, expressions=None, face_material=None, recipes=None, cut=None, settlement=None,
@@ -251,7 +237,7 @@ def argument_parser():
     parser.add_argument("--cut-mesh-sha256", action="append", default=[],
                         help="Approved local static FE126 digest")
     parser.add_argument("--stop-on-stdin-eof", action="store_true",
-                        help="For a local test owner: cleanly close this instance when its private input pipe closes")
+                        help="Cleanly close this local test instance when its owner closes its input pipe")
     p18_accessible_view.options(parser)
     p18_motion_view.options(parser)
     p18_prop_view.options(parser)
@@ -284,13 +270,7 @@ def uses_workshop_sources(args):
             or args.equipment_preview or args.equipment_preview_compare or args.equipment_preview_panel)
 
 
-def main():
-    parser = argument_parser()
-    args = parser.parse_args()
-    try:
-        p18_budget = p18_workshop_tuning.configure(args)
-    except (OSError, ValueError, KeyError) as error:
-        parser.error(str(error))
+def selected_recovery(parser, args):
     if args.temporal_photo and args.face_capture is None:
         parser.error("--temporal-photo requires --face-capture")
     scope = (args.selection, args.rig_reference, args.motion_mesh, args.motion_bone, args.motion_clip)
@@ -303,25 +283,30 @@ def main():
         if not all(scope):
             parser.error("Provide a verified selection, rig reference and all three explicit raw source names")
         recovery = authority(*scope)
-    if args.photo8k is not None:
-        cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
-        source_args = uses_workshop_sources(args)
-        workshop_args = args.port or zenith_recipes.arguments_used(args) or cut_args or source_args
-        author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
-        if (args.temporal_photo or workshop_args or author_walk_args or args.stream_map_author_walk
-                or any(zenith_stream_map.options(args))):
-            parser.error("Offline stills do not use the HTTP or temporal mode")
-        from zenith.optics.tiled_photo import export, subject
+    return recovery
 
-        try:
-            geometry = subject(recovery, args.photo_frame, args.photo_calibration)
-            report = export(args.photo8k, geometry, args.photo_tile, args.photo_band)
-        except (ValueError, OSError, ArithmeticError) as error:
-            parser.error(str(error))
-        print(json.dumps(report, sort_keys=True))
-        return
-    if args.photo_calibration:
-        parser.error("--photo-calibration requires --photo8k")
+
+def export_offline_photo(parser, args, recovery):
+    cut_args = args.cut_library or args.cut_library_sha256 or args.cut_mesh_sha256
+    source_args = uses_workshop_sources(args)
+    workshop_args = args.port or zenith_recipes.arguments_used(args) or cut_args or source_args
+    author_walk_args = args.author_walk_layout or args.enable_author_walk_openings
+    if (args.temporal_photo or workshop_args or author_walk_args or args.stream_map_author_walk
+            or any(zenith_stream_map.options(args))):
+        parser.error("Offline stills do not use the HTTP or temporal mode")
+    from zenith.optics.tiled_photo import export, subject
+
+    try:
+        geometry = subject(recovery, args.photo_frame, args.photo_calibration)
+        report = export(args.photo8k, geometry, args.photo_tile, args.photo_band)
+    except (ValueError, OSError, ArithmeticError) as error:
+        parser.error(str(error))
+    print(json.dumps(report, sort_keys=True))
+
+
+def configured_server(parser, args, recovery):
+    if args.motion_cache_kib is not None and not 1 <= args.motion_cache_kib <= 65536:
+        parser.error("--motion-cache-kib must be 1–65536 KiB")
     from zenith_expressions import configure
     try:
         expressions = configure(args.expressions, args.expression_bindings)
@@ -334,48 +319,69 @@ def main():
         cut = zenith_cut.configure(args.cut_library, args.cut_library_sha256, args.cut_mesh_sha256)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
         parser.error(str(error))
-    if args.motion_cache_kib is not None and not 1 <= args.motion_cache_kib <= 65536:
-        parser.error("--motion-cache-kib must be 1–65536 KiB")
-    app = server(args.port, recovery, expressions, material, recipes, cut, settlement,
-                 stream_map=stream_map, author_walk=author_walk, jewel=jewel,
-                 motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
-    with app, ExitStack() as replay_resources:
+    return server(args.port, recovery, expressions, material, recipes, cut, settlement,
+                  stream_map=stream_map, author_walk=author_walk, jewel=jewel,
+                  motion_kib=args.motion_cache_kib, boss_source=boss_source, equipment_preview=equipment_preview)
+
+
+def attach_labs(app, args, replay_resources):
+    app.p18_display = p18_accessible_view.Lab(args.p18_display) if args.p18_display else None
+    p18_shore_view.attach(app, args.p18_shore)
+    if args.p18_shore:
+        replay_resources.callback(app.p18_shore.close)
+    p18_stage_atlas_view.attach(app, args.p18_stage_atlas)
+    p18_motion_view.attach(app, args.p18_motion)
+    p18_prop_view.attach(app, args.p18_prop)
+    p18_timebox_view.attach(app, args.p18_timebox, args.p18_foot)
+    app.p18_acoustics = p18_acoustic_view.Lab(args.p18_acoustics) if args.p18_acoustics else None
+    app.p18_replay = p18_replay_view.configure(args.p18_replay)
+    if app.p18_replay is not None:
+        replay_resources.callback(app.p18_replay[0].close)
+    app.p18_voice = p18_viseme_view.configure(args.p18_viseme_preview)
+    app.p18_sixway = p18_sixway_view.configure(args.p18_sixway_atlas)
+    app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
+
+
+def serve_workshop(app, args):
+    origin = "http://127.0.0.1:" + str(app.server_port)
+    print("Open " + origin + "/", flush=True)
+    if app.zenith_stream_map is not None:
+        print("Cached map: " + origin + zenith_stream_map.PAGE, flush=True)
+    if app.zenith_author_walk is not None:
+        print("Author walk: " + origin + zenith_author_walk.PAGE, flush=True)
+    if args.stop_on_stdin_eof:
+        from threading import Thread
+
+        def stop_when_parent_exits():
+            while sys.stdin.buffer.read(1):
+                continue
+            app.shutdown()
+
+        Thread(target=stop_when_parent_exits, daemon=True, name="test-owner-lifetime").start()
+    app.serve_forever()
+
+
+def main():
+    parser = argument_parser()
+    args = parser.parse_args()
+    try:
+        p18_budget = p18_workshop_tuning.configure(args)
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
+    recovery = selected_recovery(parser, args)
+    if args.photo8k is not None:
+        export_offline_photo(parser, args, recovery)
+        return
+    if args.photo_calibration:
+        parser.error("--photo-calibration requires --photo8k")
+    with configured_server(parser, args, recovery) as app, ExitStack() as replay_resources:
         try:
-            app.p18_display = p18_accessible_view.Lab(args.p18_display) if args.p18_display else None
-            p18_shore_view.attach(app,args.p18_shore)
-            p18_stage_atlas_view.attach(app,args.p18_stage_atlas)
-            if args.p18_shore:
-                replay_resources.callback(app.p18_shore.close)
-            p18_motion_view.attach(app, args.p18_motion)
-            p18_prop_view.attach(app, args.p18_prop)
-            p18_timebox_view.attach(app,args.p18_timebox,args.p18_foot)
-            app.p18_acoustics = p18_acoustic_view.Lab(args.p18_acoustics) if args.p18_acoustics else None
-            app.p18_replay=p18_replay_view.configure(args.p18_replay)
-            if app.p18_replay is not None:
-                replay_resources.callback(app.p18_replay[0].close)
-            app.p18_voice = p18_viseme_view.configure(args.p18_viseme_preview)
-            app.p18_sixway = p18_sixway_view.configure(args.p18_sixway_atlas)
-            app.p18_sparring = p18_sparring_host.start(args.p18_dojo)
+            attach_labs(app, args, replay_resources)
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             parser.error(str(error))
         app.p18_budget = p18_budget
         app.zenith_temporal_photo = args.temporal_photo
-        origin = "http://127.0.0.1:" + str(app.server_port)
-        print("Open " + origin + "/", flush=True)
-        if stream_map is not None:
-            print("Cached map: " + origin + zenith_stream_map.PAGE, flush=True)
-        if author_walk is not None:
-            print("Author walk: " + origin + zenith_author_walk.PAGE, flush=True)
-        if args.stop_on_stdin_eof:
-            from threading import Thread
-
-            def stop_when_parent_exits():
-                while sys.stdin.buffer.read(1):
-                    continue
-                app.shutdown()
-
-            Thread(target=stop_when_parent_exits, daemon=True, name="test-owner-lifetime").start()
-        app.serve_forever()
+        serve_workshop(app, args)
 
 
 if __name__ == "__main__":

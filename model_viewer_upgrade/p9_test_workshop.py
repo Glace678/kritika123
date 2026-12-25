@@ -6,8 +6,59 @@ import json
 import http.client
 import subprocess
 import threading
+from contextlib import ExitStack, redirect_stderr
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
+from unittest.mock import patch
+import p9_workshop
 import sys
 from p9_workshop import server, ROOT
+
+
+def test_failed_close():
+    class MotionCapture:
+        def __init__(self, target):
+            self.target = target
+
+        def close(self):
+            self.target.close()
+            raise OSError("test capture could not write its last frame")
+
+    with ExitStack() as files:
+        app = server()
+        motion, timebox, host = [files.enter_context(TemporaryFile()) for _ in range(3)]
+        app.p18_motion = MotionCapture(motion)
+        app.p18_timebox = timebox
+        app.p18_sparring = host
+        try:
+            app.server_close()
+        except OSError as error:
+            assert "last frame" in str(error)
+        else:
+            raise AssertionError("original motion error was lost")
+        assert motion.closed and timebox.closed and host.closed, "later workshop owners were not closed"
+        assert app.socket.fileno() == -1, "workshop listener remained open"
+
+
+def test_partial_startup():
+    with TemporaryDirectory() as temp, TemporaryFile() as shore:
+        missing = str(Path(temp) / "absent-atlas")
+        argv = ["p9_workshop.py", "--p18-shore", "controlled-owner", "test",
+                "--p18-stage-atlas", missing, missing]
+        def open_shore(app, config):
+            app.p18_shore = shore
+        with ExitStack() as changes:
+            changes.enter_context(patch.object(sys, "argv", argv))
+            changes.enter_context(redirect_stderr(StringIO()))
+            changes.enter_context(patch.object(p9_workshop.p18_shore_view, "attach", open_shore))
+            try:
+                p9_workshop.main()
+            except SystemExit as result:
+                assert result.code == 2
+            else:
+                raise AssertionError("invalid atlas unexpectedly started")
+        assert shore.closed, "shore resource leaked when the next component could not start"
 
 
 def test():
@@ -57,4 +108,6 @@ def test():
 
 
 if __name__ == "__main__":
+    test_failed_close()
+    test_partial_startup()
     test()
