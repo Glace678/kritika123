@@ -184,6 +184,42 @@ async function checkVisibilityAndReport() {
     "a failed fresh report cannot present the last owner's sample as current");
 }
 await checkVisibilityAndReport();
+// Same-lesson refreshes coalesce, but a snapshot from an old lesson cannot satisfy a new request.
+async function checkReportLessonOwnership() {
+  const pane = performanceHud({}, () => {});
+  const replies = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => new Promise(resolve => replies.push(resolve));
+  const ok = value => ({ ok: true, json: async () => ({ lesson: value }) });
+  try {
+    const first = pane.report();
+    assert.equal(first, pane.report());
+    pane.newLesson();
+    const second = pane.report();
+    assert.equal(replies.length, 2, "a new lesson can request its own report immediately");
+    replies[0]({ ok: false });
+    await first;
+    assert.equal(second, pane.report(), "a late previous failure cannot clear an active report");
+    assert.equal(pane.frozen, null, "a stale failure cannot publish a report");
+    replies[1](ok(2));
+    await second;
+    const prior = pane.frozen;
+    const late = pane.report();
+    pane.newLesson();
+    assert.equal(pane.frozen, prior, "the last explicitly frozen export remains available");
+    const current = pane.report();
+    replies[3](ok(3));
+    await current;
+    replies[2](ok(2));
+    await late;
+    assert.deepEqual(pane.frozen.authoritative_owner, { lesson: 3 });
+    assert.deepEqual(pane.m.owner, { lesson: 3 });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+await checkReportLessonOwnership();
+
 console.log("paused/hidden guard, next visible guard, single in-flight report and fresh report pass");
 
 function checkRecentProbeAttempts() {

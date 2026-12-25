@@ -163,11 +163,14 @@ class PerformanceHud {
     this.lastProbe = -Infinity;
     this.frozen = null;
     this.pendingReport = null;
+    this.reportLesson = 0;
     this.observe = this.observe.bind(this);
     this.canvasFrame = this.canvasFrame.bind(this);
     this.bind();
   }
   newLesson() {
+    this.reportLesson++;
+    this.pendingReport = null;
     this.observationEpoch++;
     this.pending = null;
     this.m.armed = null;
@@ -309,13 +312,17 @@ class PerformanceHud {
   }
   report() {
     if (!this.pendingReport) {
-      this.pendingReport = this.refreshReport().finally(() => {
-        this.pendingReport = null;
+      const lesson = this.reportLesson;
+      this.pendingReport = this.refreshReport(lesson).finally(() => {
+        if (lesson === this.reportLesson) {
+          this.pendingReport = null;
+        }
       });
     }
     return this.pendingReport;
   }
-  async refreshReport() {
+  async refreshReport(lesson) {
+    let owner = null, unavailable = false;
     try {
       const response = await fetch("owner-perf", {
         cache: "no-store",
@@ -324,12 +331,18 @@ class PerformanceHud {
       if (!response.ok) {
         throw new Error("Dojo owner report unavailable");
       }
-      this.m.owner = await response.json();
-    } catch (e) {
-      this.m.owner = null;
+      owner = await response.json();
+    } catch {
+      unavailable = true;
+    }
+    if (lesson !== this.reportLesson) {
+      return;
+    }
+    if (unavailable) {
       by("perf-notice").textContent =
         "道场服务端摘要未响应；仍可查看本机观察。";
     }
+    this.m.owner = owner;
     this.frozen = this.m.snapshot(performance.now());
     by("perf-json").textContent = JSON.stringify(this.frozen, null, 2);
     by("perf-report").hidden = false;
