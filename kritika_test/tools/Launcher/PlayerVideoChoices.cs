@@ -90,13 +90,13 @@ internal static class PlayerVideoChoices
     private static XmlDocument ReadDocument(string root)
     {
         string path = FileName(root);
-        if (!File.Exists(path))
+        var doc = ProfileSettings.ReadOptionalXml(path, 65536);
+        if (doc == null)
         {
             var empty = new XmlDocument();
             empty.AppendChild(empty.CreateElement("PlayerVideo"));
             return empty;
         }
-        var doc = ProfileSettings.ReadXml(path, 65536);
         if (doc.DocumentElement == null || doc.DocumentElement.Name != "PlayerVideo")
         {
             throw new FormatException("玩家画面设置根节点无效。");

@@ -3,7 +3,7 @@
 # 【线程模型与不变量】脚本设严格模式；非 Windows 主动拒绝，不能把解析成功当编译。
 # 【安全修改指南（供人类与轻量 AI 阅读）】确认 PowerShell Parser 无误；实际编译与快捷方式只能在 Windows私有目录试。
 [CmdletBinding()]
-param([switch]$CreateShortcut)
+param([switch]$CreateShortcut, [string]$OutputDirectory)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
@@ -17,8 +17,18 @@ if (![IO.File]::Exists($csc)) {
 $sourceList = Join-Path $PSScriptRoot 'KritikaLauncher.sources'
 $sources = @(Get-Content -LiteralPath $sourceList | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $manifest = Join-Path $PSScriptRoot 'KritikaLauncher.manifest'
-$exe = Join-Path $bin 'KritikaLauncher.exe'
-$tmp = Join-Path $bin ('KritikaLauncher.' + [Guid]::NewGuid().ToString('N') + '.exe')
+$destination = $bin
+if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    if ($CreateShortcut) {
+        throw 'A validation output directory cannot install a player shortcut.'
+    }
+    $destination = [IO.Path]::GetFullPath($OutputDirectory)
+    if (-not [IO.Directory]::Exists($destination)) {
+        throw 'The selected launcher output directory does not exist.'
+    }
+}
+$exe = Join-Path $destination 'KritikaLauncher.exe'
+$tmp = Join-Path $destination ('KritikaLauncher.' + [Guid]::NewGuid().ToString('N') + '.exe')
 $backup = $tmp + '.previous'
 try {
     $flags = @('/nologo', '/langversion:5', '/platform:x86', '/target:winexe', '/optimize+', '/codepage:65001',

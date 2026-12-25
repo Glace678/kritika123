@@ -23,7 +23,9 @@ internal static partial class Program
         try
         {
             using (var window = new PlayerSettingsWindow(root))
+            {
                 window.ShowDialog();
+            }
         }
         catch (IOException error) {
             ShowError("无法读取画面设置：" + error.Message);
@@ -78,7 +80,7 @@ internal sealed class PlayerSettingsWindow : Form
         }
         var audioStatus = new Label { Text = audioNote, AutoSize = true, MaximumSize = new Size(400, 0) };
         audio.Controls.Add(audioStatus, 0, audio.RowCount++);
-        audio.SetColumnSpan(audio.Controls[audio.Controls.Count - 1], 2);
+        audio.SetColumnSpan(audioStatus, 2);
         grid.Controls.Add(tabs, 0, grid.RowCount++);
         grid.SetColumnSpan(tabs, 2);
         var note = new Label { AutoSize = true };
@@ -110,7 +112,7 @@ internal sealed class PlayerSettingsWindow : Form
             var button = new Button { Text = preset.Label, AutoSize = true, MinimumSize = new Size(44, 0) };
             button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             button.AccessibleName = "画质预设：" + preset.Label;
-            button.Click += delegate { ChoosePicturePreset(preset, status); };
+            button.Click += (sender, args) => ChoosePicturePreset(preset, status);
             buttons.Controls.Add(button);
         }
         grid.Controls.Add(buttons, 0, grid.RowCount++);
@@ -134,10 +136,22 @@ internal sealed class PlayerSettingsWindow : Form
             }
             status.Text = "已选择“" + preset.Label + "”，保存后下次启动生效。";
         }
-        catch (IOException error) { status.Text = error.Message; }
-        catch (UnauthorizedAccessException error) { status.Text = error.Message; }
-        catch (FormatException error) { status.Text = error.Message; }
-        catch (XmlException error) { status.Text = error.Message; }
+        catch (IOException error)
+        {
+            status.Text = error.Message;
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            status.Text = error.Message;
+        }
+        catch (FormatException error)
+        {
+            status.Text = error.Message;
+        }
+        catch (XmlException error)
+        {
+            status.Text = error.Message;
+        }
     }
 
     private static TableLayoutPanel AddTab(TabControl tabs, string name)
@@ -153,15 +167,14 @@ internal sealed class PlayerSettingsWindow : Form
     {
         note = "仅读取现有音量项；灰色表示当前原文件没有此项。";
         string path = Path.Combine(directory, "option.xml");
-        if (!File.Exists(path))
-        {
-            return null;
-        }
         try
         {
-            var doc = ProfileSettings.ReadXml(path, 4 * 1024 * 1024);
-            return doc.DocumentElement == null ? null
-                : ProfileSettings.Child(doc.DocumentElement, "Option", false);
+            var doc = ProfileSettings.ReadOptionalXml(path, 4 * 1024 * 1024);
+            if (doc == null || doc.DocumentElement == null)
+            {
+                return null;
+            }
+            return ProfileSettings.Child(doc.DocumentElement, "Option", false);
         }
         catch (IOException error)
         {

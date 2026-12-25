@@ -48,10 +48,45 @@ public static class P20LauncherChoicesRegression
              && native.SelectSingleNode("/Option/Preserved/@value").Value == "fixture", "native values changed");
         Need(!PlayerVideoChoices.Apply(root, native.DocumentElement), "unchanged settings rewrote DOM");
         Need(Directory.GetFiles(root).Length == 1, "temp/backup retained");
+        OptionalFiles(root);
         Power();
         FrameTails();
         return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
             + "game XML isolated, AC/thermal policy OK";
+    }
+
+    private static void OptionalFiles(string root)
+    {
+        string isolated = Path.Combine(root, "optional-file-types");
+        Directory.CreateDirectory(isolated);
+        string userFile = Path.Combine(isolated, "launcher-player-video.xml");
+        Directory.CreateDirectory(userFile);
+        bool playerRefused = RefusedExistingDirectory(() => PlayerVideoChoices.Read(isolated));
+        string profile = PicturePreset.All[0].Name + ".xml";
+        string localPreset = Path.Combine(isolated, "profiles", "p9", profile);
+        Directory.CreateDirectory(localPreset);
+        bool presetRefused = RefusedExistingDirectory(() => PicturePreset.All[0].Read(isolated));
+        Need(playerRefused && presetRefused,
+             "existing directory was treated as absent: player=" + playerRefused + ", preset=" + presetRefused);
+        Need(Directory.Exists(userFile) && Directory.Exists(localPreset), "read replaced an existing path");
+    }
+
+    private static bool RefusedExistingDirectory(Action read)
+    {
+        try
+        {
+            read();
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            // A missing embedded fallback is not a refusal of the existing local directory.
+            return false;
+        }
     }
 
     private static void FrameTails()

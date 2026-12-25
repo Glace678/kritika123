@@ -173,7 +173,6 @@ def source_manifest(root, name):
 
 def build(r):
     c = r.client / "kritika_test/tools"
-    forms = source_manifest(c, "KritikaLauncher.sources")
     flags = [
         "/nologo",
         "/optimize+",
@@ -201,13 +200,8 @@ def build(r):
         r.step(
             "W02",
             "launcher-build",
-            [
-                r.cc,
-                *flags,
-                "/win32manifest:" + str(c / "KritikaLauncher.manifest"),
-                "/out:" + str(r.out / "KritikaLauncher.exe"),
-                *forms,
-            ],
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             c / "build-native-launcher.ps1", "-OutputDirectory", r.out],
         )
     )
     bits.append(

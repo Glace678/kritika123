@@ -1,4 +1,4 @@
-﻿// 【模块职责】读取原版系统配置与基础标量。
+// 【模块职责】读取原版系统配置与基础标量。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -97,14 +97,30 @@ internal sealed partial class ProfileSettings
 
     public static XmlDocument ReadXml(string path, long limit)
     {
-        if (new FileInfo(path).Length > limit)
-        {
-            throw new FormatException("XML 大小超限。");
-        }
-
         using (var file = File.OpenRead(path))
         {
+            if (file.Length > limit)
+            {
+                throw new FormatException("XML 大小超限。");
+            }
             return ReadXml(file, limit);
+        }
+    }
+
+    // A missing optional file permits defaults. An unreadable existing file does not.
+    internal static XmlDocument ReadOptionalXml(string path, long limit)
+    {
+        try
+        {
+            return ReadXml(path, limit);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
         }
     }
 
@@ -129,9 +145,10 @@ internal sealed partial class ProfileSettings
     {
         string file = Path.Combine(root, "profiles", "p9", name + ".xml");
         XmlElement spec;
-        if (File.Exists(file))
+        XmlDocument local = ReadOptionalXml(file, 65536);
+        if (local != null)
         {
-            spec = ReadXml(file, 65536).DocumentElement;
+            spec = local.DocumentElement;
         }
         else
         {
