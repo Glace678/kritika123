@@ -201,26 +201,37 @@ def main(a):
         str(a.npc.resolve()),
         digest(a.npc),
     ]
+    a.folder.mkdir(parents=True, exist_ok=True)
     operator = Operator(a.java, a.test_classes, a.jar, a.lib)
-    p = subprocess.Popen(
-        args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        encoding="utf8", errors="replace", env=env
-    )
     try:
-        line = next((s for s in p.stdout if "Open http://127.0.0.1:" in s), None)
-        if not line:
-            raise RuntimeError("workshop did not bind a local owner")
-        url = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)[1]
-        result = browse(a, url, operator)
+        result = run_workshop(a, operator, args, env)
     finally:
-        try:
-            p.stdin.close()
-            p.wait(timeout=8)
-        finally:
-            operator.close()
+        operator.close()
     (a.folder / "browser.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf8"
     )
+
+
+def run_workshop(a, operator, args, env):
+    # A child Java logger writes under its working directory. Keep it out of the caller's checkout.
+    process = subprocess.Popen(
+        args, cwd=a.folder.resolve(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding="utf8", errors="replace", env=env,
+    )
+    try:
+        line = next((s for s in process.stdout if "Open http://127.0.0.1:" in s), None)
+        if not line:
+            raise RuntimeError("workshop did not bind a local owner")
+        url = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)[1]
+        return browse(a, url, operator)
+    finally:
+        process.stdin.close()
+        try:
+            process.wait(timeout=8)
+        except subprocess.TimeoutExpired as stalled:
+            process.terminate()
+            process.wait(timeout=3)
+            raise RuntimeError("the owned workshop did not stop after input closed") from stalled
 
 
 if __name__ == "__main__":

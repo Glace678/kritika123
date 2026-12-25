@@ -88,6 +88,7 @@ class Operator:
         ]
         self.proc = subprocess.Popen(
             args,
+            cwd=self.tmp.name,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
