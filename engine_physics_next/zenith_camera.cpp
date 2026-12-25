@@ -197,13 +197,15 @@ extern "C" int kpu_hud_batch(const KpuHudLabel *labels, const uint64_t *values, 
     {
         return -1;
     }
+    CaptionSerials serials;
     Text text[limit];
     unsigned total = 0;
     for (unsigned i = 0; i < count; ++i)
     {
         const auto &label = labels[i];
         Glyph validation;
-        if (label.placed != 1 || !validation.prepare(label) || label.scale != validation.scale)
+        if (label.placed != 1 || !validation.prepare(label) || label.scale != validation.scale
+            || !serials.insert(label.serial))
         {
             return -1;
         }

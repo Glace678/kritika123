@@ -87,14 +87,15 @@ inline void bake(std::uint8_t *rgb)
 
 struct Text
 {
-    unsigned digits[21]{};
-    int length = 0;
+    // A uint64_t has at most 20 decimal digits, plus a possible badge.
+    std::uint8_t digits[21];
+    std::uint8_t length = 0;
 
     void format(std::uint64_t value, bool badge)
     {
         do
         {
-            digits[length++] = unsigned(value % 10);
+            digits[length++] = static_cast<std::uint8_t>(value % 10);
             value /= 10;
         } while (value);
         if (badge)

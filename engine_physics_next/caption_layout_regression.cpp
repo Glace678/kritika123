@@ -84,6 +84,56 @@ static bool rejectsInconsistentScale(KpuHudLabel valid) {
   return true;
 }
 
+static bool batchHonorsStableSerials(Labels labels) {
+  // Two individually placed labels may be valid but cannot represent one active batch twice.
+  std::array<std::uint64_t, 2> values{UINT64_MAX, 0};
+  std::array<KpuHudSprite, 23> sprites{};
+  labels[0].style |= 8;
+  const auto compose = [&](std::uint32_t capacity) {
+    return kpu_hud_batch(labels.data(), values.data(), values.size(), sprites.data(), capacity);
+  };
+  if (compose(22) != 22 || sprites[0].glyph != 10 || sprites[21].glyph != 0
+      || sprites[0].serial != labels[0].serial || sprites[21].serial != labels[1].serial) {
+    return false;
+  }
+  constexpr char maximum[] = "18446744073709551615";
+  for (unsigned i = 0; i < 20; ++i) {
+    if (sprites[i + 1].glyph != unsigned(maximum[i] - '0')) {
+      return false;
+    }
+  }
+  auto original = sprites;
+  if (compose(21) != -2 || std::memcmp(&sprites, &original, sizeof(sprites)) != 0) {
+    return false;
+  }
+  labels[1].serial = labels[0].serial;
+  return compose(22) == -1 && std::memcmp(&sprites, &original, sizeof(sprites)) == 0;
+}
+
+static bool allBadgesFitThePublicLimit(Labels labels) {
+  constexpr unsigned perLabel = 21;
+  constexpr char maximum[] = "18446744073709551615";
+  std::array<std::uint64_t, 64> values;
+  values.fill(UINT64_MAX);
+  for (auto &label : labels) {
+    label.style |= 8;
+  }
+  std::array<KpuHudSprite, 64 * perLabel> sprites{};
+  if (kpu_hud_batch(labels.data(), values.data(), labels.size(), sprites.data(), sprites.size()) != 1344) {
+    return false;
+  }
+  for (unsigned i = 0; i < labels.size(); ++i) {
+    const auto *first = &sprites[i * perLabel];
+    for (unsigned offset = 0; offset < perLabel; ++offset) {
+      const unsigned glyph = offset ? unsigned(maximum[offset - 1] - '0') : 10;
+      if (first[offset].glyph != glyph || first[offset].serial != labels[i].serial) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 int main() {
   if (!directionRange()) {
     return 5;
@@ -101,6 +151,9 @@ int main() {
         return 3;
       }
     }
+  }
+  if (!allBadgesFitThePublicLimit(labels) || !batchHonorsStableSerials(labels)) {
+    return 8;
   }
   if (!rejectsInconsistentScale(labels[1])) {
     return 6;

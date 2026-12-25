@@ -85,7 +85,11 @@ struct Glyph
         }
         scale = labelScale(label);
         half = Point{label.size[0], label.size[1]} * (.5 * scale);
-        constexpr double radial[] = {0.0, 1.0, 1.4142135623730951, 1.7320508075688772, 2.0, 2.23606797749979, 2.449489742783178, 2.6457513110645907, 2.8284271247461903, 3.0, 3.1622776601683795, 3.3166247903554};
+        constexpr double radial[] = {
+            0.0, 1.0, 1.4142135623730951, 1.7320508075688772,
+            2.0, 2.23606797749979, 2.449489742783178, 2.6457513110645907,
+            2.8284271247461903, 3.0, 3.1622776601683795, 3.3166247903554,
+        };
         const double radius = 2.4 * half.y * radial[label.serial % 12];
         const Point origin{label.anchor[0], label.anchor[1]};
         const auto direction = zenith::golden::direction(label.serial);
@@ -225,29 +229,12 @@ struct Slots
     }
 };
 
-struct Layout
+// One frame, one stable identity per label, both when positioning and when emitting sprites.
+struct CaptionSerials
 {
-    Point viewport;
-    int count;
-    Point maximum{};
-    Glyph glyphs[limit];
+    std::array<std::uint32_t, 128> slots{};
 
-    bool prepare(const KpuHudLabel *labels)
-    {
-        std::array<std::uint32_t, 128> serials{};
-        for (int i = 0; i < count; ++i)
-        {
-            if (!glyphs[i].prepare(labels[i]) || !registerSerial(serials, labels[i].serial))
-            {
-                return false;
-            }
-            maximum.x = std::max(maximum.x, 2 * glyphs[i].half.x);
-            maximum.y = std::max(maximum.y, 2 * glyphs[i].half.y);
-        }
-        return true;
-    }
-
-    static bool registerSerial(std::array<std::uint32_t, 128> &slots, std::uint32_t serial)
+    bool insert(std::uint32_t serial)
     {
         auto cell = (serial ^ (serial >> 7) ^ (serial >> 17)) % slots.size();
         while (slots[cell] && slots[cell] != serial)
@@ -259,6 +246,29 @@ struct Layout
             return false;
         }
         slots[cell] = serial;
+        return true;
+    }
+};
+
+struct Layout
+{
+    Point viewport;
+    int count;
+    Point maximum{};
+    Glyph glyphs[limit];
+
+    bool prepare(const KpuHudLabel *labels)
+    {
+        CaptionSerials serials;
+        for (int i = 0; i < count; ++i)
+        {
+            if (!glyphs[i].prepare(labels[i]) || !serials.insert(labels[i].serial))
+            {
+                return false;
+            }
+            maximum.x = std::max(maximum.x, 2 * glyphs[i].half.x);
+            maximum.y = std::max(maximum.y, 2 * glyphs[i].half.y);
+        }
         return true;
     }
 
