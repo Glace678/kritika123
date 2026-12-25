@@ -170,7 +170,8 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message message)
     {
-        if (message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId && !game.HasExited && GameInFront())
+        bool toggle = message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId;
+        if (toggle && !game.HasExited && GameInFront())
         {
             OpenWindow();
             return;

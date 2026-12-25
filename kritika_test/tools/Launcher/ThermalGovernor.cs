@@ -56,21 +56,24 @@ internal sealed class ThermalMonitor
         int delay = 0;
         while (WaitForNext(delay))
         {
-            double hottest;
-            try
+            delay = ObserveHottest(ReadOptionalTemperature());
+        }
+    }
+
+    private static double ReadOptionalTemperature()
+    {
+        try
+        {
+            return ReadHottestAcpiZone();
+        }
+        catch (Exception error)
+        {
+            if (!P9Adapter.IsUnavailableWmi(error))
             {
-                hottest = ReadHottestAcpiZone();
+                throw;
             }
-            catch (Exception error)
-            {
-                if (!P9Adapter.IsUnavailableWmi(error))
-                {
-                    throw;
-                }
-                FallbackJournal.Observe(FallbackKind.Capability);
-                hottest = Double.NaN;
-            }
-            delay = ObserveHottest(hottest);
+            FallbackJournal.Observe(FallbackKind.Capability);
+            return Double.NaN;
         }
     }
 

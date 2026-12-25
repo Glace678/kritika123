@@ -1,4 +1,4 @@
-﻿// 【模块职责】系统文件替换与后台电源策略。
+// 【模块职责】系统文件替换与后台电源策略。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -35,47 +35,74 @@ internal static partial class NativeMethods
             File.Replace(tempPath, targetPath, null);
             return;
         }
-        catch (IOException)
-        {
-            FallbackJournal.Observe(FallbackKind.Replace);
-        }
         catch (PlatformNotSupportedException)
         {
             FallbackJournal.Observe(FallbackKind.Replace);
         }
-        catch (UnauthorizedAccessException)
+        catch (IOException error)
         {
+            // FAT or an older provider may not implement ReplaceFile. A locked, missing or
+            // unwritable file is not that case: never move the good settings aside for it.
+            int win32 = error.HResult & 0xffff;
+            if (win32 != 1 && win32 != 50 && win32 != 120)
+            {
+                throw;
+            }
             FallbackJournal.Observe(FallbackKind.Replace);
         }
-        // Windows XP / FAT32 fallback: atomic-like swap via temporary backup.
-        string bak = targetPath + ".bak-" + Guid.NewGuid().ToString("N");
-        File.Move(targetPath, bak);
+        ReplaceWithBackup(tempPath, targetPath);
+    }
+
+    private static void ReplaceWithBackup(string tempPath, string targetPath)
+    {
+        string backup = targetPath + ".bak-" + Guid.NewGuid().ToString("N");
+        File.Move(targetPath, backup);
         try
         {
             File.Move(tempPath, targetPath);
-            try
-            {
-                File.Delete(bak);
-            }
-            catch
-            {
-                FallbackJournal.Observe(FallbackKind.Recovery);
-            }
         }
-        catch
+        catch (Exception replacementFailed)
         {
-            try
-            {
-                if (!File.Exists(targetPath) && File.Exists(bak))
-                {
-                    File.Move(bak, targetPath);
-                }
-            }
-            catch
-            {
-                FallbackJournal.Observe(FallbackKind.Recovery);
-            }
+            RestoreIfTargetAbsent(backup, targetPath, replacementFailed);
             throw;
+        }
+        try
+        {
+            File.Delete(backup);
+        }
+        catch (IOException)
+        {
+            FallbackJournal.Observe(FallbackKind.Recovery);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.Recovery);
+        }
+    }
+
+    private static void RestoreIfTargetAbsent(string backup, string targetPath, Exception replacementFailed)
+    {
+        if (File.Exists(targetPath))
+        {
+            // Another writer won the target. Retain both its file and the original backup.
+            FallbackJournal.Observe(FallbackKind.Recovery);
+            return;
+        }
+        try
+        {
+            File.Move(backup, targetPath);
+        }
+        catch (IOException restoreFailed)
+        {
+            FallbackJournal.Observe(FallbackKind.Recovery);
+            throw new IOException("Settings replacement and restore both failed; the backup was retained.",
+                                  new AggregateException(replacementFailed, restoreFailed));
+        }
+        catch (UnauthorizedAccessException restoreFailed)
+        {
+            FallbackJournal.Observe(FallbackKind.Recovery);
+            throw new IOException("Settings replacement and restore both failed; the backup was retained.",
+                                  new AggregateException(replacementFailed, restoreFailed));
         }
     }
 

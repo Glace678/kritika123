@@ -55,8 +55,13 @@ internal static class ZenithLauncherDiagnosticsTest
         Check(Directory.GetFileSystemEntries(root).Length == 1);
         Check(Convert.ToBase64String(File.ReadAllBytes(ordinary)) == Convert.ToBase64String(original));
         string report = LocalFallbackDiagnostics.Summary();
-        Check(report.Contains("配置写入回退：1") && !report.Contains("备份保留或未能恢复"));
+        Check(!report.Contains("配置写入回退") && !report.Contains("备份保留或未能恢复"));
         Check(!report.Contains("sensitive-synthetic-target") && !report.Contains("absent-source"));
+        byte[] replacement = new byte[] { 54, 50, 13, 10 };
+        File.WriteAllBytes(missing, replacement);
+        NativeMethods.SafeReplaceFile(missing, ordinary);
+        Check(Convert.ToBase64String(File.ReadAllBytes(ordinary)) == Convert.ToBase64String(replacement));
+        Check(!File.Exists(missing) && Directory.GetFileSystemEntries(root).Length == 1);
         File.Delete(ordinary);
     }
 
@@ -67,14 +72,14 @@ internal static class ZenithLauncherDiagnosticsTest
         ConcurrentReadMisses();
         worker.Join();
         string active = FallbackJournal.ActiveRows();
-        Check(active.Contains("预热文件读取：4000") && active.Contains("配置写入回退：1"));
-        Check(active.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries).Length == 2);
+        Check(active.Contains("预热文件读取：4000") && !active.Contains("配置写入回退"));
+        Check(active.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries).Length == 1);
         for (int index = 0; index < (int)FallbackKind.Count; ++index)
         {
             FallbackJournal.Observe((FallbackKind)index);
         }
         string full = FallbackJournal.ActiveRows();
-        Check(full.Contains("预热文件读取：4001") && full.Contains("配置写入回退：2"));
+        Check(full.Contains("预热文件读取：4001") && full.Contains("配置写入回退：1"));
         Check(full.Contains("备份保留或未能恢复：1"));
         string[] rows = full.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
         Check(rows.Length == (int)FallbackKind.Count);
@@ -118,6 +123,15 @@ internal static class ZenithLauncherDiagnosticsTest
 
     private static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--install-root")
+        {
+            string drive = Path.GetPathRoot(Path.GetFullPath(args[1]));
+            string target = Path.Combine(Program.InstallDirectory(drive), "settings.xml");
+            Check(String.Equals(target, Path.Combine(drive, "settings.xml"), StringComparison.OrdinalIgnoreCase));
+            Check(Program.InstallDirectory(args[1] + Path.DirectorySeparatorChar) == Path.GetFullPath(args[1]));
+            Console.WriteLine("PASS drive-root versus ordinary absolute settings directory");
+            return;
+        }
         if (args.Length == 1 && args[0] == "--unicode-report")
         {
             Check(Program.ReportText("微软雅黑 / 细体") == "微软雅黑 / 细体");

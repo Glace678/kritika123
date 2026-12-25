@@ -1,4 +1,4 @@
-﻿// 【模块职责】选择命令行模式和主线程入口。
+// 【模块职责】选择命令行模式和主线程入口。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -30,10 +30,42 @@ internal static partial class Program
 {
     private static readonly int[] DefaultServerPorts = new int[] { 23331, 23332, 23333 };
 
+    // Removing the last separator from a drive root would turn D:\ into drive-relative D:.
+    internal static string InstallDirectory(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        string drive = Path.GetPathRoot(fullPath);
+        if (fullPath.Length <= drive.Length)
+        {
+            return drive;
+        }
+        return fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    private static int RunHealthOnly(string baseDir, LaunchOptions flags)
+    {
+        if (flags.P6Combo != null || flags.RepairOnly || flags.SelfTest)
+        {
+            return 9;
+        }
+        try
+        {
+            return RunP6Health(baseDir, flags);
+        }
+        catch (IOException)
+        {
+            return 9;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return 9;
+        }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+        string baseDir = InstallDirectory(AppDomain.CurrentDomain.BaseDirectory);
         try
         {
             if (args.Length == 3 && args[0] == "--p9-frame-report")
@@ -51,23 +83,7 @@ internal static partial class Program
             LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
             if (flags.P6Health)
             {
-                if (flags.P6Combo != null || flags.RepairOnly || flags.SelfTest)
-                {
-                    return 9;
-                }
-
-                try
-                {
-                    return RunP6Health(baseDir, flags);
-                }
-                catch (IOException)
-                {
-                    return 9;
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    return 9;
-                }
+                return RunHealthOnly(baseDir, flags);
             }
             if (flags.P6Combo != null)
             {
