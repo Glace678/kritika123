@@ -26,6 +26,7 @@ FAMILIES = (
     ("replay", "common.p18_replay_library", "register"),
     ("build-book", "common.p18_build_book", "register"),
     ("physics", "zenith_physics", "register"),
+    ("stage-registry", "p18_room_stage_registry", "register"),
     ("acoustics", "common.p18_acoustic_command", "register"),
     ("motion-room", "common.p18_motion_room", "register"),
     ("prop-section", "common.p18_section_command", "command"),
