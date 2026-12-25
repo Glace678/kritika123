@@ -6,10 +6,29 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.p18_economy_ledger import BASKET, simulate, service_cost
+from common.p18_economy_ledger import BASKET, reconcile, simulate, service_cost
+
+
+def check_actor_count():
+    balances = [10, 20]
+    rows = [(0, 0, 0, 0), (0, 0, 0, 0)]
+    for slot in range(4):
+        for delta in (-1, 1):
+            vectors = [balances[:], balances[:], rows[:], [0, 0]]
+            vector = vectors[slot]
+            if delta < 0:
+                vector.pop()
+            else:
+                vector.append(vector[-1])
+            try:
+                reconcile(*vectors)
+            except ValueError:
+                continue
+            raise AssertionError(f"accepted incomplete or extra actor vector {slot}: {delta}")
 
 
 def main():
+    check_actor_count()
     row = {"enhance": 90.3, "dismantle": 17.2}
     assert [service_cost(x, row, 0, 35) for x in (0, 17, 18, 90, 91, 108, 109)] == [
         0, 0, 18, 18, 91, 91, 109

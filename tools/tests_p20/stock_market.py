@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.p20_stock_market import command_run
+from common.p20_stock_market import command_run, daily_postings
 from common.p20_trade_coverage import coverage, observe_book
 
 
@@ -67,18 +67,23 @@ def verify_coverage():
     assert missing["subbasket_low"] is None and missing["subbasket_outside_12pct_days"] is None
 
 
+def invalid_shop_quote(condition):
+    case = fixture()
+    first = case["shop_lots"][0]
+    if condition == "legacy":
+        case["format"] = "p20-static-market-v1"
+    elif condition == "unconfirmed":
+        del first["item_definition_xml"]
+    elif condition == "duplicate":
+        case["shop_lots"][1]["item"] = first["item"]
+    else:
+        first["bind_type"] = condition
+    return case
+
+
 def reject_unverified_trades(root, inputs):
     for condition in ("legacy", "BIND_ON_PICKUP", "unconfirmed", "duplicate"):
-        case = fixture()
-        if condition == "legacy":
-            case["format"] = "p20-static-market-v1"
-        elif condition == "unconfirmed":
-            del case["shop_lots"][0]["item_definition_xml"]
-        elif condition == "duplicate":
-            case["shop_lots"][1]["item"] = case["shop_lots"][0]["item"]
-        else:
-            case["shop_lots"][0]["bind_type"] = condition
-        inputs.write_text(json.dumps(case))
+        inputs.write_text(json.dumps(invalid_shop_quote(condition)))
         output = root / condition
         try:
             command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
@@ -101,6 +106,31 @@ def verify_order_books():
     assert gap.outcome == "bids_below_lowest_ask" and gap.buyers_affording_lowest_ask == 1
     assert observe_book(2, 0, 10, sales, [], money).outcome == "no_positive_bid"
     assert observe_book(2, 0, 10, sales, [(12, 0)], money).outcome == "crossed"
+
+
+def refuse_inconsistent_actor_report(root, inputs, issue):
+    """模拟生成器遗漏一位角色或只改了 CSV 明细；失败不得发布残账本。"""
+    output = root / issue
+
+    def incomplete(state, day):
+        result = daily_postings(state, day)
+        if day != 2:
+            return result
+        details = result[0]
+        if issue == "missing-actor":
+            details.pop()
+        else:
+            *unchanged, salvage = details[-1]
+            details[-1] = (*unchanged, salvage + 1)
+        return result
+
+    with patch("common.p20_stock_market.daily_postings", incomplete):
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+        except ValueError:
+            assert not output.exists()
+            return
+    raise AssertionError(f"published inconsistent actor report: {issue}")
 
 
 def refuse_partial_publication(root, inputs):
@@ -142,6 +172,8 @@ def main():
         inputs = root / "data.json"
         reject_unverified_trades(root, inputs)
         inputs.write_text(json.dumps(fixture()))
+        for issue in ("missing-actor", "incorrect-actor-salvage"):
+            refuse_inconsistent_actor_report(root, inputs, issue)
         refuse_partial_publication(root, inputs)
         for days in (365, 730):
             result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))

@@ -85,6 +85,9 @@ def settle_actors(wallets, stock, day, table, rewards, payout):
 
 
 def reconcile(opening, wallets, postings, transfers):
+    actors = len(opening)
+    if not (actors == len(wallets) == len(postings) == len(transfers)):
+        raise ValueError("日账缺少或多出角色的余额、分录或转账")
     if sum(transfers) != 0:
         raise ValueError("买卖双方净转账不守恒")
     for actor, entry in enumerate(postings):

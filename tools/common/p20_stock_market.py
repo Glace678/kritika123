@@ -82,7 +82,7 @@ def daily_postings(state, day):
     cfg, opening, wallets, bags, gear, materials, quests = state
     lots = cfg["shop_lots"]
     units = [0] * len(lots)
-    details, cash = [], []
+    details = []
     for actor, start in enumerate(opening):
         w = cfg["weapons"][actor % len(cfg["weapons"])]
         low, high = w["clear_gold"]
@@ -104,8 +104,13 @@ def daily_postings(state, day):
         expenses = buy + repair + enhance + salvage
         wallets[actor] = available + sale - expenses
         details.append((quest, clear, sale, buy, repair, enhance, salvage))
-        cash.append((quest, clear, sale, expenses))
-    return details, cash, units
+    return details, units
+
+
+def cash_entry(detail):
+    """从真正即将写出的角色明细取收支，不再维护可能与 CSV 脱节的第二份现金分录。"""
+    quest, clear, sale, buy, repair, enhance, salvage = detail
+    return quest, clear, sale, buy + repair + enhance + salvage
 
 
 def exchange(wallets, bags, day, anchors, previous, before_match=None):
@@ -145,12 +150,12 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
     previous, base, daily = anchors, None, []
     for day in range(1, days + 1):
         opening, inventory = list(wallets), totals(bags)
-        detail, money, stock_delta = daily_postings(
+        detail, stock_delta = daily_postings(
             (cfg, opening, wallets, bags, gear, mats, quests), day
         )
         net, prices, volumes = exchange(wallets, bags, day, anchors, previous, before_match)
         observed.append((day, *prices, *volumes))
-        reconcile(opening, wallets, money, net)
+        reconcile(opening, wallets, [cash_entry(row) for row in detail], net)
         if totals(bags) != tuple(a + b for a, b in zip(inventory, stock_delta, strict=True)):
             raise ValueError("商品在玩家间换手后不守恒")
         for i, amounts in enumerate(detail):
