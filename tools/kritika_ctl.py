@@ -15,37 +15,38 @@ import sys
 # workshop families independent: a shader, image or audio package is not a dependency of rollback.
 FAMILIES = (
     ("switch-lang rollback", "", "language_commands"),
-    ("build-turbo bake-shaders install tune-hardware", "p18_asset_commands", "asset_commands"),
-    ("lint-all verify-all", "p18_qa", "qa_commands"),
-    ("codex heal-quest-cache", "p18_quest_codex", "commands"),
-    ("quest", "p18_quest_history_repair", "register"),
-    ("codex-items", "p18_quest_item_audit", "register"),
-    ("codex-npcs", "p18_npc_codex", "register"),
-    ("pet-expedition", "p18_pet_expedition", "register"),
-    ("garden-codex", "p18_garden_codex", "register"),
-    ("replay", "p18_replay_library", "register"),
-    ("build-book", "p18_build_book", "register"),
-    ("acoustics", "p18_acoustic_command", "register"),
-    ("motion-room", "p18_motion_room", "register"),
-    ("prop-section", "p18_section_command", "command"),
-    ("foot-lab", "p18_foot_command", "command"),
-    ("economy-bake economy-lab", "p18_economy_lab", "command"),
-    ("economy-sources", "p20_economy_sources", "command"),
-    ("economy-stock-ledger", "p20_stock_market", "command"),
-    ("npc-static-intents", "p20_npc_sources", "command"),
-    ("shore-world", "p18_shore_room", "command"),
-    ("color-mip stage-cache-bake stage-stream", "p18_stage_command", "command"),
-    ("atlas-bake atlas-query", "p18_atlas_command", "command"),
-    ("camera-gallery studio-still", "p18_camera_gallery", "command"),
-    ("save-vault", "p18_save_vault", "register"),
-    ("accessible-frame", "p18_accessible_render", "register"),
-    ("display-audit", "p18_flash_meter", "register"),
-    ("perf", "p18_perf_net", "register"),
-    ("codex-map-render", "p18_render_schedule", "register"),
-    ("render-froxel", "p18_froxel_render", "register"),
-    ("render-radiance", "p18_radiance_render", "register"),
-    ("render-sixway", "p18_sixway_render", "register"),
-    ("bake-visemes", "p18_viseme_bake", "register"),
+    ("build-turbo bake-shaders install tune-hardware", "common.p18_asset_commands", "asset_commands"),
+    ("lint-all verify-all", "common.p18_qa", "qa_commands"),
+    ("codex heal-quest-cache", "common.p18_quest_codex", "commands"),
+    ("quest", "common.p18_quest_history_repair", "register"),
+    ("codex-items", "common.p18_quest_item_audit", "register"),
+    ("codex-npcs", "common.p18_npc_codex", "register"),
+    ("pet-expedition", "common.p18_pet_expedition", "register"),
+    ("garden-codex", "common.p18_garden_codex", "register"),
+    ("replay", "common.p18_replay_library", "register"),
+    ("build-book", "common.p18_build_book", "register"),
+    ("physics", "zenith_physics", "register"),
+    ("acoustics", "common.p18_acoustic_command", "register"),
+    ("motion-room", "common.p18_motion_room", "register"),
+    ("prop-section", "common.p18_section_command", "command"),
+    ("foot-lab", "common.p18_foot_command", "command"),
+    ("economy-bake economy-lab", "common.p18_economy_lab", "command"),
+    ("economy-sources", "common.p20_economy_sources", "command"),
+    ("economy-stock-ledger", "common.p20_stock_market", "command"),
+    ("npc-static-intents", "common.p20_npc_sources", "command"),
+    ("shore-world", "common.p18_shore_room", "command"),
+    ("color-mip stage-cache-bake stage-stream", "common.p18_stage_command", "command"),
+    ("atlas-bake atlas-query", "common.p18_atlas_command", "command"),
+    ("camera-gallery studio-still", "common.p18_camera_gallery", "command"),
+    ("save-vault", "common.p18_save_vault", "register"),
+    ("accessible-frame", "common.p18_accessible_render", "register"),
+    ("display-audit", "common.p18_flash_meter", "register"),
+    ("perf", "common.p18_perf_net", "register"),
+    ("codex-map-render", "common.p18_render_schedule", "register"),
+    ("render-froxel", "common.p18_froxel_render", "register"),
+    ("render-radiance", "common.p18_radiance_render", "register"),
+    ("render-sixway", "common.p18_sixway_render", "register"),
+    ("bake-visemes", "common.p18_viseme_bake", "register"),
 )
 
 PRIMARY_HELP = {
@@ -106,7 +107,7 @@ def register_selected(commands, selected):
     for names, module, function in FAMILIES:
         if selected in names.split():
             if module:
-                register = getattr(import_module("common." + module), function)
+                register = getattr(import_module(module), function)
                 register(commands)
             else:
                 language_commands(commands)
@@ -136,6 +137,8 @@ def main(argv=None):
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(f"{selected}: {error}", file=sys.stderr)
         return 1
+    if isinstance(result, int):
+        return result  # Direct workshop operators already emitted their own result.
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return int(result.get("exit_code", 0))
 

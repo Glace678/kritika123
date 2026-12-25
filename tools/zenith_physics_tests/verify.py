@@ -66,6 +66,31 @@ def invoke(output, command, label):
     return (output / f"{label}.stdout").read_text(encoding="utf-8")
 
 
+def lifetime_controls(native):
+    from types import SimpleNamespace
+    from zenith_physics_hud import labels
+
+    # A naturally expired label must not abort the remaining ticks or drop live glyphs.
+    inputs = [
+        dict(serial=1, value=12, anchor=[160, 100], size=[24, 20], lifetime=.1),
+        dict(serial=2, value=45, anchor=[320, 200], size=[24, 20], lifetime=.05),
+        dict(serial=3, value=78, anchor=[480, 300], size=[24, 20], lifetime=.15),
+    ]
+    result = labels(SimpleNamespace(library=native),
+                    dict(viewport=[640, 480], labels=inputs, steps=5, fps=20))
+    frames = result["frames"]
+    expected = ((1, 2, 3), (1, 3), (3,), (), ())
+    for frame, serials in zip(frames, expected, strict=True):
+        actual = tuple(label["serial"] for label in frame["labels"])
+        if actual != serials:
+            raise AssertionError("incorrect expiry boundary or order")
+    digits = [(s["serial"], s["glyph"]) for s in frames[1]["sprites"]]
+    if digits != [(1, 1), (1, 2), (3, 7), (3, 8)]:
+        raise AssertionError("surviving amount shifted")
+    if frames[-2]["sprites"] or frames[-1]["sprites"]:
+        raise AssertionError("expired label still emits glyphs")
+
+
 def compile_native(output):
     command = ["make", "-C", ENGINE, "-j1", f"OUT={output}"]
     invoke(output, [*command, "all", "ultra"], "native")

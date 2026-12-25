@@ -258,6 +258,10 @@ def dispatch(api, data, args):
         return camera(api, data, source)
     if args.map and args.operator not in ("map-water", "duel"):
         raise ValueError("--map requires shot, camera, duel or map-water")
+    return dispatch_simulation(api, data, args, source, season)
+
+
+def dispatch_simulation(api, data, args, source, season):
     if args.operator == "replay":
         from zenith_physics_replay import replay
 
@@ -360,7 +364,7 @@ def options(parser):
     parser.add_argument("--prior-tape", type=Path, action="append", default=[], help="prior .zdl, in order")
     parser.add_argument("--save-tape", type=Path, help="new .zdl for a complete 90-second practice match")
     parser.add_argument("--watch-tape", type=Path, help="replay a .zdl; optional camera and backend in --input")
-    parser.set_defaults(handler=run)
+    parser.set_defaults(handler=run, run=run)
 
 
 def register(subparsers):

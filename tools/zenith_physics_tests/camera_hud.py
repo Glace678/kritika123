@@ -13,7 +13,7 @@ import numpy as np
 from camera_fade import B, F, Surface, pipeline
 from camera_oracle import require
 from measure import timing
-from verify import ROOT, invoke, sha, write
+from verify import ROOT, invoke, lifetime_controls, sha, write
 from zenith_physics_hud import Label, Pair, Sprite, Wide, configure
 
 WIDTH = 352
@@ -93,6 +93,7 @@ def verify(active, seed, age):
 
 
 def controls(native):
+    lifetime_controls(native)
     width, height, active = create(1)
     saved = bytes(active)
     require(native.kpu_hud_relax(active, 40, 90., 35.) == -2, "impossible viewport accepted")

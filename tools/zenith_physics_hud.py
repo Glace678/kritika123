@@ -138,6 +138,19 @@ def record(item):
     return Label(anchor, center, size, age, lifetime, 1., serial, style, int("center" in item))
 
 
+def next_frame(active, values, seconds):
+    survivors = []
+    amounts = []
+    for label, value in zip(active, values, strict=True):
+        label.age += seconds
+        if label.age < label.lifetime:
+            survivors.append(label)
+            amounts.append(value)
+    if len(survivors) == len(active):
+        return active, values
+    return (Label * len(survivors))(*survivors), amounts
+
+
 def labels(api, data):
     native = api.library
     configure(native)
@@ -149,11 +162,13 @@ def labels(api, data):
     values = [integer(item["value"], 0, 2**64 - 1) for item in data["labels"]]
     history = []
     for tick in range(1, ticks + 1):
-        result = native.kpu_hud_relax(active, count, width, height)
+        if not active:
+            history.append(dict(tick=tick, labels=[], sprites=[]))
+            continue
+        result = native.kpu_hud_relax(active, len(active), width, height)
         if result != 1:
             raise ValueError(f"label step {tick} rejected with code {result}")
         sprites = batch(native, active, values)
         history.append(dict(tick=tick, labels=[fields(item) for item in active], sprites=sprites))
-        for item in active:
-            item.age += 1. / fps
+        active, values = next_frame(active, values, 1. / fps)
     return dict(fps=fps, frames=history)
