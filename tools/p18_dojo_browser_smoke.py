@@ -309,6 +309,76 @@ def input_sources(page, origin):
                 authoritative_x_after_release=[first, second])
 
 
+def stopped_in_owner(page, origin):
+    first = room_after_ticks(page, origin)["player_position"]
+    second = room_after_ticks(page, origin)["player_position"]
+    return first == second
+
+
+def mixed_digital_directions(page, origin, walks):
+    page.keyboard.down("ArrowLeft")
+    room_after_ticks(page, origin)
+    page.keyboard.down("a")
+    page.keyboard.down("ArrowRight")
+    balanced = stopped_in_owner(page, origin)
+    page.keyboard.up("ArrowLeft")
+    page.keyboard.up("a")
+    room_after_ticks(page, origin)
+    page.keyboard.up("ArrowRight")
+    room_after_ticks(page, origin)
+    return balanced, walks.copy()
+
+
+
+def movement_ownership(page, origin):
+    """Use real browser down/up and real owner positions; observe, never replace, control replies."""
+    endpoint = origin + "/zenith/sparring/control"
+    walks = []
+
+    def observe(route):
+        data = route.request.post_data_json
+        if data["op"] == "walk":
+            walks.append([data["x"], data["z"]])
+        route.continue_()
+
+    def fresh_lesson(trigger):
+        with page.expect_response(lambda reply: reply.url == endpoint
+                                  and reply.request.post_data_json.get("op") == "lesson"):
+            trigger()
+        page.locator('#arena[data-level="10"]').wait_for()
+        return room_after_ticks(page, origin)
+
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.route(endpoint, observe)
+    try:
+        fresh_lesson(page.locator("#begin").click)
+        balanced, directions = mixed_digital_directions(page, origin, walks)
+
+        page.keyboard.down("a")
+        room_after_ticks(page, origin)
+        fresh_lesson(page.locator("#begin").click)
+        walks.clear()
+        page.keyboard.up("a")
+        key_stopped = stopped_in_owner(page, origin)
+        old_key_requests = walks.copy()
+
+        button = page.locator('[data-walk="1,0"]')
+        button.hover()
+        page.mouse.down()
+        room_after_ticks(page, origin)
+        page.locator("#begin").focus()
+        fresh_lesson(lambda: page.keyboard.press("Enter"))
+        walks.clear()
+        page.mouse.up()
+        pointer_stopped = stopped_in_owner(page, origin)
+        return dict(alias_opposites_stopped=balanced, actual_direction_changes=directions,
+                    old_key_walks=old_key_requests, old_pointer_walks=walks.copy(),
+                    fresh_room_stayed_still=key_stopped and pointer_stopped)
+    finally:
+        page.unroute(endpoint, observe)
+
+
 def stock_and_clock(page, origin):
     page.locator("#level").select_option("40")
     page.locator("#group").select_option("squad")
@@ -371,14 +441,20 @@ def drive(browser, args, origin):
     first = live_signals(page, args)
     inputs = input_sources(page, origin)
     assert all(value is True for name, value in inputs.items() if name != "authoritative_x_after_release"), inputs
-    second = stock_and_clock(page, origin)
+    moves = movement_ownership(page, origin)
+    assert moves["alias_opposites_stopped"] and moves["fresh_room_stayed_still"], moves
+    assert moves["actual_direction_changes"] == [[-1, 0], [0, 0], [1, 0], [0, 0]], moves
+    assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
     withdrawal = withdrawn_room(page, origin, owner_empty)
+    # stock_and_clock deliberately leaves the page to verify independent owner ticks.
+    second = stock_and_clock(page, origin)
     assert not errors
     return {
         "browser": browser.version,
         "scope": "real loopback Chromium and Java; no physical audio or game",
         **first,
         "input_sources": inputs,
+        "movement_ownership": moves,
         "rapid_lesson_switch": switched,
         "no_live_owner": withdrawal,
         "rapid_sound_choice": sound_choice,

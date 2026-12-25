@@ -14,6 +14,7 @@ let room = null,
   sound = false,
   opening = false,
   epoch = 0,
+  lastWalkX = 0, lastWalkZ = 0,
   lastCue = "",
   pending = Promise.resolve();
 const perf = performanceHud(canvas, draw);
@@ -189,13 +190,29 @@ async function loop() {
   window.setTimeout(loop, 90);
 }
 function direction() {
-  let x = 0,
-    z = 0;
-  for (const v of held.values()) {
-    x += v[0];
-    z += v[1];
+  let west = 0, east = 0, north = 0, south = 0;
+  for (const [x, z] of held.values()) {
+    west = Math.min(west, x);
+    east = Math.max(east, x);
+    north = Math.min(north, z);
+    south = Math.max(south, z);
   }
-  input({ op: "walk", x: Math.sign(x), z: Math.sign(z) });
+  // Keyboard aliases and touch are owners of directions, not extra votes for the same side.
+  const x = west + east, z = north + south;
+  if (x === lastWalkX && z === lastWalkZ) {
+    return;
+  }
+  lastWalkX = x;
+  lastWalkZ = z;
+  input({ op: "walk", x, z });
+}
+function move(source, vector) {
+  if (vector) {
+    held.set(source, vector);
+  } else if (!held.delete(source)) {
+    return;
+  }
+  direction();
 }
 function guard(source, pressed) {
   const wasPressed = guardSources.size > 0;
@@ -212,17 +229,21 @@ function guard(source, pressed) {
 function release() {
   const heldGuard = guardSources.size > 0;
   guardSources.clear();
+  held.clear();
   if (!room) {
     return;
   }
-  held.clear();
   direction();
-  input({ op: "guard", on: false }, heldGuard);
+  if (heldGuard) {
+    input({ op: "guard", on: false }, true);
+  }
 }
 function resetRoom() {
   epoch++;
   perf.newLesson();
   room = null;
+  lastWalkX = 0;
+  lastWalkZ = 0;
   held.clear();
   guardSources.clear();
   lastCue = "";
@@ -267,21 +288,22 @@ async function begin() {
   }
 }
 function tapButton(node, down, up) {
-  const active = new Set();
+  const active = new Map();
   node.addEventListener("pointerdown", (e) => {
     if (!room) {
       return;
     }
     e.preventDefault();
     node.setPointerCapture(e.pointerId);
-    active.add(e.pointerId);
+    active.set(e.pointerId, epoch);
     down(e.pointerId);
   });
   function finish(e) {
-    if (!active.delete(e.pointerId)) {
-      return;
+    const lesson = active.get(e.pointerId);
+    active.delete(e.pointerId);
+    if (lesson === epoch) {
+      up(e.pointerId);
     }
-    up(e.pointerId, active.size);
   }
   node.addEventListener("pointerup", finish);
   node.addEventListener("pointercancel", finish);
@@ -292,14 +314,8 @@ function manual() {
     const v = node.dataset.walk.split(",").map(Number);
     tapButton(
       node,
-      (id) => {
-        held.set("touch" + id, v);
-        direction();
-      },
-      (id) => {
-        held.delete("touch" + id);
-        direction();
-      }
+      (id) => move("touch" + id, v),
+      (id) => move("touch" + id, null)
     );
   }
   tapButton(
@@ -340,12 +356,7 @@ function keyboard(e, isDown) {
     return;
   }
   if (movement) {
-    if (isDown) {
-      held.set(code, movement);
-    } else {
-      held.delete(code);
-    }
-    direction();
+    move(code, isDown ? movement : null);
     return;
   }
   if (code === "KeyG") {
