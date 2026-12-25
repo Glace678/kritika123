@@ -172,6 +172,7 @@ class PerformanceHud {
     this.reportLesson++;
     this.pendingReport = null;
     this.observationEpoch++;
+    this.stopProbe();
     this.pending = null;
     this.m.armed = null;
     this.m.owner = null;

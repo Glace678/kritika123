@@ -14,7 +14,6 @@ let room = null,
   sound = false,
   opening = false,
   epoch = 0,
-  started = false,
   lastCue = "",
   pending = Promise.resolve();
 const perf = performanceHud(canvas, draw);
@@ -48,12 +47,17 @@ async function reply(url, init) {
   return data;
 }
 function send(data) {
-  const job = () =>
-    reply("control", {
+  const lesson = epoch;
+  const job = () => {
+    if (lesson !== epoch) {
+      return { accepted: false };
+    }
+    return reply("control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data)
     });
+  };
   // Each caller reports its own error only if its lesson is still current.
   pending = pending.then(job, job);
   return pending;
@@ -99,7 +103,6 @@ function input(data, guardTransition = false) {
 }
 function render(r, stateRequestedAt = performance.now()) {
   room = r;
-  started = true;
   stamp("mode", r.mode);
   stamp("level", r.level);
   showText("hp", "教学 HP · " + r.practice_player_hp);
@@ -160,13 +163,19 @@ async function poll() {
       button.disabled = disabled;
     }
     if (!enabled) {
+      if (room) {
+        resetRoom();
+      }
       showText("status", "静态说明可读。启动工坊时传入 --p18-dojo 和本地已核验构建，才会运行教学房。");
       return;
     }
     if (d.room) {
       render(d.room, stateRequestedAt);
       showText("status", "已连接私有道场。观察模式不会扣血，教学模式只改本房 HP。");
-    } else if (!started) {
+    } else {
+      if (room) {
+        resetRoom();
+      }
       showText("status", "道场已就绪，选好等级后开始新课。");
     }
   } catch (error) {
@@ -210,22 +219,33 @@ function release() {
   direction();
   input({ op: "guard", on: false }, heldGuard);
 }
-async function begin() {
-  if (!enabled) {
-    return;
-  }
-  const version = ++epoch;
+function resetRoom() {
+  epoch++;
   perf.newLesson();
-  opening = true;
-  started = false;
   room = null;
   held.clear();
   guardSources.clear();
   lastCue = "";
   cues.reset();
-  delete canvas.dataset.lastOutcome;
-  delete canvas.dataset.lastResolved;
-  delete canvas.dataset.lastRingTick;
+  for (const field of ["mode", "level", "wall", "playerX", "playerZ", "playerGuard", "playerHp",
+    "chimes", "lastOutcome", "lastResolved", "lastRingTick"]) {
+    delete canvas.dataset[field];
+  }
+  canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+  el("guard").setAttribute("aria-pressed", "false");
+  el("wall").checked = false;
+  showText("hp", "教学 HP · —");
+  showText("tick", "第 0 拍");
+  showText("clock", "20 Hz / 本机");
+  showText("cue", "金色虚线圈出现后可以离开、格挡或打断。");
+  return epoch;
+}
+async function begin() {
+  if (!enabled) {
+    return;
+  }
+  const version = resetRoom();
+  opening = true;
   const payload = {
     op: "lesson",
     level: Number(el("level").value),

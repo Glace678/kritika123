@@ -228,6 +228,47 @@ def superseded_lesson(page, origin):
         page.unroute(endpoint, hold)
 
 
+def withdrawn_room(page, origin, owner_empty):
+    """Replay the owner's real empty-room response only while observing the live UI withdrawal."""
+    assert owner_empty["enabled"] and not owner_empty.get("room")
+    state = origin + "/zenith/sparring/state"
+    control = origin + "/zenith/sparring/control"
+    polls, commands = [], []
+
+    def no_room(route):
+        polls.append(True)
+        route.fulfill(json=owner_empty)
+
+    def observe(route):
+        commands.append(route.request.post_data_json["op"])
+        route.fallback()
+
+    page.route(state, no_room)
+    page.route(control, observe)
+    try:
+        deadline = monotonic() + 3
+        while len(polls) < 2 and monotonic() < deadline:
+            page.wait_for_timeout(25)
+        assert len(polls) >= 2
+        arena = page.locator("#arena")
+        page.locator("#begin").focus()
+        page.keyboard.press("d")
+        page.wait_for_timeout(180)
+        snapshots = arena.evaluate("""canvas => ({
+          room: canvas.dataset.level ?? null, hp: canvas.dataset.playerHp ?? null,
+          painted: canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height)
+            .data.some(value => value !== 0)
+        })""")
+        assert snapshots == {"room": None, "hp": None, "painted": False} and not commands, (snapshots, commands)
+        assert page.locator("#hp").inner_text() == "教学 HP · —"
+    finally:
+        page.unroute(state, no_room)
+        page.unroute(control, observe)
+    page.locator("#arena[data-level]").wait_for()
+    assert page.locator("#arena").get_attribute("data-player-hp") is not None
+    return {"owner_withdrawal": snapshots, "commands_while_no_room": len(commands), "owner_reacquired": True}
+
+
 def input_sources(page, origin):
     page.locator("#level").select_option("10")
     page.locator("#mode").select_option("stock-observe")
@@ -324,12 +365,14 @@ def drive(browser, args, origin):
     page.goto(origin + "/zenith/dojo-debug")
     page.locator('a[href="/zenith/sparring/"]').click()
     page.locator("#begin:not([disabled])").wait_for()
+    owner_empty = page.request.get(origin + "/zenith/sparring/state").json()
     sound_choice = delayed_sound_choice(page)
     switched = superseded_lesson(page, origin)
     first = live_signals(page, args)
     inputs = input_sources(page, origin)
     assert all(value is True for name, value in inputs.items() if name != "authoritative_x_after_release"), inputs
     second = stock_and_clock(page, origin)
+    withdrawal = withdrawn_room(page, origin, owner_empty)
     assert not errors
     return {
         "browser": browser.version,
@@ -337,6 +380,7 @@ def drive(browser, args, origin):
         **first,
         "input_sources": inputs,
         "rapid_lesson_switch": switched,
+        "no_live_owner": withdrawal,
         "rapid_sound_choice": sound_choice,
         **second,
         "page_errors": errors,
