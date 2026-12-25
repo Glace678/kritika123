@@ -4,7 +4,9 @@
  * 【修改指南】颜色配合形状、编号和文字，不用全屏闪光表达预警。 */
 import { readPrefs, warningInk } from "/zenith/accessibility/prefs.js";
 let display = readPrefs();
-window.addEventListener("storage", () => { display = readPrefs(); });
+window.addEventListener("storage", () => {
+  display = readPrefs();
+});
 const ink = {
   ground: "#162630",
   grid: "#25404a",
@@ -118,17 +120,23 @@ export class Cues {
   async toggle() {
     const choice = ++this.soundChoice;
     this.soundWanted = !this.soundWanted;
-    if (!this.soundWanted) return false;
+    if (!this.soundWanted) {
+      return false;
+    }
     let ready;
     try {
       ready = await this.enable();
     } catch (error) {
-      if (choice !== this.soundChoice) return null;
+      if (choice !== this.soundChoice) {
+        return null;
+      }
       this.soundWanted = false;
       throw error;
     }
     // Returning null means the device response belongs to a previous click.
-    if (choice !== this.soundChoice) return null;
+    if (choice !== this.soundChoice) {
+      return null;
+    }
     this.soundWanted = ready;
     return ready;
   }

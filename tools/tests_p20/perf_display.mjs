@@ -24,8 +24,12 @@ try {
   ({ Cues } = await import("../../model_viewer_upgrade/p18_sparring/paint.js"));
 } finally {
   webRoutes.deregister();
-  if (previousWindow === undefined) delete globalThis.window;
-  if (previousStorage === undefined) delete globalThis.localStorage;
+  if (previousWindow === undefined) {
+    delete globalThis.window;
+  }
+  if (previousStorage === undefined) {
+    delete globalThis.localStorage;
+  }
 }
 
 const nativeFetch = globalThis.fetch;
@@ -98,7 +102,9 @@ console.log("frame graph: all x/y coordinates, scrolling/steady traces, and repo
 
 function checkFrameClockEpochs() {
   const observed = new Meter();
-  for (const t of [10, 26, 1276, 1292]) observed.frame(t);
+  for (const t of [10, 26, 1276, 1292]) {
+    observed.frame(t);
+  }
   assert.deepEqual(observed.raf.chronological(), [16, 1250, 16]);
   assert.equal(observed.current().raf_1pct_low_fps, 1000 / 1250);
   const second = observed.minute.export(1292).at(-1);
@@ -126,7 +132,7 @@ checkFrameClockEpochs();
 checkRestore();
 console.log("visible stalls, hidden epochs and restored frame-graph pixels are accounted for");
 
-async function checkVisibilityAndReport() {
+function visibleHudFixture() {
   const nodes = new Map();
   const element = () => ({
     textContent: "", dataset: {}, replaceChildren() {}, setAttribute() {},
@@ -145,7 +151,10 @@ async function checkVisibilityAndReport() {
   };
   globalThis.requestAnimationFrame = () => 1;
   globalThis.cancelAnimationFrame = () => {};
-  const pane = performanceHud({}, () => {});
+  return performanceHud({}, () => {});
+}
+
+function checkVisibleGuardEpochs(pane) {
   pane.set(1);
   pane.m.frame(10);
   pane.set(2);
@@ -186,6 +195,12 @@ async function checkVisibilityAndReport() {
   pane.set(2);
   pane.guard(true, 14_020, 14_022, liveEpoch);
   pane.m.draw(14_025, 1, { player_guard: true });
+  return { afterPause, afterHidden };
+}
+
+async function checkVisibilityAndReport() {
+  const pane = visibleHudFixture();
+  const { afterPause, afterHidden } = checkVisibleGuardEpochs(pane);
   let requests = 0;
   globalThis.fetch = async () => {
     requests++;
@@ -379,7 +394,9 @@ async function checkProbeAcrossVisibility() {
     assert.equal(pane.m.net.data().probe_samples, 1, "only the live response is counted");
   } finally {
     pane.set(0);
-    for (const entry of pending) finish(entry);
+    for (const entry of pending) {
+      finish(entry);
+    }
     globalThis.fetch = nativeFetch;
   }
 }

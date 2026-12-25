@@ -105,8 +105,15 @@
   }
   function setFrameCap(e) {
     const n = e.detail;
-    frameCap = Number.isFinite(n) && n >= 1 && n <= 1000 ? n : 0;
-    svg.dataset.frameCap = String(frameCap);
+    const next = Number.isFinite(n) && n >= 1 && n <= 1000 ? n : 0;
+    if (next !== frameCap) {
+      // A timer scheduled for the previous thermal cap no longer owns the next draw.
+      clearTimeout(drawDelay);
+      cancelAnimationFrame(raf);
+      drawDelay = raf = 0;
+    }
+    frameCap = next;
+    svg.dataset.frameCap = String(next);
     schedule();
   }
   function updateLook(dx, dy) {

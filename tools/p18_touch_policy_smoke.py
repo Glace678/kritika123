@@ -43,7 +43,49 @@ def routing(page):
     return result
 
 
+def pending_cap_change(page):
+    """Observe native timer cancellation after a host restores the practice frame budget."""
+    result = page.evaluate("""async () => {
+      const pad = document.getElementById('pad'), cursor = document.getElementById('cursor');
+      const cap = hz => dispatchEvent(new CustomEvent('p18-frame-cap', { detail: hz }));
+      // Start from an actual idle render, so the low budget must schedule a long timer.
+      await new Promise(resolve => {
+        const seen = new MutationObserver(() => { seen.disconnect(); resolve(); });
+        seen.observe(cursor, {childList:true}); cap(0);
+      });
+      const later=window.setTimeout, cancel=window.clearTimeout, frame=window.requestAnimationFrame;
+      let slow=null, removed=false, replacement=false, raised=false;
+      window.setTimeout=function(fn, ms, ...args) {
+        const id=later.call(window, fn, ms, ...args);
+        if (!raised && ms>100) slow=id;
+        if (raised && ms<100) replacement=true;
+        return id;
+      };
+      window.clearTimeout=function(id) {
+        if (slow !== null && id===slow) removed=true;
+        return cancel.call(window,id);
+      };
+      window.requestAnimationFrame=function(fn) {
+        if (raised) replacement=true;
+        return frame.call(window,fn);
+      };
+      try {
+        cap(1); raised=true; cap(120);
+        return {slow_timer_armed:slow!==null, stale_timer_cancelled:removed,
+                new_budget_scheduled:replacement, selected_hz:Number(pad.dataset.frameCap)};
+      } finally {
+        window.setTimeout=later; window.clearTimeout=cancel; window.requestAnimationFrame=frame;
+        cap(0);
+      }
+    }""")
+    if result != {"slow_timer_armed": True, "stale_timer_cancelled": True,
+                  "new_budget_scheduled": True, "selected_hz": 120}:
+        raise ValueError("new mobile frame budget left the old draw pending: " + str(result))
+    return result
+
+
 def frame_sample(page, touch):
+    switched = pending_cap_change(page)
     data = {"os": "iOS", "apple_family": 4, "apis": ["metal"], "refresh_hz": 60, "thermal": "critical"}
     selected = submit(page, data)
     if selected["render_cap_hz"] != 30 or page.locator("#pad").get_attribute("data-frame-cap") != "30":
@@ -66,6 +108,7 @@ def frame_sample(page, touch):
     touch.packet("touchEnd")
     if not 2 <= sample["frames"] <= sample["window_ms"] / 30 + 3 or "0.87,0.00" not in axis:
         raise ValueError("drawing cadence or independently delivered pointer axis differs")
+    sample["cap_change_with_pending_timer"] = switched
     sample["axis_while_capped"] = axis
     sample["source"] = "synthetic native event, real DOM; not physical panel timing"
     submit(page, {})

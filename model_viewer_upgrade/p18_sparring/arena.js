@@ -349,7 +349,9 @@ async function audio() {
     next = false;
     report(error);
   }
-  if (next === null) return;
+  if (next === null) {
+    return;
+  }
   sound = next;
   el("sound").setAttribute("aria-pressed", String(next));
   el("sound").textContent = next ? "关闭提示音" : "开启提示音";
