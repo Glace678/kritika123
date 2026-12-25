@@ -342,14 +342,17 @@ function keyboard(e, isDown) {
   }
 }
 async function audio() {
+  let next;
   try {
-    sound = !sound && (await cues.enable());
-    el("sound").setAttribute("aria-pressed", String(sound));
-    el("sound").textContent = sound ? "关闭提示音" : "开启提示音";
+    next = await cues.toggle();
   } catch (error) {
-    sound = false;
+    next = false;
     report(error);
   }
+  if (next === null) return;
+  sound = next;
+  el("sound").setAttribute("aria-pressed", String(next));
+  el("sound").textContent = next ? "关闭提示音" : "开启提示音";
 }
 el("begin").onclick = begin;
 el("sound").onclick = audio;

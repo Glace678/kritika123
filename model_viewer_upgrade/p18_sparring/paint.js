@@ -112,6 +112,25 @@ export class Cues {
     this.ctx = null;
     this.seen = new Set();
     this.played = 0;
+    this.soundWanted = false;
+    this.soundChoice = 0;
+  }
+  async toggle() {
+    const choice = ++this.soundChoice;
+    this.soundWanted = !this.soundWanted;
+    if (!this.soundWanted) return false;
+    let ready;
+    try {
+      ready = await this.enable();
+    } catch (error) {
+      if (choice !== this.soundChoice) return null;
+      this.soundWanted = false;
+      throw error;
+    }
+    // Returning null means the device response belongs to a previous click.
+    if (choice !== this.soundChoice) return null;
+    this.soundWanted = ready;
+    return ready;
   }
   async enable() {
     if (!this.ctx) {

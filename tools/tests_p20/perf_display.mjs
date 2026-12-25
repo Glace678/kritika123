@@ -7,6 +7,27 @@ import { createServer } from "node:http";
 import { Meter, Probes, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
 import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
 
+import { registerHooks } from "node:module";
+
+// The workshop serves this real first-party module under an absolute browser URL.
+const prefsFile = new URL("../../model_viewer_upgrade/p18_accessible_room/prefs.js", import.meta.url).href;
+const webRoutes = registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier === "/zenith/accessibility/prefs.js" ? prefsFile : specifier, context);
+  }
+});
+const previousWindow = globalThis.window, previousStorage = globalThis.localStorage;
+globalThis.window ??= new EventTarget();
+globalThis.localStorage ??= { getItem: () => null };
+let Cues;
+try {
+  ({ Cues } = await import("../../model_viewer_upgrade/p18_sparring/paint.js"));
+} finally {
+  webRoutes.deregister();
+  if (previousWindow === undefined) delete globalThis.window;
+  if (previousStorage === undefined) delete globalThis.localStorage;
+}
+
 const nativeFetch = globalThis.fetch;
 
 function checkClockRollover() {
@@ -385,3 +406,32 @@ console.log("actual owned loopback HTTP replies, bad clock vs HTTP failure," +
   metrics.draw(48, 1, { player_guard: false }, 44);
   assert.equal(metrics.current().matched_guard_canvas_samples, 2);
 }
+
+async function checkSoundChoice() {
+  const cues = new Cues(), pending = [];
+  cues.enable = () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  const first = cues.toggle();
+  assert.equal(await cues.toggle(), false);
+  assert.equal(pending.length, 1, "two clicks cancel one device request");
+  pending[0].resolve(true);
+  assert.equal(await first, null);
+  const stale = cues.toggle();
+  assert.equal(await cues.toggle(), false);
+  const current = cues.toggle();
+  pending[2].resolve(true);
+  assert.equal(await current, true);
+  pending[1].reject(new Error("obsolete device"));
+  assert.equal(await stale, null);
+  assert.equal(await cues.toggle(), false);
+  const absent = cues.toggle();
+  pending[3].resolve(false);
+  assert.equal(await absent, false);
+  const activeFailure = cues.toggle();
+  pending[4].reject(new Error("current device"));
+  await assert.rejects(activeFailure, /current device/);
+  const retry = cues.toggle();
+  pending[5].resolve(true);
+  assert.equal(await retry, true);
+}
+await checkSoundChoice();
+console.log("latest sound choice survives reordered device success and failure; genuine failure can retry");

@@ -91,6 +91,46 @@ def workshop(args):
             p.wait()
 
 
+def delayed_sound_choice(page):
+    button = page.locator("#sound")
+    page.evaluate("""() => {
+      const proto = (window.AudioContext || window.webkitAudioContext).prototype;
+      const original = proto.resume, requests = [];
+      window.heldPracticeAudio = {requests, restore: () => { proto.resume = original; }};
+      proto.resume = function() {
+        // Resume the real device in the click; delay only delivery of its answer.
+        const native = original.call(this), gate = Promise.withResolvers();
+        requests.push(gate);
+        return Promise.all([native, gate.promise]).then(() => undefined);
+      };
+    }""")
+    try:
+        button.click()
+        button.click()
+        count = page.evaluate("heldPracticeAudio.requests.length")
+        page.evaluate("heldPracticeAudio.requests.forEach(gate => gate.resolve())")
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        # Count only actual device requests, not the number of clicks delivered.
+        assert count == 1, f"two clicks issued {count} device resumes instead of cancelling"
+        assert button.get_attribute("aria-pressed") == "false"
+        status = page.locator("#status").text_content()
+        button.click()
+        button.click()
+        button.click()
+        assert page.evaluate("heldPracticeAudio.requests.length") == 3
+        page.evaluate("heldPracticeAudio.requests[2].resolve()")
+        page.locator('#sound[aria-pressed="true"]').wait_for()
+        page.evaluate("heldPracticeAudio.requests[1].reject(new Error('obsolete device reply'))")
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        assert button.get_attribute("aria-pressed") == "true"
+        assert page.locator("#status").text_content() == status
+        button.click()
+        assert button.get_attribute("aria-pressed") == "false"
+        return {"rapid_on_off_native_resumes": count, "late_failure_preserved_new_choice": True}
+    finally:
+        page.evaluate("() => { heldPracticeAudio.restore(); delete window.heldPracticeAudio; }")
+
+
 def live_signals(page, args):
     page.locator("#sound").click()
     assert page.locator("#sound").get_attribute("aria-pressed") == "true"
@@ -284,6 +324,7 @@ def drive(browser, args, origin):
     page.goto(origin + "/zenith/dojo-debug")
     page.locator('a[href="/zenith/sparring/"]').click()
     page.locator("#begin:not([disabled])").wait_for()
+    sound_choice = delayed_sound_choice(page)
     switched = superseded_lesson(page, origin)
     first = live_signals(page, args)
     inputs = input_sources(page, origin)
@@ -296,6 +337,7 @@ def drive(browser, args, origin):
         **first,
         "input_sources": inputs,
         "rapid_lesson_switch": switched,
+        "rapid_sound_choice": sound_choice,
         **second,
         "page_errors": errors,
         "canvas_png_sha256": hashlib.sha256(args.png.read_bytes()).hexdigest(),
