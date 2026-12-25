@@ -2,16 +2,12 @@
  * 【上游入口与下游输出】用户显式文件；独立画布输出原姿势或叠加，不改其他视图。
  * 【线程模型与不变量】单个播放器响应；锁定选帧和状态来自清洗后的本机数据。
  * 【安全修改指南】不把报告文本当代码；不写原始动作、数值或命中状态。 */
-import {compileProgram} from '/zenith-optics.js';
-import {bladeStamps, createTrailSurface, trackStamps} from '/zenith-trail-surface.js';
-import {buildTrack, pitchRotate, rotated, visual, yawRotate} from '/zenith-life-pose.js';
+import {painter} from '/zenith-life-renderer.js';
+import {bladeStamps, trackStamps} from '/zenith-trail-surface.js';
+import {buildTrack, visual} from '/zenith-life-pose.js';
 
 const get = key => document.getElementById('life-' + key);
 const SHA = /^[0-9a-f]{64}$/;
-const BLUE = [.30, .70, .98];
-const RED = [.95, .34, .27];
-const GOLD = [1., .75, .18];
-const GRID = [.27, .38, .50];
 const LIMIT = 384 * 1024;
 let data;
 let rounds;
@@ -22,6 +18,8 @@ let groove;
 let epoch = 0;
 let raf = null;
 let draw;
+let priorReport = '';
+const GRAPHICS_PAUSED = '图形设备暂不可用，已暂停播放；记录和当前选帧保留。';
 
 function requireView(condition) {
   if (!condition) {
@@ -122,113 +120,6 @@ function difference() {
 }
 
 
-function add(a, b) {
-  return a.map((n, i) => n + b[i]);
-}
-
-function part(lines, a, b, rgb) {
-  lines.push([a, rgb], [b, rgb]);
-}
-
-function boneRig(lines, actor) {
-  const root = actor.position;
-  const at = (x, y, z) => add(root, yawRotate(actor.heading, [x, y, z]));
-  const aboveChest = (x, y, z) => {
-    if (!actor.stopPitch) {
-      return at(x, y, z);
-    }
-    const lean = pitchRotate(actor.stopPitch, [x, y - .56, z]);
-    return at(lean[0], lean[1] + .56, lean[2]);
-  };
-  const chest = aboveChest(0, 1.04 + actor.breath, .02);
-  const head = aboveChest(0, 1.42 + actor.breath, .02);
-  const gaze = yawRotate(actor.heading, pitchRotate(actor.stopPitch, rotated(actor.q, [0, 0, .48])));
-  part(lines, at(0, .56, 0), chest, RED);
-  part(lines, chest, head, BLUE);
-  part(lines, head, add(head, gaze), GOLD);
-  part(lines, aboveChest(-.27, .98 + actor.breath, .02), aboveChest(.27, .98 + actor.breath, .02), BLUE);
-  for (const side of [-1, 1]) {
-    part(lines, at(side * .14, 0, 0), at(0, .56, 0), BLUE);
-    part(lines, aboveChest(side * .27, .98 + actor.breath, .02), aboveChest(side * .36, .62, .02), BLUE);
-  }
-}
-
-function cameraFrame(actors) {
-  const first = actors[0].position;
-  const second = actors[1].position;
-  const x = (first[0] + second[0]) * .5;
-  const z = (first[2] + second[2]) * .5;
-  const radius = Math.max(2.6, Math.hypot(first[0] - second[0], first[2] - second[2]) * .8);
-  return {x, z, radius, scale: .64 / radius};
-}
-
-function geometry(actors, {x, z, radius, scale}) {
-  const lines = [];
-  for (let i = -4; i <= 4; ++i) {
-    const at = i * radius / 4;
-    part(lines, [x + at, 0, z - radius], [x + at, 0, z + radius], GRID);
-    part(lines, [x - radius, 0, z + at], [x + radius, 0, z + at], GRID);
-  }
-  for (const actor of actors) {
-    boneRig(lines, actor);
-  }
-  const output = [];
-  for (const [[px, y, pz], rgb] of lines) {
-    const u = px - x;
-    const v = pz - z;
-    output.push((.90 * u + .43 * v) * scale, (y - .58 + .42 * (.43 * u - .90 * v)) * scale,
-      (.43 * u - .90 * v) * scale * .24, ...rgb);
-  }
-  return new Float32Array(output);
-}
-
-const VS = '#version 300 es\nin vec3 point;in vec3 tint;out vec3 rgb;' +
-  'void main(){gl_Position=vec4(point,1.);rgb=tint;}';
-const FS = '#version 300 es\nprecision highp float;in vec3 rgb;out vec4 color;' +
-  'void main(){color=vec4(rgb,1.);}';
-
-function painter(canvas) {
-  const gl = canvas.getContext('webgl2', {antialias: true, preserveDrawingBuffer: true});
-  requireView(gl);
-  const program = compileProgram(gl, VS, FS);
-  const vertices = gl.createBuffer();
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
-  ['point', 'tint'].forEach((name, i) => {
-    const slot = gl.getAttribLocation(program, name);
-    gl.enableVertexAttribArray(slot);
-    gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, 12 * i);
-  });
-  let terrain;
-  return (actors, trail, tick, plane) => {
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(.067, .10, .16, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (plane) {
-      terrain ??= createTrailSurface(gl);
-      return terrain(plane, trail, tick);
-    }
-    if (actors) {
-      const camera = cameraFrame(actors);
-      let count = 0;
-      if (trail) {
-        terrain ??= createTrailSurface(gl);
-        count = terrain(camera, trail, tick);
-      }
-      gl.useProgram(program);
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
-      const buffer = geometry(actors, camera);
-      gl.bufferData(gl.ARRAY_BUFFER, buffer, gl.STREAM_DRAW);
-      gl.drawArrays(gl.LINES, 0, buffer.length / 6);
-      return count;
-    }
-    return 0;
-  };
-}
-
 function stop() {
   if (raf !== null) {
     cancelAnimationFrame(raf);
@@ -238,6 +129,10 @@ function stop() {
 }
 
 function render(index) {
+  if (!draw) {
+    get('frame').value = String(index);
+    return;
+  }
   if (groove) {
     const enabled = get('trails').checked;
     const camera = {x: 0, z: 0, radius: groove.radius, scale: .75 / groove.radius};
@@ -300,7 +195,7 @@ async function load(file) {
   get('round').replaceChildren();
   track = null;
   stamps = null;
-  draw(null);
+  draw?.(null);
   freezeControls(true);
   get('source').value = '';
   try {
@@ -399,7 +294,7 @@ function exportAuthorSelection() {
 }
 
 function play() {
-  if (raf !== null || !data) {
+  if (raf !== null || !data || !draw) {
     stop();
     return;
   }
@@ -422,8 +317,32 @@ function play() {
   raf = requestAnimationFrame(advance);
 }
 
+function loseGraphics(event) {
+  event.preventDefault();  // A WebGL canvas only attempts to restore a canceled loss notification.
+  stop();
+  draw = null;
+  priorReport = get('report').value;
+  get('report').value = GRAPHICS_PAUSED;
+}
+
+function restoreGraphics() {
+  try {
+    draw = painter(get('canvas'));
+    if (get('report').value === GRAPHICS_PAUSED) {
+      get('report').value = priorReport;
+    }
+    current();
+  } catch (error) {
+    draw = null;
+    get('report').value = error.message;
+  }
+}
+
 try {
-  draw = painter(get('canvas'));
+  const canvas = get('canvas');
+  draw = painter(canvas);
+  canvas.addEventListener('webglcontextlost', loseGraphics);
+  canvas.addEventListener('webglcontextrestored', restoreGraphics);
   draw(null);
   get('file').addEventListener('change', event => load(event.target.files[0]));
   get('frame').addEventListener('input', () => {
