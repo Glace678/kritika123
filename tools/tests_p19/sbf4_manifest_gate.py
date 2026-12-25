@@ -4,12 +4,15 @@
 # 【运行】python tools/tests_p19/sbf4_manifest_gate.py；不依赖商业资源。
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
+sys.path.insert(0, str(TOOLS))
 
 
 class FullXmlGate(unittest.TestCase):
@@ -73,6 +76,58 @@ class FullXmlGate(unittest.TestCase):
         report = json.loads(checked.stdout)
         self.assertEqual((report["plain_xml"], report["verified"]), (0, 1))
         self.assertIn("DBList.xml", report["errors"][0])
+
+    def test_same_size_source_edits_reject_mixed_generation(self):
+        import compile_sbf4 as compiler
+        import sbf4_roundtrip_verify as verifier
+
+        sample = self.source / "sample.xml"
+        manifest = self.source / "DBList.xml"
+        sample.write_bytes(b"<root><!--row A--><v type='int' value='2'/></root>")
+        manifest.write_bytes(b"<root><!--row A--></root>")
+        receipt = self.root / "staged.json"
+        original_verify = verifier.verify_tree
+
+        def edit_sources_then_verify(source, staged):
+            for path in (sample, manifest):
+                stamp = path.stat()
+                prior = path.read_bytes()
+                path.write_bytes(prior.replace(b"row A", b"row B"))
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual((path.stat().st_size, path.stat().st_mtime_ns),
+                                 (len(prior), stamp.st_mtime_ns))
+            return original_verify(source, staged)
+
+        with patch.object(verifier, "verify_tree", edit_sources_then_verify):
+            code = compiler.run_batch(self.source, self.output, 1, complete=True, receipt=receipt)
+        self.assertNotEqual(code, 0, "typed-equivalent source edits must not publish a stale receipt")
+        self.assertFalse(self.output.exists())
+        report = json.loads(receipt.read_bytes())
+        self.assertFalse(report["published_complete_overlay"])
+        self.assertEqual(sorted(report["final_readback_errors"]), [
+            "source bytes changed after staging: DBList.xml", "source bytes changed after staging: sample.xml",
+        ])
+        self.assertEqual(self.compile().returncode, 0)
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_new_plain_source_is_not_an_implicit_member_of_the_staged_batch(self):
+        import compile_sbf4 as compiler
+        import sbf4_roundtrip_verify as verifier
+
+        (self.source / "sample.xml").write_bytes(b"<root><v type='int' value='2'/></root>")
+        receipt = self.root / "staged.json"
+        readback = verifier.verify_tree
+
+        def add_manifest(source, staged):
+            (source / "DBList.xml").write_bytes(b"<root/>")
+            return readback(source, staged)
+
+        with patch.object(verifier, "verify_tree", add_manifest):
+            code = compiler.run_batch(self.source, self.output, 1, complete=True, receipt=receipt)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(json.loads(receipt.read_bytes())["final_readback_errors"],
+                         ["source appeared after staging: DBList.xml"])
 
 
 if __name__ == "__main__":

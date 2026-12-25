@@ -10,6 +10,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -176,7 +177,7 @@ def plain_receipt(src, root):
     return row
 
 
-def save_batch_receipt(path, rows, published):
+def save_batch_receipt(path, rows, published, final_errors=()):
     if path is None:
         return
     totals = Counter(row["status"] for row in rows)
@@ -187,6 +188,8 @@ def save_batch_receipt(path, rows, published):
         "counts": dict(totals),
         "entries": sorted(rows, key=lambda row: row["path"]),
     }
+    if final_errors:
+        report["final_readback_errors"] = list(final_errors)
     temp = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline="\n",
@@ -247,7 +250,7 @@ def distinct_roots(source: Path, destination: Path) -> tuple[Path, Path]:
 
 
 def xml_paths(source: Path) -> list[Path]:
-    return sorted(path for path in source.rglob("*") if path.is_file() and path.suffix.casefold() == ".xml")
+    return sorted(path for path in source.rglob("*") if path.suffix.casefold() == ".xml" and path.is_file())
 
 
 def must_keep_xml(relative: Path) -> bool:
@@ -256,8 +259,12 @@ def must_keep_xml(relative: Path) -> bool:
 
 def batch_inputs(source: Path, destination: Path, complete: bool = False):
     source, destination = distinct_roots(source, destination)
+    return selected_inputs(source, destination, complete, xml_paths(source))
+
+
+def selected_inputs(source, destination, complete, sources):
     result = []
-    for path in xml_paths(source):
+    for path in sources:
         relative = path.relative_to(source)
         output = destination / relative
         if must_keep_xml(relative):
@@ -284,7 +291,8 @@ def compile_job(paths):
     except InvalidSourceField as error:
         return {**identity, "status": "failed", "reason": str(error), "source_field_location": error.location()}
     except ET.ParseError as error:
-        return {**identity, "status": "failed", "reason": str(error), "xml_parser_location": parser_location(error)}
+        return {**identity, "status": "failed", "reason": str(error),
+                "xml_parser_location": parser_location(error)}
     except (OSError, ValueError, OverflowError, struct.error) as error:
         return {**identity, "status": "failed", "reason": str(error)}
 
@@ -300,16 +308,41 @@ def full_receipt_root(source, destination, target):
     return target
 
 
+def generation_difference(first, checked):
+    path = checked["path"]
+    if first is None:
+        return f"source appeared after staging: {path}"
+    if first["source_sha256"] != checked["source_sha256"]:
+        return f"source bytes changed after staging: {path}"
+    if first.get("binary_sha256") != checked.get("output_sha256"):
+        return f"staged output bytes changed before publication: {path}"
+    return None
+
+
+def staged_generation_errors(staged_rows, readback):
+    """A representation-equivalent edit is still a different source generation."""
+    staged = {row["path"]: row for row in staged_rows}
+    errors = []
+    checked_files = chain.from_iterable(group["files"] for group in readback["directories"].values())
+    for checked in checked_files:
+        mismatch = generation_difference(staged.pop(checked["path"], None), checked)
+        if mismatch:
+            errors.append(mismatch)
+    errors.extend(f"source disappeared after staging: {path}" for path in sorted(staged))
+    return errors
+
+
 def run_batch(source: Path, destination: Path, workers: int, complete: bool = False, receipt=None) -> int:
     source, destination = distinct_roots(source, destination)
-    jobs = batch_inputs(source, destination, complete)
+    sources = xml_paths(source)
+    jobs = selected_inputs(source, destination, complete, sources)
     if not complete:
         return run_jobs(jobs, workers)
     from sbf4_roundtrip_verify import verify_tree
     if destination.exists():
         raise ValueError("full XML mode requires a new, separate overlay directory")
     receipt = full_receipt_root(source, destination, receipt)
-    plain = [p for p in xml_paths(source) if must_keep_xml(p.relative_to(source))]
+    plain = [p for p in sources if must_keep_xml(p.relative_to(source))]
     rows = [plain_receipt(p, source) for p in plain]
     bad_plain = any(row["status"] == "failed" for row in rows)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -323,10 +356,12 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
             return 1
         report = verify_tree(source, staged)
         print(f"SBF4 independent readback: {report['verified']} verified, {report['plain_xml']} plain XML")
+        if not report["errors"]:
+            report["errors"].extend(staged_generation_errors(rows, report))
         if report["errors"]:
             for error in report["errors"]:
                 print(error, file=sys.stderr)
-            save_batch_receipt(receipt, rows, False)
+            save_batch_receipt(receipt, rows, False, report["errors"])
             print("No full overlay published: readback failed.", file=sys.stderr)
             return 1
         if destination.exists():
@@ -358,7 +393,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch", action="store_true")
     parser.add_argument("--all-xml", action="store_true", help="verify all eligible XML in a fresh overlay")
-    parser.add_argument("--receipt", type=Path, help="new private per-file persisted readback manifest (full batch)")
+    parser.add_argument("--receipt", type=Path,
+                        help="new private per-file persisted readback manifest (full batch)")
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("destination", nargs="?", type=Path)
