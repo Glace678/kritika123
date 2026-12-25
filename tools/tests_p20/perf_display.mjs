@@ -332,3 +332,20 @@ await checkActualLoopbackReplies();
 checkUnmeasurableAttemptWindow();
 console.log("actual owned loopback HTTP replies, bad clock vs HTTP failure," +
   " 60-attempt eviction and recovery pass");
+
+{
+  const metrics = new Meter();
+  const stillGuarding = { player_guard: true };
+  metrics.guardApplied(true, 10, 18);
+  metrics.draw(21, 1, stillGuarding, 14);
+  assert.equal(metrics.current().guard_ack_state_to_canvas_submit_p50_ms, null);
+  assert.equal(metrics.current().accepted_guard_transition_samples, 1);
+  metrics.draw(27, 1, stillGuarding, 19);
+  assert.equal(metrics.current().guard_ack_state_to_canvas_submit_p50_ms, 17);
+  assert.equal(metrics.current().matched_guard_canvas_samples, 1);
+  metrics.guardApplied(false, 40, 43);
+  metrics.draw(45, 1, {}, 44);
+  assert.equal(metrics.current().matched_guard_canvas_samples, 1, "missing state cannot prove guard released");
+  metrics.draw(48, 1, { player_guard: false }, 44);
+  assert.equal(metrics.current().matched_guard_canvas_samples, 2);
+}

@@ -254,14 +254,15 @@ export class Meter {
     }
     this.last = t;
   }
-  draw(t, cpu, state) {
+  draw(t, cpu, state, requestedAt = t) {
     if (state.perf_owner) {
       this.owner = state.perf_owner;
     }
     this.draws.push(cpu);
     this.minute.add(t, 0, 1, cpu, 0);
     this.drawn++;
-    if (this.armed && Boolean(state.player_guard) === this.armed.on) {
+    // A snapshot requested before the acknowledgement may describe an older identical pose.
+    if (this.armed && requestedAt >= this.armed.ack && state.player_guard === this.armed.on) {
       this.input.push(t - this.armed.at);
       this.armed = null;
     }
@@ -273,7 +274,7 @@ export class Meter {
   }
   guardApplied(on, at, ack) {
     this.acks.push(ack - at);
-    this.armed = { on, at };
+    this.armed = { on, at, ack };
   }
   display(into, level) {
     const frames = this.raf.length;
@@ -305,6 +306,8 @@ export class Meter {
       dojo_draws: this.drawn,
       hud_update_samples: this.hud.length,
       hud_update_p50_ms: this.hud.quantile(0.5),
+      accepted_guard_transition_samples: this.acks.length,
+      matched_guard_canvas_samples: this.input.length,
       input_metric_origin:
         "local accepted guard action dispatch until matching guard state painted to Canvas2D; not photons",
       snapshot_queue_max: 1,

@@ -167,9 +167,15 @@ class PerformanceHud {
     this.canvasFrame = this.canvasFrame.bind(this);
     this.bind();
   }
+  newLesson() {
+    this.observationEpoch++;
+    this.pending = null;
+    this.m.armed = null;
+    this.m.owner = null;
+  }
   canvasFrame() {
     this.frameScheduled = false;
-    const state = this.pending;
+    const state = this.pending, requestedAt = this.pendingRequestedAt;
     this.pending = null;
     if (!state) {
       return;
@@ -178,14 +184,15 @@ class PerformanceHud {
     this.paint(this.canvas, state);
     if (this.level && !document.hidden) {
       const end = performance.now();
-      this.m.draw(end, end - t, state);
+      this.m.draw(end, end - t, state, requestedAt);
     }
   }
-  submit(state) {
+  submit(state, requestedAt = performance.now()) {
     if (this.pending !== null && this.level) {
       this.m.replaced++;
     }
     this.pending = state;
+    this.pendingRequestedAt = requestedAt;
     if (!this.frameScheduled) {
       this.frameScheduled = true;
       requestAnimationFrame(this.canvasFrame);

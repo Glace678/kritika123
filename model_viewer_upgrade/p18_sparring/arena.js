@@ -79,18 +79,17 @@ function reportCurrent(version, error) {
     report(error);
   }
 }
-function input(data) {
+function input(data, guardTransition = false) {
   if (!room) {
     return;
   }
-  const trackGuard = data.op === "guard" && room.player_guard !== data.on;
   const at = performance.now(), requestEpoch = epoch;
-  const observedAtDispatch = trackGuard ? perf.guardObservation() : null;
+  const observedAtDispatch = guardTransition ? perf.guardObservation() : null;
   send(data).then((result) => {
     if (epoch !== requestEpoch) {
       return;
     }
-    if (trackGuard && result.accepted !== false) {
+    if (guardTransition && result.accepted !== false) {
       perf.guard(data.on, at, performance.now(), observedAtDispatch);
     }
     if (result.accepted === false) {
@@ -98,7 +97,7 @@ function input(data) {
     }
   }, (error) => reportCurrent(requestEpoch, error));
 }
-function render(r) {
+function render(r, stateRequestedAt = performance.now()) {
   room = r;
   started = true;
   stamp("mode", r.mode);
@@ -119,7 +118,7 @@ function render(r) {
   stamp("playerZ", r.player_position[2]);
   stamp("playerGuard", r.player_guard);
   stamp("playerHp", r.practice_player_hp);
-  perf.submit(r);
+  perf.submit(r, stateRequestedAt);
   cues.recent(r, sound);
   stamp("chimes", cues.played);
   const e = r.events[r.events.length - 1];
@@ -149,7 +148,7 @@ async function poll() {
   if (opening) {
     return;
   }
-  const version = epoch;
+  const version = epoch, stateRequestedAt = performance.now();
   try {
     const d = await reply("state");
     if (version !== epoch) {
@@ -165,7 +164,7 @@ async function poll() {
       return;
     }
     if (d.room) {
-      render(d.room);
+      render(d.room, stateRequestedAt);
       showText("status", "已连接私有道场。观察模式不会扣血，教学模式只改本房 HP。");
     } else if (!started) {
       showText("status", "道场已就绪，选好等级后开始新课。");
@@ -198,23 +197,25 @@ function guard(source, pressed) {
   }
   const isPressed = guardSources.size > 0;
   if (wasPressed !== isPressed) {
-    input({ op: "guard", on: isPressed });
+    input({ op: "guard", on: isPressed }, true);
   }
 }
 function release() {
+  const heldGuard = guardSources.size > 0;
   guardSources.clear();
   if (!room) {
     return;
   }
   held.clear();
   direction();
-  input({ op: "guard", on: false });
+  input({ op: "guard", on: false }, heldGuard);
 }
 async function begin() {
   if (!enabled) {
     return;
   }
   const version = ++epoch;
+  perf.newLesson();
   opening = true;
   started = false;
   room = null;
