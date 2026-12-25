@@ -120,17 +120,14 @@ function saveReport(s, format) {
   if (!s) {
     return;
   }
-  let data = JSON.stringify(s, null, 2),
-    mime = "application/json";
-  if (format === "csv") {
-    mime = "text/csv";
-    data = [
+  const csv = format === "csv";
+  const mime = csv ? "text/csv" : "application/json";
+  const data = csv ? [
       csvKeys.join(","),
       ...s.observed_seconds.map((r) =>
         csvKeys.map((k) => r[k] ?? "").join(","),
       ),
-    ].join("\r\n");
-  }
+    ].join("\r\n") : JSON.stringify(s, null, 2);
   const u = URL.createObjectURL(new Blob([data], { type: mime })),
     a = document.createElement("a");
   a.href = u;
@@ -174,8 +171,7 @@ class PerformanceHud {
     this.observationEpoch++;
     this.stopProbe();
     this.pending = null;
-    this.m.armed = null;
-    this.m.owner = null;
+    this.m.newLesson();
   }
   canvasFrame() {
     this.frameScheduled = false;

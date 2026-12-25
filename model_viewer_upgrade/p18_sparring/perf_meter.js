@@ -272,6 +272,13 @@ export class Meter {
     this.last = null;
     this.armed = null;
   }
+  newLesson() {
+    // Accepted actions and matching paints belong to one lesson; frame/HTTP/HUD histories do not.
+    this.acks = new Ring(60);
+    this.input = new Ring(60);
+    this.armed = null;
+    this.owner = null;
+  }
   guardApplied(on, at, ack) {
     this.acks.push(ack - at);
     this.armed = { on, at, ack };

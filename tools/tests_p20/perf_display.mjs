@@ -228,6 +228,11 @@ async function checkReportLessonOwnership() {
   globalThis.fetch = () => new Promise(resolve => replies.push(resolve));
   const ok = value => ({ ok: true, json: async () => ({ lesson: value }) });
   try {
+    pane.m.raf.push(18);
+    pane.m.hud.push(0.25);
+    pane.m.net.accept(0, 2, 4, 10);
+    pane.m.guardApplied(true, 10, 18);
+    pane.m.draw(26, 1, { player_guard: true }, 20);
     const first = pane.report();
     assert.equal(first, pane.report());
     pane.newLesson();
@@ -240,6 +245,17 @@ async function checkReportLessonOwnership() {
     replies[1](ok(2));
     await second;
     const prior = pane.frozen;
+    assert.equal(prior.accepted_guard_transition_samples, 0, "old room guard acknowledgements escaped");
+    assert.equal(prior.matched_guard_canvas_samples, 0, "old room canvas samples escaped");
+    assert.equal(prior.guard_command_ack_p50_ms, null);
+    assert.equal(prior.guard_ack_state_to_canvas_submit_p50_ms, null);
+    assert.equal(prior.frame_intervals_collected, 1, "continuous browser frames stay sampled");
+    assert.deepEqual(prior.hud_update_durations_ms, [0.25], "HUD cost was not reset to improve performance");
+    assert.equal(prior.net.probe_samples, 1, "continuous HTTP observation stays intact");
+    pane.m.guardApplied(false, 30, 39);
+    pane.m.draw(56, 2, { player_guard: false }, 42);
+    assert.equal(pane.m.current().guard_command_ack_p50_ms, 9);
+    assert.equal(pane.m.current().guard_ack_state_to_canvas_submit_p50_ms, 26);
     const late = pane.report();
     pane.newLesson();
     assert.equal(pane.frozen, prior, "the last explicitly frozen export remains available");

@@ -4,6 +4,7 @@
 【修改指南】浏览器画布提交与人眼看到像素不同；不能把软件下的分辨率/功耗当设备验收。
 """
 
+import csv
 import argparse, hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -16,7 +17,53 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test(page, base, folder, steady_seconds=0):
+def verify_next_lesson(page, previous):
+    """The frozen prior export stays available until a new, authoritative report finishes."""
+    visible = page.locator("#perf-json")
+    prior_text = visible.text_content()
+    assert json.loads(prior_text) == previous
+    with page.expect_response(lambda reply: reply.url.endswith("/sparring/control")
+                              and reply.request.post_data_json.get("op") == "lesson"):
+        page.locator("#begin").click()
+    page.locator("#arena[data-mode]").wait_for()
+    assert visible.text_content() == prior_text
+    field = page.locator("#perf-command")
+    with page.expect_response(lambda reply: reply.url.endswith("/owner-perf") and reply.ok):
+        field.fill("/perf report")
+        field.press("Enter")
+    page.wait_for_function("old => document.querySelector('#perf-json').textContent !== old", arg=prior_text)
+    current = json.loads(visible.text_content())
+    assert previous["matched_guard_canvas_samples"] > 0
+    assert current["matched_guard_canvas_samples"] == current["accepted_guard_transition_samples"] == 0, (
+        "previous room controls appeared in fresh report", current["matched_guard_canvas_samples"],
+        current["accepted_guard_transition_samples"])
+    assert current["guard_command_ack_p50_ms"] is None
+    assert current["guard_ack_state_to_canvas_submit_p50_ms"] is None
+    assert current["hud_update_samples"] >= previous["hud_update_samples"]
+    return {"old_guard_samples": previous["matched_guard_canvas_samples"],
+            "new_guard_samples": current["matched_guard_canvas_samples"],
+            "new_guard_acknowledgements": current["accepted_guard_transition_samples"],
+            "original_frozen_snapshot_preserved": True, "continuous_hud_samples_preserved": True}
+
+
+def verify_csv(path, report):
+    columns = ["relative_second", "raf_intervals", "dojo_draws", "mean_raf_interval_ms", "mean_draw_cpu_ms"]
+    with path.open(encoding="utf8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        assert reader.fieldnames == columns
+        rows = list(reader)
+    observed = report["observed_seconds"]
+    assert len(rows) == len(observed)
+    for row, second in zip(rows, observed):
+        for key in columns:
+            value = second[key]
+            if value is None:
+                assert row[key] == ""
+            else:
+                assert float(row[key]) == value
+
+
+def open_visible_hud(page, base):
     navigation_started = time.perf_counter()
     response = page.goto(base + "/zenith", wait_until="domcontentloaded", timeout=20000)
     if response is None or not response.ok:
@@ -27,12 +74,17 @@ def test(page, base, folder, steady_seconds=0):
     page.locator("#mode").select_option("authored-practice")
     page.locator("#begin").click()
     page.locator(
-        "#arena[data-mode='authored_practice'],#arena[data-mode='AUTHORED_PRACTICE'],#arena[data-mode='authored-practice']"
+        "#arena[data-mode='authored_practice'],#arena[data-mode='AUTHORED_PRACTICE'],"
+        "#arena[data-mode='authored-practice']"
     ).first.wait_for()
     for i in range(1, 4):
         page.keyboard.press("F9")
         page.locator("#perf-hud[data-level='" + str(i) + "']").wait_for()
     page.locator("#perf-line").filter(has_text=re.compile(r"RTT [0-9]")).wait_for()
+    return navigation_ready_ms
+
+
+def capture_guard_report(page, steady_seconds):
     if steady_seconds:
         # Deliberate observation period with the normal 20 Hz owner and visible HUD. No samples are reset.
         page.wait_for_timeout(steady_seconds * 1000)
@@ -55,6 +107,10 @@ def test(page, base, folder, steady_seconds=0):
         )
     finally:
         page.keyboard.up("g")
+    return fresh
+
+
+def export_snapshot(page, folder, fresh):
     files = {}
     for ext in ("json", "csv"):
         with page.expect_download(timeout=2000) as one:
@@ -67,19 +123,25 @@ def test(page, base, folder, steady_seconds=0):
         payload["net"]["wire_packet_loss"] is None
         and payload["physical_input_to_photon_ms"] is None
     )
-    assert (
-        (folder / "operator-report.csv")
-        .read_text(encoding="utf8")
-        .startswith("relative_second,raf_intervals")
-    )
+    assert payload == fresh
+    verify_csv(folder / "operator-report.csv", payload)
+    return files
+
+
+def test(page, base, folder, steady_seconds=0):
+    navigation_ready_ms = open_visible_hud(page, base)
+    fresh = capture_guard_report(page, steady_seconds)
+    files = export_snapshot(page, folder, fresh)
     page.locator("#perf-report summary").click()
     page.locator("#arena").scroll_into_view_if_needed()
     page.screenshot(path=str(folder / "telemetry-hud.png"))
+    next_lesson = verify_next_lesson(page, fresh)
     page.locator("#perf-command").fill("/perf")
     page.locator("#perf-command").press("Enter")
     page.locator("#perf-hud[data-level='0']").wait_for(state="attached")
     return dict(
         report=fresh,
+        next_lesson=next_lesson,
         navigation_ready_ms=navigation_ready_ms,
         export_sha256=files,
         screenshot_sha256=digest(folder / "telemetry-hud.png"),
@@ -89,6 +151,35 @@ def test(page, base, folder, steady_seconds=0):
         physical_mouse=False,
         physical_monitor=False,
     )
+
+
+def browse(a, url, operator):
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(
+            executable_path=str(a.chromium.resolve()),
+            headless=True,
+            chromium_sandbox=True,
+            args=[
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--use-angle=swiftshader",
+            ],
+        )
+        try:
+            page = b.new_page(
+                viewport={"width": 900, "height": 780}, accept_downloads=True
+            )
+            page.set_default_timeout(2400)
+            result = test(page, url, a.folder, a.steady_seconds)
+            result["steady_seconds"] = a.steady_seconds
+            result["chromium"] = b.version
+            (a.folder / "practice-ui-before-operator.json").write_text(
+                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8"
+            )
+            result["operator_http"] = operator.verify(b)
+        finally:
+            b.close()
+    return result
 
 
 def main(a):
@@ -120,31 +211,7 @@ def main(a):
         if not line:
             raise RuntimeError("workshop did not bind a local owner")
         url = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)[1]
-        with sync_playwright() as pw:
-            b = pw.chromium.launch(
-                executable_path=str(a.chromium.resolve()),
-                headless=True,
-                chromium_sandbox=True,
-                args=[
-                    "--disable-background-networking",
-                    "--disable-component-update",
-                    "--use-angle=swiftshader",
-                ],
-            )
-            try:
-                page = b.new_page(
-                    viewport={"width": 900, "height": 780}, accept_downloads=True
-                )
-                page.set_default_timeout(2400)
-                result = test(page, url, a.folder, a.steady_seconds)
-                result["steady_seconds"] = a.steady_seconds
-                result["chromium"] = b.version
-                (a.folder / "practice-ui-before-operator.json").write_text(
-                    json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8"
-                )
-                result["operator_http"] = operator.verify(b)
-            finally:
-                b.close()
+        result = browse(a, url, operator)
     finally:
         try:
             p.stdin.close()
