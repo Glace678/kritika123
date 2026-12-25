@@ -3,6 +3,7 @@
  * 【不变量】输入丢焦要松开，浏览器不决定伤害或推进战斗；默认不发声。
  * 【修改指南】手势改变前检查组合按键和指针取消，不往界面插入原始 HTML。 */
 import { draw, Cues } from "./paint.js";
+import { HeldDelivery } from "./held_delivery.js";
 import { performanceHud } from "./perf_hud.js";
 const el = (id) => document.getElementById(id);
 const canvas = el("arena"),
@@ -18,6 +19,7 @@ let room = null,
   lastCue = "",
   pending = Promise.resolve();
 const perf = performanceHud(canvas, draw);
+const heldDelivery = new HeldDelivery();
 const arrows = {
   ArrowUp: [0, -1],
   KeyW: [0, -1],
@@ -41,9 +43,13 @@ const reasons = {
 };
 async function reply(url, init) {
   const response = await fetch(url, init);
-  const data = await response.json();
+  const data = await response.json().catch((error) => {
+    throw Object.assign(error, { status: response.ok ? undefined : response.status });
+  });
   if (!response.ok) {
-    throw Error(data.error || "本机道场暂不可用");
+    const error = Error(data.error || "本机道场暂不可用");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -84,23 +90,30 @@ function reportCurrent(version, error) {
     report(error);
   }
 }
-function input(data, guardTransition = false) {
+function input(data, guardTransition = false, retryTicket = null) {
   if (!room) {
     return;
   }
+  const ticket = retryTicket ?? heldDelivery.track(data);
   const at = performance.now(), requestEpoch = epoch;
   const observedAtDispatch = guardTransition ? perf.guardObservation() : null;
   send(data).then((result) => {
     if (epoch !== requestEpoch) {
       return;
     }
+    heldDelivery.complete(ticket);
     if (guardTransition && result.accepted !== false) {
       perf.guard(data.on, at, performance.now(), observedAtDispatch);
     }
     if (result.accepted === false) {
       el("cue").textContent = "当前动作未受理：等前摇、距离或冷却允许再试。";
     }
-  }, (error) => reportCurrent(requestEpoch, error));
+  }, (error) => {
+    if (epoch === requestEpoch) {
+      heldDelivery.failed(ticket, error.status, performance.now());
+      report(error);
+    }
+  });
 }
 function render(r, stateRequestedAt = performance.now()) {
   room = r;
@@ -172,6 +185,7 @@ async function poll() {
     }
     if (d.room) {
       render(d.room, stateRequestedAt);
+      heldDelivery.retry(performance.now(), (ticket) => input(ticket.command, false, ticket));
       showText("status", "已连接私有道场。观察模式不会扣血，教学模式只改本房 HP。");
     } else {
       if (room) {
@@ -241,6 +255,7 @@ function release() {
 function resetRoom() {
   epoch++;
   perf.newLesson();
+  heldDelivery.clear();
   room = null;
   lastWalkX = 0;
   lastWalkZ = 0;

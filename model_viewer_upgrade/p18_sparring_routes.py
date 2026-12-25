@@ -18,6 +18,7 @@ ASSETS = {
     "paint.js": ("paint.js", "application/javascript"),
     "perf_hud.js": ("perf_hud.js", "application/javascript"),
     "perf_meter.js": ("perf_meter.js", "application/javascript"),
+    "held_delivery.js": ("held_delivery.js", "application/javascript"),
 }
 LEVELS = {10, 40, 70}
 MODES = {"stock-observe", "authored-practice"}
@@ -35,24 +36,31 @@ def get(handler):
     probe = re.fullmatch(r"perf-probe/([1-9][0-9]{0,8})", key)
     if probe:
         received = time.monotonic_ns() / 1e6
-        answer(handler, {"sequence": int(probe[1]), "received_ms": received, "sending_ms": time.monotonic_ns() / 1e6})
-    elif key == "owner-perf":
-        host = getattr(handler.server, "p18_sparring", None)
-        if host is None:
-            answer(handler, {"source": "unavailable"})
-        else:
-            try:
-                answer(handler, host.call("perf"))
-            except (ValueError, RuntimeError, OSError):
-                answer(handler, {"source": "unavailable"}, 503)
-    elif key == "state":
+        answer(handler, {"sequence": int(probe[1]), "received_ms": received,
+                         "sending_ms": time.monotonic_ns() / 1e6})
+        return True
+    if key == "owner-perf":
+        owner_performance(handler)
+        return True
+    if key == "state":
         state(handler)
-    elif key in ASSETS:
-        name, mime = ASSETS[key]
-        handler.reply((ROOT / name).read_bytes(), mime)
-    else:
+        return True
+    if key not in ASSETS:
         handler.send_error(404)
+        return True
+    name, mime = ASSETS[key]
+    handler.reply((ROOT / name).read_bytes(), mime)
     return True
+
+
+def owner_performance(handler):
+    host = getattr(handler.server, "p18_sparring", None)
+    if host is None:
+        return answer(handler, {"source": "unavailable"})
+    try:
+        answer(handler, host.call("perf"))
+    except (ValueError, RuntimeError, OSError):
+        answer(handler, {"source": "unavailable"}, 503)
 
 
 def state(handler):

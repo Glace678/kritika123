@@ -1,0 +1,44 @@
+/* 【职责】一次临时网络失败不应让松开的走位或格挡永远留在教学房。
+ * 【上下游】只保存当前课程最新的持续输入；由成功取得状态的轮询重新送往真实所有者。
+ * 【不变量】失败请求按退避重试；被覆盖、换课、永久拒收的输入不重发，闪避等一次动作绝不重放。
+ * 【修改指南】同时复测按住、松开、丢包后再次按下，以及一次性动作。 */
+export class HeldDelivery {
+  constructor() {
+    this.latest = new Map();
+  }
+  track(command) {
+    if (command.op !== "walk" && command.op !== "guard") {
+      return null;
+    }
+    const ticket = { command, delay: 200, retryAt: Infinity };
+    this.latest.set(command.op, ticket);
+    return ticket;
+  }
+  complete(ticket) {
+    if (ticket && this.latest.get(ticket.command.op) === ticket) {
+      this.latest.delete(ticket.command.op);
+    }
+  }
+  failed(ticket, status, now) {
+    if (!ticket || this.latest.get(ticket.command.op) !== ticket) {
+      return;
+    }
+    if (status && status < 500 && status !== 408 && status !== 429) {
+      this.complete(ticket);
+      return;
+    }
+    ticket.retryAt = now + ticket.delay;
+    ticket.delay = Math.min(ticket.delay * 2, 2000);
+  }
+  retry(now, send) {
+    for (const ticket of this.latest.values()) {
+      if (now >= ticket.retryAt) {
+        ticket.retryAt = Infinity;
+        send(ticket);
+      }
+    }
+  }
+  clear() {
+    this.latest.clear();
+  }
+}

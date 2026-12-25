@@ -231,3 +231,73 @@ def shortcut_ownership(page, origin):
                     owned_release_with_modifier=stopped and operations == ["walk", "walk"])
     finally:
         page.remove_listener("request", record)
+
+
+def held_delivery_recovery(page, origin):
+    """Drop just one real request per case; all later requests and snapshots reach the Java owner."""
+    endpoint = origin + "/zenith/sparring/control"
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator("#arena").focus()
+    room_after_ticks(page, origin)
+    rejected = set()
+    attempts = {"guard_off": 0, "walk_off": 0, "dodge": 0}
+
+    def lose_once(route):
+        kind = held_test_action(route.request.post_data_json)
+        if kind:
+            attempts[kind] += 1
+        if kind and kind not in rejected:
+            rejected.add(kind)
+            route.abort("failed")
+        else:
+            route.continue_()
+
+    page.route(endpoint, lose_once)
+    try:
+        page.keyboard.down("g")
+        page.locator('#arena[data-player-guard="true"]').wait_for()
+        page.keyboard.up("g")
+        guard_up = not room_after_ticks(page, origin, 22)["player_guard"]
+        start = room_after_ticks(page, origin)["player_position"][0]
+        page.keyboard.down("d")
+        numeric(page, "data-player-x", lambda value: value > start + .08)
+        page.keyboard.up("d")
+        after = room_after_ticks(page, origin, 20)
+        final = room_after_ticks(page, origin, 4)
+        walk_stopped = after["player_position"] == final["player_position"]
+        page.keyboard.press("q")
+        room_after_ticks(page, origin, 14)
+        recovered_once = attempts["guard_off"] == attempts["walk_off"] == 2
+        latest_press_won = newer_guard_after_lost_release(page, origin, rejected, attempts)
+        return dict(guard_released=guard_up, movement_stopped=walk_stopped,
+                    held_requests_recovered=recovered_once,
+                    single_action_not_replayed=attempts["dodge"] == 1,
+                    latest_press_won=latest_press_won)
+    finally:
+        page.unroute(endpoint, lose_once)
+
+
+def newer_guard_after_lost_release(page, origin, rejected, attempts):
+    before = attempts["guard_off"]
+    rejected.discard("guard_off")
+    page.keyboard.down("g")
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    page.keyboard.up("g")
+    page.keyboard.down("g")
+    newer_press = room_after_ticks(page, origin, 18)["player_guard"]
+    obsolete_release_not_sent = attempts["guard_off"] == before + 1
+    page.keyboard.up("g")
+    final_release = not room_after_ticks(page, origin, 6)["player_guard"]
+    return newer_press and obsolete_release_not_sent and final_release
+
+
+def held_test_action(data):
+    kind = None
+    if data["op"] == "guard" and data.get("on") is False:
+        kind = "guard_off"
+    if data["op"] == "walk" and data.get("x") == 0 and data.get("z") == 0:
+        kind = "walk_off"
+    if data["op"] == "dodge":
+        kind = "dodge"
+    return kind
