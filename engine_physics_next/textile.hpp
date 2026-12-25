@@ -253,13 +253,13 @@ struct Cloth
             }
         }
     }
-    template <typename Bucket>
-    void separateBucket(int key, int point, V &position, Bucket bucket)
+    static unsigned bucket(int key)
     {
-        if (point < cols)
-        {
-            return;
-        }
+        return (uint32_t(key) * 2654435761u) >> 19;
+    }
+
+    void separateBucket(int key, V &position)
+    {
         for (int other = head[bucket(key)]; other >= 0; other = next[other])
         {
             if (tag[other] != key)
@@ -283,42 +283,64 @@ struct Cloth
             ++self;
         }
     }
-    // Insert a radius-expanded proxy using a uniform-grid spatial hash. Only unique pairs.
+    // Width .05m exceeds two contact radii: each axis reaches one adjacent cell.
+    static int adjacent(float position, int cell, int stride)
+    {
+        return (position + 8) * 20 - cell < .5f ? -stride : stride;
+    }
+
     void separate()
     {
         std::fill_n(head, 8192, -1);
         for (int i = 0; i < C; ++i)
         {
-            // Bucket width .05m > 2 x contact radius. An interval can cross at most one face.
-            auto quant = [](float x) {
-                return int((x + 8) * 20);
-            };
-            V a = p[i];
-            int key = quant(a.x) + quant(a.y) * 1024 + quant(a.z) * 1048576;
-            auto bucket = [](int k) {
-                return (uint32_t(k) * 2654435761u) >> 19;
-            };
-            auto side = [&](float x) {
-                return (x + 8) * 20 - quant(x) < .5f ? -1 : 1;
-            };
-            const int dx = side(a.x), dy = side(a.y) * 1024, dz = side(a.z) * 1048576;
-            for (int x : {dx, 0})
+            V position = p[i];
+            const int x = int((position.x + 8) * 20);
+            const int y = int((position.y + 8) * 20);
+            const int z = int((position.z + 8) * 20);
+            const int key = x + y * 1024 + z * 1048576;
+            if (i >= cols)
             {
-                for (int y : {dy, 0})
+                const int dx = adjacent(position.x, x, 1);
+                const int dy = adjacent(position.y, y, 1024);
+                const int dz = adjacent(position.z, z, 1048576);
+                // Keep the original x, then y, then z visitation order for equal contacts.
+                for (int cell : {key + dx + dy + dz, key + dx + dy, key + dx + dz, key + dx,
+                                 key + dy + dz, key + dy, key + dz, key})
                 {
-                    for (int z : {dz, 0})
-                    {
-                        separateBucket(key + x + y + z, i, a, bucket);
-                    }
+                    separateBucket(cell, position);
                 }
+                p[i] = position;
             }
-
-            p[i] = a;
+            // Include anchors for later moving vertices; use the original pre-contact cell.
+            const unsigned slot = bucket(key);
             tag[i] = key;
-            next[i] = head[bucket(key)];
-            head[bucket(key)] = i;
+            next[i] = head[slot];
+            head[slot] = i;
         }
     }
+
+    void advanceFabricPoint(int index, float wind, float cut, Water &water)
+    {
+        const V position = p[index];
+        V velocity = (position - old[index]) * .995f;
+        V acceleration{wind - position.z * cut, -g, position.x * cut + 2};
+        if (position.y < .2f)
+        {
+            const int cell = Water::cell(position + V{6.4f, 0, 6.4f});
+            const float depth = water.h[cell] - position.y;
+            if (depth > 0)
+            {
+                water.displace(cell, -velocity.y * .07f);
+                velocity = velocity * .975f;
+                acceleration.y += std::min(19.f, depth * 350);
+                ++waterHits;
+            }
+        }
+        p[index] += velocity + acceleration * (ds * ds);
+        old[index] = position;
+    }
+
     void step(int frame, Water &water)
     {
         float wind = 6 * std::sin(frame * dt * 5),
@@ -327,22 +349,7 @@ struct Cloth
         {
             for (int i = cols; i < C; ++i)
             {
-                V q = p[i], velocity = (q - old[i]) * .995f;
-                V acc{wind - q.z * cut, -g, q.x * cut + 2};
-                if (q.y < .2f)
-                {
-                    int k = Water::cell(q + V{6.4f, 0, 6.4f});
-                    float submerged = water.h[k] - q.y;
-                    if (submerged > 0)
-                    {
-                        water.displace(k, -velocity.y * .07f);
-                        velocity = velocity * .975f;
-                        acc.y += std::min(19.f, submerged * 350);
-                        ++waterHits;
-                    }
-                }
-                p[i] += velocity + acc * (ds * ds);
-                old[i] = q;
+                advanceFabricPoint(i, wind, cut, water);
             }
             // Small-steps XPBD: one solve each substep; accumulated multiplier resets per substep.
             solve();
