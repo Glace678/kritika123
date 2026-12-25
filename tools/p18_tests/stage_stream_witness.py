@@ -168,6 +168,8 @@ def hint_cases(gx, gz):
         (near, (1, 0), True), (near, (-1, 0), False), ((gx - 30, gz), (1, 0), False),
         (near, (1e308, 0), True), (near, (1, 1), False), (near, (tiny, tiny), False),
         (near, (tiny, 0), True), ((gx, gz), (tiny, tiny), True),
+        ((gx + 10, gz), (-tiny, 0), True), ((gx + 10, gz), (-1e308, -1e308), False),
+        ((-1e300, -1e300), (-1e300, 0), False),
     ]
 
 

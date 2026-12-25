@@ -4,6 +4,7 @@
 # 【安全修改指南】核对清点、近门、背门、无目标与多个目标共用同一文件的情况。
 
 from pathlib import Path
+import re
 
 
 def bake(a):
@@ -66,6 +67,9 @@ def command(p):
     q = p.add_parser(
         "stage-stream", help="读回原始普通 XML；从声明的门选择下段预读，不改变移动判断"
     )
+    # argparse otherwise reads a signed exponent such as -1e-9 as an option name.
+    # Match only decimal numbers here; finite positions/headings are still checked by hint().
+    q._negative_number_matcher = re.compile(r"^-(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
     q.add_argument("mode", choices=("inventory", "read", "hint"))
     q.add_argument("--cache", type=Path, required=True)
     q.add_argument("--key")
