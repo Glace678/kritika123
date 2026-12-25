@@ -53,7 +53,9 @@ def elements(parent, ancestry):
 
 
 def restore_declared_peers(root, preserved_labels=()):
-    if not any(node.get("value") is not None and not node.get("type") for node in root.iter()):
+    # Most catalogs either declare all scalar types or use only the schema's fixed field names.
+    candidates = (node for node in root.iter() if node.get("value") is not None and not node.get("type"))
+    if not any(node.tag not in preserved_labels and not len(node) for node in candidates):
         return 0
     origin = ((root.tag, root.get("type", ""), root.get("version", "")),)
     missing = defaultdict(list)
@@ -62,6 +64,8 @@ def restore_declared_peers(root, preserved_labels=()):
             continue
         if any("::" in entry[1] for entry in ancestors):
             missing[(ancestors, node.tag)].append(node)
+    if not missing:
+        return 0
     observations = defaultdict(list)
     conflicts = set()
     for ancestors, node in elements(root, origin):

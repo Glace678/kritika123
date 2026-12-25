@@ -113,6 +113,8 @@ DECIMAL_INTEGER = re.compile(r"[+-]?[0-9]+")
 SIGNED_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.[0-9]+[fF]?|[0-9]+[fF])")
 PAIR_NUMERIC = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?[fF]?)")
 XML_DECLARATION = re.compile(r"^\s*<\?xml\b[^?]*\?>")
+# Only the GoldDropInfo business reader treats one parenthesized decimal as a scalar probability.
+GOLD_DECIMAL = re.compile(r"\([ \t]*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[ \t]*\)")
 VECTOR_ARITY = {"float2": 2, "float3": 3, "int2": 2, **dict.fromkeys(FLOAT4_TYPES, 4)}
 INTEGER_FORMATS = {
     **dict.fromkeys(INT_TYPES, ("i", None)),
@@ -258,6 +260,10 @@ def field_for(child: ET.Element, scope: Context) -> Field:
         legacy = legacy_container(scope, label, kind)
         if legacy is not None:
             return Field(legacy, None)
+        if (label == "Probability" and kind == "double" and scope.parent_tag == "Gold"
+                and scope.parent_type == "Apple::Sdb::ItemDropRuleInfo::GoldDropInfo"):
+            if scalar := GOLD_DECIMAL.fullmatch(value.strip()):
+                value = scalar[1]
         return Field(leaf_kind(label, kind, value, scope), value)
     return Field(container_kind(label, kind, scope.parent_tag), None)
 

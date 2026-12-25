@@ -57,6 +57,38 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_gold_drop_scalar_matches_only_its_declared_owner_and_checked_binary(self):
+        import struct
+        from compile_sbf4 import compile_job
+        def xml(value, tag="Probability", kind="double", owner="Apple::Sdb::ItemDropRuleInfo::GoldDropInfo"):
+            return (f'<root><Gold type="{owner}"><{tag} type="{kind}" value="{value}"/>'
+                    '</Gold></root>').encode()
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "owned.xml", Path(folder) / "compiled.sbf4"
+            for grouped, plain in [("(0.00)", "0.00"), ("( -0.0 )", "-0.0"), ("(1.25e-2)", "1.25e-2")]:
+                source.write_bytes(xml(grouped))
+                self.assertEqual(compile_job((source, target))["status"], "persisted_readback")
+                actual = target.read_bytes()
+                self.assertEqual(actual, compile_xml_bytes(xml(plain)))
+                self.assertEqual(actual[20:28], struct.pack("<d", float(plain)))
+                target.unlink()
+            for sample in (xml("(0.5)", "Rate"), xml("(0.5)", owner="Game::Other"),
+                           xml("(0, 1)"), xml("((0))"), xml("(1.2)lost"), xml("(nan)")):
+                source.write_bytes(sample)
+                self.assertEqual(compile_job((source, target))["status"], "failed")
+                self.assertFalse(target.exists())
+
+    def test_only_reserved_scalars_or_untyped_containers_do_not_start_a_peer_scan(self):
+        from unittest.mock import patch
+        reserved = XML.fromstring('<root><item type="Game::Item"><Id value="stay"/>'
+            '<Rows value="metadata"><nested type="uint32" value="3"/></Rows></item></root>')
+        with patch("sbf4_source_types.elements", side_effect=AssertionError("unexpected peer scan")):
+            self.assertEqual(restore_declared_peers(reserved, {"Id"}), 0)
+        self.assertEqual(reserved[0][0].attrib, {"value": "stay"})
+        unnamed = XML.fromstring('<root><Rows><Count value="4"/></Rows></root>')
+        self.assertEqual(restore_declared_peers(unnamed), 0)
+        self.assertNotIn("type", unnamed[0][0].attrib)
+
     def test_decimal_integer_spelling_preserves_mismatch_and_non_ascii_refusals(self):
         from sbf4_numeric_source import integer_issue
         for spelling, stored in [("00012", 12), ("18446744073709551615", 2**64 - 1),
