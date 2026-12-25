@@ -359,6 +359,31 @@ def as_float(text: str) -> float:
         raise ValueError("Unrecognized float spelling") from None
 
 
+def as_float32(text: str) -> float:
+    """Resolve the original decimal, not an intervening double, at an exact float32 midpoint."""
+    value = as_float(text)
+    magnitude = abs(value)
+    if magnitude <= 16777216.0 and value.is_integer():
+        return value  # All these integers, including signed zero, already fit exactly.
+    if not 0.0 < magnitude < 2.0**128:
+        return value
+    fraction, exponent = math.frexp(magnitude)
+    # In twice the float32 spacing, odd integers are exact halfway points.
+    steps = math.ldexp(fraction, 25) if exponent >= -125 else math.ldexp(magnitude, 150)
+    if not steps.is_integer() or int(steps) % 2 == 0:
+        return value
+    number = text.strip()
+    if number.endswith(("f", "F")):
+        number = number[:-1].rstrip()
+    if not FLOAT_LEAD_RE.fullmatch(number):
+        return value  # The ordinary source audit still refuses ambiguous spellings.
+    authored = Decimal(number)
+    halfway = Decimal.from_float(value)
+    if authored == halfway:
+        return value  # The ordinary pack operation supplies ties-to-even.
+    return math.nextafter(value, math.inf if authored > halfway else -math.inf)
+
+
 def as_int(text: str) -> int:
     value = STRIP_NUMERIC.sub("", text)
     if not value:
@@ -378,9 +403,9 @@ def vector_values(kind: str, value: str) -> tuple:
     match = VEC_RE.match(value)
     if not match:
         if kind in ("float2", "float3") and FLOAT_LEAD_RE.match(STRIP_NUMERIC.sub("", value)):
-            return (as_float(value),) + (0.0,) * (size - 1)
+            return (as_float32(value),) + (0.0,) * (size - 1)
         raise ValueError(f"Unrecognized {kind} vector spelling")
-    parse = as_int if kind == "int2" else as_float
+    parse = as_int if kind == "int2" else as_float32
     return tuple(parse(part) if part is not None else 0.0 for part in match.groups()[:size])
 
 
@@ -396,9 +421,9 @@ def number_field(kind: str, value: str) -> tuple[str, tuple] | None:
     if kind in FLOAT_TYPES:
         match = VEC_RE.match(value)
         if match and match[4] is None:
-            parts = tuple(as_float(part) for part in match.groups() if part is not None)
+            parts = tuple(as_float32(part) for part in match.groups() if part is not None)
             return "f" * len(parts), parts
-        return "f", (as_float(value),)
+        return "f", (as_float32(value),)
     if kind in VECTOR_ARITY:
         fmt = "i" if kind == "int2" else "f"
         return fmt * VECTOR_ARITY[kind], vector_values(kind, value)

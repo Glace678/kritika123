@@ -76,6 +76,34 @@ class CatalogEvidence(unittest.TestCase):
                     path = record["source_field_examples"][0]["source_path"]
                     self.assertEqual(path["steps"][0]["element"], "Scalar")
 
+    def test_float32_midpoint_uses_the_source_decimal_not_a_rounded_double(self):
+        from decimal import Decimal, localcontext
+        import struct
+
+        def document(kind, value):
+            return f'<allm><Weight type="{kind}" value="{value}"/></allm>'.encode()
+
+        with localcontext() as context:
+            context.prec = 220
+            step = Decimal(2) ** -24
+            tie = Decimal(1) + step
+            next_tie = Decimal(1) + 3 * step
+            nudge = Decimal("1e-40")
+            subnormal = Decimal(2) ** -150
+            cases = [(tie + nudge, 0x3f800001), (tie, 0x3f800000), (tie - nudge, 0x3f800000),
+                     (next_tie - nudge, 0x3f800001), (next_tie, 0x3f800002),
+                     (-tie - nudge, 0xbf800001), (-tie + nudge, 0xbf800000),
+                     (subnormal + Decimal("1e-180"), 1), (subnormal, 0)]
+            for value, word in cases:
+                raw = document("float", format(value, "f"))
+                binary = compile_xml_bytes(raw)
+                self.assertEqual(struct.unpack_from("<I", binary, 8)[0], word)
+                verify_bytes(raw, binary, is_action=False)
+            raw = document("float2", f"({tie + nudge}F, {next_tie - nudge})")
+            self.assertEqual(struct.unpack_from("<II", compile_xml_bytes(raw), 8), (0x3f800001, 0x3f800001))
+            wide = document("double", format(tie + nudge, "f"))
+            self.assertEqual(struct.unpack_from("<d", compile_xml_bytes(wide), 8)[0], float(tie))
+
     def test_gold_drop_scalar_matches_only_its_declared_owner_and_checked_binary(self):
         import struct
         from compile_sbf4 import compile_job
