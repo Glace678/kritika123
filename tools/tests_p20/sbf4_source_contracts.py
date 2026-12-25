@@ -57,6 +57,25 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_nonzero_authored_float_cannot_turn_into_an_accepted_zero(self):
+        from compile_sbf4 import compile_job
+        cases = [("float", "1e-48", False), ("double", "-1e-350", False),
+                 ("float3", "(0, -1e-48, 3)", False), ("double", "4.9406564584124654e-324", True),
+                 ("float", "1.401298464324817e-45", True), ("float2", "(-0.0F, 0e+800)", True),
+                 ("float", "1.1", True)]
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "ordinary.xml"
+            for number, (kind, value, accepted) in enumerate(cases):
+                target = Path(folder) / ("issued-" + str(number))
+                source.write_text(f'<allm><Scalar type="{kind}" value="{value}"/></allm>', encoding="utf8")
+                record = compile_job((source, target))
+                self.assertEqual(record["status"] == "persisted_readback", accepted, (kind, value, record))
+                self.assertEqual(target.exists(), accepted)
+                if not accepted:
+                    self.assertEqual(record["source_contract"], {"nonzero_float_rounded_to_zero": 1})
+                    path = record["source_field_examples"][0]["source_path"]
+                    self.assertEqual(path["steps"][0]["element"], "Scalar")
+
     def test_gold_drop_scalar_matches_only_its_declared_owner_and_checked_binary(self):
         import struct
         from compile_sbf4 import compile_job

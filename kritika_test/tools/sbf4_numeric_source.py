@@ -12,9 +12,21 @@ DEC = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 BASE = re.compile(r"[+-]?0(?:[xX][0-9a-fA-F]+|[bB][01]+|[oO][0-7]+)")
 
 
+NONZERO_MANTISSA = re.compile(r"^[+-]?[0.]*[1-9]")
+
+
 def float_text(text):
     number = text[:-1].rstrip(" \t") if text[-1:] in ("f", "F") else text
     return DEC.fullmatch(number) is not None
+
+
+def float_issue(text, stored):
+    if not float_text(text):
+        return "numeric_text_not_fully_consumed"
+    # A wider Python float may itself be zero. Ignore exponent digits in "0e+48".
+    if stored == 0.0 and NONZERO_MANTISSA.match(text):
+        return "nonzero_float_rounded_to_zero"
+    return None
 
 
 def integer_issue(text, stored):
@@ -45,7 +57,7 @@ def numeric_issue(kind, value, actual):
         return integer_issue(text, actual[0])
     if kind in FLOAT_TYPES and len(actual) != 1:
         return "scalar_with_multiple_components"
-    return None if float_text(text) else "numeric_text_not_fully_consumed"
+    return float_issue(text, actual[0])
 
 
 def vector_issue(kind, text, actual):
@@ -58,7 +70,7 @@ def vector_issue(kind, text, actual):
         if kind == "int2":
             issue = integer_issue(word, scalar)
         else:
-            issue = None if float_text(word) else "numeric_text_not_fully_consumed"
+            issue = float_issue(word, scalar)
         if issue:
             return issue
     return None
