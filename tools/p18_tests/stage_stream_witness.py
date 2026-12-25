@@ -36,6 +36,26 @@ def command(args):
     return out.stdout
 
 
+def refuse_damaged_reuse(source, cache):
+    """同源增量不可对损坏的实际缓存报成功，也不能改写上一次的代次指针。"""
+    pointer = (cache / "current.json").read_bytes()
+    generation = cache / json.loads(pointer)["id"]
+    for name in ("pages.bin", "doors.tsv"):
+        target = generation / name
+        original = target.read_bytes()
+        changed = bytes([original[0] ^ 1]) + original[1:]
+        target.write_bytes(changed)
+        try:
+            try:
+                bake.build(source, cache, True)
+            except ValueError:
+                assert (cache / "current.json").read_bytes() == pointer
+            else:
+                raise AssertionError("reported a damaged Stage cache as successfully reused: " + name)
+        finally:
+            target.write_bytes(original)
+
+
 def proof_cache(d):
     src = d / "source"
     fork = d / "fork"
@@ -44,6 +64,7 @@ def proof_cache(d):
     start = time.perf_counter()
     cold = bake.build(fork, cache, False)
     noop = bake.build(fork, cache, True)
+    refuse_damaged_reuse(fork, cache)
     before = marker.stat()
     one = marker.read_bytes()
     if one.count(b"fixture-A") != 1:

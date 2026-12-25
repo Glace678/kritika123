@@ -1,5 +1,9 @@
-"""只读本项目自建的明文 Stage 缓存；CHD 记录存的是经 CRC 的 Zstd 信封，不是游戏的资源格式。"""
+"""【模块职责】读取自建普通关卡缓存；CHD 记录指向带校验信息的 Zstd 信封。
+【上游入口与下游输出】关卡读取和增量编译共用按原始 XML 字节验证的缓存接口。
+【线程模型与不变量】单个读取者持有页文件和映射，打开失败也应立即释放两者。
+【安全修改指南】保留旧代次逐个信封的校验，不能把同路径或修改时间当作相同数据。"""
 
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -22,6 +26,22 @@ ALIGN = 65536
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+ARTIFACTS = ("xml.zdict", "keys.chd", "pages.bin", "doors.tsv")
+
+
+def artifact_digests(folder):
+    result = {}
+    for name in ARTIFACTS:
+        with (folder / name).open("rb") as source:
+            result[name] = hashlib.file_digest(source, "sha256").hexdigest()
+    return result
+
+
+def verify_artifacts(folder, expected):
+    if artifact_digests(folder) != expected:
+        raise ValueError("Stage 缓存的已落盘文件与代次清单不符")
 
 
 def key_for(name):
@@ -48,19 +68,30 @@ class Store:
         if sha(raw) != self.folder.name:
             raise ValueError("缓存代次清单摘要不一致")
         self.meta = json.loads(raw)
-        self.index = chd.Index(self.folder / "keys.chd")
-        self.file = (self.folder / "pages.bin").open("rb")
-        self.dictionary = (self.folder / "xml.zdict").read_bytes()
-        if sha(self.dictionary) != self.meta["dictionary_sha256"]:
-            self.close()
-            raise ValueError("Stage 字典摘要不一致")
-        self.decoder = zs.ZstdDecompressor(
-            dict_data=zs.ZstdCompressionDict(self.dictionary)
-        )
+        with ExitStack() as opened:
+            self.index = opened.enter_context(chd.Index(self.folder / "keys.chd"))
+            self.file = opened.enter_context((self.folder / "pages.bin").open("rb"))
+            self.dictionary = (self.folder / "xml.zdict").read_bytes()
+            if sha(self.dictionary) != self.meta["dictionary_sha256"]:
+                raise ValueError("Stage 字典摘要不一致")
+            self.decoder = zs.ZstdDecompressor(dict_data=zs.ZstdCompressionDict(self.dictionary))
+            self._opened = opened.pop_all()
 
     def close(self):
-        self.file.close()
-        self.index.__exit__(None, None, None)
+        self._opened.close()
+
+    def verify_for_reuse(self):
+        expected = self.meta.get("artifact_sha256")
+        if expected is not None:
+            verify_artifacts(self.folder, expected)
+            return
+        # Older manifests signed each original envelope, the index and the door table separately.
+        if (self.folder / "pages.bin").stat().st_size != self.meta["page_bytes"]:
+            raise ValueError("旧 Stage 缓存页文件长度不符")
+        if sha((self.folder / "doors.tsv").read_bytes()) != self.meta["gate_table_sha256"]:
+            raise ValueError("旧 Stage 门表摘要不一致")
+        for key in self.meta["files"]:
+            self.read(key)
 
     def __enter__(self):
         return self

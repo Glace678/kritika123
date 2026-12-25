@@ -1,4 +1,7 @@
-"""新建独立私有缓存。内容 SHA 判定增量，路径不变不代表字节不变；原文件只读。"""
+"""【模块职责】把机主选定的明文关卡 XML 编成独立缓存，内容未变才增量复用。
+【上游入口与下游输出】stage-cache-bake 写入门表、索引和压缩页，再原子切换当前代次。
+【线程模型与不变量】只允许一个写者，先核对已有代次实际数据，不改选定的原始资源。
+【安全修改指南】改增量判断要覆盖同大小改写、损坏缓存以及回到先前代次。"""
 
 from contextlib import contextmanager
 import hashlib
@@ -9,7 +12,9 @@ import tempfile
 import time
 import zstandard as zs
 from . import p18_stage_index as domain
-from .p18_stage_store import ALIGN, ENVELOPE, FMT, MAX, Store, chd, crc32c, key_for, sha
+from .p18_stage_store import (
+    ALIGN, ENVELOPE, FMT, MAX, Store, artifact_digests, chd, crc32c, key_for, sha, verify_artifacts,
+)
 
 MARKER = "P18_STAGE_CACHE"
 
@@ -95,12 +100,7 @@ def one(key, source, old, codec):
     return env, {**facts, "schema": domain.inspect(raw)}, False
 
 
-def write_all(folder, files, old):
-    zdict = old.dictionary if old else dictionary(files)
-    (folder / "xml.zdict").write_bytes(zdict)
-    codec = zs.ZstdCompressor(
-        level=5, dict_data=zs.ZstdCompressionDict(zdict), write_content_size=True
-    )
+def write_pages(folder, files, old, codec):
     records = []
     metadata = {}
     group = None
@@ -122,23 +122,22 @@ def write_all(folder, files, old):
             off = pack.tell()
             pack.write(data)
             comp += len(data)
-            records.append(
-                (
-                    key,
-                    chd.Record(
-                        off,
-                        len(data),
-                        len(data),
-                        0,
-                        chd.STORED,
-                        chd.WITH_CRC,
-                        crc32c(data),
-                    ),
-                )
-            )
+            size = len(data)
+            row = chd.Record(off, size, size, 0, chd.STORED, chd.WITH_CRC, crc32c(data))
+            records.append((key, row))
             metadata[key] = item
             rebuilt += int(not hit)
             reused += int(hit)
+    return records, metadata, offsets, comp, padding, rebuilt, reused
+
+
+def write_all(folder, files, old):
+    zdict = old.dictionary if old else dictionary(files)
+    (folder / "xml.zdict").write_bytes(zdict)
+    codec = zs.ZstdCompressor(
+        level=5, dict_data=zs.ZstdCompressionDict(zdict), write_content_size=True
+    )
+    records, metadata, offsets, comp, padding, rebuilt, reused = write_pages(folder, files, old, codec)
     idx = chd.build(records, 1, folder / "keys.chd")
     result = {
         "format": FMT,
@@ -155,6 +154,7 @@ def write_all(folder, files, old):
     (folder / "doors.tsv").write_bytes(gates)
     result["gate_table_sha256"] = sha(gates)
     result["gate_table_rows"] = gates.count(b"\n") - 1
+    result["artifact_sha256"] = artifact_digests(folder)
     return result, rebuilt, reused
 
 
@@ -173,6 +173,7 @@ def publish(root, files, old):
         if target.exists():
             if (target / "manifest.json").read_bytes() != raw:
                 raise ValueError("旧代次身份冲突")
+            verify_artifacts(target, meta["artifact_sha256"])
         else:
             g.rename(target)
         head = t / "current.json"
@@ -194,6 +195,8 @@ def build(source, output, incremental):
             raise ValueError("已有独立缓存；需要 --incremental")
         old = Store(output) if exists else None
         try:
+            if old:
+                old.verify_for_reuse()
             prior = old.meta["files"] if old else {}
             equal = files.keys() == prior.keys() and all(
                 all(prior[k][f] == v for f, v in data.items())
