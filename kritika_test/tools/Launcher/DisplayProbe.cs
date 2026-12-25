@@ -1,4 +1,4 @@
-﻿// 【模块职责】内存、刷新率与帧目标选择。
+// 【模块职责】内存、刷新率与帧目标选择。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -128,33 +128,15 @@ internal static partial class P9Adapter
         {
             NativeMethods.DEVMODE current = new NativeMethods.DEVMODE();
             current.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
-            if (NativeMethods.EnumDisplaySettings(null, -1, ref current))
+            if (!NativeMethods.EnumDisplaySettings(null, -1, ref current))
             {
-                if (current.dmDisplayFrequency >= 30 && current.dmDisplayFrequency <= 360)
-                {
-                    return NormalizeRefreshHz(current.dmDisplayFrequency);
-                }
-
-                int curW = current.dmPelsWidth;
-                int curH = current.dmPelsHeight;
-                int best = 0;
-                NativeMethods.DEVMODE probe = new NativeMethods.DEVMODE();
-                probe.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
-                for (int modeIndex = 0; NativeMethods.EnumDisplaySettings(null, modeIndex, ref probe);
-                     modeIndex++)
-                {
-                    if (probe.dmBitsPerPel == 32 && probe.dmPelsWidth == curW && probe.dmPelsHeight == curH &&
-                        probe.dmDisplayFrequency >= 30 && probe.dmDisplayFrequency <= 360 &&
-                        probe.dmDisplayFrequency > best)
-                    {
-                        best = probe.dmDisplayFrequency;
-                    }
-                }
-                if (best >= 30)
-                {
-                    return NormalizeRefreshHz(best);
-                }
+                return 0;
             }
+            if (current.dmDisplayFrequency >= 30 && current.dmDisplayFrequency <= 360)
+            {
+                return NormalizeRefreshHz(current.dmDisplayFrequency);
+            }
+            return HighestDisplayHz(current.dmPelsWidth, current.dmPelsHeight);
         }
         catch
         {
@@ -162,6 +144,23 @@ internal static partial class P9Adapter
         }
         return 0;
     }
+    private static int HighestDisplayHz(int width, int height)
+    {
+        int highest = 0;
+        var mode = new NativeMethods.DEVMODE();
+        mode.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
+        for (int index = 0; NativeMethods.EnumDisplaySettings(null, index, ref mode); index++)
+        {
+            int hz = mode.dmDisplayFrequency;
+            if (mode.dmBitsPerPel == 32 && mode.dmPelsWidth == width && mode.dmPelsHeight == height &&
+                hz >= 30 && hz <= 360 && hz > highest)
+            {
+                highest = hz;
+            }
+        }
+        return highest == 0 ? 0 : NormalizeRefreshHz(highest);
+    }
+
     internal static int HarmonicDivisor(int displayHz, int maxCap)
     {
         if (displayHz <= 0)

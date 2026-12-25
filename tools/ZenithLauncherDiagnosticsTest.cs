@@ -118,6 +118,14 @@ internal static class ZenithLauncherDiagnosticsTest
 
     private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--unicode-report")
+        {
+            Check(Program.ReportText("微软雅黑 / 细体") == "微软雅黑 / 细体");
+            Check(Program.ReportText("Book \"A\"") == "Book \\u0022A\\u0022");
+            Check(Program.ReportText("甲\\乙\n丙") == "甲\\u005c乙\\u000a丙");
+            Console.WriteLine("PASS localized diagnostic strings and JSON escapes");
+            return;
+        }
         if (args.Length == 2 && args[0] == "--player-settings-merge")
         {
             MergeSettings(args[1]);

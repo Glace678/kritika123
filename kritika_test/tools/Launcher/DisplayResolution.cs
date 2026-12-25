@@ -1,4 +1,4 @@
-﻿// 【模块职责】屏幕尺寸及安全分辨率配置恢复。
+// 【模块职责】屏幕尺寸及安全分辨率配置恢复。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -71,16 +71,16 @@ internal static partial class Program
             dm.dmSize = (short)Marshal.SizeOf(typeof(NativeMethods.DEVMODE));
             for (int modeIdx = 0; NativeMethods.EnumDisplaySettings(null, modeIdx, ref dm); modeIdx++)
             {
-                if (dm.dmBitsPerPel == 32 && dm.dmPelsWidth >= 640 && dm.dmPelsHeight >= 480 &&
-                    dm.dmPelsWidth <= logicalWorkW && dm.dmPelsHeight <= logicalWorkH)
+                if (dm.dmBitsPerPel != 32 || dm.dmPelsWidth < 640 || dm.dmPelsHeight < 480 ||
+                    dm.dmPelsWidth > logicalWorkW || dm.dmPelsHeight > logicalWorkH)
                 {
-                    long area = (long)dm.dmPelsWidth * (long)dm.dmPelsHeight;
-                    long bestArea = (long)bestW * (long)bestH;
-                    if (area > bestArea)
-                    {
-                        bestW = dm.dmPelsWidth;
-                        bestH = dm.dmPelsHeight;
-                    }
+                    continue;
+                }
+                long area = (long)dm.dmPelsWidth * dm.dmPelsHeight;
+                if (area > (long)bestW * bestH)
+                {
+                    bestW = dm.dmPelsWidth;
+                    bestH = dm.dmPelsHeight;
                 }
             }
         }

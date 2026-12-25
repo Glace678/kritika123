@@ -1,4 +1,4 @@
-﻿// 【模块职责】兼容性与 P6 健康检查。
+// 【模块职责】兼容性与 P6 健康检查。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -174,6 +174,37 @@ internal static partial class Program
     private static string JsonBool(bool value)
     {
         return value ? "true" : "false";
+    }
+
+    // 系统字体名称按原文写入 JSON，不把非英语桌面的名称静默清空。
+    internal static string ReportText(string value)
+    {
+        return Regex.Replace(value, @"[\x00-\x1f""\\]", match =>
+            "\\u" + ((int)match.Value[0]).ToString("x4", CultureInfo.InvariantCulture));
+    }
+
+    // 诊断只创建新回执。目标已有旧报告或其他文件时返回约定的失败码，不覆盖。
+    private static int WriteNewDiagnostic(string path, string json, int status)
+    {
+        try
+        {
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            {
+                writer.Write(json);
+            }
+            return status;
+        }
+        catch (IOException)
+        {
+            Console.Error.WriteLine("诊断报告未写入，请选择新的可写文件。");
+            return 9;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine("没有写入诊断报告的权限。");
+            return 9;
+        }
     }
 
     private static string JsonStrings(IEnumerable<string> values)

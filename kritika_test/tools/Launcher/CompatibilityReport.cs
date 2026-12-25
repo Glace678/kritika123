@@ -1,4 +1,4 @@
-﻿// 【模块职责】检查 PE 子系统、兼容模式和远端目标。
+// 【模块职责】检查 PE 子系统、兼容模式和远端目标。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -81,6 +81,19 @@ internal static partial class Program
         }
     }
 
+    private static string ServerGcDescription(bool localJava, bool zgc, bool eco)
+    {
+        if (!localJava)
+        {
+            return "remote_server_only";
+        }
+        if (eco)
+        {
+            return "SerialGC";
+        }
+        return zgc ? "ZGC" : "G1GC_Win7_Win8_Safe";
+    }
+
     private static int RunCompatReport(string root, LaunchOptions flags)
     {
         int maj, min, bld;
@@ -89,29 +102,7 @@ internal static partial class Program
         bool localJavaOk = NativeMethods.SupportsLocalBundledJava();
         bool zgcOk = NativeMethods.SupportsZgcOnWindows();
         bool ecoServer = P9Adapter.Eco(flags.Profile);
-        string selectedGc;
-        if (!localJavaOk)
-        {
-            selectedGc = "remote_server_only";
-        }
-        else
-        {
-            if (ecoServer)
-            {
-                selectedGc = "SerialGC";
-            }
-            else
-            {
-                if (zgcOk)
-                {
-                    selectedGc = "ZGC";
-                }
-                else
-                {
-                    selectedGc = "G1GC_Win7_Win8_Safe";
-                }
-            }
-        };
+        string selectedGc = ServerGcDescription(localJavaOk, zgcOk, ecoServer);
         string serBin = Path.Combine(root, @"ser\runtime\bin");
         bool ucrtBundled = File.Exists(Path.Combine(serBin, "ucrtbase.dll")) &&
                            File.Exists(Path.Combine(serBin, "vcruntime140.dll"));
@@ -127,7 +118,6 @@ internal static partial class Program
             uiFontName = uiFont.Name;
         }
 
-        uiFontName = Regex.Replace(uiFontName, "[^A-Za-z0-9 _.-]", "");
 
         string json =
             "{\r\n" +
@@ -144,15 +134,14 @@ internal static partial class Program
                     "  \"win10_flip_upgrade_supported\": {16},\r\n" +
                     "  \"remote_server_configured\": \"{17}\"\r\n",
                 NativeMethods.OsFriendlyName(), maj, min, bld, JsonBool(is64), Environment.Version.ToString(),
-                P9Adapter.MemoryMiB(), uiFontName,
+                P9Adapter.MemoryMiB(), ReportText(uiFontName),
                 JsonBool(jfzrPe.StartsWith("x86_subsys_5.", StringComparison.Ordinal) ||
                          jfzrPe.StartsWith("x86_subsys_4.", StringComparison.Ordinal)),
                 JsonBool(clientDllsBundled), jfzrPe, JsonBool(localJavaOk), javaPe, JsonBool(ucrtBundled),
                 JsonBool(zgcOk), selectedGc, JsonBool(NativeMethods.SupportsWin10FlipUpgrade()),
-                string.IsNullOrEmpty(flags.RemoteServer) ? "local" : flags.RemoteServer) +
+                string.IsNullOrEmpty(flags.RemoteServer) ? "local" : ReportText(flags.RemoteServer)) +
             "}\r\n";
-        File.WriteAllText(flags.CompatReportOut, json, new UTF8Encoding(false));
-        return 0;
+        return WriteNewDiagnostic(flags.CompatReportOut, json, 0);
     }
 
     private static string PromptRemoteServerHost(string currentHost, bool legacyOsNotice)

@@ -1,4 +1,4 @@
-﻿// 【模块职责】校验和应用原版选项。
+// 【模块职责】校验和应用原版选项。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -28,73 +28,85 @@ internal sealed partial class ProfileSettings
         HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (XmlElement child in Elements(option))
         {
-            string type = child.GetAttribute("type");
-            string val = child.GetAttribute("value");
             if (!seen.Add(child.Name) || child.HasChildNodes || child.Attributes.Count != 2)
             {
                 throw new FormatException("重复或无效的 Option 值。");
             }
 
-            if (child.Name == "EnableOffScreenEffect")
-            {
-                if (type != "bool" || !OneOf(val, "true", "false"))
-                {
-                    throw new FormatException("Option 布尔值无效：" + child.Name);
-                }
+            ValidateOptionValue(child);
+        }
+    }
 
-                continue;
-            }
-            string expected = "uint32";
-            int min = 0, max = 1, value;
-            switch (child.Name)
+    private static void ValidateOptionValue(XmlElement child)
+    {
+        string type = child.GetAttribute("type");
+        string val = child.GetAttribute("value");
+        if (child.Name == "EnableOffScreenEffect")
+        {
+            if (type != "bool" || !OneOf(val, "true", "false"))
             {
-            case "ForegroundMaxFrameRate":
-                min = 20;
-                max = 360;
-                expected = "float";
-                break;
-            case "BackgroundMaxFrameRate":
-                min = 10;
-                max = 60;
-                expected = "float";
-                break;
-            case "RenderingDistance":
-                min = 100;
-                max = 1000;
-                expected = "float";
-                break;
-            case "StarFilterQuality":
-            case "BloomQuality":
-                max = 3;
-                expected = "int32";
-                break;
-            case "LightMapQuality":
-                max = 3;
-                break;
-            case "ObjectQuantity":
-            case "EffectPerformance":
-            case "TextureSize":
-                max = 2;
-                break;
-            case "FXAAEnable":
-            case "ShadowRendering":
-            case "BlurEffect":
-            case "RefreshRateLock":
-            case "BackGlowEffect":
-            case "DofEffect":
-            case "DynamicLight":
-            case "ClimateEffect":
-            case "BillboardRendering":
-                break;
-            default:
-                throw new FormatException("未批准的 Option 节点：" + child.Name);
+                throw new FormatException("Option 布尔值无效：" + child.Name);
             }
-            if (type != expected ||
-                !int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out value) || value < min ||
-                value > max)
-            {
-                throw new FormatException("Option 类型或取值超界：" + child.Name);
-            }
+            return;
+        }
+        int min, max, value;
+        string expected;
+        OptionRange(child.Name, out expected, out min, out max);
+        if (type != expected ||
+            !int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out value) || value < min ||
+            value > max)
+        {
+            throw new FormatException("Option 类型或取值超界：" + child.Name);
+        }
+    }
+
+    private static void OptionRange(string name, out string expected, out int min, out int max)
+    {
+        expected = "uint32";
+        min = 0;
+        max = 1;
+        switch (name)
+        {
+        case "ForegroundMaxFrameRate":
+            min = 20;
+            max = 360;
+            expected = "float";
+            break;
+        case "BackgroundMaxFrameRate":
+            min = 10;
+            max = 60;
+            expected = "float";
+            break;
+        case "RenderingDistance":
+            min = 100;
+            max = 1000;
+            expected = "float";
+            break;
+        case "StarFilterQuality":
+        case "BloomQuality":
+            max = 3;
+            expected = "int32";
+            break;
+        case "LightMapQuality":
+            max = 3;
+            break;
+        case "ObjectQuantity":
+        case "EffectPerformance":
+        case "TextureSize":
+            max = 2;
+            break;
+        case "FXAAEnable":
+        case "ShadowRendering":
+        case "BlurEffect":
+        case "RefreshRateLock":
+        case "BackGlowEffect":
+        case "DofEffect":
+        case "DynamicLight":
+        case "ClimateEffect":
+        case "BillboardRendering":
+            break;
+        default:
+            throw new FormatException("未批准的 Option 节点：" + name);
         }
     }
 

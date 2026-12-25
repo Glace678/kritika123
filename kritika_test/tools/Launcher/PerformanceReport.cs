@@ -1,4 +1,4 @@
-﻿// 【模块职责】收集性能诊断与预热路径。
+// 【模块职责】收集性能诊断与预热路径。
 // 【上游入口与下游输出】按 Program 和 LaunchOptions 读取本机配置，通过档位设定及 Windows 接口启动客户端。
 // 【线程模型与不变量】区分启动窗口与后台温控/预热线程；保持默认档位和进程退出清理。
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
@@ -69,8 +69,7 @@ internal static partial class Program
                 JsonStrings(validP9), JsonStrings(invalidP9), JsonBool(capabilities.MemoryPriority), flipPref) +
             "}\r\n";
 
-        File.WriteAllText(flags.PerfDiagnoseOut, json, new UTF8Encoding(false));
-        return invalidP9.Count == 0 ? 0 : 9;
+        return WriteNewDiagnostic(flags.PerfDiagnoseOut, json, invalidP9.Count == 0 ? 0 : 9);
     }
 
     private sealed class DiagnosticCapabilities
@@ -156,26 +155,30 @@ internal static partial class Program
 
     private static int CountWarmupPaths(string root)
     {
-        bool warmupListPresent = File.Exists(Path.Combine(root, "p9_warmup_paths.txt"));
-        int warmupCount = 0;
-        if (warmupListPresent)
+        string path = Path.Combine(root, "p9_warmup_paths.txt");
+        if (!File.Exists(path))
         {
-            try
+            return 0;
+        }
+        int warmupCount = 0;
+        try
+        {
+            foreach (string line in File.ReadLines(path))
             {
-                foreach (string line in File.ReadLines(Path.Combine(root, "p9_warmup_paths.txt")))
+                if (!string.IsNullOrWhiteSpace(line))
                 {
-                    if (!string.IsNullOrWhiteSpace(line))
-                    {
-                        warmupCount++;
-                    }
+                    warmupCount++;
                 }
             }
-            catch
-            {
-                FallbackJournal.Observe(FallbackKind.Capability);
-            }
         }
-
+        catch (IOException)
+        {
+            FallbackJournal.Observe(FallbackKind.Capability);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            FallbackJournal.Observe(FallbackKind.Capability);
+        }
         return warmupCount;
     }
 }
