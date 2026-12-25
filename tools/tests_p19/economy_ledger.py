@@ -2,11 +2,37 @@
 # 【输入】完全自建的观测格点和奖金额；不用原作明表或玩家账户。
 # 【输出】一年逐日验守恒和非负余额。CPI 可升可降，不用钳位伪造合格。
 # 【边界】不能把这个输入的物价或结果称为原版 365 日门禁实测。
+from html.parser import HTMLParser
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p18_economy_ledger import BASKET, reconcile, simulate, service_cost
+
+
+class Chart(HTMLParser):
+    def handle_starttag(self, tag, attributes):
+        if tag == "polyline":
+            self.points = [tuple(map(float, pair.split(","))) for pair in dict(attributes)["points"].split()]
+
+
+def check_full_chart():
+    from common.p18_economy_page import write_page
+
+    native = dict(level=70, grade="LEGENDARY", step=7, common=100, equip=220, enhance=10)
+    with TemporaryDirectory() as directory:
+        for count in (365, 730):
+            rows = [dict(day=i, quest=0, drops=1, vendor=0, fees=0, trades=0, closing=10, cpi=100 + i % 5)
+                    for i in range(1, count + 1)]
+            proof = dict(native=native, scenario="reference", outside_12pct_days=0, last=rows[-1])
+            path = Path(directory) / f"{count}.html"
+            write_page(path, proof, rows)
+            html = path.read_text("utf8")
+            chart = Chart()
+            chart.feed(html)
+            assert len(chart.points) == count and chart.points[0][0] == 20 and chart.points[-1][0] == 680
+            assert f"第 {count} 日" in html and f"{count} 日合成市场" in html
 
 
 def check_actor_count():
@@ -29,6 +55,7 @@ def check_actor_count():
 
 def main():
     check_actor_count()
+    check_full_chart()
     row = {"enhance": 90.3, "dismantle": 17.2}
     assert [service_cost(x, row, 0, 35) for x in (0, 17, 18, 90, 91, 108, 109)] == [
         0, 0, 18, 18, 91, 91, 109
