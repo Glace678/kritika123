@@ -8,6 +8,7 @@
 #include "bus.hpp"
 #include "hoa16.hpp"
 #include "p18_acoustic_bus.hpp"
+#include <memory>
 #include <optional>
 #include <new>
 
@@ -23,7 +24,7 @@ using Registrar = void (*)(ReadPcm);
 #endif
 std::optional<Mixer> bus;
 std::optional<Hoa16> hoa;
-std::optional<zenith::acoustic18::RoomBus> acoustic;
+std::unique_ptr<zenith::acoustic18::RoomBus> acoustic;
 Registrar attached{};
 Mode selected = Mode::pass;
 
@@ -227,11 +228,14 @@ extern "C" int P18_SOUND_ABI kz_p18_mesh(const double *xyz, unsigned vertices, c
   if (!bus || attached || selected != Mode::source) {
     return 0;
   }
-  acoustic.emplace();
-  if (!acoustic->geometry(xyz, vertices, faces, triangles)) {
-    acoustic.reset();
+  // Keep the live room and its filter/delay history until the proposed mesh is complete.
+  // Mesh replacement is a control operation, never an allocation in the PCM callback.
+  auto next = std::unique_ptr<zenith::acoustic18::RoomBus>(
+      new (std::nothrow) zenith::acoustic18::RoomBus{});
+  if (!next || !next->geometry(xyz, vertices, faces, triangles)) {
     return 0;
   }
+  acoustic = std::move(next);
   return 1;
 }
 extern "C" int P18_SOUND_ABI kz_p18_scene(const double *source, const double *ear, double yaw,

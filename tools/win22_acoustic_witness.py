@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from common.p18_acoustic_lab import Native, SR, teaching, wav_bytes
+from common.p18_acoustic_lab import Native, SR, positions, teaching, wall, wav_bytes
 
 
 def spectrum(samples):
@@ -18,6 +18,55 @@ def spectrum(samples):
     window = np.hanning(len(mono))
     coeff = np.abs(np.fft.rfft(mono * window))
     return [float(coeff[round(hz * len(mono) / SR)]) for hz in (80, 900, 6000)]
+
+
+def reject_collinear_edit(native):
+    try:
+        native.geometry([(0, 0, 0), (1, 0, 0), (2, 0, 0)], [(0, 1, 2, 0, 1)])
+    except ValueError as error:
+        if str(error) != "native indexed scene rejected":
+            raise
+        return
+    raise ValueError("collinear editor face unexpectedly accepted")
+
+
+def room_edit_reference(native, rejected_edit):
+    if not native.start(1, SR):
+        raise ValueError("ordinary isolated mono start failed")
+    try:
+        native.geometry(*wall("stone"))
+        native.scene(*positions("stone"))
+        if not native.strength(0.75):
+            raise ValueError("acoustic intensity rejected")
+        # Calibration pulses carry a filter/echo tail across the editor's room update.
+        pulse = np.zeros(1920, dtype="f4")
+        pulse[::113] = 0.32
+        native.blocks(pulse)
+        previous = native.facts()
+        if rejected_edit:
+            reject_collinear_edit(native)
+        if native.facts() != previous:
+            raise ValueError("rejected room edit modified the active physical scene")
+        tail, events = native.blocks(np.zeros(1920, dtype="f4"))
+        finished = native.facts()
+        native.geometry(*wall("open"))
+        replacement = native.scene(*positions("open"))
+        if not previous["blocked"] or replacement["blocked"] or replacement["haptic_frame"]:
+            raise ValueError("valid room replacement failed to start a fresh open room")
+        return tail, events, finished
+    finally:
+        native.stop()
+
+
+def check_room_edit(native):
+    control, events, facts = room_edit_reference(native, False)
+    revised, other_events, other_facts = room_edit_reference(native, True)
+    if not np.any(control) or not np.array_equal(control, revised):
+        raise ValueError("rejected room edit changed the continuing PCM tail")
+    if other_events != events or other_facts != facts:
+        raise ValueError("rejected room edit changed haptics or the physical room")
+    return {"frames": len(control), "channels": 2, "identical_haptic_events": len(events),
+            "tail_sha256": hashlib.sha256(control.tobytes()).hexdigest()}
 
 
 def render(build, output):
@@ -59,6 +108,7 @@ def render(build, output):
         channels=2,
         boundary="software WAV, not physical speakers or actuators",
         cases=cases,
+        rejected_edit_preserves_live_room=check_room_edit(native),
     )
     (output / "spatial.json").write_text(json.dumps(receipt, indent=2), encoding="utf8")
     print({k: (v["geometry"]["blocked"], v["band_to_open"]) for k, v in cases.items()})
