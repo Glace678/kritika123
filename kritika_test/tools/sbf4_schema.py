@@ -245,9 +245,20 @@ def sbf4_hash(name: str) -> int:
     return value
 
 
+VERSION_PAIR = re.compile(r"\(\s*([+-]?[0-9]+)\s*,\s*([+-]?[0-9]+)\s*\)")
+
+
 def version(text: str | None) -> tuple[int, int]:
-    match = VEC_RE.match(text) if text else None
-    return (int(match[1]), int(match[2])) if match else (0, 0)
+    if text is None:
+        return 0, 0
+    # A container stores exactly two unsigned 32-bit words. Never discard a component.
+    match = VERSION_PAIR.fullmatch(text.strip())
+    if not match:
+        raise ValueError("Container version requires exactly two integer components")
+    major, minor = (int(part, 10) for part in match.groups())
+    if not (0 <= major <= 0xFFFFFFFF and 0 <= minor <= 0xFFFFFFFF):
+        raise ValueError("Container version outside unsigned 32-bit range")
+    return major, minor
 
 
 def field_for(child: ET.Element, scope: Context) -> Field:

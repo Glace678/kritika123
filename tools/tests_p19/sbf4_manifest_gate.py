@@ -101,6 +101,51 @@ class FullXmlGate(unittest.TestCase):
         self.assertNotEqual(proof.returncode, 0)
         self.assertIn("integer_truncated_or_wrapped", json.loads(proof.stdout)["errors"][0])
 
+    def test_no_source_manifest_can_never_be_present_in_an_active_overlay(self):
+        (self.source / "normal.xml").write_bytes(b"<root><v type='int' value='2'/></root>")
+        self.assertEqual(self.compile().returncode, 0)
+        (self.output / "DBList.xml").write_bytes(b"<old-catalog/>")
+        checked = self.verify()
+        self.assertNotEqual(checked.returncode, 0, "accepted an extra catalog index in the overlay")
+        self.assertEqual(json.loads(checked.stdout)["errors"], ["unexpected overlay XML: DBList.xml"])
+        (self.source / "DBList.xml").write_bytes(b"<actual-catalog/>")
+        checked = self.verify()
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertEqual(json.loads(checked.stdout)["errors"], ["plain XML must remain active: DBList.xml"])
+        (self.output / "DBList.xml").unlink()
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_container_versions_never_default_or_discard_explicit_components(self):
+        import struct
+        from compile_sbf4 import compile_job, compile_xml_bytes
+        from sbf4_roundtrip_verify import verify_bytes
+
+        def xml(version):
+            attr = "" if version is None else f' version="{version}"'
+            return f'<r><group type="Game::Row"{attr}><v type="uint32" value="8"/></group></r>'.encode()
+
+        for spelling, words in [(None, (0, 0)), ("( +001 , 0002 )", (1, 2)), ("(4294967295,0)", (2**32 - 1, 0))]:
+            raw = xml(spelling)
+            binary = compile_xml_bytes(raw)
+            self.assertEqual(struct.unpack_from("<II", binary, 12), words)
+            canonical = xml("(%d,%d)" % words)
+            self.assertEqual(binary, compile_xml_bytes(canonical))
+            verify_bytes(raw, binary, is_action=False)
+        source = self.source / "version.xml"
+        rejected = ("", "2", "1.2", "(1,2,3)", "(1,2,)", "(,2)", "(1,num)", "(-1,2)", "(4294967296,2)")
+        group = {"element": "group", "child_index": 1}
+        for index, spelling in enumerate(rejected):
+            output = self.root / f"issued-{index}.xml"
+            with self.subTest(spelling=spelling):
+                raw = xml(spelling)
+                source.write_bytes(raw)
+                record = compile_job((source, output))
+                self.assertEqual(record["status"], "failed", "invalid explicit container version was published")
+                self.assertEqual(record["source_field_location"]["steps"], [group])
+                self.assertFalse(output.exists())
+                with self.assertRaises(ValueError):
+                    verify_bytes(raw, compile_xml_bytes(xml("(0,0)")), is_action=False)
+
     def test_bad_plain_manifest_cannot_count_as_checked(self):
         manifest = self.source / "DBList.xml"
         manifest.write_bytes(b"<Database>")

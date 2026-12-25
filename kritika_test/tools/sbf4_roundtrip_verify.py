@@ -161,7 +161,8 @@ def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int
         matches = slot.offsets[occurrence] == offset and slot.children[occurrence] == child
     else:
         # The action collision-shape contract indexes the very same Radius twice.
-        matches = slot.offsets[occurrence:end] == (offset,) * copies and slot.children[occurrence:end] == (child,) * copies
+        matches = (slot.offsets[occurrence:end] == (offset,) * copies
+                   and slot.children[occurrence:end] == (child,) * copies)
     if not matches:
         raise InvalidSbf4(f"wrong data cursor or child index at payload byte {offset}")
     consumed[key] = end
@@ -270,14 +271,15 @@ def verify_tree(source: Path, output: Path) -> dict:
         relative = path.relative_to(source)
         directory = relative.parts[0] if len(relative.parts) > 1 else "."
         entry = report["directories"].setdefault(directory, {"verified": 0, "plain_xml": 0, "files": []})
+        expected.add(relative)
         if must_keep_xml(relative):
             check_plain(path, relative, output, report, entry)
             continue
-        expected.add(relative)
         check_compiled(path, relative, output, report, entry)
     for path in xml_paths(output):
-        if path.relative_to(output) not in expected and not must_keep_xml(path.relative_to(output)):
-            report["errors"].append(f"unexpected overlay XML: {path.relative_to(output).as_posix()}")
+        relative = path.relative_to(output)
+        if relative not in expected:
+            report["errors"].append(f"unexpected overlay XML: {relative.as_posix()}")
     return report
 
 
