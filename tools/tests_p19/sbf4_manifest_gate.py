@@ -3,6 +3,7 @@
 # 【不变量】原 XML 不修改，失败不发布目录，合法索引保留为明文。
 # 【运行】python tools/tests_p19/sbf4_manifest_gate.py；不依赖商业资源。
 from pathlib import Path
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -35,6 +36,46 @@ class FullXmlGate(unittest.TestCase):
             [sys.executable, TOOLS / "sbf4_roundtrip_verify.py", self.source, self.output],
             capture_output=True, text=True, encoding="utf-8"
         )
+
+    def test_negative_batch_still_identifies_every_consumed_source(self):
+        import compile_sbf4 as compiler
+
+        sources = {"DBList.xml": b"<root/>", "波.xml": b"<root><v type='uint32' value='-1'/></root>"}
+        for name, contents in sources.items():
+            (self.source / name).write_bytes(contents)
+        receipt = self.root / "negative.json"
+        self.assertNotEqual(compiler.run_batch(self.source, self.output, 1, True, receipt), 0)
+        fields = sorted((name, len(raw), sha256(raw).hexdigest()) for name, raw in sources.items())
+        canonical = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode("utf8")
+        proof = json.loads(receipt.read_bytes())
+        self.assertFalse(proof["published_complete_overlay"])
+        tree = proof["consumed_source_tree"]
+        expected = sha256(canonical).hexdigest()
+        self.assertEqual((tree["files"], tree["unreadable"], tree["sha256"]), (2, 0, expected))
+        self.assertFalse(self.output.exists())
+
+    def test_unreadable_source_has_no_full_tree_fingerprint(self):
+        import compile_sbf4 as compiler
+
+        manifest = self.source / "DBList.xml"
+        manifest.write_bytes(b"<root/>")
+        (self.source / "ordinary.xml").write_bytes(b"<root><v type='int' value='1'/></root>")
+        receipt = self.root / "unreadable.json"
+        original = Path.read_bytes
+
+        def read(path):
+            if path == manifest:
+                raise OSError("isolated unavailable source")
+            return original(path)
+
+        with patch.object(Path, "read_bytes", read):
+            self.assertNotEqual(compiler.run_batch(self.source, self.output, 1, True, receipt), 0)
+        proof = json.loads(receipt.read_bytes())
+        failed = [row["path"] for row in proof["entries"] if row["status"] == "failed"]
+        self.assertEqual(failed, [manifest.name])
+        tree = proof["consumed_source_tree"]
+        self.assertEqual((tree["files"], tree["unreadable"], tree["sha256"]), (2, 1, None))
+        self.assertFalse(self.output.exists())
 
     def test_empty_input_never_publishes_or_verifies(self):
         self.assertNotEqual(self.compile().returncode, 0)

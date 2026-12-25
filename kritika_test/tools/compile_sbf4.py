@@ -177,6 +177,19 @@ def plain_receipt(src, root):
     return row
 
 
+def consumed_source_tree(rows):
+    """Identify bytes actually processed, not an instantaneous snapshot of a live directory."""
+    fields = [(row["path"], row["source_bytes"], row["source_sha256"])
+              for row in rows if "source_sha256" in row]
+    missing = len(rows) - len(fields)
+    digest = None
+    if not missing:
+        canonical = json.dumps(sorted(fields), ensure_ascii=False, separators=(",", ":"))
+        digest = sha256(canonical.encode("utf8")).hexdigest()
+    return {"format": "relative-path,source-bytes,source-sha256/v1",
+            "files": len(rows), "unreadable": missing, "sha256": digest}
+
+
 def save_batch_receipt(path, rows, published, final_errors=()):
     if path is None:
         return
@@ -185,6 +198,7 @@ def save_batch_receipt(path, rows, published, final_errors=()):
         "schema": "sbf4-persisted-batch-v1",
         "scope": "Reopened flushed staging file; independent typed readback; not a power-loss or cold-disk proof.",
         "published_complete_overlay": published,
+        "consumed_source_tree": consumed_source_tree(rows),
         "counts": dict(totals),
         "entries": sorted(rows, key=lambda row: row["path"]),
     }
