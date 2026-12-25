@@ -1,4 +1,7 @@
-"""单轮 Phase 18 文件/拓扑/像素见证；不将 568 普通 XML 冒称为 568 个地图体。"""
+# 【模块职责】验证普通关卡 XML 的逐字节回读、拓扑提示和独立纹理流程。
+# 【上游入口与下游输出】隔离缓存与普通 JDK 命令行 → 来源、目标、字节与几何证据。
+# 【线程模型与不变量】两端读取同一门表；不修改玩家状态，不将 XML 数冒称为地图体数。
+# 【安全修改指南】预热测试应保留近门、远门、方向尺度、完整目标元组与真实读取字节。
 
 import argparse
 import hashlib
@@ -19,7 +22,7 @@ from common import (
     p18_stage_index as domain,
     p18_color_mip as color,
 )
-from common.p18_stage_store import Store, sha
+from common.p18_stage_store import ENVELOPE, Store, sha
 from kritika_client_toolkit.fast_streaming import chd_hash
 from PIL import Image, ImageChops, ImageStat
 
@@ -58,57 +61,60 @@ def proof_cache(d):
         and marker.stat().st_mtime_ns == before.st_mtime_ns
     )
     with Store(cache) as store:
-        observed = domain.inventory(store.meta)
-        stock_total = 0
-        combined = hashlib.sha256()
-        case_count = 0
-        begin = time.perf_counter()
-        for k, (orig, _) in sorted(bake.entries(src).items()):
-            data = store.read(k)
-            raw = orig.read_bytes()
-            if data != raw:
-                raise ValueError("original bytes differ: " + k)
-            combined.update(k.encode() + b"\0" + hashlib.sha256(data).digest())
-            stock_total += len(raw)
-            case_count += 1
-        paired_s = time.perf_counter() - begin
-        grouped = store.meta["aligned_offsets"]
-        assert all(o % 65536 == 0 for o in grouped)
-        reps = []
-        acc = 0
-        for k in sorted(store.meta["files"]):
-            from common.p18_stage_store import ENVELOPE
-
-            reps.append(store.blob(k)[ENVELOPE.size :])
-        tick = time.perf_counter()
-        for blob in reps:
-            acc += len(store.decoder.decompress(blob))
-        decode_s = time.perf_counter() - tick
-        facts = {
-            "crc_backend": str(chd_hash.backend),
-            "crc_standard": hex(chd_hash.crc32c(b"123456789")),
-            "canonical_key_count": len(store.meta["files"]),
-            "source_inputs": case_count,
-            "original_bytes_exact": stock_total,
-            "original_corpus_sha256": combined.hexdigest(),
-            "checked_source_and_cache_seconds": paired_s,
-            "dictionary_bytes": len(store.dictionary),
-            "pure_decode_bytes": acc,
-            "pure_decoder_MB_s": acc / decode_s / 1e6,
-            "index_proof": store.meta["index"],
-            "group_offsets_aligned": len(grouped),
-            "private_gate_table_rows": store.meta["gate_table_rows"],
-            "raw_page_ratio": dirty["raw_bytes"] / dirty["page_bytes"],
-            "payload_ratio": dirty["raw_bytes"] / dirty["payload_bytes"],
-            "padding": store.meta["padding"],
-            "inventory_including_one_synthetic_fixture": observed,
-        }
+        facts = readback_facts(store, src, dirty)
     return {
         "cold": cold,
         "noop": noop,
         "changed_same_mtime_and_size": dirty,
         "readback": facts,
         "total_seconds": time.perf_counter() - start,
+    }
+
+
+def readback_facts(store, src, dirty):
+    observed = domain.inventory(store.meta)
+    lists = (row["schema"] for row in store.meta["files"].values())
+    declared = sum(len(schema["entries"]) for schema in lists if schema["type"] == "StageList")
+    assert observed["stage_list_entries"] == declared, "inventory omitted a declared stage list"
+    stock_total = 0
+    combined = hashlib.sha256()
+    case_count = 0
+    begin = time.perf_counter()
+    for k, (orig, _) in sorted(bake.entries(src).items()):
+        data = store.read(k)
+        raw = orig.read_bytes()
+        if data != raw:
+            raise ValueError("original bytes differ: " + k)
+        combined.update(k.encode() + b"\0" + hashlib.sha256(data).digest())
+        stock_total += len(raw)
+        case_count += 1
+    paired_s = time.perf_counter() - begin
+    grouped = store.meta["aligned_offsets"]
+    assert all(o % 65536 == 0 for o in grouped)
+    reps = [store.blob(key)[ENVELOPE.size :] for key in sorted(store.meta["files"])]
+    acc = 0
+    tick = time.perf_counter()
+    for blob in reps:
+        acc += len(store.decoder.decompress(blob))
+    decode_s = time.perf_counter() - tick
+    return {
+        "crc_backend": str(chd_hash.backend),
+        "crc_standard": hex(chd_hash.crc32c(b"123456789")),
+        "canonical_key_count": len(store.meta["files"]),
+        "source_inputs": case_count,
+        "original_bytes_exact": stock_total,
+        "original_corpus_sha256": combined.hexdigest(),
+        "checked_source_and_cache_seconds": paired_s,
+        "dictionary_bytes": len(store.dictionary),
+        "pure_decode_bytes": acc,
+        "pure_decoder_MB_s": acc / decode_s / 1e6,
+        "index_proof": store.meta["index"],
+        "group_offsets_aligned": len(grouped),
+        "private_gate_table_rows": store.meta["gate_table_rows"],
+        "raw_page_ratio": dirty["raw_bytes"] / dirty["page_bytes"],
+        "payload_ratio": dirty["raw_bytes"] / dirty["payload_bytes"],
+        "padding": store.meta["padding"],
+        "inventory_including_one_synthetic_fixture": observed,
     }
 
 
@@ -126,86 +132,56 @@ def source_gate(s):
     return chosen, list(points[chosen])[0], len(cross), len(local)
 
 
+def run_hint(d, java, store, gate, position, velocity):
+    x, z = position
+    dx, dz = velocity
+    py = domain.hint(store.meta, *gate, x, z, dx, dz)
+    classes = os.pathsep.join(map(str, (d / "server.jar", TOOLS.parent.parent / "server/app/lib/*")))
+    native = command([
+        java, "-XX:ActiveProcessorCount=2", "-cp", classes, "org.jfzr.physics.StagePreloadHintService",
+        store.folder / "doors.tsv", store.meta["gate_table_sha256"], *gate, x, z, dx, dz,
+    ]).splitlines()
+    cli = command([
+        sys.executable, TOOLS / "kritika_ctl.py", "stage-stream", "hint", "--cache", d / "cache",
+        "--stage", gate[0], "--sector", gate[1], "--gate", gate[2],
+        "--position", x, z, "--velocity", dx, dz,
+    ])
+    observed = json.loads(cli)
+    targets = set()
+    for dest in py["declared_destinations"]:
+        name = (dest["stage"], dest["sector"], dest["gate"])
+        targets.update((*name, key, path) for key in dest["stage_xml"] for path in dest["map_refs"])
+    assert {tuple(row.split("\t")) for row in native[1:]} == targets
+    assert ("eligible=true" in native[0]) == py["eligible"] == observed["eligible"]
+    assert -1.0 <= observed["heading_dot"] == py["heading_dot"] <= 1.0
+    return {
+        "distance": py["distance_source_units"], "heading": py["heading_dot"],
+        "eligible": py["eligible"], "exact_target_tuples": len(targets),
+        "bytes_really_warmed": observed["warmed_bytes"],
+    }
+
+
+def hint_cases(gx, gz):
+    tiny = math.ulp(0.0)
+    near = (gx - 10, gz)
+    return [
+        (near, (1, 0), True), (near, (-1, 0), False), ((gx - 30, gz), (1, 0), False),
+        (near, (1e308, 0), True), (near, (1, 1), False), (near, (tiny, tiny), False),
+        (near, (tiny, 0), True), ((gx, gz), (tiny, tiny), True),
+    ]
+
+
 def hints(d, java):
-    with Store(d / "cache") as s:
-        gate, pos, cross, local = source_gate(s)
-        gx, gz = pos
-        rows = []
-        for x, z, dx, dz in [
-            (gx - 10, gz, 1, 0),
-            (gx - 10, gz, -1, 0),
-            (gx - 30, gz, 1, 0),
-            (gx - 10, gz, 1e308, 0),
-        ]:
-            py = domain.hint(s.meta, *gate, x, z, dx, dz)
-            assert math.isfinite(py["heading_dot"])
-            args = [
-                java,
-                "-XX:ActiveProcessorCount=2",
-                "-cp",
-                os.pathsep.join(
-                    [
-                        str(d / "server.jar"),
-                        str(TOOLS.parent.parent / "server/app/lib/*"),
-                    ]
-                ),
-                "org.jfzr.physics.StagePreloadHintService",
-                s.folder / "doors.tsv",
-                s.meta["gate_table_sha256"],
-                *gate,
-                x,
-                z,
-                dx,
-                dz,
-            ]
-            actual = command(args).splitlines()
-            want = {
-                (p["stage"], p["sector"], p["gate"], k, m)
-                for p in py["declared_destinations"]
-                for k in p["stage_xml"]
-                for m in p["map_refs"]
-            }
-            got = {tuple(x.split("\t")) for x in actual[1:]}
-            assert got == want and (("eligible=true" in actual[0]) == py["eligible"])
-            cli = [
-                sys.executable,
-                TOOLS / "kritika_ctl.py",
-                "stage-stream",
-                "hint",
-                "--cache",
-                d / "cache",
-                "--stage",
-                gate[0],
-                "--sector",
-                gate[1],
-                "--gate",
-                gate[2],
-                "--position",
-                x,
-                z,
-                "--velocity",
-                dx,
-                dz,
-            ]
-            obs = json.loads(command(cli))
-            rows.append(
-                {
-                    "distance": py["distance_source_units"],
-                    "heading": py["heading_dot"],
-                    "eligible": py["eligible"],
-                    "exact_target_tuples": len(got),
-                    "bytes_really_warmed": obs["warmed_bytes"],
-                }
-            )
-        assert [v["eligible"] for v in rows] == [True, False, False, True]
+    with Store(d / "cache") as store:
+        gate, pos, cross, local = source_gate(store)
+        checks = hint_cases(*pos)
+        rows = [run_hint(d, java, store, gate, pos, vector) for pos, vector, _ in checks]
+        assert [row["eligible"] for row in rows] == [want for _, _, want in checks], rows
+        assert abs(rows[4]["heading"] - rows[5]["heading"]) < 1e-15
         return {
-            "source_gate": gate,
-            "source_position": pos,
-            "cross_stage_sources": cross,
-            "same_stage_source_count": local,
-            "java_and_python": rows,
-            "movement_authority": False,
-            "map_bodies": 0,
+            "source_gate": gate, "source_position": pos, "cross_stage_sources": cross,
+            "same_stage_source_count": local, "java_and_python": rows,
+            "movement_authority": False, "map_bodies": 0,
         }
 
 

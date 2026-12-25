@@ -1,4 +1,7 @@
-"""原始 Stage 明文缓存的统一 CLI：预读不是授权走位；缺失地图体不加载、也不伪造。"""
+# 【模块职责】统一提供关卡缓存的生成、读取、清点和只读预热建议。
+# 【上游入口与下游输出】命令行输入 → 缓存统计、实际读取字节和已声明的资源引用。
+# 【线程模型与不变量】只读查询不改变地图、角色走位或授权，不重复预读同一文件。
+# 【安全修改指南】核对清点、近门、背门、无目标与多个目标共用同一文件的情况。
 
 from pathlib import Path
 
@@ -28,14 +31,9 @@ def query(a):
         if not all((a.stage, a.sector, a.gate)):
             raise ValueError("提示需要 --stage、--sector、--gate")
         ans = hint(s.meta, a.stage, a.sector, a.gate, *a.position, *a.velocity)
-        seen = set()
-        n = 0
-        for dest in ans["declared_destinations"]:
-            for k in dest["stage_xml"]:
-                if k not in seen:
-                    n += len(s.read(k))
-                    seen.add(k)
-        return {**ans, "warmed_xml": len(seen), "warmed_bytes": n}
+        warmed = dict.fromkeys(key for dest in ans["declared_destinations"] for key in dest["stage_xml"])
+        size = sum(len(s.read(key)) for key in warmed)
+        return {**ans, "warmed_xml": len(warmed), "warmed_bytes": size}
 
 
 def color_run(a):

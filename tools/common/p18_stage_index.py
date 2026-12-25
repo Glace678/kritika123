@@ -57,11 +57,14 @@ def inspect_stage(stage):
                 gates.append([sector_id, value(gate, "Id"), *position])
     links = []
     for edge in stage.findall("WarpGateLinkInfos/item"):
-        ends = [[value(gate, tag) for tag in ("StageId", "SectorId", "WarpGateId")]
-                for gate in edge.findall("Warpgates/item")]
+        ends = [gate_identity(gate) for gate in edge.findall("Warpgates/item")]
         if len(ends) >= 2 and all(all(end) for end in ends):
             links.append(ends)
     return {"id": value(stage, "Id"), "sectors": sectors, "gates": gates, "links": links}
+
+
+def gate_identity(gate):
+    return [value(gate, tag) for tag in ("StageId", "SectorId", "WarpGateId")]
 
 
 def stage_entries(meta):
@@ -125,11 +128,7 @@ def unit_vector(x, z):
 def heading_dot(dx, dz, vx, vz, distance):
     if not distance:
         return 1.0
-    denominator = hypot(dx, dz) * distance
-    numerator = dx * vx + dz * vz
-    if denominator and isfinite(denominator) and isfinite(numerator):
-        return numerator / denominator
-    # Both inputs are finite. Scale each vector before taking an otherwise unrepresentable product.
+    # Normalize first: a finite product can still round away an entire component near zero.
     ux, uz = unit_vector(dx, dz)
     gx, gz = unit_vector(vx, vz)
     return max(-1.0, min(1.0, ux * gx + uz * gz))
@@ -158,7 +157,7 @@ def hint(meta, stage, sector, gate, x, z, dx, dz):
 
 def inventory(meta):
     kinds = Counter()
-    paths = []
+    listed_paths = 0
     sectors = gates = links = definitions = 0
     maps = set()
     ids = set()
@@ -166,7 +165,7 @@ def inventory(meta):
         x = entry["schema"]
         kinds[x["type"]] += 1
         if x["type"] == "StageList":
-            paths = x["entries"]
+            listed_paths += len(x["entries"])
         for s in x.get("stages", []):
             definitions += 1
             ids.add(s["id"])
@@ -178,13 +177,20 @@ def inventory(meta):
         "root_types": dict(kinds),
         "stage_definition_rows": definitions,
         "distinct_stage_ids": len(ids),
-        "stage_list_entries": len(paths),
+        "stage_list_entries": listed_paths,
         "distinct_sector_map_ref_strings": len(maps),
         "sector_rows": sectors,
         "gate_positions": gates,
         "declared_link_groups": links,
         "map_bodies_loaded": 0,
     }
+
+
+def destination_files(targets, files, refs):
+    for stage, sector, gate in sorted(targets):
+        for key in sorted(files.get(stage, ())):
+            for path in sorted(refs.get((stage, sector), ())):
+                yield stage, sector, gate, key, path
 
 
 def gate_lines(meta):
@@ -195,10 +201,8 @@ def gate_lines(meta):
         if len(coords) != 1:
             continue
         x, z = next(iter(coords))
-        for sid, sec, tid in sorted(targets):
-            for key in sorted(files.get(sid, set())):
-                for path in sorted(refs.get((sid, sec), set())):
-                    fields = (*source, repr(x), repr(z), sid, sec, tid, key, path)
-                    if any(any(c in v for c in "\r\n\t") for v in fields):
-                        raise ValueError("表字段不能包括行列分隔符")
-                    yield "\t".join(fields)
+        for destination in destination_files(targets, files, refs):
+            fields = (*source, repr(x), repr(z), *destination)
+            if any(any(c in value for c in "\r\n\t") for value in fields):
+                raise ValueError("表字段不能包括行列分隔符")
+            yield "\t".join(fields)
