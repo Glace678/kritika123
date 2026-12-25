@@ -212,6 +212,11 @@ def shortcut_ownership(page, origin):
         room_after_ticks(page, origin)
         page.keyboard.press("Control+ArrowRight")
         page.keyboard.press("Control+Space")
+        hud = page.locator("#perf-hud")
+        before_hud = hud.get_attribute("data-level")
+        for chord in ("Control+F9", "Shift+F9"):
+            page.keyboard.press(chord)
+        stayed_at_level = hud.get_attribute("data-level") == before_hud
         stable = stopped_in_owner(page, origin)
         shortcut_ops = operations.copy()
         operations.clear()
@@ -221,7 +226,8 @@ def shortcut_ownership(page, origin):
         page.keyboard.up("ArrowRight")
         page.keyboard.up("Control")
         stopped = stopped_in_owner(page, origin)
-        return dict(browser_chords_preserved=not shortcut_ops, room_still_after_chords=stable,
+        return dict(browser_chords_preserved=not shortcut_ops, modified_f9_not_owned=stayed_at_level,
+                    room_still_after_chords=stable,
                     owned_release_with_modifier=stopped and operations == ["walk", "walk"])
     finally:
         page.remove_listener("request", record)

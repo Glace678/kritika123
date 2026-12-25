@@ -366,7 +366,8 @@ class PerformanceHud {
     by("perf-export-json").onclick = () => saveReport(this.frozen, "json");
     by("perf-export-csv").onclick = () => saveReport(this.frozen, "csv");
     document.addEventListener("keydown", (e) => {
-      if (e.code === "F9" && !e.repeat) {
+      const reserved = e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+      if (e.code === "F9" && !e.repeat && !reserved) {
         e.preventDefault();
         this.set((this.level + 1) % 4);
       }

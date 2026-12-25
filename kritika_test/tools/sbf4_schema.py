@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from decimal import Decimal
 from functools import lru_cache
 import math
 import re
 import xml.etree.ElementTree as ET
+from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
 from sbf4_source_types import restore_declared_peers
 
 SBF4_MAGIC = 0x000FE126
@@ -102,15 +102,10 @@ NARROW_STRING_FIELDS = {
     ("Apple::Client::Audio::FmodMusicParameter", "Name"),
 }
 
-FLOAT_LEAD_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 VEC_RE = re.compile(
     r"^\s*\(\s*([^,]+)\s*,\s*([^,)]+)(?:\s*,\s*([^,)]+))?(?:\s*,\s*([^,)]+))?\s*,?\s*\)\s*$"
 )
-STRIP_NUMERIC = re.compile(r"[\u202a-\u202e\ufeff\s]+")
-DECIMAL_INTEGER = re.compile(r"[+-]?[0-9]+")
 # Old source also writes exact integral literals with a float suffix (e.g., 5f).
-# Keep malformed tokens and base-prefixed literals out of Decimal's grammar.
-SIGNED_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.[0-9]+[fF]?|[0-9]+[fF])")
 PAIR_NUMERIC = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?[fF]?)")
 XML_DECLARATION = re.compile(r"^\s*<\?xml\b[^?]*\?>")
 # Only the GoldDropInfo business reader treats one parenthesized decimal as a scalar probability.
@@ -342,60 +337,6 @@ def bool_field_type(kind: str, value: str) -> str:
 
 def mirror_radius(element: ET.Element, scope: Context) -> bool:
     return scope.parent_type == "Apple::CollisionShape" and sum(c.tag == "Radius" for c in element) == 1
-
-
-def as_float(text: str) -> float:
-    value = STRIP_NUMERIC.sub("", text)
-    if not value:
-        return 0.0
-    if value.endswith(("f", "F")) and len(value) > 1 and (value[-2].isdigit() or value[-2] == "."):
-        value = value[:-1]
-    try:
-        return float(value)
-    except ValueError:
-        match = FLOAT_LEAD_RE.match(value)
-        if match:
-            return float(match[0])
-        raise ValueError("Unrecognized float spelling") from None
-
-
-def as_float32(text: str) -> float:
-    """Resolve the original decimal, not an intervening double, at an exact float32 midpoint."""
-    value = as_float(text)
-    magnitude = abs(value)
-    if magnitude <= 16777216.0 and value.is_integer():
-        return value  # All these integers, including signed zero, already fit exactly.
-    if not 0.0 < magnitude < 2.0**128:
-        return value
-    fraction, exponent = math.frexp(magnitude)
-    # In twice the float32 spacing, odd integers are exact halfway points.
-    steps = math.ldexp(fraction, 25) if exponent >= -125 else math.ldexp(magnitude, 150)
-    if not steps.is_integer() or int(steps) % 2 == 0:
-        return value
-    number = text.strip()
-    if number.endswith(("f", "F")):
-        number = number[:-1].rstrip()
-    if not FLOAT_LEAD_RE.fullmatch(number):
-        return value  # The ordinary source audit still refuses ambiguous spellings.
-    authored = Decimal(number)
-    halfway = Decimal.from_float(value)
-    if authored == halfway:
-        return value  # The ordinary pack operation supplies ties-to-even.
-    return math.nextafter(value, math.inf if authored > halfway else -math.inf)
-
-
-def as_int(text: str) -> int:
-    value = STRIP_NUMERIC.sub("", text)
-    if not value:
-        return 0
-    if DECIMAL_INTEGER.fullmatch(value):
-        return int(value, 10)
-    if SIGNED_DECIMAL.fullmatch(value):
-        return int(Decimal(value.rstrip("fF")))
-    try:
-        return int(value, 0)
-    except ValueError:
-        raise ValueError("Unrecognized integer spelling") from None
 
 
 def vector_values(kind: str, value: str) -> tuple:

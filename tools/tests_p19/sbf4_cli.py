@@ -1,7 +1,7 @@
-# 【职责】通过真实的单文件/批处理 CLI 检查 SBF4 写入行为。
-# 【入口】python tools/tests_p19/sbf4_cli.py；不读取或分发商业游戏文件。
-# 【覆盖】窄串、动作类型、失败写入、保护原 XML 及不支持的 Win11 文件。
-# 【边界】仅检验自建最小样本，不代表三份原作 XML 已被真机验证。
+# 【职责】通过实际单文件和批量入口验证自有 SBF4 的字节持久化。
+# 【上下游】只创建测试 XML，读取发布文件与独立结构回执；不读取或再分发商业内容。
+# 【不变量】不能表示的数不发表，也不能盖掉历史输出。
+# 【修改指南】数值变化同时比规范写法的完整字节、独立数值及原子失败。
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
@@ -21,6 +21,29 @@ SAMPLE = b"""<root><entry type="Apple::Sdb::ActionInfo::State">
 def cli(*args, success=True):
     run = subprocess.run([sys.executable, COMPILER, *args], capture_output=True)
     assert (run.returncode == 0) == success, (run.stdout, run.stderr)
+
+
+def exact_scientific_integers(root):
+    raw = root / "exact.xml"
+    out = root / "exact.bin"
+    form = "<x><v type='{}' value='{}'/></x>"
+    for kind, spelling, canonical, fmt in (
+        ("int", "25e1", "250", "i"), ("int64", "-.25E2F", "-25", "q"),
+        ("uint64", "184467440737095516150E-1", "18446744073709551615", "Q"),
+        ("int64", "-922337203685477580800e-2", "-9223372036854775808", "q"),
+    ):
+        raw.write_text(form.format(kind, canonical), encoding="ascii")
+        cli(raw, out)
+        ordinary = out.read_bytes()
+        raw.write_text(form.format(kind, spelling), encoding="ascii")
+        cli(raw, out)
+        assert out.read_bytes() == ordinary and struct.unpack_from("<" + fmt, ordinary, 8) == (int(canonical),)
+    original = out.read_bytes()
+    for kind, bad in (("int", "3e-2"), ("uint16", "65536e0"), ("uint64", "-1e0"),
+                      ("int64", "1e99999999"), ("int64", "1e-99999999"), ("int", "1e2?")):
+        raw.write_text(form.format(kind, bad), encoding="ascii")
+        cli(raw, out, success=False)
+        assert out.read_bytes() == original
 
 
 def verify(root):
@@ -107,6 +130,7 @@ def rejected_bytes_do_not_change_after_worker_returns(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))
     print("SBF4 rejected revision and corrected persisted readback are bound to their own actual bytes")
