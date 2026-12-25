@@ -49,7 +49,13 @@ class Cursor:
         return chunk
 
     def read(self, shape: Struct) -> tuple:
-        return shape.unpack(self.take(shape.size))
+        start = self.offset
+        end = start + shape.size
+        if end > self.end:
+            raise InvalidSbf4(f"byte range outside section at {start}")
+        fields = shape.unpack_from(self.data, start)
+        self.offset = end
+        return fields
 
     def word(self) -> int:
         return self.read(U32)[0]
@@ -116,6 +122,8 @@ def read_slot(cursor: Cursor, payload_end: int) -> tuple[int, Slot]:
 
 
 def vector_words(cursor: Cursor, count: int) -> tuple[int, ...]:
+    if count == 1:
+        return cursor.read(U32)
     return tuple(item[0] for item in U32.iter_unpack(cursor.take(count * U32.size)))
 
 
@@ -149,7 +157,12 @@ def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int
     if slot is None or occurrence + copies > len(slot.offsets):
         raise InvalidSbf4(f"missing index occurrence at payload byte {offset}")
     end = occurrence + copies
-    if slot.offsets[occurrence:end] != (offset,) * copies or slot.children[occurrence:end] != (child,) * copies:
+    if copies == 1:
+        matches = slot.offsets[occurrence] == offset and slot.children[occurrence] == child
+    else:
+        # The action collision-shape contract indexes the very same Radius twice.
+        matches = slot.offsets[occurrence:end] == (offset,) * copies and slot.children[occurrence:end] == (child,) * copies
+    if not matches:
         raise InvalidSbf4(f"wrong data cursor or child index at payload byte {offset}")
     consumed[key] = end
 
@@ -172,13 +185,18 @@ def check_child(
     check_tree(element, scope.inside(element.tag, kind), index.children[pointer], payload, review)
 
 
+@lru_cache(maxsize=32)
+def numeric_shape(fmt: str) -> Struct:
+    return Struct("<" + fmt)
+
+
 def check_leaf(cursor: Cursor, kind: str, value: str, review) -> str | None:
     numeric = number_field(kind, value)
     if numeric is None:
         check_string(cursor, kind, value)
         return
     fmt, values = numeric
-    shape = Struct("<" + fmt)
+    shape = numeric_shape(fmt)
     actual = cursor.read(shape)
     if not finite_values(values) or not finite_values(actual):
         raise InvalidSbf4(f"nonfinite number ending at byte {cursor.offset}")
@@ -188,7 +206,8 @@ def check_leaf(cursor: Cursor, kind: str, value: str, review) -> str | None:
         if issue:
             review[issue] += 1
     expect = shape.unpack(shape.pack(*values))
-    if actual != expect or zero_signs(actual) != zero_signs(expect):
+    has_float_zero = fmt[-1] in "fd" and 0.0 in actual
+    if actual != expect or (has_float_zero and zero_signs(actual) != zero_signs(expect)):
         raise InvalidSbf4(f"numeric value differs at byte {cursor.offset - shape.size}")
     return issue
 

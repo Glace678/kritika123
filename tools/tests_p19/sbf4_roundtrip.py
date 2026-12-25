@@ -47,6 +47,18 @@ def check_corruption():
         compile_xml_bytes(b"<x><v type='float' value='nan'/></x>"), "accepted a nonfinite scalar")
 
 
+def check_signed_zero_and_repeated_fields():
+    xml = b"<x><v type='double' value='-0.0'/><v type='double' value='0.0'/></x>"
+    binary = compile_xml_bytes(xml, is_action=True)
+    verify_bytes(xml, binary, is_action=True)
+    expect_invalid(xml.replace(b"-0.0", b"0.0"), binary, "accepted wrong zero sign")
+    expect_invalid(xml.replace(b"-0.0", b"-1.0"), binary, "accepted wrong first repeated value")
+    expect_invalid(xml.replace(b"value='0.0'", b"value='1.0'"), binary, "accepted wrong last repeated value")
+    # Radius is intentionally indexed twice by the action collision-shape contract.
+    action = compile_xml_bytes(ACTION, is_action=True)
+    expect_invalid(ACTION.replace(b"Radius", b"Other"), action, "accepted wrong mirrored field")
+
+
 def full_cli(source: Path, output: Path):
     return subprocess.run(
         [sys.executable, str(TOOLS / "compile_sbf4.py"), "--batch", "--all-xml", "--jobs", "1", source, output],
@@ -77,6 +89,7 @@ def check_batch(work: Path):
 
 if __name__ == "__main__":
     check_corruption()
+    check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:
         check_batch(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")
