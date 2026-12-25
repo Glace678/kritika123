@@ -287,27 +287,56 @@ async function begin() {
     }
   }
 }
-function tapButton(node, down, up) {
-  const active = new Map();
-  node.addEventListener("pointerdown", (e) => {
-    if (!room) {
+function buttonKeys(node, start, finish) {
+  const heldKeys = new Set();
+  const id = (code) => "button:" + (node.id || node.dataset.walk) + ":" + code;
+  node.addEventListener("keydown", (e) => {
+    if (!room || e.altKey || e.ctrlKey || e.metaKey || !["Space", "Enter"].includes(e.code)) {
       return;
     }
     e.preventDefault();
-    node.setPointerCapture(e.pointerId);
-    active.set(e.pointerId, epoch);
-    down(e.pointerId);
+    if (!e.repeat && !heldKeys.has(e.code)) {
+      heldKeys.add(e.code);
+      start(id(e.code));
+    }
   });
-  function finish(e) {
-    const lesson = active.get(e.pointerId);
-    active.delete(e.pointerId);
+  node.addEventListener("keyup", (e) => {
+    if (heldKeys.delete(e.code)) {
+      e.preventDefault();
+      finish(id(e.code));
+    }
+  });
+  node.addEventListener("blur", () => {
+    for (const code of heldKeys) {
+      finish(id(code));
+    }
+    heldKeys.clear();
+  });
+}
+function tapButton(node, down, up) {
+  const owners = new Map();
+  function start(id) {
+    owners.set(id, epoch);
+    down(id);
+  }
+  function finish(id) {
+    const lesson = owners.get(id);
+    owners.delete(id);
     if (lesson === epoch) {
-      up(e.pointerId);
+      up(id);
     }
   }
-  node.addEventListener("pointerup", finish);
-  node.addEventListener("pointercancel", finish);
-  node.addEventListener("lostpointercapture", finish);
+  node.addEventListener("pointerdown", (e) => {
+    if (room) {
+      e.preventDefault();
+      node.setPointerCapture(e.pointerId);
+      start(e.pointerId);
+    }
+  });
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    node.addEventListener(event, (e) => finish(e.pointerId));
+  }
+  buttonKeys(node, start, finish);
 }
 function manual() {
   for (const node of document.querySelectorAll("[data-walk]")) {
@@ -344,6 +373,9 @@ function keyboard(e, isDown) {
   const ownedRelease = !isDown && (held.has(code) || (code === "KeyG" && guardSources.has("keyboard")));
   if (editing && !ownedRelease) {
     return;
+  }
+  if (code === "Space" && e.target.closest?.("button,summary,a[href],[role=button]")) {
+    return; // the focused control owns its keyboard activation, not the room's counter action
   }
   const movement = arrows[code];
   if (!movement && !["KeyG", "KeyQ", "KeyE", "Space"].includes(code)) {

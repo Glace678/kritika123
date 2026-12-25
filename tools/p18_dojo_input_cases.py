@@ -1,0 +1,196 @@
+"""【职责】现有原生浏览器道场回归的输入用例，没有独立测试入口。
+【上下游】以正常键鼠、画面状态和 Java 房间坐标交叉核查；不改写控制请求。
+【不变量】不同按键、指针和房间各自负责相应的按下、释放。
+【修改指南】保留焦点转移、指针取消、交替房间与独立时间轴断言。
+"""
+from time import monotonic
+
+
+def numeric(page, label, condition):
+    until = monotonic() + 3.5
+    while monotonic() < until:
+        value = page.locator("#arena").get_attribute(label)
+        if value is not None and condition(float(value)):
+            return
+        page.wait_for_timeout(40)
+    raise ValueError("published canvas attribute did not reach its expected value: " + label)
+
+
+def room_after_ticks(page, origin, ticks=5):
+    def view():
+        reply = page.request.get(origin + "/zenith/sparring/state")
+        assert reply.ok
+        return reply.json()["room"]
+
+    first = view()
+    target = first["tick"] + ticks
+    deadline = monotonic() + 3
+    while monotonic() < deadline:
+        page.wait_for_timeout(35)
+        room = view()
+        if room["tick"] >= target:
+            return room
+    raise ValueError("Java practice clock did not reach the requested observation tick")
+
+
+def input_sources(page, origin):
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator('#arena[data-level="10"][data-mode="STOCK_OBSERVE"]').wait_for()
+    page.keyboard.down("g")
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    button = page.locator("#guard")
+    button.hover()
+    page.mouse.down()
+    page.mouse.up()
+    key_survived = room_after_ticks(page, origin)["player_guard"]
+    page.keyboard.up("g")
+    page.locator('#arena[data-player-guard="false"]').wait_for()
+    page.mouse.down()
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    page.keyboard.down("g")
+    page.keyboard.up("g")
+    pointer_survived = room_after_ticks(page, origin)["player_guard"]
+    page.mouse.up()
+    page.locator('#arena[data-player-guard="false"]').wait_for()
+    page.locator("#begin").focus()
+    page.keyboard.down("g")
+    page.locator('#arena[data-player-guard="true"]').wait_for()
+    page.locator("#level").focus()
+    page.keyboard.up("g")
+    guard_released = not room_after_ticks(page, origin)["player_guard"]
+    page.locator("#begin").focus()
+    start = room_after_ticks(page, origin)["player_position"][0]
+    page.keyboard.down("d")
+    numeric(page, "data-player-x", lambda x: x > start + 0.1)
+    page.locator("#level").focus()
+    page.keyboard.up("d")
+    first = room_after_ticks(page, origin)["player_position"][0]
+    second = room_after_ticks(page, origin)["player_position"][0]
+    return dict(key_survived_pointer_up=key_survived, pointer_survived_key_up=pointer_survived,
+                guard_released_in_form=guard_released, walk_stopped_in_form=first == second,
+                authoritative_x_after_release=[first, second])
+
+
+def stopped_in_owner(page, origin):
+    first = room_after_ticks(page, origin)["player_position"]
+    second = room_after_ticks(page, origin)["player_position"]
+    return first == second
+
+
+def mixed_digital_directions(page, origin, walks):
+    page.keyboard.down("ArrowLeft")
+    room_after_ticks(page, origin)
+    page.keyboard.down("a")
+    page.keyboard.down("ArrowRight")
+    balanced = stopped_in_owner(page, origin)
+    page.keyboard.up("ArrowLeft")
+    page.keyboard.up("a")
+    room_after_ticks(page, origin)
+    page.keyboard.up("ArrowRight")
+    room_after_ticks(page, origin)
+    return balanced, walks.copy()
+
+
+
+def movement_ownership(page, origin):
+    """Use real browser down/up and real owner positions; observe, never replace, control replies."""
+    endpoint = origin + "/zenith/sparring/control"
+    walks = []
+
+    def observe(route):
+        data = route.request.post_data_json
+        if data["op"] == "walk":
+            walks.append([data["x"], data["z"]])
+        route.continue_()
+
+    def fresh_lesson(trigger):
+        with page.expect_response(lambda reply: reply.url == endpoint
+                                  and reply.request.post_data_json.get("op") == "lesson"):
+            trigger()
+        page.locator('#arena[data-level="10"]').wait_for()
+        return room_after_ticks(page, origin)
+
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.route(endpoint, observe)
+    try:
+        fresh_lesson(page.locator("#begin").click)
+        balanced, directions = mixed_digital_directions(page, origin, walks)
+
+        page.keyboard.down("a")
+        room_after_ticks(page, origin)
+        fresh_lesson(page.locator("#begin").click)
+        walks.clear()
+        page.keyboard.up("a")
+        key_stopped = stopped_in_owner(page, origin)
+        old_key_requests = walks.copy()
+
+        button = page.locator('[data-walk="1,0"]')
+        button.hover()
+        page.mouse.down()
+        room_after_ticks(page, origin)
+        page.locator("#begin").focus()
+        fresh_lesson(lambda: page.keyboard.press("Enter"))
+        walks.clear()
+        page.mouse.up()
+        pointer_stopped = stopped_in_owner(page, origin)
+        return dict(alias_opposites_stopped=balanced, actual_direction_changes=directions,
+                    old_key_walks=old_key_requests, old_pointer_walks=walks.copy(),
+                    fresh_room_stayed_still=key_stopped and pointer_stopped)
+    finally:
+        page.unroute(endpoint, observe)
+
+
+def button_keyboard(page, origin):
+    """Use only real focus/keys and ordinary room commands; do not replace any server response."""
+    endpoint = origin + "/zenith/sparring/control"
+    operations = []
+
+    def record(request):
+        if request.url == endpoint and request.method == "POST":
+            operations.append(request.post_data_json["op"])
+
+    page.on("request", record)
+    try:
+        page.locator("#mode").select_option("stock-observe")
+        page.locator("#begin").click()
+        page.locator('#arena[data-mode="STOCK_OBSERVE"]').wait_for()
+        room_after_ticks(page, origin)
+        operations.clear()
+        page.locator("#guard").focus()
+        page.keyboard.down("Space")
+        guarding = room_after_ticks(page, origin)["player_guard"]
+        page.keyboard.up("Space")
+        released = not room_after_ticks(page, origin)["player_guard"]
+        guard_commands = operations.copy()
+        operations.clear()
+        page.locator('[data-walk="1,0"]').focus()
+        start = room_after_ticks(page, origin)["player_position"][0]
+        page.keyboard.down("Enter")
+        moved = room_after_ticks(page, origin)["player_position"][0] > start
+        page.keyboard.press("Tab")
+        page.keyboard.up("Enter")
+        released_on_focus_change = stopped_in_owner(page, origin)
+        walk_commands = operations.copy()
+        operations.clear()
+        page.locator("#begin").focus()
+        with page.expect_response(lambda response: response.url == endpoint
+                                  and response.request.post_data_json["op"] in ("counter", "lesson")):
+            page.keyboard.press("Space")
+        room_after_ticks(page, origin)
+        begin_uses_lesson = operations == ["lesson"]
+        operations.clear()
+        page.locator("#arena").focus()
+        canvas_focused = page.locator("#arena").evaluate("e => document.activeElement === e")
+        page.keyboard.press("Space")
+        room_after_ticks(page, origin)
+        return dict(guard_button_held=guarding, guard_button_released=released,
+                    only_guard_commands=guard_commands == ["guard", "guard"],
+                    walk_button_held=moved, focus_release_stops=released_on_focus_change,
+                    only_start_and_stop_walk=walk_commands == ["walk", "walk"],
+                    native_begin_space=begin_uses_lesson, focusable_canvas=canvas_focused,
+                    canvas_space_counters_once=operations == ["counter"])
+    finally:
+        page.remove_listener("request", record)

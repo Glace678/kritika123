@@ -18,6 +18,9 @@ import sys
 from time import monotonic, sleep
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
+from p18_dojo_input_cases import (
+    button_keyboard, input_sources, movement_ownership, numeric, room_after_ticks,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,16 +44,6 @@ def snapshot_colors(page, path):
     with path.open("xb") as output:
         output.write(blob)
     return counts
-
-
-def numeric(page, label, condition):
-    until = monotonic() + 3.5
-    while monotonic() < until:
-        value = page.locator("#arena").get_attribute(label)
-        if value is not None and condition(float(value)):
-            return
-        page.wait_for_timeout(40)
-    raise ValueError("published canvas attribute did not reach its expected value: " + label)
 
 
 @contextmanager
@@ -160,23 +153,6 @@ def live_signals(page, args):
     }
 
 
-def room_after_ticks(page, origin, ticks=5):
-    def view():
-        reply = page.request.get(origin + "/zenith/sparring/state")
-        assert reply.ok
-        return reply.json()["room"]
-
-    first = view()
-    target = first["tick"] + ticks
-    deadline = monotonic() + 3
-    while monotonic() < deadline:
-        page.wait_for_timeout(35)
-        room = view()
-        if room["tick"] >= target:
-            return room
-    raise ValueError("Java practice clock did not reach the requested observation tick")
-
-
 def superseded_lesson(page, origin):
     """Hold two real Java replies in the browser fixture. The app, page policy and inputs stay unmodified."""
     endpoint = origin + "/zenith/sparring/control"
@@ -269,116 +245,6 @@ def withdrawn_room(page, origin, owner_empty):
     return {"owner_withdrawal": snapshots, "commands_while_no_room": len(commands), "owner_reacquired": True}
 
 
-def input_sources(page, origin):
-    page.locator("#level").select_option("10")
-    page.locator("#mode").select_option("stock-observe")
-    page.locator("#begin").click()
-    page.locator('#arena[data-level="10"][data-mode="STOCK_OBSERVE"]').wait_for()
-    page.keyboard.down("g")
-    page.locator('#arena[data-player-guard="true"]').wait_for()
-    button = page.locator("#guard")
-    button.hover()
-    page.mouse.down()
-    page.mouse.up()
-    key_survived = room_after_ticks(page, origin)["player_guard"]
-    page.keyboard.up("g")
-    page.locator('#arena[data-player-guard="false"]').wait_for()
-    page.mouse.down()
-    page.locator('#arena[data-player-guard="true"]').wait_for()
-    page.keyboard.down("g")
-    page.keyboard.up("g")
-    pointer_survived = room_after_ticks(page, origin)["player_guard"]
-    page.mouse.up()
-    page.locator('#arena[data-player-guard="false"]').wait_for()
-    page.locator("#begin").focus()
-    page.keyboard.down("g")
-    page.locator('#arena[data-player-guard="true"]').wait_for()
-    page.locator("#level").focus()
-    page.keyboard.up("g")
-    guard_released = not room_after_ticks(page, origin)["player_guard"]
-    page.locator("#begin").focus()
-    start = room_after_ticks(page, origin)["player_position"][0]
-    page.keyboard.down("d")
-    numeric(page, "data-player-x", lambda x: x > start + 0.1)
-    page.locator("#level").focus()
-    page.keyboard.up("d")
-    first = room_after_ticks(page, origin)["player_position"][0]
-    second = room_after_ticks(page, origin)["player_position"][0]
-    return dict(key_survived_pointer_up=key_survived, pointer_survived_key_up=pointer_survived,
-                guard_released_in_form=guard_released, walk_stopped_in_form=first == second,
-                authoritative_x_after_release=[first, second])
-
-
-def stopped_in_owner(page, origin):
-    first = room_after_ticks(page, origin)["player_position"]
-    second = room_after_ticks(page, origin)["player_position"]
-    return first == second
-
-
-def mixed_digital_directions(page, origin, walks):
-    page.keyboard.down("ArrowLeft")
-    room_after_ticks(page, origin)
-    page.keyboard.down("a")
-    page.keyboard.down("ArrowRight")
-    balanced = stopped_in_owner(page, origin)
-    page.keyboard.up("ArrowLeft")
-    page.keyboard.up("a")
-    room_after_ticks(page, origin)
-    page.keyboard.up("ArrowRight")
-    room_after_ticks(page, origin)
-    return balanced, walks.copy()
-
-
-
-def movement_ownership(page, origin):
-    """Use real browser down/up and real owner positions; observe, never replace, control replies."""
-    endpoint = origin + "/zenith/sparring/control"
-    walks = []
-
-    def observe(route):
-        data = route.request.post_data_json
-        if data["op"] == "walk":
-            walks.append([data["x"], data["z"]])
-        route.continue_()
-
-    def fresh_lesson(trigger):
-        with page.expect_response(lambda reply: reply.url == endpoint
-                                  and reply.request.post_data_json.get("op") == "lesson"):
-            trigger()
-        page.locator('#arena[data-level="10"]').wait_for()
-        return room_after_ticks(page, origin)
-
-    page.locator("#level").select_option("10")
-    page.locator("#mode").select_option("stock-observe")
-    page.route(endpoint, observe)
-    try:
-        fresh_lesson(page.locator("#begin").click)
-        balanced, directions = mixed_digital_directions(page, origin, walks)
-
-        page.keyboard.down("a")
-        room_after_ticks(page, origin)
-        fresh_lesson(page.locator("#begin").click)
-        walks.clear()
-        page.keyboard.up("a")
-        key_stopped = stopped_in_owner(page, origin)
-        old_key_requests = walks.copy()
-
-        button = page.locator('[data-walk="1,0"]')
-        button.hover()
-        page.mouse.down()
-        room_after_ticks(page, origin)
-        page.locator("#begin").focus()
-        fresh_lesson(lambda: page.keyboard.press("Enter"))
-        walks.clear()
-        page.mouse.up()
-        pointer_stopped = stopped_in_owner(page, origin)
-        return dict(alias_opposites_stopped=balanced, actual_direction_changes=directions,
-                    old_key_walks=old_key_requests, old_pointer_walks=walks.copy(),
-                    fresh_room_stayed_still=key_stopped and pointer_stopped)
-    finally:
-        page.unroute(endpoint, observe)
-
-
 def stock_and_clock(page, origin):
     page.locator("#level").select_option("40")
     page.locator("#group").select_option("squad")
@@ -445,6 +311,8 @@ def drive(browser, args, origin):
     assert moves["alias_opposites_stopped"] and moves["fresh_room_stayed_still"], moves
     assert moves["actual_direction_changes"] == [[-1, 0], [0, 0], [1, 0], [0, 0]], moves
     assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
+    key_buttons = button_keyboard(page, origin)
+    assert all(key_buttons.values()), key_buttons
     withdrawal = withdrawn_room(page, origin, owner_empty)
     # stock_and_clock deliberately leaves the page to verify independent owner ticks.
     second = stock_and_clock(page, origin)
@@ -455,6 +323,7 @@ def drive(browser, args, origin):
         **first,
         "input_sources": inputs,
         "movement_ownership": moves,
+        "keyboard_buttons": key_buttons,
         "rapid_lesson_switch": switched,
         "no_live_owner": withdrawal,
         "rapid_sound_choice": sound_choice,

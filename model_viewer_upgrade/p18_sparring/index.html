@@ -10,7 +10,7 @@
 <button id="begin" type="button" disabled>开始新课</button><button id="sound" type="button" aria-pressed="false">开启提示音</button></section>
 <button id="perf-toggle" type="button" aria-pressed="false">性能 HUD（F9）</button>
 <p id="status" role="status">等待本机道场…</p>
-<section class="board" aria-label="道场画面与反馈"><canvas id="arena" width="840" height="420" aria-label="俯视练习场，角色为青色三角，怪物为编号圆，预警为金色虚线圈"></canvas>
+<section class="board" aria-label="道场画面与反馈"><canvas id="arena" tabindex="0" width="840" height="420" aria-label="俯视练习场，角色为青色三角，怪物为编号圆，预警为金色虚线圈"></canvas>
 <aside id="perf-hud" aria-label="性能遥测" hidden><b id="perf-line">收集实际样本…</b><canvas id="perf-graph" width="120" height="20" aria-label="最近 120 次浏览器刷新间隔"></canvas><span id="perf-detail"></span><span id="perf-extended"></span></aside>
 <div class="hud"><b id="hp">教学 HP · —</b><span id="tick">第 0 拍</span><span id="clock">20 Hz / 本机</span></div></section>
 <p id="cue" aria-live="polite">金色虚线圈出现后可以离开、格挡或打断。</p>
@@ -20,5 +20,5 @@
 <form id="perf-form"><label>本机会话命令 <input id="perf-command" autocomplete="off" maxlength="12" placeholder="/perf report"></label><button type="submit">执行</button> <span id="perf-notice" role="status"></span></form>
 <details id="perf-report" hidden><summary>最近至多 60 秒：本机诊断</summary><button id="perf-export-json" type="button">导出 JSON</button> <button id="perf-export-csv" type="button">导出 CSV</button><pre id="perf-json"></pre></details>
 <p class="note">F9 依次切换简明、详细、完整、关闭。刷新机会不等于游戏或屏幕实测帧率，HTTP 请求失败不等于 UDP 丢包。</p>
-<p class="note">WASD / 方向键移动，G 格挡，Q/E 左右闪，空格破招。触屏可同时按住方向和格挡。切出页面松开输入，工坊无人查看超过两秒则暂停。此页不运行或改写原版客户端。</p>
+<p class="note">在练习场上用 WASD / 方向键移动，G 格挡，Q/E 左右闪，空格破招。Tab 可选择屏幕按钮，空格或回车可按住方向与格挡。触屏可同时按住方向和格挡。切出页面松开输入，工坊无人查看超过两秒则暂停。此页不运行或改写原版客户端。</p>
 </main><script type="module" src="arena.js"></script></body></html>
