@@ -5,6 +5,7 @@
 
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import os
 import shutil
@@ -66,6 +67,88 @@ def time_room(run):
         and sha256(png.read_bytes()).hexdigest() == result["sha256"]
     )
     attach_observation(run, {"verified": bool(good), "observed": result})
+
+
+def browser(r):
+    if r.quick:
+        return
+    tools = r.client / "tools"
+    npc = r.out / "npc.sqlite"
+    if not r.step(
+        "W09",
+        "npc-index",
+        r.python(tools / "kritika_ctl.py", "codex-npcs", "--database-dir", r.catalog, "--output", npc),
+        360,
+    ):
+        r.block("W09", "npc-index", "operator-build", "edge-short", "edge-steady")
+        r.mark("W09", "failed", "Could not build the optional offline NPC index.")
+        return
+    classes = r.out / "operator-classes"
+    classes.mkdir()
+    jar = r.out / "java/server.jar"
+    libs = r.server / "app/lib"
+    proof = r.server / "server-source/src/test/java/org/jfzr/runtime/p18/SelfPerfHttpWitness.java"
+    ok = r.step(
+        "W09",
+        "operator-build",
+        [
+            "javac",
+            "--release",
+            "21",
+            "-encoding",
+            "UTF-8",
+            "-cp",
+            str(jar) + ";" + str(libs / "*"),
+            "-d",
+            classes,
+            proof,
+        ],
+    )
+    edge = (
+        Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
+        / "Microsoft/Edge/Application/msedge.exe"
+    )
+    if not ok:
+        r.block("W09", "operator-build", "edge-short", "edge-steady")
+        r.mark("W09", "failed", "Operator witness did not compile.")
+        return
+    samples = sample_edge(r, tools, jar, libs, npc, edge, classes)
+    short, steady = samples["short"], samples["steady"]
+    valid = short is not None and steady is not None and steady <= 0.08
+    r.mark("W09", "partial" if valid else "failed",
+           {"short_p95_ms": short, "steady_p95_ms": steady, "limit_ms": 0.08})
+
+
+def read_p95(folder):
+    result = json.loads((folder / "browser.json").read_text(encoding="utf8"))["report"]
+    p95 = result["hud_update_p95_ms"]
+    count = result["hud_update_samples"]
+    if type(count) is not int or count < 1 or type(p95) not in (int, float):
+        raise ValueError("HUD measurement missing, unobserved, or nonnumeric")
+    if not math.isfinite(p95) or p95 < 0:
+        raise ValueError("HUD measurement is not a finite duration")
+    return p95
+
+
+def sample_edge(r, tools, jar, libs, npc, edge, classes):
+    samples = {"short": None, "steady": None}
+    for seconds, name in ((0, "short"), (20, "steady")):
+        folder = r.out / ("edge-" + name)
+        folder.mkdir()
+        args = [
+            "--java", shutil.which("java") or "java", "--jar", jar, "--lib", libs,
+            "--npc", npc, "--chromium", edge, "--folder", folder,
+            "--test-classes", classes, "--steady-seconds", str(seconds),
+        ]
+        completed = r.step("W09", "edge-" + name, r.python(tools / "p18_perf_browser.py", *args), 180)
+        if not completed:
+            continue
+        try:
+            samples[name] = read_p95(folder)
+        except (KeyError, TypeError, ValueError, OSError) as failure:
+            r.status["W09"].setdefault("unusable_measurements", {})[name] = str(failure)
+            r.save()
+    return samples
 
 
 def launcher_ui(run):

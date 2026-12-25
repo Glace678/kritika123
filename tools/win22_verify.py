@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from win22_verify_time_room import launcher_ui, time_room
+from win22_verify_time_room import browser, launcher_ui, time_room
 
 PENDING = {
     "W01": "environment and working trees",
@@ -66,6 +66,7 @@ class Run:
         self.finished_utc = None
         self.run_state = "running"
         self.steps = []
+        self.blocked_steps = []
         self.status = {k: {"status": "not_run", "required": v} for k, v in PENDING.items()}
         self.cc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
 
@@ -87,6 +88,7 @@ class Run:
             all_gates_passed=self.all_passed(),
             gates=self.status,
             steps=self.steps,
+            blocked_steps=self.blocked_steps,
         )
         p = self.out / "verification.json"
         temp = p.with_suffix(".tmp")
@@ -123,6 +125,11 @@ class Run:
         row["seconds"] = round(time.perf_counter() - start, 4)
         self.save()
         return row.get("returncode") == 0
+
+    def block(self, gate, dependency, *names):
+        for name in names:
+            self.blocked_steps.append({"gate": gate, "step": name, "blocked_by": dependency})
+        self.save()
 
     def mark(self, key, state, reason):
         self.status[key].update(status=state, observed=reason)
@@ -331,93 +338,6 @@ def decode_still(r):
             im.size == (7680, 4320)
             and hashlib.sha256(im.convert("RGB").tobytes()).hexdigest() == record["rgbSha256"]
         )
-
-
-def browser(r):
-    if r.quick:
-        return
-    tools = r.client / "tools"
-    npc = r.out / "npc.sqlite"
-    if not r.step(
-        "W09",
-        "npc-index",
-        r.python(tools / "kritika_ctl.py", "codex-npcs", "--database-dir", r.catalog, "--output", npc),
-        360,
-    ):
-        r.mark("W09", "failed", "Could not build the optional offline NPC index.")
-        return
-    classes = r.out / "operator-classes"
-    classes.mkdir()
-    jar = r.out / "java/server.jar"
-    libs = r.server / "app/lib"
-    proof = r.server / "server-source/src/test/java/org/jfzr/runtime/p18/SelfPerfHttpWitness.java"
-    ok = r.step(
-        "W09",
-        "operator-build",
-        [
-            "javac",
-            "--release",
-            "21",
-            "-encoding",
-            "UTF-8",
-            "-cp",
-            str(jar) + ";" + str(libs / "*"),
-            "-d",
-            classes,
-            proof,
-        ],
-    )
-    edge = (
-        Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
-        / "Microsoft/Edge/Application/msedge.exe"
-    )
-    if not ok:
-        r.mark("W09", "failed", "Operator witness did not compile.")
-        return
-    samples = sample_edge(r, tools, jar, libs, npc, edge, classes)
-    if samples is None:
-        r.mark("W09", "failed", "Real Edge workflow did not finish; see logs.")
-        return
-    r.mark(
-        "W09",
-        "partial" if samples[-1] <= 0.08 else "failed",
-        {
-            "short_p95_ms": samples[0],
-            "steady_p95_ms": samples[1],
-            "limit_ms": 0.08,
-        },
-    )
-
-
-def sample_edge(r, tools, jar, libs, npc, edge, classes):
-    samples = []
-    for seconds, name in ((0, "short"), (20, "steady")):
-        folder = r.out / ("edge-" + name)
-        folder.mkdir()
-        args = [
-            "--java",
-            shutil.which("java") or "java",
-            "--jar",
-            jar,
-            "--lib",
-            libs,
-            "--npc",
-            npc,
-            "--chromium",
-            edge,
-            "--folder",
-            folder,
-            "--test-classes",
-            classes,
-            "--steady-seconds",
-            str(seconds),
-        ]
-        if not r.step("W09", "edge-" + name, r.python(tools / "p18_perf_browser.py", *args), 180):
-            return None
-        samples.append(
-            json.loads((folder / "browser.json").read_text(encoding="utf8"))["report"]["hud_update_p95_ms"]
-        )
-    return samples
 
 
 def main():
