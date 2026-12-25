@@ -134,7 +134,33 @@ static bool allBadgesFitThePublicLimit(Labels labels) {
   return true;
 }
 
+// Two labels can fill the width (or height) exactly and remain separated along the other axis.
+static bool singleLane(double width, double height, double boxWidth, double boxHeight) {
+  std::array<KpuHudLabel, 2> labels{};
+  for (unsigned i = 0; i < labels.size(); ++i) {
+    auto &label = labels[i];
+    label.serial = 12 * (i + 1);
+    label.lifetime = 1.;
+    label.size[0] = boxWidth;
+    label.size[1] = boxHeight;
+    label.anchor[0] = width / 2.;
+    label.anchor[1] = height / 2.;
+  }
+  auto bad = labels;
+  const auto original = bad;
+  if (kpu_hud_relax(bad.data(), bad.size(), boxWidth - .25, boxHeight - .25) >= 0
+      || std::memcmp(bad.data(), original.data(), sizeof(bad)) != 0) {
+    return false;
+  }
+  return kpu_hud_relax(labels.data(), labels.size(), width, height) == 1
+      && bounds(labels[0], width, height) && bounds(labels[1], width, height)
+      && !overlaps(labels[0], labels[1]);
+}
+
 int main() {
+  if (!singleLane(64., 100., 64., 12.) || !singleLane(100., 64., 12., 64.)) {
+    return 9;
+  }
   if (!directionRange()) {
     return 5;
   }

@@ -5,5 +5,5 @@ camera-gallery: | $(OUT)
 
 .PHONY: caption-layout-regression
 caption-layout-regression: | $(OUT)
-	$(CXX) -std=c++20 -O2 -fno-fast-math zenith_camera.cpp caption_layout_regression.cpp -o "$(OUT)/p20-caption-layout"
-	"$(OUT)/p20-caption-layout"
+	$(CXX) -std=c++20 -O2 -fno-fast-math zenith_camera.cpp caption_layout_regression.cpp -o "$(OUT)/p20-caption-layout$(EXE_SUFFIX)"
+	cd "$(OUT)" && ./p20-caption-layout$(EXE_SUFFIX)

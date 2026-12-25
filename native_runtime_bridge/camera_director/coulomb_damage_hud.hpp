@@ -136,8 +136,9 @@ struct Slots
 
     bool setup(Point view, Point maximum, int count)
     {
-        cols = std::min(limit, int(view.x / (maximum.x + 1.)));
-        rows = std::min(limit, int(view.y / (maximum.y + 1.)));
+        // Adjacent seats need a gutter; one exactly fitting seat has no neighbour on this axis.
+        cols = std::clamp(int(view.x / (maximum.x + 1.)), 1, limit);
+        rows = std::clamp(int(view.y / (maximum.y + 1.)), 1, limit);
         if (rows * cols < count)
         {
             return false;
