@@ -208,6 +208,13 @@
     P.drawLayout(svg, l);
     schedule();
   }
+  // Window and ResizeObserver notifications may describe the same rendered pad.
+  // Keep held input unless the pad geometry actually changed.
+  function resizePad() {
+    if (c.layout.w !== svg.clientWidth || c.layout.h !== svg.clientHeight) {
+      rebuild();
+    }
+  }
   function position(x, y) {
     const r = svg.getBoundingClientRect();
     return { x: x - r.left, y: y - r.top };
@@ -217,7 +224,8 @@
       return c.begin(id, p, now());
     }
     const k = L.pick(c.layout, p);
-    if (!Object.prototype.hasOwnProperty.call(c.layout.buttons, k)) {
+    if (!Object.prototype.hasOwnProperty.call(c.layout.buttons, k)
+        || touches.has(id) || Array.from(touches.values()).includes(k)) {
       return false;
     }
     touches.set(id, k);
@@ -307,9 +315,6 @@
       svg.addEventListener(name, e => {
         const phase = phases[name];
         if (phase === "down" && e.button !== 0) {
-          return;
-        }
-        if (phase === "move" && !c.active.has(e.pointerId) && !touches.has(e.pointerId)) {
           return;
         }
         if (!input(phase, e.pointerId, e.clientX, e.clientY)) {
@@ -403,7 +408,7 @@
       saveStorage();
       rebuild();
     };
-    window.addEventListener("resize", rebuild);
+    window.addEventListener("resize", resizePad);
     window.addEventListener("blur", background);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
@@ -411,7 +416,7 @@
       }
     });
     if (window.ResizeObserver) {
-      new ResizeObserver(rebuild).observe(svg);
+      new ResizeObserver(resizePad).observe(svg);
     }
     window.addEventListener("message", e => {
       if (location.origin !== "https://p18.invalid" || window.parent !== window || window.opener) {

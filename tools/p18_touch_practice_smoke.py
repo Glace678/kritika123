@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 from time import monotonic
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 import p18_touch_policy_smoke as hardware_policy
 
 
@@ -154,6 +154,71 @@ def moved_button_destinations(touch, screenshot=None):
     return {"edited": edited, "restored": restored, "recovered_intents": ["attack", "dodge"]}
 
 
+def viewport_ownership(touch):
+    """A real viewport resize with unchanged panel dimensions must not release a held guard."""
+    page = touch.page
+    viewport = page.viewport_size
+    geometry = page.locator("#pad").evaluate("""pad => {
+      const [width, height] = [pad.clientWidth, pad.clientHeight];
+      Object.assign(pad.style, {width:width+"px", height:height+"px", flex:"none"});
+      window.__practiceWindowResizeCount = 0;
+      window.addEventListener("resize", () => window.__practiceWindowResizeCount++);
+      return [width,height];
+    }""")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    touch.packet("touchStart", [(41, touch.point("guard"))])
+    assert touch.event()["kind"] == "guard-on"
+    page.set_viewport_size({"width": viewport["width"] - 12, "height": viewport["height"]})
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert page.evaluate("() => window.__practiceWindowResizeCount") > 0
+    measured = page.locator("#pad").evaluate("p => [p.clientWidth,p.clientHeight]")
+    assert measured == geometry, (geometry, measured)
+    assert touch.event()["kind"] == "guard-on", "unchanged screen pad released the held guard"
+    page.locator("#pad").evaluate("(p,w) => p.style.width = (w-28)+'px'", geometry[0])
+    expect(page.locator("#feed")).to_have_attribute("data-last", "guard-off")
+    touch.packet("touchEnd")
+    page.locator("#pad").evaluate("p => p.removeAttribute('style')")
+    page.set_viewport_size(viewport)
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    return {"unchanged_pad": measured, "window_resize_held": True, "real_pad_resize_released": True}
+
+
+def single_edit_owner(touch):
+    """Two independent contacts on one edit button may commit only the first finger's destination."""
+    page = touch.page
+    page.locator("#fingers").select_option("2")
+    page.locator("#left").uncheck()
+    page.locator("#defaults").click()
+    page.locator("#edit").click()
+    pad = page.locator("#pad").bounding_box()
+    start = touch.point("ex")
+    targets = page.locator("#pad").evaluate("""pad => {
+      const L = window.P18Layout, points = [];
+      for (let y = 55; y < pad.clientHeight-45; y += 14) {
+        for (let x = 110; x < pad.clientWidth-120; x += 23) {
+          const l = L.make(pad.clientWidth, pad.clientHeight, 2, false);
+          if (Math.hypot(x-l.buttons.ex.x,y-l.buttons.ex.y) < 60) continue;
+          if (points.length && Math.hypot(x-points[0][0],y-points[0][1]) < 70) continue;
+          if (L.relocate(l,"ex",{x,y})) points.push([x,y]);
+          if (points.length === 2) return points;
+        }
+      }
+      return points;
+    }""")
+    assert len(targets) == 2
+    global_xy = [(pad["x"] + x, pad["y"] + y) for x, y in targets]
+    touch.packet("touchStart", [(51, start)])
+    touch.packet("touchStart", [(51, start), (52, (start[0] + 1, start[1]))])
+    touch.packet("touchMove", [(51, global_xy[0]), (52, global_xy[1])])
+    touch.packet("touchEnd")
+    actual = local_button(page, "ex")
+    assert max(abs(a - b) for a, b in zip(actual, targets[0])) < 2, (
+        "second contact moved held key", actual, targets)
+    page.locator("#edit").click()
+    page.locator("#defaults").click()
+    return {"first": targets[0], "second": targets[1], "saved": list(actual)}
+
+
 def check_assets(page, origin, link, seen):
     for n in (
         "layout.js",
@@ -206,7 +271,8 @@ def check(pw, args, origin):
         assert not permission["late_grant_after_blur"] and permission["fresh_grant_accepted"]
         page.reload(wait_until="load")
         t, aim = session(page)
-        result = {**multi_and_hold(t), **mirrored(t)}
+        result = {**multi_and_hold(t), "viewport_ownership": viewport_ownership(t),
+                  "single_edit_owner": single_edit_owner(t), **mirrored(t)}
         result["restored_two_moved_keys"] = moved_button_destinations(
             t, args.output.with_name("touch-restored-keys.png"))
         assert not failures, failures
