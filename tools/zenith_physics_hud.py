@@ -52,6 +52,7 @@ class DuelHud:
         self.safe = None
         self.history = [None] * 12
         self.history[0] = (0, (10000, 10000), ())
+        self.latest = 0
 
     def use_camera_safe_area(self):
         # 与双焦点镜头相同的框架：水平 .16–.84，竖直 .18–.82。
@@ -100,9 +101,10 @@ class DuelHud:
 
     def submit(self, tick, snapshot, frame):
         index = (tick - 1) % len(self.history)
-        previous, before, records = self.history[index]
-        if previous != tick - 1:
+        prior = self.history[index]
+        if not 1 <= tick <= self.latest + 1 or prior is None or prior[0] != tick - 1:
             raise RuntimeError("label correction outside saved timeline")
+        _, before, records = prior
         current = tuple(actor["fields"]["hp"] for actor in snapshot["actors"])
         live = list(records)
         for seat in (0, 1):
@@ -116,6 +118,7 @@ class DuelHud:
             live.append((tick, seat, loss, bytes(label)))
         replay = self.visible(tick, live, frame)
         self.history[tick % len(self.history)] = (tick, current, replay)
+        self.latest = tick
 
 
 def configure(native):

@@ -205,6 +205,7 @@ class DuelCamera:
         self.history[0] = (0, Pose())
         self.frames = [None] * count
         self.steps = 0
+        self.latest = 0
         self.hud = None
         if "viewport" in view:
             from zenith_physics_hud import DuelHud
@@ -225,7 +226,9 @@ class DuelCamera:
 
     def submit(self, tick, snapshot, *, orbit=None):
         prior = self.history[(tick - 1) % len(self.history)]
-        if not prior or prior[0] != tick - 1 or snapshot["tick"] != tick:
+        if not 1 <= tick <= min(self.latest + 1, len(self.frames)) or snapshot["tick"] != tick:
+            raise RuntimeError("camera correction outside saved timeline")
+        if prior is None or prior[0] != tick - 1:
             raise RuntimeError("camera correction outside saved timeline")
         pose = Pose.from_buffer_copy(prior[1])
         image = Frame()
@@ -261,9 +264,12 @@ class DuelCamera:
             self.hud.submit(tick, snapshot, frame)
         self.frames[tick - 1] = frame
         self.history[tick % len(self.history)] = (tick, pose)
+        self.latest = tick
         self.steps += 1
 
     def result(self):
+        if self.latest != len(self.frames):
+            raise RuntimeError("camera timeline incomplete")
         return dict(
             terrain_sha256=self.digest, frames=self.frames, corrected_steps=self.steps - len(self.frames),
             rejected=sum(row["status"] != 1 for row in self.frames), original_world=False,

@@ -11,6 +11,7 @@ import unittest
 from zenith_duel_axes import world_xyz
 from zenith_physics_camera import Control, DuelCamera
 from zenith_physics_duel import configure, replay
+from zenith_physics_hud import DuelHud
 from zenith_position_timeline import RemotePresentation
 
 ORIGIN = [5., 2., 9.]
@@ -99,6 +100,47 @@ class DUL1BoundaryTests(unittest.TestCase):
         self.assertEqual(list(controls[19].second), [ORIGIN[0] + x, ORIGIN[1] + y, ORIGIN[2] + z])
         self.assertAlmostEqual(controls[19].air_height, y)
         self.assertEqual(report, run(self.native, FRAMES, {}, show=False))
+
+    def test_camera_refuses_abandoned_branch_until_each_corrected_frame_is_replayed(self):
+        _, _, states, _ = run(self.native, FRAMES, {})
+        camera = DuelCamera(self.native, dict(origin=ORIGIN, viewport=[800, 600]), None, 6)
+        self.addCleanup(camera.close)
+        for tick in range(1, 7):
+            camera.submit(tick, states[tick])
+        original = list(camera.result()["frames"])
+        camera.submit(3, states[3])
+        with self.assertRaisesRegex(RuntimeError, "camera timeline incomplete"):
+            camera.result()
+        with self.assertRaisesRegex(RuntimeError, "camera correction outside saved timeline"):
+            camera.submit(5, states[5])
+        for tick in (4, 5, 6):
+            camera.submit(tick, states[tick])
+        self.assertEqual(camera.result()["frames"], original)
+        with self.assertRaisesRegex(RuntimeError, "camera correction outside saved timeline"):
+            camera.submit(7, states[7])
+
+    def test_label_correction_cannot_reuse_old_hp_or_accept_missing_origin(self):
+        hud = DuelHud(self.native, [800, 600])
+        def submit(target, tick, hp):
+            frame = dict(status=1, primary=(.25, .5), secondary=(.75, .5))
+            state = dict(actors=[dict(fields=dict(hp=hp)), dict(fields=dict(hp=10000))])
+            target.submit(tick, state, frame)
+            return frame["sprites"]
+        with self.assertRaisesRegex(RuntimeError, "label correction outside saved timeline"):
+            submit(hud, 2, 9990)
+        for tick in range(1, 7):
+            submit(hud, tick, 10000 - 2 * tick)
+        changed = submit(hud, 3, 9990)
+        with self.assertRaisesRegex(RuntimeError, "label correction outside saved timeline"):
+            submit(hud, 5, 9988)
+        clean = DuelHud(self.native, [800, 600])
+        submit(clean, 1, 9998)
+        submit(clean, 2, 9996)
+        self.assertEqual(changed, submit(clean, 3, 9990))
+        for tick in range(4, 18):
+            self.assertEqual(submit(hud, tick, 9990 - tick), submit(clean, tick, 9990 - tick))
+        with self.assertRaisesRegex(RuntimeError, "label correction outside saved timeline"):
+            submit(hud, 2, 9998)
 
     def test_interpolation_uses_world_velocity_and_slope(self):
         presentation = RemotePresentation(timing(), GROUND, COUNT)
