@@ -44,23 +44,29 @@ def record_peer(kinds, kind):
         kinds[1] = kind
 
 
+def declaration(node):
+    # field_for uses this same outer whitespace rule for explicit leaf and container types.
+    # Never change spelling, inner spaces, versions or type aliases to obtain a peer.
+    return node.get("type", "").strip()
+
+
 def elements(parent, ancestry):
     for child in parent:
         yield ancestry, child
         if len(child):
-            declaration = (child.tag, child.get("type", ""), child.get("version", ""))
-            yield from elements(child, (*ancestry, declaration))
+            owner = (child.tag, declaration(child), child.get("version", ""))
+            yield from elements(child, (*ancestry, owner))
 
 
 def restore_declared_peers(root, preserved_labels=()):
     # Most catalogs either declare all scalar types or use only the schema's fixed field names.
-    candidates = (node for node in root.iter() if node.get("value") is not None and not node.get("type"))
+    candidates = (node for node in root.iter() if node.get("value") is not None and not declaration(node))
     if not any(node.tag not in preserved_labels and not len(node) for node in candidates):
         return 0
-    origin = ((root.tag, root.get("type", ""), root.get("version", "")),)
+    origin = ((root.tag, declaration(root), root.get("version", "")),)
     missing = defaultdict(list)
     for ancestors, node in elements(root, origin):
-        if node.tag in preserved_labels or node.get("value") is None or node.get("type") or len(node):
+        if node.tag in preserved_labels or node.get("value") is None or declaration(node) or len(node):
             continue
         if any("::" in entry[1] for entry in ancestors):
             missing[(ancestors, node.tag)].append(node)
@@ -68,18 +74,23 @@ def restore_declared_peers(root, preserved_labels=()):
         return 0
     observations = defaultdict(list)
     conflicts = set()
+    wanted = {label for _, label in missing}
     for ancestors, node in elements(root, origin):
+        if node.tag not in wanted:
+            continue
+        kind = declaration(node)
         contract = contract_for(ancestors, node.tag)
         fixed = CATALOG_FIELDS.get(contract)
-        if fixed and (len(node) or node.get("value") is None or node.get("type") not in (None, "", fixed)):
+        scalar = not len(node) and node.get("value") is not None
+        if fixed and (not scalar or kind and kind != fixed):
             conflicts.add(contract)
         key = ancestors, node.tag
         if key not in missing:
             continue
-        if len(node) or node.get("value") is None:
+        if not scalar:
             record_peer(observations[key], None)
-        elif node.get("type"):
-            record_peer(observations[key], node.get("type"))
+        elif kind:
+            record_peer(observations[key], kind)
     count = 0
     for key, nodes in missing.items():
         kind = choose_kind(key, observations[key], conflicts)

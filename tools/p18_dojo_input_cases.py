@@ -194,3 +194,34 @@ def button_keyboard(page, origin):
                     canvas_space_counters_once=operations == ["counter"])
     finally:
         page.remove_listener("request", record)
+
+
+def shortcut_ownership(page, origin):
+    """Browser/UI shortcut chords must not become normal room movement or a counter."""
+    endpoint = origin + "/zenith/sparring/control"
+    operations = []
+
+    def record(request):
+        if request.url == endpoint and request.method == "POST":
+            operations.append(request.post_data_json["op"])
+
+    arena = page.locator("#arena")
+    arena.focus()
+    page.on("request", record)
+    try:
+        room_after_ticks(page, origin)
+        page.keyboard.press("Control+ArrowRight")
+        page.keyboard.press("Control+Space")
+        stable = stopped_in_owner(page, origin)
+        shortcut_ops = operations.copy()
+        operations.clear()
+        page.keyboard.down("ArrowRight")
+        room_after_ticks(page, origin)
+        page.keyboard.down("Control")
+        page.keyboard.up("ArrowRight")
+        page.keyboard.up("Control")
+        stopped = stopped_in_owner(page, origin)
+        return dict(browser_chords_preserved=not shortcut_ops, room_still_after_chords=stable,
+                    owned_release_with_modifier=stopped and operations == ["walk", "walk"])
+    finally:
+        page.remove_listener("request", record)

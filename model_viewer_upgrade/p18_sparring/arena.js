@@ -371,7 +371,8 @@ function keyboard(e, isDown) {
   const code = e.code;
   const editing = /^(SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable;
   const ownedRelease = !isDown && (held.has(code) || (code === "KeyG" && guardSources.has("keyboard")));
-  if (editing && !ownedRelease) {
+  const shortcut = e.altKey || e.ctrlKey || e.metaKey;
+  if ((editing || shortcut) && !ownedRelease) {
     return;
   }
   if (code === "Space" && e.target.closest?.("button,summary,a[href],[role=button]")) {
@@ -381,7 +382,7 @@ function keyboard(e, isDown) {
   if (!movement && !["KeyG", "KeyQ", "KeyE", "Space"].includes(code)) {
     return;
   }
-  if (!editing) {
+  if (!editing && !shortcut) {
     e.preventDefault();
   }
   if (e.repeat) {

@@ -57,6 +57,33 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_peer_kind_uses_the_explicit_reader_outer_whitespace_rule(self):
+        from compile_sbf4 import compile_job
+        from tempfile import TemporaryDirectory
+
+        def padded(kind, value, parent=" Game::Data "):
+            return f'<item type="{parent}"><Count type="{kind}" value="{value}"/></item>'
+
+        samples = [padded("  uint32  ", 7), padded("  ", 4294967295), padded("uint32", 11, "Game::Data")]
+        reference = document(row("uint32", "7"), row("uint32", "4294967295"), row("uint32", "11"))
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            raw = document(*samples)
+            source = root / "padded.xml"
+            source.write_bytes(raw)
+            result = compile_job((source, root / "accepted.bin"))
+            self.assertEqual(result["status"], "persisted_readback", result)
+            persisted = (root / "accepted.bin").read_bytes()
+            self.assertEqual(persisted, compile_xml_bytes(reference))
+            verify_bytes(raw, persisted, is_action=False)
+            self.assertEqual(source.read_bytes(), raw)
+
+        for wrong in (padded("int32", 8), padded("uint 32", 8), row("uint32", version="(2,0)")):
+            ambiguous = document(samples[0], samples[1], wrong)
+            self.assertEqual(restore_declared_peers(XML.fromstring(ambiguous)), 0)
+            with self.assertRaisesRegex(ValueError, "Untyped leaf"):
+                compile_xml_bytes(ambiguous)
+
     def test_nonzero_authored_float_cannot_turn_into_an_accepted_zero(self):
         from compile_sbf4 import compile_job
         cases = [("float", "1e-48", False), ("double", "-1e-350", False),

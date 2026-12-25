@@ -19,7 +19,7 @@ from time import monotonic, sleep
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 from p18_dojo_input_cases import (
-    button_keyboard, input_sources, movement_ownership, numeric, room_after_ticks,
+    button_keyboard, input_sources, movement_ownership, numeric, room_after_ticks, shortcut_ownership,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -313,6 +313,8 @@ def drive(browser, args, origin):
     assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
     key_buttons = button_keyboard(page, origin)
     assert all(key_buttons.values()), key_buttons
+    shortcuts = shortcut_ownership(page, origin)
+    assert all(shortcuts.values()), shortcuts
     withdrawal = withdrawn_room(page, origin, owner_empty)
     # stock_and_clock deliberately leaves the page to verify independent owner ticks.
     second = stock_and_clock(page, origin)
@@ -323,7 +325,7 @@ def drive(browser, args, origin):
         **first,
         "input_sources": inputs,
         "movement_ownership": moves,
-        "keyboard_buttons": key_buttons,
+        "keyboard_buttons": key_buttons, "browser_shortcuts": shortcuts,
         "rapid_lesson_switch": switched,
         "no_live_owner": withdrawal,
         "rapid_sound_choice": sound_choice,
