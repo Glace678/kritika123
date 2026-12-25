@@ -54,9 +54,9 @@ function send(data) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data)
     });
-  const next = pending.then(job, job);
-  pending = next.catch(report);
-  return next;
+  // Each caller reports its own error only if its lesson is still current.
+  pending = pending.then(job, job);
+  return pending;
 }
 // Text/attribute assignments still invalidate the live DOM when the value is unchanged.
 function showText(id, text) {
@@ -74,6 +74,11 @@ function stamp(name, value) {
 function report(err) {
   showText("status", String(err.message || "回环工坊未响应"));
 }
+function reportCurrent(version, error) {
+  if (version === epoch) {
+    report(error);
+  }
+}
 function input(data) {
   if (!room) {
     return;
@@ -82,13 +87,16 @@ function input(data) {
   const at = performance.now(), requestEpoch = epoch;
   const observedAtDispatch = trackGuard ? perf.guardObservation() : null;
   send(data).then((result) => {
-    if (trackGuard && epoch === requestEpoch && result.accepted !== false) {
+    if (epoch !== requestEpoch) {
+      return;
+    }
+    if (trackGuard && result.accepted !== false) {
       perf.guard(data.on, at, performance.now(), observedAtDispatch);
     }
     if (result.accepted === false) {
       el("cue").textContent = "当前动作未受理：等前摇、距离或冷却允许再试。";
     }
-  }, report);
+  }, (error) => reportCurrent(requestEpoch, error));
 }
 function render(r) {
   room = r;
@@ -163,7 +171,7 @@ async function poll() {
       showText("status", "道场已就绪，选好等级后开始新课。");
     }
   } catch (error) {
-    report(error);
+    reportCurrent(version, error);
   }
 }
 async function loop() {
@@ -202,11 +210,11 @@ function release() {
   direction();
   input({ op: "guard", on: false });
 }
-function begin() {
+async function begin() {
   if (!enabled) {
     return;
   }
-  epoch++;
+  const version = ++epoch;
   opening = true;
   started = false;
   room = null;
@@ -223,14 +231,19 @@ function begin() {
     mode: el("mode").value,
     group: el("group").value
   };
-  send(payload)
-    .then((x) => {
-      render(x.accepted);
+  try {
+    const result = await send(payload);
+    if (version === epoch) {
+      render(result.accepted);
       el("cue").textContent = "本轮已开始。观察编号和金色预警圈。";
-    }, report)
-    .finally(() => {
+    }
+  } catch (error) {
+    reportCurrent(version, error);
+  } finally {
+    if (version === epoch) {
       opening = false;
-    });
+    }
+  }
 }
 function tapButton(node, down, up) {
   const active = new Set();

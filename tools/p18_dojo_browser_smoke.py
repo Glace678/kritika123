@@ -137,6 +137,57 @@ def room_after_ticks(page, origin, ticks=5):
     raise ValueError("Java practice clock did not reach the requested observation tick")
 
 
+def superseded_lesson(page, origin):
+    """Hold two real Java replies in the browser fixture. The app, page policy and inputs stay unmodified."""
+    endpoint = origin + "/zenith/sparring/control"
+    delayed, walks = [], []
+
+    def hold(route):
+        data = route.request.post_data_json
+        if data["op"] == "lesson" and len(delayed) < 2:
+            delayed.append((route, route.fetch()))
+            return
+        if data["op"] == "walk":
+            walks.append(data["op"])
+        route.fallback()
+
+    def wait_for_reply(count):
+        end = monotonic() + 4
+        while len(delayed) < count and monotonic() < end:
+            page.wait_for_timeout(20)
+        assert len(delayed) >= count, "real Java lesson response did not arrive"
+
+    def release(index):
+        route, response = delayed[index]
+        delayed[index] = None
+        route.fulfill(response=response)
+        response.dispose()
+
+    page.route(endpoint, hold)
+    try:
+        page.locator("#level").select_option("10")
+        page.locator("#begin").click()
+        wait_for_reply(1)
+        page.locator("#level").select_option("40")
+        page.locator("#begin").click()
+        release(0)
+        wait_for_reply(2)
+        intermediate = page.locator("#arena").get_attribute("data-level")
+        page.locator("#begin").focus()
+        page.keyboard.press("d")
+        release(1)
+        page.locator('#arena[data-level="40"]').wait_for()
+        room = room_after_ticks(page, origin)
+        result = dict(intermediate_level=intermediate, final_level=room["level"], crossed_walks=len(walks))
+        assert intermediate != "10" and int(room["level"]) == 40 and not walks, result
+        return result
+    finally:
+        for index, pending in enumerate(delayed):
+            if pending is not None:
+                release(index)
+        page.unroute(endpoint, hold)
+
+
 def input_sources(page, origin):
     page.locator("#level").select_option("10")
     page.locator("#mode").select_option("stock-observe")
@@ -233,6 +284,7 @@ def drive(browser, args, origin):
     page.goto(origin + "/zenith/dojo-debug")
     page.locator('a[href="/zenith/sparring/"]').click()
     page.locator("#begin:not([disabled])").wait_for()
+    switched = superseded_lesson(page, origin)
     first = live_signals(page, args)
     inputs = input_sources(page, origin)
     assert all(value is True for name, value in inputs.items() if name != "authoritative_x_after_release"), inputs
@@ -243,6 +295,7 @@ def drive(browser, args, origin):
         "scope": "real loopback Chromium and Java; no physical audio or game",
         **first,
         "input_sources": inputs,
+        "rapid_lesson_switch": switched,
         **second,
         "page_errors": errors,
         "canvas_png_sha256": hashlib.sha256(args.png.read_bytes()).hexdigest(),
