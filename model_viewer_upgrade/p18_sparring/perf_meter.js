@@ -186,16 +186,12 @@ export class Probes {
     }
     this.lastTransit = arrivalTransit;
     this.offset = offset;
-    if (
-      this.best !== null &&
-      middle - this.best.t >= 5000 &&
-      delay <= this.best.rtt + 3
-    ) {
-      this.drift =
-        ((this.offset - this.best.ms) * 1e6) / (middle - this.best.t);
-    }
     if (this.best === null || middle - this.best.t >= 60000) {
+      // A slope between two old samples does not belong to the next clock window.
       this.best = { t: middle, rtt: delay, ms: this.offset };
+      this.drift = null;
+    } else if (middle - this.best.t >= 5000 && delay <= this.best.rtt + 3) {
+      this.drift = ((offset - this.best.ms) * 1e6) / (middle - this.best.t);
     }
     return true;
   }

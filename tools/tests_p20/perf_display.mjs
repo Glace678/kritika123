@@ -4,10 +4,30 @@
 // 【复核】node tools/tests_p20/perf_display.mjs；真实 F9 另测。
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { Meter, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
+import { Meter, Probes, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
 import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
 
 const nativeFetch = globalThis.fetch;
+
+function checkClockRollover() {
+  const probes = new Probes();
+  const sample = (start, offset) =>
+    assert.equal(probes.accept(start, start + 5 + offset, start + 5 + offset, start + 10), true);
+  sample(0, 0);
+  sample(10000, 1);
+  assert.equal(probes.data().clock_rate_estimate_ppm, 100);
+  sample(59999, 4);
+  assert.notEqual(probes.data().clock_rate_estimate_ppm, null);
+  sample(60000, 10);
+  assert.equal(probes.data().clock_offset_change_ms, 0);
+  assert.equal(probes.data().clock_rate_estimate_ppm, null);
+  sample(64999, 11);
+  assert.equal(probes.data().clock_rate_estimate_ppm, null);
+  sample(65000, 11);
+  assert.equal(probes.data().clock_rate_estimate_ppm, 200);
+  assert.equal(probes.data().median_rtt_ms, 10);
+}
+checkClockRollover();
 
 const pen = {
   canvas: new EventTarget(), draws: 0, points: [],
