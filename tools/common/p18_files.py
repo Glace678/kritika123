@@ -31,6 +31,16 @@ def digest(path):
         return hashlib.file_digest(raw, "sha256").hexdigest()
 
 
+def checked(path, sha, limit):
+    path = Path(path)
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= limit:
+        raise ValueError("ordinary bounded local input required")
+    if digest(path) != sha:
+        raise ValueError("input file SHA-256 differs")
+    return path.resolve()
+
+
+
 def linklike(path):
     if path.is_symlink():
         return True

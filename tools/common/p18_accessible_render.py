@@ -12,16 +12,8 @@ import numpy as np
 from PIL import Image
 from .p18_accessible_colour import VISION, linear, srgb
 from .p18_vulkan_planes import draw
-
-
-def checked(path, sha, limit):
-    path = Path(path)
-    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= limit:
-        raise ValueError("ordinary bounded local input required")
-    with path.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != sha:
-            raise ValueError("input file SHA-256 differs")
-    return path.resolve()
+from .p18_files import checked
+from .p18_accessible_options import frame_options as register
 
 
 def source_png(pair):
@@ -152,21 +144,3 @@ def run(a):
         software_device=device,
         medical_certification=False,
     )
-
-
-def register(commands):
-    p = commands.add_parser(
-        "accessible-frame",
-        help="对一幅已批准的 SDR 图应用色觉与温和变化限制；不播放闪烁",
-    )
-    for key in ("runner", "vertex", "fragment", "icd", "output"):
-        p.add_argument("--" + key, type=Path, required=True)
-    p.add_argument("--source", required=True, nargs=2, metavar=("PNG", "SHA256"))
-    p.add_argument("--roles", nargs=2, metavar=("LABEL_PNG", "SHA256"))
-    p.add_argument("--history", nargs=2, metavar=("F32", "SHA256"))
-    p.add_argument("--next-history", type=Path)
-    p.add_argument("--vision", choices=VISION, default=VISION[0])
-    p.add_argument("--strength", type=float, default=100)
-    p.add_argument("--dt", type=float, default=1 / 60)
-    p.add_argument("--reduce-flashes", action="store_true")
-    p.set_defaults(run=run)

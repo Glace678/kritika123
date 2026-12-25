@@ -9,12 +9,17 @@ import hashlib
 import json
 import os
 import tempfile
-from .p18_acoustic_sources import audit
 
 
 def command(a):
     if a.operation == "stock":
+        from .p18_acoustic_sources import audit
+
         return audit(a.archive, a.sha256)
+    if a.operation == "rays":
+        from .p18_job_pipeline import run
+
+        return run(a)
     from .p18_acoustic_lab import Native, owned_mono, teaching, wav_bytes
 
     if bool(a.input) != bool(a.source_sha256):
@@ -55,8 +60,6 @@ def command(a):
 def register(commands):
     p = commands.add_parser("acoustics", help="本机自有声源的墙体、绕射、早反射与 10–300 Hz 触觉")
     s = p.add_subparsers(dest="operation", required=True)
-    from .p18_job_pipeline import add_rays
-
     add_rays(s)
     q = s.add_parser("stock")
     q.add_argument("--archive", type=Path, required=True)
@@ -71,4 +74,22 @@ def register(commands):
     r.add_argument("--scene", choices=cases, required=True)
     r.add_argument("--strength", type=int, choices=range(101), default=0, metavar="0..100")
     q.set_defaults(run=command)
+    r.set_defaults(run=command)
+
+
+def add_rays(commands):
+    r = commands.add_parser(
+        "rays", help="把一帧普通声学线段送入真实两工 BVH 与双缓冲帧池"
+    )
+    r.add_argument("--library", required=True, type=Path)
+    r.add_argument("--library-sha256", required=True)
+    r.add_argument(
+        "--scene", choices=("open", "stone", "wood", "metal", "water"), default="stone"
+    )
+    r.add_argument("--lanes", type=int, choices=(1, 2), default=2)
+    r.add_argument(
+        "--grain", type=int, choices=range(64, 257), metavar="64..256", default=64
+    )
+    r.add_argument("--owned-rays", nargs=2, metavar=("JSON", "SHA256"))
+    r.add_argument("--output", type=Path)
     r.set_defaults(run=command)

@@ -6,7 +6,7 @@
 
 import numpy as np
 
-VISION = ("standard", "protan", "deutan", "tritan")
+from .p18_accessible_options import VISION
 M1 = np.array(
     [
         [0.4122214708, 0.5363325363, 0.0514459929],

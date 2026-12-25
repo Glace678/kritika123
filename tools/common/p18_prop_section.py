@@ -1,4 +1,8 @@
-"""固定的静态展板网格经本机 C ABI 解成闭合半体。没有文件上传、武器、游戏内加载或输入转发。"""
+"""【模块职责】把一个本机自有的双孔展板切成闭合半体，读回每块的质心、惯量、体积与封面。
+【上下游】prop-section 接收已核对摘要的几何库和角度；返回原顺序的闭合剖分结果及原生用时。
+【线程模型与不变量】每次操作只持有一个本地网格句柄，先复制几何再释放；不加载图像或声学模块。
+【验证】用已知体积与质心核对一至三次切割；摘要错误时不加载库。
+"""
 
 import ctypes as C
 import math
@@ -15,7 +19,7 @@ from zenith_physics_slice import (
 )
 from .p18_section_props import tile
 from .p18_section_layers import Coating, inherited
-from .p18_accessible_render import checked
+from .p18_files import checked
 
 D = C.c_double
 

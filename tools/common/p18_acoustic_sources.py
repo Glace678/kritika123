@@ -19,8 +19,18 @@ SHEETS = {
 ROOT = "/Database/DBList.xml"
 
 
+def parse_table(data, path):
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError as error:
+        raise ValueError(f"invalid acoustic registration XML {path}: {error}") from error
+
+
 def row(tag, data):
-    g = ET.fromstring(data)[0]
+    path = SHEETS[tag]
+    g = next(iter(parse_table(data, path)), None)
+    if g is None:
+        raise ValueError("acoustic registration has no data group: " + path)
     result = {
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -41,15 +51,19 @@ def row(tag, data):
 def audit(file, sha):
     raw = source_bytes(file, sha)
     blobs = {}
+    wanted = {*SHEETS.values(), ROOT}
     with members(raw) as tar:
         for e in tar:
             n = e.name.removeprefix(PREFIX)
-            if n not in {*SHEETS.values(), ROOT}:
+            if n not in wanted:
                 continue
             if n in blobs:
                 raise ValueError("ambiguous native sound registration")
             blobs[n] = payload(tar, e)
-    db = ET.fromstring(blobs[ROOT])
+    missing = sorted(wanted - blobs.keys())
+    if missing:
+        raise ValueError("missing acoustic registration XML: " + ", ".join(missing))
+    db = parse_table(blobs[ROOT], ROOT)
     result = {}
     for tag, path in SHEETS.items():
         if [x.get("value") for x in db.findall("DatabaseList/" + tag)] != [path]:

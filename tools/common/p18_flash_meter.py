@@ -7,6 +7,7 @@
 from collections import deque
 import numpy as np
 from .p18_accessible_colour import LUMA
+from .p18_accessible_options import audit_options as register
 
 
 class Channel:
@@ -87,17 +88,8 @@ class FlashAreaMeter:
         )
 
 
-def register(commands):
-    p = commands.add_parser(
-        "display-audit", help="不显示内容，只测已选定的线性 SDR 亮度采样流"
-    )
-    p.add_argument("--linear-rgb-u8", required=True, nargs=2, metavar=("RAW", "SHA256"))
-    p.add_argument("--fps", required=True, type=float)
-    p.set_defaults(run=run)
-
-
 def run(a):
-    from .p18_accessible_render import checked
+    from .p18_files import checked
 
     nbytes = 32 * 18 * 3
     p = checked(*a.linear_rgb_u8, nbytes * 14400)

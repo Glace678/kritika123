@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import numpy as np
 from .p18_acoustic_lab import wall, pointers
+from .p18_acoustic_command import add_rays
 
 U = C.c_uint32
 W = C.c_uint64
@@ -163,21 +164,3 @@ def run(a):
         else "owned stone wall example",
         original_game_session=False,
     )
-
-
-def add_rays(commands):
-    r = commands.add_parser(
-        "rays", help="把一帧普通声学线段送入真实两工 BVH 与双缓冲帧池"
-    )
-    r.add_argument("--library", required=True, type=Path)
-    r.add_argument("--library-sha256", required=True)
-    r.add_argument(
-        "--scene", choices=("open", "stone", "wood", "metal", "water"), default="stone"
-    )
-    r.add_argument("--lanes", type=int, choices=(1, 2), default=2)
-    r.add_argument(
-        "--grain", type=int, choices=range(64, 257), metavar="64..256", default=64
-    )
-    r.add_argument("--owned-rays", nargs=2, metavar=("JSON", "SHA256"))
-    r.add_argument("--output", type=Path)
-    r.set_defaults(run=run)
