@@ -56,17 +56,29 @@ def destination(root, name):
     return target
 
 
-def put(src, dst):
+def copy_planned(src, out, expected):
+    checksum = hashlib.sha256()
+    with src.open("rb") as inp:
+        while block := inp.read(262144):
+            checksum.update(block)
+            out.write(block)
+    if checksum.hexdigest() != expected:
+        raise ValueError("planned source bytes changed: " + src.name)
+    out.flush()
+    os.fsync(out.fileno())
+
+
+def put(src, dst, planned, original):
     dst.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
         stage = Path(tmp.name)
     try:
-        with src.open("rb") as inp, stage.open("wb") as out:
-            shutil.copyfileobj(inp, out, 262144)
-            out.flush()
-            os.fsync(out.fileno())
+        with stage.open("wb") as out:
+            copy_planned(src, out, planned)
         shutil.copystat(src, stage)
-        if dst.exists():
+        if regular(dst) != original:
+            raise ValueError("destination changed before commit: " + dst.name)
+        if original is not None:
             stage.chmod(stat.S_IMODE(dst.stat().st_mode))
         os.replace(stage, dst)
     finally:
@@ -144,7 +156,7 @@ def new_backup(root, backups, rows):
             continue
         file = destination(root, row["path"])
         saved = destination(folder / "original", row["path"])
-        put(file, saved)
+        put(file, saved, row["before"], None)
         if regular(saved) != row["before"]:
             raise ValueError("new backup failed verification: " + row["path"])
     return folder
@@ -186,21 +198,45 @@ def remove_empty_new_dirs(root, state):
             path.rmdir()
 
 
+def restore_row(root, folder, row):
+    target = destination(root, row["path"])
+    current = regular(target)
+    if current == row["before"]:
+        return
+    if current != row["after"]:
+        raise ValueError("file edited since this transaction: " + row["path"])
+    if row["before"] is None:
+        target.unlink()
+    else:
+        original = destination(folder / "original", row["path"])
+        put(original, target, row["before"], current)
+    if regular(target) != row["before"]:
+        raise OSError("restore verification failed: " + row["path"])
+
+
 def restore_locked(root, folder, state):
     validate_restore(root, folder, state)
     for row in reversed(state["files"]):
-        target = destination(root, row["path"])
-        if regular(target) == row["before"]:
-            continue
-        if row["before"] is None:
-            target.unlink()
-        else:
-            put(destination(folder / "original", row["path"]), target)
-        if regular(target) != row["before"]:
-            raise OSError("restore verification failed: " + row["path"])
+        restore_row(root, folder, row)
     remove_empty_new_dirs(root, state)
     state["status"] = "restored"
     journal(folder, state)
+
+
+def recover_partial(root, folder, state, applied):
+    """Only undo files this invocation actually replaced; leave later user edits alone."""
+    errors = []
+    for row in reversed(applied):
+        try:
+            restore_row(root, folder, row)
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+    remove_empty_new_dirs(root, state)
+    state["status"] = "needs_review" if errors else "restored"
+    if errors:
+        state["restore_errors"] = errors
+    journal(folder, state)
+    return errors
 
 
 def rollback(game_root, backup, apply=False):
@@ -225,23 +261,31 @@ def install(game_root, backups, sources, apply=False, expected=None):
         state = {"version": 1, "status": "prepared", "root": str(root), "files": rows}
         state["new_dirs"] = sorted(p for p in allowed_parents(rows) if not (root / p).exists())
         journal(folder, state)
-        try:
-            install_rows(root, sources, rows)
-        except Exception:
-            restore_locked(root, folder, state)
-            raise
-        state["status"] = "installed"
-        journal(folder, state)
+        install_prepared(root, folder, state, sources)
     return {"mode": "installed", "backup": str(folder), "files": rows}
 
 
-def install_rows(root, sources, rows):
+def install_prepared(root, folder, state, sources):
+    applied = []
+    try:
+        install_rows(root, sources, state["files"], applied)
+        state["status"] = "installed"
+        journal(folder, state)
+    except Exception as failure:
+        try:
+            for detail in recover_partial(root, folder, state, applied):
+                failure.add_note(detail)
+        except (OSError, ValueError) as error:
+            failure.add_note("recovery could not finish: " + str(error))
+        raise
+
+
+def install_rows(root, sources, rows, applied):
     for row in rows:
         path = row["path"]
         target = destination(root, path)
-        if regular(target) != row["before"]:
-            raise ValueError("file changed after planning: " + path)
         if row["before"] != row["after"]:
-            put(sources[path], target)
+            put(sources[path], target, row["after"], row["before"])
+            applied.append(row)
         if regular(target) != row["after"]:
             raise OSError("install verification failed: " + path)
