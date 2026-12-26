@@ -20,7 +20,7 @@ from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
 from sbf4_numeric_source import SourceReview, numeric_issue
 from sbf4_schema import (
     Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
-    parse_xml, string_encoding, version,
+    parse_xml, plain_document, string_encoding, version,
 )
 
 U32 = Struct("<I")
@@ -290,7 +290,7 @@ def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: d
         return
     try:
         raw = path.read_bytes()
-        ET.fromstring(raw)
+        plain_document(raw)
     except (OSError, ET.ParseError, ValueError, LookupError) as error:
         report["errors"].append(f"{label}: invalid plain XML manifest: {error}")
         return

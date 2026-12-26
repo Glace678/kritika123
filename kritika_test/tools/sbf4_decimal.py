@@ -9,10 +9,19 @@ import re
 FLOAT_LEAD_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 STRIP_NUMERIC = re.compile(r"[\u202a-\u202e\ufeff\s]+")
 DECIMAL_INTEGER = re.compile(r"[+-]?[0-9]+")
+UNSIGNED_LITERAL = re.compile(r"(0|[1-9][0-9]{0,19})[uU]")
 SIGNED_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.[0-9]+[fF]?|[0-9]+[fF])")
 # These decimal-point forms are integers without inventing or dropping any fractional digit.
 INTEGRAL_POINT = re.compile(r"[+-]?(?:[0-9]+[.]|[.]0+)[fF]?")
 EXACT_EXPONENT = re.compile(r"[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+[fF]?")
+
+
+def unsigned_decimal_text(text):
+    """Only an explicitly unsigned field can use this canonical decimal C-family spelling."""
+    if not text.rstrip().endswith(("U", "u")):
+        return text
+    literal = UNSIGNED_LITERAL.fullmatch(text.strip())
+    return literal[1] if literal else text  # No octal ambiguity, sign, fraction or discarded tail.
 
 
 def exponent_integer(text):

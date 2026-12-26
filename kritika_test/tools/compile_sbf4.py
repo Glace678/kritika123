@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
     Context, NARROW_STRING_FIELDS, SBF4_MAGIC, field_for, mirror_radius,
-    number_field, parse_xml, sbf4_hash, string_encoding, version,
+    number_field, parse_xml, plain_document, sbf4_hash, string_encoding, version,
 )
 
 # These top-level XML manifests have direct XML readers; the old layout remains active.
@@ -159,8 +159,6 @@ def write_and_verify(path, expected, validate):
 
 
 def plain_receipt(src, root):
-    from sbf4_schema import parse_xml
-
     row = {"path": src.relative_to(root).as_posix()}
     try:
         raw = src.read_bytes()
@@ -168,11 +166,11 @@ def plain_receipt(src, root):
         return {**row, "status": "failed", "reason": str(error), "source_read_error": type(error).__name__}
     row.update(source_identity(raw))
     try:
-        parse_xml(raw)
+        plain_document(raw)
         row["status"] = "keep_plain_xml"
     except ET.ParseError as issue:
         row.update(status="failed", reason=str(issue), xml_parser_location=parser_location(issue))
-    except (ValueError, SyntaxError) as issue:
+    except (ValueError, SyntaxError, LookupError) as issue:
         row.update(status="failed", reason=str(issue))
     return row
 

@@ -26,7 +26,8 @@ CASES = (
     ("float3", "(1., -2.5f, 3e-5)", None),
     ("float", "-0.", None),
     ("uint", "0xff", None),
-    ("int64", "9007199254740993.0", "integer_truncated_or_wrapped"),
+    ("int64", "9007199254740993.0", None),
+    ("int64", "9007199254740993.5", "integer_truncated_or_wrapped"),
     ("double", "1 2", "numeric_text_not_fully_consumed"),
     ("float", "", "implicit_empty_number"),
 )
@@ -37,12 +38,38 @@ def xml(kind, text):
 
 
 def verify_cases():
+    exact = compile_xml_bytes(xml("int64", "9007199254740993.0"))
+    assert exact == compile_xml_bytes(xml("int64", "9007199254740993"))
     for kind, text, expected in CASES:
         raw = xml(kind, text)
         result = compile_xml_bytes(raw)
         review = Counter()
         verify_bytes(raw, result, is_action=False, source_review=review)
         assert review == (Counter({expected: 1}) if expected else Counter()), (kind, text, review)
+
+
+def verify_unsigned_literals():
+    from compile_sbf4 import compile_job
+
+    with TemporaryDirectory() as work:
+        root = Path(work)
+        source = root / "validation.xml"
+        valid = [("uint16", "65535u"), ("uint32", "0U"), ("uint32", "1000000U"),
+                 ("uint64", "18446744073709551615U")]
+        for kind, token in valid:
+            source.write_bytes(xml(kind, token))
+            output = root / (token + ".sbf4")
+            assert compile_job((source, output))["status"] == "persisted_readback"
+            assert output.read_bytes() == compile_xml_bytes(xml(kind, token[:-1]))
+            verify_bytes(source.read_bytes(), output.read_bytes(), is_action=False)
+        denied = [("uint32", "4294967296U"), ("uint16", "65536u"), ("uint32", "010U"),
+                  ("uint32", "-1u"), ("uint32", "5.0u"), ("int", "5U"),
+                  ("uint32", "5 U"), ("uint32", "5UU"), ("uint64", "18446744073709551616U")]
+        for kind, token in denied:
+            source.write_bytes(xml(kind, token))
+            output = root / "must-not-appear.sbf4"
+            assert compile_job((source, output))["status"] == "failed", (kind, token)
+            assert not output.exists()
 
 
 def full(source, destination):
@@ -70,5 +97,6 @@ def verify_atomic():
 
 if __name__ == "__main__":
     verify_cases()
+    verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")

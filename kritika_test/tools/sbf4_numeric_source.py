@@ -6,6 +6,7 @@ from collections import Counter
 from decimal import Decimal
 import re
 
+from sbf4_decimal import unsigned_decimal_text
 from sbf4_schema import BOOL_TYPES, FLOAT_TYPES, INTEGER_FORMATS, VECTOR_ARITY
 
 DEC = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
@@ -54,6 +55,8 @@ def numeric_issue(kind, value, actual):
     if kind in VECTOR_ARITY:
         return vector_issue(kind, text, actual)
     if kind in INTEGER_FORMATS:
+        if INTEGER_FORMATS[kind][1] is not None:
+            text = unsigned_decimal_text(text)
         return integer_issue(text, actual[0])
     if kind in FLOAT_TYPES and len(actual) != 1:
         return "scalar_with_multiple_components"

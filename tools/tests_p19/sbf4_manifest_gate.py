@@ -197,6 +197,50 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual((report["plain_xml"], report["verified"]), (0, 1))
         self.assertIn("DBList.xml", report["errors"][0])
 
+    def test_four_byte_manifests_stay_raw_at_both_public_entries(self):
+        from codecs import BOM_UTF32_BE, BOM_UTF32_LE
+        from compile_sbf4 import plain_receipt
+
+        items = [("DBList.xml", "utf-32-le", BOM_UTF32_LE, "UTF-32"),
+                 ("StageList.xml", "utf-32-be", BOM_UTF32_BE, "UTF-32"),
+                 ("ItemList.xml", "utf-32-le", b"", "UTF-32LE"),
+                 ("QuestList.xml", "utf-32-be", b"", "UTF-32BE")]
+        original = {}
+        for name, codec, marker, declared in items:
+            xml = f'<?xml version="1.0" encoding="{declared}"?><List value="目录"/>'
+            data = marker + xml.encode(codec)
+            (self.source / name).write_bytes(data)
+            original[name] = data
+        self.assertEqual(self.compile().returncode, 0)
+        proof = self.verify()
+        self.assertEqual(proof.returncode, 0)
+        report = json.loads(proof.stdout)
+        self.assertEqual((report["plain_xml"], report["verified"], report["errors"]), (4, 0, []))
+        for name, data in original.items():
+            src = self.source / name
+            self.assertEqual(src.read_bytes(), data)
+            self.assertFalse((self.output / name).exists())
+            self.assertEqual(plain_receipt(src, self.source)["source_sha256"], sha256(data).hexdigest())
+
+    def test_plain_receipts_never_borrow_a_compiled_xml_repair(self):
+        from codecs import BOM_UTF32_LE
+        from compile_sbf4 import plain_receipt
+
+        manifest = self.source / "DBList.xml"
+        self.output.mkdir()
+        wrong = '<?xml version="1.0" encoding="UTF-32BE"?><root/>'.encode("utf-32-le")
+        invalid = [BOM_UTF32_LE + wrong, b"<root><!--deco--dash--></root>",
+                   b'<?xml version="1.0" encoding="NO_SUCH_CODEC"?><root/>']
+        for raw in invalid:
+            with self.subTest(byte_count=len(raw)):
+                manifest.write_bytes(raw)
+                row = plain_receipt(manifest, self.source)
+                self.assertEqual((row["status"], row["source_sha256"]), ("failed", sha256(raw).hexdigest()))
+                checked = self.verify()
+                self.assertNotEqual(checked.returncode, 0)
+                self.assertEqual(json.loads(checked.stdout)["plain_xml"], 0)
+                self.assertFalse((self.output / manifest.name).exists())
+
     def test_same_size_source_edits_reject_mixed_generation(self):
         import compile_sbf4 as compiler
         import sbf4_roundtrip_verify as verifier

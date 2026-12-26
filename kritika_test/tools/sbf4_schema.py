@@ -11,6 +11,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
+from sbf4_decimal import unsigned_decimal_text
 from sbf4_source_types import restore_declared_peers
 
 SBF4_MAGIC = 0x000FE126
@@ -231,6 +232,14 @@ def parse_four_byte_xml(raw, codec, bom_size):
     return ET.fromstring(text)
 
 
+def plain_document(raw: bytes) -> ET.Element:
+    """A retained manifest is read unchanged: never repair its XML or infer field types."""
+    four_byte = FOUR_BYTE_XML.get(raw[:4])
+    if four_byte:
+        return parse_four_byte_xml(raw, *four_byte)
+    return ET.fromstring(raw)
+
+
 def source_document(raw: bytes, normalized=None) -> ET.Element:
     four_byte = FOUR_BYTE_XML.get(raw[:4])
     if four_byte:
@@ -390,7 +399,7 @@ def vector_values(kind: str, value: str) -> tuple:
 def number_field(kind: str, value: str) -> tuple[str, tuple] | None:
     if kind in INTEGER_FORMATS:
         fmt, mask = INTEGER_FORMATS[kind]
-        number = as_int(value)
+        number = as_int(unsigned_decimal_text(value) if mask is not None else value)
         return fmt, (number if mask is None else number & mask,)
     if kind in BOOL_TYPES:
         return "B", (int(value.strip().lower() in ("true", "1")),)
