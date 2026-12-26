@@ -27,6 +27,12 @@
 
 Windows 手柄练习入口：单独运行时，将 `KRITIKA_SDL2_DLL` 设为与 Python 位数一致的[官方 SDL2](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.10) DLL 绝对路径；已随工具打包的 `tools/native/SDL2.dll` 可直接使用。Linux 保留系统 SDL2，不应让独立工具接管已在运行的游戏事件泵。在仓库根执行 `python tools/test_zenith_pad_sdl.py` 可用两个软件手柄验证按压、释放和拔出；该结果不是实体手柄、触屏或原游戏实测。
 
+### 高级设置快捷键：区分“注册成功”和“窗口已经释放”
+
+[InGameSettingsAccess](../kritika_test/tools/Launcher/InGameSettingsAccess.cs) 管的是目标进程前台窗口和接收热键的原生句柄，不是全桌面的键盘钩子。排查 `Ctrl+Shift+F10` 时先看焦点是否属于指定进程；失焦不应抢走别的窗口的快捷键。若用户明确关闭该功能，除了注销热键还必须销毁接收窗口；再次开启时按需创建。目标退出不应连带退出启动器。
+
+Windows 上可以用自有 WinForms 窗口分别检查失焦、回焦、关闭设置和目标退出。检查句柄寿命要看系统 `IsWindow`，不能只看选项值；自有窗口组件实测也不等于原版实机进城。
+
 ### 两端同时改时
 
 1. **先写对照表。** 一行一个真实输入，列明接口版本、字段宽度、单位、坐标系、无效值、更新时机。

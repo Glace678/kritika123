@@ -53,7 +53,8 @@ def start(raw):
     index = checked(index, index_sha, 16 * LIMIT)
     cp = os.pathsep.join(str(x) for x in [jar, *libs])
     command = [str(java), "-cp", cp, "org.jfzr.feature.dojo.ClockedSparring", str(index), index_sha]
-    host = Host(command)
+    # The owner reports an ordinary three-second queue expiry before the pipe watchdog.
+    host = Host(command, reply_timeout=6)
     try:
         if host.call("info")["host"] != "p18-clocked-dojo-v1":
             raise ValueError("unexpected local practice host")
@@ -64,8 +65,9 @@ def start(raw):
 
 
 class Host:
-    def __init__(self, command, encoding="ascii"):
+    def __init__(self, command, encoding="ascii", *, reply_timeout=3):
         self.encoding = encoding
+        self.reply_timeout = reply_timeout
         self.work = tempfile.TemporaryDirectory(prefix="p18-practice-")
         self.lock = Lock()
         self.queue = Queue(maxsize=2)
@@ -79,6 +81,7 @@ class Host:
         }
         if sys.platform == "win32":
             env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
+            env["TMP"] = env["TEMP"] = self.work.name
         try:
             self.proc = subprocess.Popen(
                 command,
@@ -116,14 +119,17 @@ class Host:
             self.proc.stdin.write((line + "\n").encode(self.encoding))
             self.proc.stdin.flush()
             try:
-                reply = self.queue.get(timeout=3)
+                reply = self.queue.get(timeout=self.reply_timeout)
             except Empty as error:
                 self.proc.terminate()
                 raise RuntimeError("local practice host timed out") from error
             if reply is None:
                 raise RuntimeError("local practice host exited")
             if not reply.get("ok"):
-                raise ValueError(reply.get("error", "local practice command was rejected"))
+                message = reply.get("error", "local practice command was rejected")
+                if reply.get("retryable") is True:
+                    raise RuntimeError(message)
+                raise ValueError(message)
             return reply["value"]
 
     def close(self):
