@@ -55,52 +55,55 @@ public final class NativePhysicsBridge {
       }
 
       try {
-        int count = prep == 0 ? 120 : 1000;
-        long start = System.nanoTime();
-        for (int i = 0; i < count; ++i) {
-          if ((int) step.invokeExact(room) != 1) {
-            throw new AssertionError("step");
-          }
-        }
-
-        long elapsed = System.nanoTime() - start;
-        long nanos = (long) metric.invokeExact(room, 1);
-        if ((int) valid.invokeExact(room) != 1 || (long) metric.invokeExact(room, 0) != count) {
-          throw new AssertionError("non-finite or wrong step count");
-        }
-
-        long sum = 0;
-        start = System.nanoTime();
-        for (int i = 0; i < 100_000; i++) {
-          sum += (long) metric.invokeExact(room, 0);
-        }
-
-        long roundTrip = System.nanoTime() - start;
-        if (sum != 100000L * count) {
-          throw new AssertionError("FFM value");
-        }
-
-        if (prep == 1) {
-          double boundary = (elapsed - nanos) / (count * 1e6);
-          System.out.printf(
-              Locale.ROOT,
-              "{\"steps\":%d,\"simulationMsPerStep\":%.7f,\"stepCallOverheadMs\":%.7f,"
-                  + "\"metricCallMs\":%.7f,\"fragments\":%d,\"emitted\":%d,\"valid\":true}%n",
-              count,
-              nanos / (count * 1e6),
-              boundary,
-              roundTrip / 1.e11,
-              (long) metric.invokeExact(room, 13),
-              (long) metric.invokeExact(room, 2));
-          if (boundary >= .05 || boundary < 0) {
-            throw new AssertionError("boundary overhead");
-          }
-        }
+        measureWorld(room, prep == 0 ? 120 : 1000, prep == 1);
       } finally {
         release.invokeExact(room);
       }
       if ((int) live.invokeExact() != existing) {
         throw new AssertionError("native world leak");
+      }
+    }
+  }
+
+  private void measureWorld(MemorySegment room, int count, boolean report) throws Throwable {
+    long start = System.nanoTime();
+    for (int i = 0; i < count; ++i) {
+      if ((int) step.invokeExact(room) != 1) {
+        throw new AssertionError("step");
+      }
+    }
+
+    long elapsed = System.nanoTime() - start;
+    long nanos = (long) metric.invokeExact(room, 1);
+    if ((int) valid.invokeExact(room) != 1 || (long) metric.invokeExact(room, 0) != count) {
+      throw new AssertionError("non-finite or wrong step count");
+    }
+
+    long sum = 0;
+    start = System.nanoTime();
+    for (int i = 0; i < 100_000; i++) {
+      sum += (long) metric.invokeExact(room, 0);
+    }
+
+    long roundTrip = System.nanoTime() - start;
+    if (sum != 100000L * count) {
+      throw new AssertionError("FFM value");
+    }
+
+    if (report) {
+      double boundary = (elapsed - nanos) / (count * 1e6);
+      System.out.printf(
+          Locale.ROOT,
+          "{\"steps\":%d,\"simulationMsPerStep\":%.7f,\"stepCallOverheadMs\":%.7f,"
+              + "\"metricCallMs\":%.7f,\"fragments\":%d,\"emitted\":%d,\"valid\":true}%n",
+          count,
+          nanos / (count * 1e6),
+          boundary,
+          roundTrip / 1.e11,
+          (long) metric.invokeExact(room, 13),
+          (long) metric.invokeExact(room, 2));
+      if (boundary >= .05 || boundary < 0) {
+        throw new AssertionError("boundary overhead");
       }
     }
   }
@@ -317,7 +320,8 @@ public final class NativePhysicsBridge {
       }
       System.out.printf(
           Locale.ROOT,
-          "{\"before\":%d,\"after\":%d,\"same_address\":true,\"bytes\":%d,\"mass_before\":%.17g,\"mass_after\":%.17g,\"x\":%.17g}%n",
+          "{\"before\":%d,\"after\":%d,\"same_address\":true,\"bytes\":%d"
+              + ",\"mass_before\":%.17g,\"mass_after\":%.17g,\"x\":%.17g}%n",
           before,
           live.get(JAVA_INT, 0),
           size,

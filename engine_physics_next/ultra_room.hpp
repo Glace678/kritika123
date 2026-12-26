@@ -1,4 +1,7 @@
-// Private to ultra.cpp: the owned room solver, clock and per-process live count.
+// 【模块职责】持有自有物理房间的水面、刚体、布料与可选场景，按固定顺序推进和导出。
+// 【上游入口与下游输出】ultra.cpp 调用房间步骤与快照；调用方提供缓冲区，返回完整字节数。
+// 【线程模型与不变量】同一房间由拥有者推进；导出字段顺序、版本和算术不变。
+// 【修改指南】先核对空缓冲询长、完整/短缓冲、一致性回放、多个房间与布料挂载。
 #pragma once
 
 #include "solid.hpp"
@@ -268,23 +271,8 @@ struct Room
         copy(scene.pending);
         copy(scene.last);
     }
-    size_t dump(void *dest, size_t n) const
+    template <class Copy, class VectorCopy> void saveBaseState(Copy &copy, VectorCopy &xyz) const
     {
-        static_assert(sizeof(V) == 12 && sizeof(Q) == 16 && sizeof(Mannequin::Joint) == 52);
-        size_t end = 0;
-        auto copy = [&](const auto &a) {
-            if (dest && end + sizeof(a) <= n)
-            {
-                std::memcpy(static_cast<char *>(dest) + end, &a, sizeof(a));
-            }
-
-            end += sizeof(a);
-        };
-        auto xyz = [&](const auto &a) {
-            copy(a.x);
-            copy(a.y);
-            copy(a.z);
-        };
         copy(tick);
         copy(random.state);
         copy(lake.h);
@@ -321,7 +309,9 @@ struct Room
         {
             copy(value(i));
         }
-
+    }
+    template <class Copy, class VectorCopy> void saveVersionedState(Copy &copy, VectorCopy &xyz) const
+    {
         constexpr uint32_t stateVersion = 2;
         static_assert(sizeof(zenith::physics::Rotation) == 4 * sizeof(double));
         copy(stateVersion);
@@ -340,6 +330,26 @@ struct Room
             copy(point.jt);
         }
         saveScene(copy);
+    }
+    size_t dump(void *dest, size_t n) const
+    {
+        static_assert(sizeof(V) == 12 && sizeof(Q) == 16 && sizeof(Mannequin::Joint) == 52);
+        size_t end = 0;
+        auto copy = [&](const auto &a) {
+            if (dest && end + sizeof(a) <= n)
+            {
+                std::memcpy(static_cast<char *>(dest) + end, &a, sizeof(a));
+            }
+
+            end += sizeof(a);
+        };
+        auto xyz = [&](const auto &a) {
+            copy(a.x);
+            copy(a.y);
+            copy(a.z);
+        };
+        saveBaseState(copy, xyz);
+        saveVersionedState(copy, xyz);
         return end;
     }
 };

@@ -27,7 +27,9 @@ class Lanes {
         std::uint64_t seen = 0;
         for (;;) {
             std::unique_lock g(gate);
-            change.wait(g, [&] { return quit || epoch != seen; });
+            change.wait(g, [&] {
+                return quit || epoch != seen;
+            });
             if (quit) {
               return;
             }
@@ -49,7 +51,7 @@ class Lanes {
    public:
     explicit Lanes(unsigned count) {
         if (count == 2) {
-          worker = std::thread([this] { background(); });
+          worker = std::thread(&Lanes::background, this);
         }
     }
     Lanes(const Lanes&) = delete;
@@ -91,7 +93,9 @@ class Lanes {
         }
         if (worker.joinable()) {
             std::unique_lock g(gate);
-            change.wait(g, [&] { return finished == epoch; });
+            change.wait(g, [&] {
+                return finished == epoch;
+            });
             counts.stolen = stolen;
         }
         return counts.owner + counts.stolen == n;

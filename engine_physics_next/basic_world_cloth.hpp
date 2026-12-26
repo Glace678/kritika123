@@ -30,7 +30,8 @@ struct Cloth
     {
         std::size_t written = 0;
         auto link = [&](int first, int second, float compliance) {
-            links.at(written++) = {first, second, std::sqrt(mag2(p[first] - p[second])), compliance / (dt * dt), 0};
+            links.at(written++) = {first, second, std::sqrt(mag2(p[first] - p[second])),
+                                   compliance / (dt * dt), 0};
         };
         for (int i = 0; i < vertices; ++i)
         {
@@ -106,7 +107,8 @@ struct Cloth
             V d = p[link.first] - p[link.second];
             float length = std::sqrt(std::max(1.e-14f, mag2(d)));
             float firstWeight = link.first >= cols, secondWeight = link.second >= cols;
-            float dl = (-length + link.rest - link.alpha * link.lambda) / (firstWeight + secondWeight + link.alpha);
+            float dl = (-length + link.rest - link.alpha * link.lambda)
+                / (firstWeight + secondWeight + link.alpha);
             link.lambda += dl;
             V change = d * (dl / length);
             p[link.first] += change * firstWeight;
