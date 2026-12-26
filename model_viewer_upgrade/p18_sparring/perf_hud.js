@@ -4,6 +4,13 @@
  * 【修改指南】未知值保持“未测”，导出不含名字、键值、坐标或网络地址。 */
 import { Meter } from "./perf_meter.js";
 const by = (id) => document.getElementById(id);
+const ownerUnavailable = "道场服务端摘要未响应；仍可查看本机观察。";
+function clearOwnerNotice() {
+  const notice = by("perf-notice");
+  if (notice.textContent === ownerUnavailable) {
+    notice.textContent = "";
+  }
+}
 const fmt = (v, k = 1) => (Number.isFinite(v) ? v.toFixed(k) : "—");
 const csvKeys = [
   "relative_second",
@@ -167,6 +174,7 @@ class PerformanceHud {
   }
   newLesson() {
     this.reportLesson++;
+    clearOwnerNotice();
     this.pendingReport = null;
     this.observationEpoch++;
     this.stopProbe();
@@ -337,8 +345,9 @@ class PerformanceHud {
       return;
     }
     if (unavailable) {
-      by("perf-notice").textContent =
-        "道场服务端摘要未响应；仍可查看本机观察。";
+      by("perf-notice").textContent = ownerUnavailable;
+    } else {
+      clearOwnerNotice();
     }
     const now = performance.now();
     this.m.observeOwner(owner, now);

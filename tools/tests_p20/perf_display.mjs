@@ -218,6 +218,20 @@ async function checkVisibilityAndReport() {
   await pane.report();
   assert.equal(pane.frozen.authoritative_owner, null,
     "a failed fresh report cannot present the last owner's sample as current");
+  const notice = document.getElementById("perf-notice");
+  assert.match(notice.textContent, /未响应/);
+  const frozen = pane.frozen;
+  pane.newLesson();
+  assert.equal(notice.textContent, "", "a new lesson cannot inherit a completed network failure");
+  assert.equal(pane.frozen, frozen, "explicit frozen exports remain usable");
+  await pane.report();
+  assert.match(notice.textContent, /未响应/);
+  globalThis.fetch = async () => ({ok: true, json: async () => ({samples: 2})});
+  await pane.report();
+  assert.equal(notice.textContent, "", "successful refresh must retire its previous error");
+  notice.textContent = "operator notice";
+  await pane.report();
+  assert.equal(notice.textContent, "operator notice", "unrelated status remains visible");
 }
 await checkVisibilityAndReport();
 // Same-lesson refreshes coalesce, but a snapshot from an old lesson cannot satisfy a new request.
