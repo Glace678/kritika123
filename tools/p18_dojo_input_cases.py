@@ -143,8 +143,36 @@ def movement_ownership(page, origin):
         page.unroute(endpoint, observe)
 
 
+def reacquire_focused_button(page, origin):
+    """Trusted Edge key presses around a simulated missed keyup on window blur; live owner unchanged."""
+    button = page.locator("#guard")
+    button.focus()
+    session = page.context.new_cdp_session(page)
+    key = {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32, "nativeVirtualKeyCode": 32}
+    try:
+        session.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", **key})
+        pressed = room_after_ticks(page, origin)["player_guard"]
+        # Some hosts lose the keyup while suspended; no fake Java control or server state is used.
+        page.evaluate("window.dispatchEvent(new Event('blur'))")
+        released = not room_after_ticks(page, origin)["player_guard"]
+        session.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", **key})
+        reacquired = room_after_ticks(page, origin)["player_guard"]
+    finally:
+        session.send("Input.dispatchKeyEvent", {"type": "keyUp", **key})
+        session.detach()
+    return pressed and released and reacquired and not room_after_ticks(page, origin)["player_guard"]
+
+
+def held_guard_button(page, origin):
+    page.locator("#guard").focus()
+    page.keyboard.down("Space")
+    guarding = room_after_ticks(page, origin)["player_guard"]
+    page.keyboard.up("Space")
+    return guarding, not room_after_ticks(page, origin)["player_guard"]
+
+
 def button_keyboard(page, origin):
-    """Use only real focus/keys and ordinary room commands; do not replace any server response."""
+    """Check ordinary Edge controls, including a separately modeled missing keyup; Java replies stay real."""
     endpoint = origin + "/zenith/sparring/control"
     operations = []
 
@@ -159,12 +187,9 @@ def button_keyboard(page, origin):
         page.locator('#arena[data-mode="STOCK_OBSERVE"]').wait_for()
         room_after_ticks(page, origin)
         operations.clear()
-        page.locator("#guard").focus()
-        page.keyboard.down("Space")
-        guarding = room_after_ticks(page, origin)["player_guard"]
-        page.keyboard.up("Space")
-        released = not room_after_ticks(page, origin)["player_guard"]
+        guarding, released = held_guard_button(page, origin)
         guard_commands = operations.copy()
+        refocused = reacquire_focused_button(page, origin)
         operations.clear()
         page.locator('[data-walk="1,0"]').focus()
         start = room_after_ticks(page, origin)["player_position"][0]
@@ -187,6 +212,7 @@ def button_keyboard(page, origin):
         page.keyboard.press("Space")
         room_after_ticks(page, origin)
         return dict(guard_button_held=guarding, guard_button_released=released,
+                    button_after_missed_keyup=refocused,
                     only_guard_commands=guard_commands == ["guard", "guard"],
                     walk_button_held=moved, focus_release_stops=released_on_focus_change,
                     only_start_and_stop_walk=walk_commands == ["walk", "walk"],

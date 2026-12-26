@@ -9,7 +9,8 @@ const el = (id) => document.getElementById(id);
 const canvas = el("arena"),
   cues = new Cues(),
   held = new Map(),
-  guardSources = new Set();
+  guardSources = new Set(),
+  buttonOwners = new Set();
 let room = null,
   enabled = false,
   sound = false,
@@ -241,6 +242,7 @@ function guard(source, pressed) {
   }
 }
 function release() {
+  buttonOwners.clear();
   const heldGuard = guardSources.size > 0;
   guardSources.clear();
   held.clear();
@@ -256,6 +258,7 @@ function resetRoom() {
   epoch++;
   perf.newLesson();
   heldDelivery.clear();
+  buttonOwners.clear();
   room = null;
   lastWalkX = 0;
   lastWalkZ = 0;
@@ -303,43 +306,39 @@ async function begin() {
   }
 }
 function buttonKeys(node, start, finish) {
-  const heldKeys = new Set();
-  const id = (code) => "button:" + (node.id || node.dataset.walk) + ":" + code;
+  const activation = ["Space", "Enter"];
   node.addEventListener("keydown", (e) => {
-    if (!room || e.altKey || e.ctrlKey || e.metaKey || !["Space", "Enter"].includes(e.code)) {
+    if (!room || e.altKey || e.ctrlKey || e.metaKey || !activation.includes(e.code)) {
       return;
     }
     e.preventDefault();
-    if (!e.repeat && !heldKeys.has(e.code)) {
-      heldKeys.add(e.code);
-      start(id(e.code));
+    if (!e.repeat) {
+      start(e.code);
     }
   });
   node.addEventListener("keyup", (e) => {
-    if (heldKeys.delete(e.code)) {
+    if (finish(e.code)) {
       e.preventDefault();
-      finish(id(e.code));
     }
   });
-  node.addEventListener("blur", () => {
-    for (const code of heldKeys) {
-      finish(id(code));
-    }
-    heldKeys.clear();
-  });
+  node.addEventListener("blur", () => activation.forEach(finish));
 }
 function tapButton(node, down, up) {
-  const owners = new Map();
-  function start(id) {
-    owners.set(id, epoch);
-    down(id);
-  }
-  function finish(id) {
-    const lesson = owners.get(id);
-    owners.delete(id);
-    if (lesson === epoch) {
-      up(id);
+  const prefix = "button:" + (node.id || node.dataset.walk) + ":";
+  function start(source) {
+    const owner = prefix + source;
+    if (!buttonOwners.has(owner)) {
+      buttonOwners.add(owner);
+      down(owner);
     }
+  }
+  function finish(source) {
+    const owner = prefix + source;
+    if (!buttonOwners.delete(owner)) {
+      return false;
+    }
+    up(owner);
+    return true;
   }
   node.addEventListener("pointerdown", (e) => {
     if (room) {
