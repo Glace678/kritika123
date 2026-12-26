@@ -54,6 +54,40 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual((tree["files"], tree["unreadable"], tree["sha256"]), (2, 0, expected))
         self.assertFalse(self.output.exists())
 
+    def test_whole_exact_decimal_points_match_typed_integer_bytes(self):
+        import compile_sbf4 as compiler
+
+        kinds = ["int16", "uint32", "int64", "uint64", "int", "int2"]
+        decimal = ["-7.", "+42.f", "-9223372036854775808.", "18446744073709551615.", "-.000F", "(4.,-.0)"]
+        standard = ["-7", "42", "-9223372036854775808", "18446744073709551615", "0", "(4,0)"]
+        for name, values in [("decimal", decimal), ("standard", standard)]:
+            fields = [f"<n{index} type='{kind}' value='{value}'/>"
+                      for index, (kind, value) in enumerate(zip(kinds, values))]
+            (self.source / (name + ".xml")).write_text("<root>" + "".join(fields) + "</root>", "utf8")
+        receipt = self.root / "exact-integer.json"
+        self.assertEqual(compiler.run_batch(self.source, self.output, 1, True, receipt), 0)
+        actual = json.loads(receipt.read_bytes())
+        self.assertTrue(actual["published_complete_overlay"])
+        rows = actual["entries"]
+        self.assertEqual(len(rows), 2)
+        self.assertNotEqual(rows[0]["source_sha256"], rows[1]["source_sha256"])
+        self.assertEqual(rows[0]["binary_sha256"], rows[1]["binary_sha256"])
+        self.assertEqual(self.verify().returncode, 0)
+
+    def test_decimal_point_does_not_excuse_a_fraction_or_overflow(self):
+        import compile_sbf4 as compiler
+
+        bad = ["<v type='int' value='.05'/>", "<v type='uint16' value='65536.'/>",
+               "<v type='int64' value='-9223372036854775809.'/>", "<v type='int2' value='(1.,)'/>"]
+        for index, field in enumerate(bad):
+            (self.source / f"bad{index}.xml").write_text("<root>" + field + "</root>", "utf8")
+        receipt = self.root / "rejected-point.json"
+        self.assertNotEqual(compiler.run_batch(self.source, self.output, 1, True, receipt), 0)
+        actual = json.loads(receipt.read_bytes())
+        self.assertFalse(actual["published_complete_overlay"])
+        self.assertEqual(sum(row["status"] == "failed" for row in actual["entries"]), len(bad))
+        self.assertFalse(self.output.exists())
+
     def test_unreadable_source_has_no_full_tree_fingerprint(self):
         import compile_sbf4 as compiler
 

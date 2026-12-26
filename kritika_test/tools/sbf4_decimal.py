@@ -10,6 +10,8 @@ FLOAT_LEAD_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 STRIP_NUMERIC = re.compile(r"[\u202a-\u202e\ufeff\s]+")
 DECIMAL_INTEGER = re.compile(r"[+-]?[0-9]+")
 SIGNED_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.[0-9]+[fF]?|[0-9]+[fF])")
+# These decimal-point forms are integers without inventing or dropping any fractional digit.
+INTEGRAL_POINT = re.compile(r"[+-]?(?:[0-9]+[.]|[.]0+)[fF]?")
 EXACT_EXPONENT = re.compile(r"[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+[fF]?")
 
 
@@ -72,6 +74,11 @@ def as_int(text: str) -> int:
         return int(value, 10)
     if SIGNED_DECIMAL.fullmatch(value):
         return int(Decimal(value.rstrip("fF")))
+    if INTEGRAL_POINT.fullmatch(value):
+        number = Decimal(value.rstrip("fF"))
+        if not -(1 << 63) <= number <= (1 << 64) - 1:
+            raise ValueError("Integral decimal point is outside supported SBF4 widths")
+        return int(number)
     if EXACT_EXPONENT.fullmatch(value):
         return exponent_integer(value)
     try:
