@@ -29,8 +29,9 @@ def choose_kind(key, kinds, conflicts):
     ancestors, label = key
     contract = contract_for(ancestors, label)
     fixed = CATALOG_FIELDS.get(contract)
-    if fixed and contract not in conflicts and all(kind == fixed for kind in kinds):
-        return fixed
+    if fixed:
+        # Local repetition cannot overrule conflicting declarations of this exact class field.
+        return fixed if contract not in conflicts and all(kind == fixed for kind in kinds) else None
     if len(kinds) >= 2 and kinds[0] in SCALARS and all(kind == kinds[0] for kind in kinds):
         return kinds[0]
     return None

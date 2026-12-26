@@ -236,6 +236,27 @@ class CatalogEvidence(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 compile_xml_bytes(bad)
 
+    def test_repeated_local_guesses_cannot_override_a_known_class_contract(self):
+        from compile_sbf4 import compile_job
+
+        known = b'<item type="Apple::Sdb::Projectile"><TimeToLive VALUE/></item>'
+        missing = known.replace(b"VALUE", b'value="40"')
+        right = known.replace(b"VALUE", b'type="uint32" value="14"')
+        wrong = known.replace(b"VALUE", b'type="wstring" value="14"')
+        # One path disagrees internally, or another path disproves two apparently good local peers.
+        examples = [missing + wrong * 2, missing + right * 2 + b"<Other>" + wrong + b"</Other>"]
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / "source.xml", Path(folder) / "current.xml"
+            for records in examples:
+                source.write_bytes(b"<root>" + records + b"</root>")
+                output.write_bytes(b"previous-good-generation")
+                result = compile_job((source, output))
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("Untyped leaf", result["reason"])
+                self.assertEqual(output.read_bytes(), b"previous-good-generation")
+        explicit = b"<root>" + wrong * 2 + b"</root>"
+        self.assertTrue(compile_xml_bytes(explicit))  # Never rewrite an explicitly authored type.
+
     def test_never_repairs_data_markup_or_ambiguous_element_boundaries(self):
         for sample in (
             b'<root><Desc type="wstring" value="a<other>b"/></root>',
