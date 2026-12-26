@@ -5,39 +5,14 @@
 #pragma once
 #include "../../engine_physics_next/zenith_bridge.h"
 #include "golden_direction.hpp"
+#include "caption_grid.hpp"
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 
 namespace zenith::overlay
 {
-using Bits = std::uint64_t;
-constexpr int limit = 64;
-struct Point
-{
-    double x;
-    double y;
-
-    Point operator+(Point other) const
-    {
-        return {x + other.x, y + other.y};
-    }
-    Point operator-(Point other) const
-    {
-        return {x - other.x, y - other.y};
-    }
-    Point operator*(double amount) const
-    {
-        return {x * amount, y * amount};
-    }
-    double norm2() const
-    {
-        return x * x + y * y;
-    }
-};
-
 inline double labelScale(const KpuHudLabel &label)
 {
     if (!(label.style & 16))
@@ -115,118 +90,6 @@ struct Glyph
     {
         return std::abs(at.x - other.at.x) < half.x + other.half.x
             && std::abs(at.y - other.at.y) < half.y + other.half.y;
-    }
-};
-
-struct Nearest
-{
-    int column = -1;
-    int row = -1;
-    double squared = 1.e100;
-};
-
-struct Slots
-{
-    Point cell{};
-    int cols = 0;
-    int rows = 0;
-    Bits open[limit]{};
-    double columnCenter[limit];
-    double rowCenter[limit];
-
-    bool setup(Point view, Point maximum, int count)
-    {
-        // Adjacent seats need a gutter; one exactly fitting seat has no neighbour on this axis.
-        cols = std::clamp(int(view.x / (maximum.x + 1.)), 1, limit);
-        rows = std::clamp(int(view.y / (maximum.y + 1.)), 1, limit);
-        if (rows * cols < count)
-        {
-            return false;
-        }
-        cell = {view.x / cols, view.y / rows};
-        const Bits available = cols == limit ? ~Bits{} : (Bits{1} << cols) - 1;
-        std::fill_n(open, rows, available);
-        for (int col = 0; col < cols; ++col) {
-            columnCenter[col] = (col + .5) * cell.x;
-        }
-        for (int row = 0; row < rows; ++row) {
-            rowCenter[row] = (row + .5) * cell.y;
-        }
-        return true;
-    }
-
-    void find(int row, int column, Point at, Nearest &choice) const
-    {
-        if (row < 0 || row >= rows || !open[row])
-        {
-            return;
-        }
-        const double dy = rowCenter[row] - at.y;
-        if (dy * dy >= choice.squared)
-        {
-            return;
-        }
-        const double dy2 = dy * dy;
-        const Bits available = open[row];
-        if (available & (Bits{1} << column))
-        {
-            // Same row and containing column: left/right scans return this identical seat.
-            consider(column, row, at.x, dy2, choice);
-            return;
-        }
-        const Bits left = available << (63 - column);
-        if (left)
-        {
-            consider(column - std::countl_zero(left), row, at.x, dy2, choice);
-        }
-        const Bits right = available >> column;
-        if (right)
-        {
-            consider(column + std::countr_zero(right), row, at.x, dy2, choice);
-        }
-    }
-
-    void consider(int column, int row, double x, double dy2, Nearest &choice) const
-    {
-        const double dx = columnCenter[column] - x;
-        const double squared = dx * dx + dy2;
-        if (squared < choice.squared)
-        {
-            choice = {column, row, squared};
-        }
-    }
-
-    void project(Glyph &glyph)
-    {
-        const int row = std::min(int(glyph.at.y / cell.y), rows - 1);
-        const int col = std::min(int(glyph.at.x / cell.x), cols - 1);
-        const auto best = select(row, col, glyph.at);
-        const double left = cell.x * best.column;
-        const double top = cell.y * best.row;
-        open[best.row] &= ~(Bits{1} << best.column);
-        glyph.at.x = std::clamp(glyph.at.x, left + glyph.half.x, left + cell.x - glyph.half.x);
-        glyph.at.y = std::clamp(glyph.at.y, top + glyph.half.y, top + cell.y - glyph.half.y);
-    }
-
-    Nearest select(int row, int col, Point at) const
-    {
-        if (open[row] & (Bits{1} << col))
-        {
-            return {col, row, 0.};
-        }
-        Nearest best;
-        find(row, col, at, best);
-        for (int distance = 1; distance < rows; ++distance)
-        {
-            const double gap = (distance - .5) * cell.y;
-            if (gap * gap > best.squared)
-            {
-                break;
-            }
-            find(row - distance, col, at, best);
-            find(row + distance, col, at, best);
-        }
-        return best;
     }
 };
 
@@ -351,7 +214,7 @@ struct Layout
     void project(Slots &slots)
     {
         for (int i = 0; i < count; ++i) {
-            slots.project(glyphs[i]);
+            slots.project(glyphs[i].at, glyphs[i].half);
         }
     }
 
@@ -377,11 +240,19 @@ struct Layout
         }
         if (overlaps())
         {
-            if (!slots.setup(viewport, maximum, count))
+            if (slots.setup(viewport, maximum, count))
+            {
+                project(slots);
+                return true;
+            }
+            if (!slots.setupInnerGutters(viewport, maximum, count))
             {
                 return false;
             }
-            project(slots);
+            for (int i = 0; i < count; ++i)
+            {
+                slots.centerInTightSeat(glyphs[i].at, glyphs[i].half, viewport);
+            }
         }
         return true;
     }

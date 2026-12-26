@@ -4,6 +4,7 @@
 // 【复核】make caption-layout-regression OUT=...；延时阈值另用完整双房时间记录。
 #include "zenith_bridge.h"
 #include "../native_runtime_bridge/camera_director/golden_direction.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -157,6 +158,50 @@ static bool singleLane(double width, double height, double boxWidth, double boxH
       && !overlaps(labels[0], labels[1]);
 }
 
+static bool tightLane(unsigned cols, unsigned rows, double boxWidth, double boxHeight) {
+  const double width = cols * boxWidth + (cols - 1);
+  const double height = rows * boxHeight + (rows - 1);
+  const auto count = cols * rows;
+  Labels labels{};
+  for (unsigned i = 0; i < count; ++i) {
+    auto &v = labels[i];
+    v.serial = 12 * (i + 1);
+    v.lifetime = 1.;
+    v.anchor[0] = width / 2.;
+    v.anchor[1] = height / 2.;
+    v.size[0] = boxWidth;
+    v.size[1] = boxHeight;
+  }
+  const auto before = labels;
+  double smallerWidth = width;
+  double smallerHeight = height;
+  if (cols > 1) {
+    smallerWidth = std::nextafter(width, 0.);
+  } else {
+    smallerHeight = std::nextafter(height, 0.);
+  }
+  if (kpu_hud_relax(labels.data(), count, smallerWidth, smallerHeight) >= 0
+      || std::memcmp(labels.data(), before.data(), sizeof(labels)) != 0) {
+    return false;
+  }
+  if (kpu_hud_relax(labels.data(), count, width, height) != 1) {
+    return false;
+  }
+  for (unsigned i = 0; i < count; ++i) {
+    if (!bounds(labels[i], width, height)) {
+      return false;
+    }
+    for (unsigned j = 0; j < i; ++j) {
+      const double dx = std::abs(labels[i].center[0] - labels[j].center[0]) - boxWidth;
+      const double dy = std::abs(labels[i].center[1] - labels[j].center[1]) - boxHeight;
+      if (std::max(dx, dy) < 1. - 1.e-12) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 static bool exactLastPixelColumn() {
   KpuHudLabel label{};
   label.serial = 12;
@@ -182,6 +227,12 @@ static bool exactLastPixelColumn() {
 }
 
 int main() {
+  if (!tightLane(2, 1, 25., 20.) || !tightLane(1, 2, 25., 20.)
+      || !tightLane(3, 1, 25., 20.) || !tightLane(1, 3, 25., 20.)
+      || !tightLane(2, 2, 25., 20.) || !tightLane(3, 2, 25.25, 20.5)) {
+    return 11;
+  }
+  std::puts("six exact internal-gutter grids fit; one-ULP smaller refusals write nothing");
   if (!exactLastPixelColumn()) {
     return 10;
   }
