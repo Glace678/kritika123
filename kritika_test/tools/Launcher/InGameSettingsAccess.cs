@@ -19,6 +19,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     private readonly Process game;
     private readonly NotifyIcon tray;
     private readonly string root;
+    private readonly ContextMenuStrip menu;
     private readonly ToolStripMenuItem toggle;
     private readonly Timer poll = new Timer();
     private PlayerSettingsWindow window;
@@ -50,7 +51,9 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         {
             SetEnabled();
         };
-        tray.ContextMenuStrip.Items.Add(toggle);
+        menu = tray.ContextMenuStrip;
+        menu.Items.Add(toggle);
+        menu.Opening += OnMenuOpening;
         poll.Interval = 250;
         poll.Tick += delegate
         {
@@ -122,17 +125,31 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         return owner == (uint)game.Id;
     }
 
+    // With the shortcut disabled no timer runs. Refresh the menu when it becomes visible.
+    private void OnMenuOpening(object sender, System.ComponentModel.CancelEventArgs args)
+    {
+        if (game.HasExited)
+        {
+            RetireGame();
+        }
+    }
+
+    private void RetireGame()
+    {
+        poll.Stop();
+        ReleaseKey();
+        if (Handle != IntPtr.Zero)
+        {
+            DestroyHandle();
+        }
+        toggle.Enabled = false;
+    }
+
     private void TrackFocus()
     {
         if (game.HasExited)
         {
-            poll.Stop();
-            ReleaseKey();
-            if (Handle != IntPtr.Zero)
-            {
-                DestroyHandle();
-            }
-            toggle.Enabled = false;
+            RetireGame();
             return;
         }
         if (!GameInFront())
@@ -170,8 +187,9 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message message)
     {
-        bool toggle = message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId;
-        if (toggle && !game.HasExited && GameInFront())
+        bool shortcut = message.Msg == HotKeyMessage && message.WParam.ToInt32() == HotKeyId;
+        // A queued notification can arrive after the user has released the shortcut.
+        if (shortcut && registered && !game.HasExited && GameInFront())
         {
             OpenWindow();
             return;
@@ -213,6 +231,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     public void Dispose()
     {
+        menu.Opening -= OnMenuOpening;
         poll.Dispose();
         ReleaseKey();
         if (window != null)
