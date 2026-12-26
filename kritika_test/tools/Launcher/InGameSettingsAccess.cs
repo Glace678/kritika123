@@ -136,9 +136,9 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     private void RetireGame()
     {
-        poll.Stop();
-        ReleaseReceiver();
+        // Checked is this session, not the player's saved choice for their next launch.
         toggle.Enabled = false;
+        toggle.Checked = false; // SetEnabled stops polling and releases the receiver.
     }
 
     private void TrackFocus()

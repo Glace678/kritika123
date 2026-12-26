@@ -20,6 +20,15 @@ public static class P20LauncherChoicesRegression
         }
     }
 
+    // Optional live WinForms regression; the ordinary Run below still opens no windows.
+    public static void VerifyRetiredShortcut(System.Windows.Forms.ToolStripMenuItem shortcut, string root)
+    {
+        Need(!shortcut.Enabled, "the retired target still accepts menu changes");
+        Need(!shortcut.Checked, "the retired target still claims the session shortcut");
+        Need(PlayerVideoChoices.ShortcutEnabled(PlayerVideoChoices.Read(root)),
+             "ending a game changed the next launch preference");
+    }
+
     public static string Run(string root)
     {
         if (Directory.Exists(root))
