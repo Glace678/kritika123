@@ -166,6 +166,11 @@ export class Probes {
     const slot = attempts.next;
     if (attempts.length === attempts.values.length && this.measured[slot]) {
       this.rtt.dropOldest();
+      if (this.best?.slot === slot) {
+        // The 60-request window can evict an anchor well before it is 60 seconds old.
+        this.best = null;
+        this.drift = null;
+      }
     }
     if (!this.rtt.length) {
       this.resetClock();
@@ -211,6 +216,7 @@ export class Probes {
       this.resetClock();
     }
     this.lastMeasuredAt = t3;
+    const slot = this.answers.next;
     this.recordAttempt(true, true, t3);
     this.rtt.push(delay, t3);
     if (this.lastTransit !== null) {
@@ -221,7 +227,7 @@ export class Probes {
     this.offset = offset;
     if (this.best === null || middle - this.best.t >= 60000) {
       // A slope between two old samples does not belong to the next clock window.
-      this.best = { t: middle, rtt: delay, ms: this.offset };
+      this.best = { slot, t: middle, rtt: delay, ms: this.offset };
       this.drift = null;
     } else if (middle - this.best.t >= 5000 && delay <= this.best.rtt + 3) {
       this.drift = ((offset - this.best.ms) * 1e6) / (middle - this.best.t);

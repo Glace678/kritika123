@@ -70,3 +70,36 @@ net.accept(61_000, 61_001, 61_001, 61_003);
 net.accept(61_010, 61_011, 61_011, 61_013);
 assert.equal(resumed.snapshot(61_013).net.probe_samples, 2);
 assert.equal(net.data().interarrival_jitter_ms, 0);
+
+// A busy window can replace its clock reference through failures or successes without a 60s pause.
+function checkEvictedClockAnchor() {
+  const recent = new Meter().net;
+  const reply = (at, offset) => assert.equal(recent.accept(at, at + 2 + offset, at + 2 + offset, at + 4), true);
+  reply(0, 0);
+  reply(3_000, 1);
+  reply(6_000, 1);
+  assert.ok(recent.data().clock_rate_estimate_ppm > 0);
+  for (let n = 0; n < 57; n++) {
+    recent.recordAttempt(false, false, 6_100 + n);
+  }
+  assert.equal(recent.data().probe_samples, 60);
+  assert.ok(recent.data().clock_rate_estimate_ppm > 0, "the baseline still belongs to this window");
+  recent.recordAttempt(false, false, 6_300);
+  const lost = recent.data();
+  assert.equal(lost.median_rtt_ms, 4);
+  assert.equal(lost.clock_offset_change_ms, null);
+  assert.equal(lost.clock_rate_estimate_ppm, null);
+  // Even with an older reply retained, this new anchor cannot inherit the discarded slope.
+  reply(7_000, 40);
+  reply(13_000, 42);
+  assert.ok(Math.abs(recent.data().clock_rate_estimate_ppm - 2e6 / 6000) < 1e-9);
+  for (let n = 1; n <= 59; n++) {
+    reply(13_000 + n * 25, 42);
+  }
+  const rebound = recent.data();
+  assert.equal(rebound.probe_samples, 60);
+  assert.equal(rebound.http_failure_fraction, 0);
+  assert.equal(rebound.clock_rate_estimate_ppm, null, "a new 60-reply window has its own clock reference");
+}
+checkEvictedClockAnchor();
+console.log("PASS: clock offsets and slopes discard evicted request-slot anchors");
