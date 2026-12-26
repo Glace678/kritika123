@@ -4,6 +4,7 @@
 # 【边界】不能把这个输入的物价或结果称为原版 365 日门禁实测。
 from html.parser import HTMLParser
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import sys
 
@@ -53,7 +54,45 @@ def check_actor_count():
             raise AssertionError(f"accepted incomplete or extra actor vector {slot}: {delta}")
 
 
+def check_economy_grid():
+    from common.p18_economy_lab import FIELDS, GRADES, read_stock_grid
+
+    from itertools import product
+
+    grid = product(range(1, 151), GRADES, (0, 7, 15))
+    measurements = "\t".join(map(str, range(len(FIELDS))))
+    lines = [f"{level}\t{grade}\t{step}\t{measurements}" for level, grade, step in grid]
+    assert len(read_stock_grid("\n".join(lines))) == 4500
+    try:
+        read_stock_grid("\n".join([*lines, lines[-1]]))
+    except ValueError as refused:
+        assert "重复" in str(refused)
+        return
+    raise AssertionError("an extra copy of a published grid point was silently accepted")
+
+
+def check_economy_horizon():
+    from common.p18_economy_lab import ledger_horizon
+
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE daily(day INTEGER)")
+        db.execute("INSERT INTO daily VALUES(730)")
+        year = [{"day": day} for day in range(1, 731)]
+        assert "旧库" in ledger_horizon(db, year)
+        db.execute("CREATE TABLE study(id INTEGER PRIMARY KEY,horizon_days INTEGER)")
+        db.execute("INSERT INTO study VALUES(1,730)")
+        assert "登记" in ledger_horizon(db, year)
+        for bad in (year[:365], year[:-1], year[:100] + year[101:] + [{"day":731}]):
+            try:
+                ledger_horizon(db, bad)
+            except ValueError:
+                continue
+            raise AssertionError("incomplete or gapped annual book reported complete")
+
+
 def main():
+    check_economy_grid()
+    check_economy_horizon()
     check_actor_count()
     check_full_chart()
     row = {"enhance": 90.3, "dismantle": 17.2}

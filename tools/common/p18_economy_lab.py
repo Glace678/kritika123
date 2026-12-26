@@ -79,13 +79,20 @@ def stock_values(root, lua):
     )
     if result.returncode:
         raise ValueError("独立 Lua 采样失败：" + result.stderr[-360:])
+    return read_stock_grid(result.stdout)
+
+
+def read_stock_grid(text):
     values = {}
-    for row in csv.reader(io.StringIO(result.stdout), delimiter="\t"):
+    for row in csv.reader(io.StringIO(text), delimiter="\t"):
         level, grade, step = int(row[0]), row[1], int(row[2])
         numeric = tuple(map(float, row[3:]))
         if not all(map(math.isfinite, numeric)) or len(numeric) != len(FIELDS):
             raise ValueError("原版采样返回非法列")
-        values[level, grade, step] = dict(zip(FIELDS, numeric, strict=True))
+        key = level, grade, step
+        if key in values:
+            raise ValueError("原版采样格点重复")
+        values[key] = dict(zip(FIELDS, numeric, strict=True))
     expected = {(n, g, e) for n in range(1, 151) for g in GRADES for e in (0, 7, 15)}
     if values.keys() != expected:
         raise ValueError("原版采样格点不完整")
@@ -111,7 +118,9 @@ def fill(db, values, rewards, sources, days=365):
         f"PRAGMA application_id={APP};CREATE TABLE native({NATIVE_SCHEMA});"
         f"CREATE TABLE daily({DAILY_SCHEMA});CREATE TABLE source(name TEXT PRIMARY KEY, sha256 TEXT);"
         "CREATE TABLE quest_gold(ordinal INTEGER PRIMARY KEY,id TEXT UNIQUE,gold INTEGER);"
+        "CREATE TABLE study(id INTEGER PRIMARY KEY CHECK(id=1), horizon_days INTEGER NOT NULL);"
     )
+    db.execute("INSERT INTO study VALUES(1,?)", (days,))
     db.executemany("INSERT INTO source VALUES(?,?)", sources.items())
     db.executemany(
         "INSERT INTO quest_gold VALUES(?,?,?)",
@@ -119,7 +128,7 @@ def fill(db, values, rewards, sources, days=365):
     )
     db.executemany(
         "INSERT INTO native VALUES(" + ",".join("?" * 13) + ")",
-        ((*key, *row.values()) for key, row in values.items()),
+        ((*key, *(row[field] for field in FIELDS)) for key, row in values.items()),
     )
     for scenario, multiplier in (("reference", 1), ("drop_stress", 4)):
         ledger = simulate(values, [g for _, g in rewards], multiplier, days=days)
@@ -169,6 +178,23 @@ def open_db(path):
     return db
 
 
+def ledger_horizon(db, days):
+    """Confirm every day before displaying a full-year result or exporting a chart."""
+    registered = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='study'").fetchone()
+    if registered:
+        row = db.execute("SELECT horizon_days FROM study WHERE id=1").fetchone()
+        expected = row[0] if row else None
+        basis = "登记的模拟天数"
+    else:
+        expected = db.execute("SELECT max(day) FROM daily").fetchone()[0]
+        basis = "旧库未登记天数，按已存最长情景推定"
+    if expected not in (365, 730) or len(days) != expected:
+        raise ValueError("经济账本缺日或天数不符，不生成整年结果")
+    if any(row["day"] != ordinal for ordinal, row in enumerate(days, 1)):
+        raise ValueError("经济账本日期不连续，不生成整年结果")
+    return basis
+
+
 def view(a):
     db = open_db(a.database)
     try:
@@ -184,8 +210,10 @@ def view(a):
                 "SELECT * FROM daily WHERE scenario=? ORDER BY day", (a.scenario,)
             )
         ]
+        horizon_basis = ledger_horizon(db, days)
         result = {
             "native": dict(row),
+            "day_count_basis": horizon_basis,
             "scenario": a.scenario,
             "days": len(days),
             "cpi_low": min(x["cpi"] for x in days),
