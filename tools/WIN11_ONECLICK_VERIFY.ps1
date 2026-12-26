@@ -7,6 +7,7 @@ param(
     [string]$Workspace = 'D:\KritikaWork',
     [string]$Catalog = 'D:\KritikaClient_1593\resource\Common\Database',
     [string]$PythonPath = '',
+    [string]$ScratchRoot = '',
     [switch]$Quick
 )
 Set-StrictMode -Version Latest
@@ -31,13 +32,24 @@ if (-not $PythonPath) {
         $PythonPath = (Get-Command python -ErrorAction Stop).Source
     }
 }
-$tag = 'verify-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
+$stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')
+$runId = [Guid]::NewGuid().ToString('N').Substring(0,8)
+$tag = 'verify-' + $stamp + '-' + $runId
 $output = Join-Path $validation $tag
-$flags = @('-X','utf8','-B',$runner,'--workspace',$Workspace,'--catalog',$Catalog,'--output',$output)
+$flags = @('-X','utf8','-B',$runner,'--workspace',$Workspace,'--catalog',$Catalog)
+$flags += @('--output',$output)
+if ($ScratchRoot) {
+    $flags += @('--scratch-root', $ScratchRoot)
+}
 if ($Quick) {
     $flags += '--quick'
 }
 & $PythonPath @flags
 $exitCode = $LASTEXITCODE
-Write-Output ('Verification receipt: ' + (Join-Path $output 'verification.json'))
+$receipt = Join-Path $output 'verification.json'
+if (Test-Path -LiteralPath $receipt -PathType Leaf) {
+    Write-Output ('Verification receipt: ' + $receipt)
+} else {
+    Write-Output 'No verification receipt was produced.'
+}
 exit $exitCode

@@ -3,6 +3,8 @@
 # 不变量：保留已有相邻资源和原 XML，仅重定位实际存在的松散目录或成对资源包。
 # 验证：在 Windows PowerShell 上运行，断言缺包、已有布局、原文保护及多次建档隔离。
 from pathlib import Path
+from types import SimpleNamespace
+import sys
 import json
 import os
 import shutil
@@ -19,6 +21,67 @@ SOURCE = b"""<?xml version="1.0" encoding="utf-8"?>
 <config><resource><path_1 value="../Resource/AppleMain"/>
 <path_2 value="../Resource/Common/Script"/><path_3 value="../Resource/DummyRdb"/>
 <path_4 value="fast_overlay"/></resource><window><title value="Untouched"/></window></config>"""
+
+
+@unittest.skipUnless(os.name == "nt", "Windows verification paths")
+class VerificationScratchTest(unittest.TestCase):
+    def setUp(self):
+        area = tempfile.TemporaryDirectory()
+        self.addCleanup(area.cleanup)
+        self.base = Path(area.name)
+        self.workspace = self.base / "workspace"
+        self.client = self.workspace / "kritika123"
+        self.client.mkdir(parents=True)
+        self.catalog = self.base / "catalog"
+        self.catalog.mkdir()
+        self.parent = self.base / "scratch with spaces"
+        self.parent.mkdir()
+        self.args = SimpleNamespace(workspace=self.workspace, catalog=self.catalog,
+                                    output=self.workspace / "p22-validation/verify-fixture", quick=True)
+
+    def test_private_child_temp_and_durable_receipt(self):
+        from win22_verify import Run, selected_process_scratch
+
+        sentinel = self.parent / "operator-note.txt"
+        sentinel.write_text("leave untouched", encoding="utf8")
+        with selected_process_scratch(self.parent, self.workspace, self.catalog) as scratch:
+            run = Run(self.args, scratch)
+            child = "import sys,tempfile; sys.stdout.buffer.write(tempfile.gettempdir().encode('utf8'))"
+            self.assertTrue(run.step("W01", "scope", [sys.executable, "-B", "-c", child]))
+            actual = (run.out / "scope.out").read_text(encoding="utf8").strip()
+            self.assertEqual(Path(actual).resolve(), scratch)
+            self.assertEqual(Path(run.child_env["KRITIKA_VERIFY_BROWSER_SCRATCH"]), scratch)
+            self.assertEqual(scratch.parent, self.parent)
+            (scratch / "owned-child-temp").touch()
+        self.assertFalse(scratch.exists())
+        self.assertEqual(sentinel.read_text(encoding="utf8"), "leave untouched")
+        self.assertTrue((run.out / "verification.json").is_file())
+
+    def test_default_and_invalid_new_targets(self):
+        from win22_verify import Run, selected_process_scratch
+
+        with selected_process_scratch(None, self.workspace, self.catalog) as scratch:
+            run = Run(self.args, scratch)
+        self.assertEqual(run.process_temp, run.out / ".owned-process-temp")
+        for path in (self.workspace, self.client, self.catalog):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                with selected_process_scratch(path, self.workspace, self.catalog):
+                    self.fail("verification workspace or source selected as temporary parent")
+        with self.assertRaises(FileNotFoundError):
+            with selected_process_scratch(self.base / "missing", self.workspace, self.catalog):
+                self.fail("missing directory accepted")
+
+    def test_exception_removes_only_the_new_private_directory(self):
+        from win22_verify import selected_process_scratch
+
+        sibling = self.parent / "existing"
+        sibling.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "fixture failure"):
+            with selected_process_scratch(self.parent, self.workspace, self.catalog) as scratch:
+                (scratch / "owned-partial-output").touch()
+                raise RuntimeError("fixture failure")
+        self.assertFalse(scratch.exists())
+        self.assertEqual(list(self.parent.iterdir()), [sibling])
 
 
 @unittest.skipUnless(os.name == "nt", "Windows launcher")

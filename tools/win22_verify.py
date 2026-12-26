@@ -5,6 +5,7 @@
 """
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import math
@@ -15,6 +16,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from win22_verify_time_room import browser, launcher_ui, time_room
@@ -49,8 +51,24 @@ def publish_receipt(temp, target):
             time.sleep(delay)
 
 
+@contextmanager
+def selected_process_scratch(parent, workspace, catalog):
+    if parent is None:
+        yield None
+        return
+    root = parent.resolve(strict=True)
+    allowed = Path(tempfile.gettempdir()).resolve()
+    if not root.is_dir() or not root.is_relative_to(allowed):
+        raise ValueError("--scratch-root must be an existing directory under the process TEMP")
+    if any(root.is_relative_to(p.resolve()) for p in (workspace, catalog)):
+        raise ValueError("--scratch-root cannot be inside the workspace or the read-only catalog")
+    # Only this freshly allocated private child is removed; never remove the operator's parent.
+    with tempfile.TemporaryDirectory(prefix="kritika-p22-", dir=root) as fresh:
+        yield Path(fresh)
+
+
 class Run:
-    def __init__(self, args):
+    def __init__(self, args, process_scratch=None):
         self.root = args.workspace.resolve(strict=True)
         self.client = self.root / "kritika123"
         self.server = self.root / "kritika_zero"
@@ -59,8 +77,10 @@ class Run:
         if not self.out.is_relative_to(self.root / "p22-validation") or self.out.exists():
             raise ValueError("Select a new directory under Workspace/p22-validation")
         self.out.mkdir(parents=True)
-        self.process_temp = self.out / ".owned-process-temp"
-        self.process_temp.mkdir()
+        if process_scratch is None:
+            process_scratch = self.out / ".owned-process-temp"
+            process_scratch.mkdir()
+        self.process_temp = process_scratch
         scratch = str(self.process_temp)
         self.child_env = {**os.environ, "TEMP": scratch, "TMP": scratch, "TMPDIR": scratch,
                           "KRITIKA_VERIFY_BROWSER_SCRATCH": scratch}
@@ -360,7 +380,13 @@ def main():
     p.add_argument("--catalog", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--quick", action="store_true")
-    r = Run(p.parse_args())
+    p.add_argument("--scratch-root", type=Path, help="Existing directory under TEMP for private child processes")
+    args = p.parse_args()
+    with selected_process_scratch(args.scratch_root, args.workspace, args.catalog) as scratch:
+        return run_checks(Run(args, scratch))
+
+
+def run_checks(r):
     r.save()
     for action in (environment, build, business_fixtures, launcher_ui, catalog, runtime, browser, time_room):
         try:

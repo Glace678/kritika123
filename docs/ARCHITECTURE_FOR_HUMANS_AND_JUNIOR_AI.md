@@ -139,6 +139,15 @@ python3 -B "$CHECK" audit --server "$SERVER" --client "$CLIENT" --work "${EVIDEN
 记录性能时保留所有轮次、样本总数、中位数、尾部和范围，并注明设备、后端与测试入口。
 每次实际替换前须在独立副本上确认清单、安装、完整回滚、重复回滚和故障回滚。禁止写入真实存档或覆盖原始资源。
 
+### Windows 一键核验：临时文件和回执分别存放
+
+在 Windows PowerShell 运行 `tools\WIN11_ONECLICK_VERIFY.ps1`。默认把临时目录放在本次回执目录。
+若要用当前用户的 TEMP 盘做编译和浏览器工作区，先在 `$env:TEMP` 下建立一个专用目录，
+再传 `-ScratchRoot <该目录>`。只接受 TEMP 内、仓库和只读目录之外的现存目录。
+每次运行只建一个新子目录；正常退出或 Python 异常展开时只清这个子目录，其他同级工作不动。
+报告、截图和步骤日志仍在 `Workspace\p22-validation\verify-*`。
+`environment.json` 分别记录这两条路径；`verification.json` 的 `run_state=complete` 不等于全门禁通过。
+
 ### 排障速查表
 
 | 现象 | 先核对 | 下一步 |
