@@ -15,7 +15,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .p18_economy_ledger import simulate
+from .p18_economy_ledger import WEIGHTS, simulate
 
 BASE = Path(__file__).resolve().parent
 FILES = (
@@ -195,6 +195,44 @@ def ledger_horizon(db, days):
     return basis
 
 
+def recorded_basket(row):
+    prices = (row["price1"], row["price2"], row["price3"])
+    if not all(isinstance(price, (int, float)) and math.isfinite(price) and price > 0 for price in prices):
+        raise ValueError(f"第 {row['day']} 日的篮子含无效报价")
+    return sum(weight * price for weight, price in zip(WEIGHTS, prices, strict=True))
+
+
+def check_daily_book(row, yesterday, basket, basis):
+    day = row["day"]
+    fields = ("opening", "quest", "drops", "vendor", "fees", "closing", "trades", "turnover", "carry")
+    if any(type(row[key]) is not int or row[key] < 0 for key in fields):
+        raise ValueError(f"第 {day} 日含无效现金或成交计数")
+    opening, closing = row["opening"], row["closing"]
+    if opening != yesterday or opening + row["quest"] + row["drops"] + row["vendor"] - row["fees"] != closing:
+        raise ValueError(f"第 {day} 日现金守恒或相邻日衔接失败")
+    trades, amount, carried = row["trades"], row["turnover"], row["carry"]
+    if carried > len(WEIGHTS) or not (len(WEIGHTS) - carried <= trades <= amount):
+        raise ValueError(f"第 {day} 日成交件数与篮子覆盖不符")
+    if (trades == 0) != (carried == len(WEIGHTS)) or (trades == 0) != (amount == 0):
+        raise ValueError(f"第 {day} 日无成交状态与成交金额不符")
+    if row["cpi"] != basket / basis * 100:
+        raise ValueError(f"第 {day} 日存储 CPI 与固定权重篮值不一致")
+
+
+def checked_coverage(days):
+    """Verify the published daily aggregates, not an invented per-actor history or a market-price target."""
+    basis = recorded_basket(days[0])
+    yesterday = days[0]["opening"]
+    fully_observed = no_trade = 0
+    for row in days:
+        check_daily_book(row, yesterday, recorded_basket(row), basis)
+        yesterday = row["closing"]
+        fully_observed += row["carry"] == 0
+        no_trade += row["trades"] == 0
+    return {"all_three_traded_days": fully_observed, "carried_price_days": len(days) - fully_observed,
+            "no_trade_days": no_trade}
+
+
 def view(a):
     db = open_db(a.database)
     try:
@@ -214,6 +252,7 @@ def view(a):
         result = {
             "native": dict(row),
             "day_count_basis": horizon_basis,
+            "observed_price_coverage": checked_coverage(days),
             "scenario": a.scenario,
             "days": len(days),
             "cpi_low": min(x["cpi"] for x in days),

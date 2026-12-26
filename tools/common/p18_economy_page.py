@@ -20,6 +20,7 @@ def write_page(path, proof, days):
         f"{20 + (row['day'] - first_day) * 660 / span:.2f},{y(row['cpi']):.2f}" for row in days
     )
     last = proof["last"]
+    coverage = proof["observed_price_coverage"]
     cells = "".join(
         f"<tr><td>{x['day']}</td><td>{x['quest']}</td><td>{x['drops']}</td>"
         f"<td>{x['vendor']}</td><td>{x['fees']}</td><td>{x['trades']}</td>"
@@ -36,6 +37,7 @@ table{{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}}td
 <h2>原版数值采样</h2><p>Lv.{key["level"]} · {escape(key["grade"])} · +{key["step"]}：普通物品售价
 {key["common"]:g}；装备售价 {key["equip"]:g}；常规部位强化函数返回 {key["enhance"]:.6g}（未假定游戏取整）。</p>
 <h2>{len(days)} 日合成市场</h2><p>{escape(proof["scenario"])} · 24 个合成人物 · 首日固定篮值 = 100。
+三种商品均成交 {coverage["all_three_traded_days"]} 天，有沿用价 {coverage["carried_price_days"]} 天，其中完全无成交 {coverage["no_trade_days"]} 天。
 未成交商品沿用上次参考价，首日无成交时使用原表起价。
 绿色带为 88–112，不是强制限价。超带 {proof["outside_12pct_days"]} 天；末日 {last["cpi"]:.2f}。</p>
 <svg viewBox="0 0 700 240" role="img" aria-label="{len(days)} 日合成消费价格指数折线"><rect x="20" y="{y(112):.2f}"

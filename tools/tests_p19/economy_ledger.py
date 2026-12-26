@@ -2,6 +2,7 @@
 # 【输入】完全自建的观测格点和奖金额；不用原作明表或玩家账户。
 # 【输出】一年逐日验守恒和非负余额。CPI 可升可降，不用钳位伪造合格。
 # 【边界】不能把这个输入的物价或结果称为原版 365 日门禁实测。
+from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
 import sqlite3
@@ -26,7 +27,9 @@ def check_full_chart():
         for count in (365, 730):
             rows = [dict(day=i, quest=0, drops=1, vendor=0, fees=0, trades=0, closing=10, cpi=100 + i % 5)
                     for i in range(1, count + 1)]
-            proof = dict(native=native, scenario="reference", outside_12pct_days=0, last=rows[-1])
+            coverage = dict(all_three_traded_days=0, carried_price_days=count, no_trade_days=count)
+            proof = dict(native=native, scenario="reference", outside_12pct_days=0, last=rows[-1],
+                         observed_price_coverage=coverage)
             path = Path(directory) / f"{count}.html"
             write_page(path, proof, rows)
             html = path.read_text("utf8")
@@ -90,7 +93,49 @@ def check_economy_horizon():
             raise AssertionError("incomplete or gapped annual book reported complete")
 
 
+def check_saved_market(path, horizon, damage=None):
+    from types import SimpleNamespace
+    from common.p18_economy_lab import FIELDS, fill, view
+
+    db_path, html = path / "authored-study.sqlite", path / "readout.html"
+    values = {}
+    for level, grade in BASKET:
+        for step in (0, 7, 15):
+            values[level, grade, step] = {key: level + step + 1 for key in FIELDS}
+    rewards = [(f"owned-{number}", 50 + number) for number in range(6)]
+    with closing(sqlite3.connect(db_path)) as db, db:
+        fill(db, values, rewards, {"private-input": "authored"}, horizon)
+        if damage:
+            db.execute("UPDATE daily SET " + damage + " WHERE day=120 AND scenario='reference'")
+    args = SimpleNamespace(database=db_path, level=70, grade="LEGENDARY", step=7, scenario="reference",
+                           rule_group=None, html=html)
+    if not damage:
+        answer = view(args)
+        cov = answer["observed_price_coverage"]
+        assert cov["all_three_traded_days"] + cov["carried_price_days"] == horizon and html.is_file()
+        assert f"均成交 {cov['all_three_traded_days']} 天" in html.read_text("utf8")
+        return
+    try:
+        view(args)
+    except ValueError:
+        assert not html.exists()
+        return
+    raise AssertionError("published an inconsistent stored annual book: " + damage)
+
+
+def saved_market_cases():
+    edits = ("closing=closing+1", "opening=opening+1,closing=closing+1", "cpi=cpi+0.125",
+             "carry=4", "trades=0,turnover=17,carry=3")
+    with TemporaryDirectory() as workspace:
+        base = Path(workspace)
+        for index, (horizon, damage) in enumerate([(365, None), (730, None), *((730, v) for v in edits)]):
+            case = base / str(index)
+            case.mkdir()
+            check_saved_market(case, horizon, damage)
+
+
 def main():
+    saved_market_cases()
     check_economy_grid()
     check_economy_horizon()
     check_actor_count()
