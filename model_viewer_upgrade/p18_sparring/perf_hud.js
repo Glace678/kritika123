@@ -255,7 +255,7 @@ class PerformanceHud {
   }
   paintHud(now) {
     const begin = performance.now(),
-      s = this.m.display(this.visibleMetrics, this.level);
+      s = this.m.display(this.visibleMetrics, this.level, now);
     this.line(0, simple(s));
     if (this.level >= 2) {
       this.line(1, detailed(s));
@@ -264,7 +264,8 @@ class PerformanceHud {
     if (this.level === 3) {
       this.line(2, extended(s));
     }
-    this.m.hud.push(performance.now() - begin);
+    const end = performance.now();
+    this.m.hud.push(end - begin, end);
   }
   observe(now) {
     this.observer = 0;
@@ -339,8 +340,9 @@ class PerformanceHud {
       by("perf-notice").textContent =
         "道场服务端摘要未响应；仍可查看本机观察。";
     }
-    this.m.owner = owner;
-    this.frozen = this.m.snapshot(performance.now());
+    const now = performance.now();
+    this.m.observeOwner(owner, now);
+    this.frozen = this.m.snapshot(now);
     by("perf-json").textContent = JSON.stringify(this.frozen, null, 2);
     by("perf-report").hidden = false;
     by("perf-report").open = true;

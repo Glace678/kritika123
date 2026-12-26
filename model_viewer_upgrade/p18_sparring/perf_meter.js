@@ -6,6 +6,7 @@ export class Ring {
   constructor(n) {
     this.values = new Float64Array(n);
     this.order = new Float64Array(n);
+    this.times = new Float64Array(n);
     this.next = 0;
     this.length = 0;
     this.total = 0;
@@ -22,7 +23,7 @@ export class Ring {
     }
     return low;
   }
-  push(value) {
+  push(value, at = performance.now()) {
     if (!Number.isFinite(value)) {
       return;
     }
@@ -39,6 +40,7 @@ export class Ring {
       }
       this.total -= old;
     }
+    this.times[this.next] = at;
     this.values[this.next] = value;
     this.next = (this.next + 1) % size;
     this.total += value;
@@ -54,6 +56,22 @@ export class Ring {
     this.order.copyWithin(sorted, sorted + 1, this.length);
     this.total -= value;
     this.length--;
+  }
+  // Drop old observations from both the time-ordered and percentile views.
+  expire(cutoff) {
+    const size = this.values.length;
+    if (this.length && this.times[(this.next + size - 1) % size] <= cutoff) {
+      this.length = 0;
+      this.total = 0;
+    }
+    while (this.length) {
+      const first = this.times[(this.next - this.length + size) % size];
+      if (first > cutoff) {
+        return first;
+      }
+      this.dropOldest();
+    }
+    return Infinity;
   }
   replaceSorted(old, value) {
     const oldSlot = this.lower(old, this.length);
@@ -140,27 +158,38 @@ export class Probes {
     this.answers = new Ring(60);
     this.measured = new Uint8Array(this.answers.values.length);
     this.rtt = new Ring(60);
-    this.lastTransit = null;
-    this.jitter = 0;
-    this.best = null;
-    this.offset = null;
-    this.drift = null;
+    this.lastMeasuredAt = -Infinity;
+    this.resetClock();
   }
-  recordAttempt(httpOk, measured = false) {
+  recordAttempt(httpOk, measured = false, at = performance.now()) {
     const attempts = this.answers;
     const slot = attempts.next;
     if (attempts.length === attempts.values.length && this.measured[slot]) {
       this.rtt.dropOldest();
     }
     if (!this.rtt.length) {
-      this.lastTransit = null;
-      this.jitter = 0;
-      this.best = null;
-      this.offset = null;
-      this.drift = null;
+      this.resetClock();
     }
     this.measured[slot] = Number(measured);
-    attempts.push(Number(httpOk));
+    attempts.push(Number(httpOk), at);
+  }
+  resetClock() {
+    this.lastTransit = null;
+    this.jitter = 0;
+    this.best = null;
+    this.offset = null;
+    this.drift = null;
+  }
+  expire(cutoff) {
+    const first = this.answers.expire(cutoff);
+    this.rtt.expire(cutoff);
+    if (!this.rtt.length) {
+      this.resetClock();
+    } else if (this.best && this.best.t <= cutoff) {
+      this.best = null;
+      this.drift = null;
+    }
+    return first;
   }
   fail() {
     this.recordAttempt(false);
@@ -178,8 +207,12 @@ export class Probes {
     if (delay < 0 || ![delay, arrivalTransit, middle, offset].every(Number.isFinite)) {
       return false;
     }
-    this.recordAttempt(true, true);
-    this.rtt.push(delay);
+    if (t3 - this.lastMeasuredAt >= 60000) {
+      this.resetClock();
+    }
+    this.lastMeasuredAt = t3;
+    this.recordAttempt(true, true, t3);
+    this.rtt.push(delay, t3);
     if (this.lastTransit !== null) {
       this.jitter +=
         (Math.abs(arrivalTransit - this.lastTransit) - this.jitter) / 16;
@@ -238,6 +271,8 @@ export class Meter {
     this.net = new Probes();
     this.minute = new Minutes();
     this.last = null;
+    this.nextExpiry = 0;
+    this.ownerAt = -Infinity;
     this.replaced = 0;
     this.drawn = 0;
     this.armed = null;
@@ -248,7 +283,7 @@ export class Meter {
       const v = t - this.last;
       // A visible long frame is a stall, not a pause. Hidden epochs reset last in pause().
       if (Number.isFinite(v) && v > 0) {
-        this.raf.push(v);
+        this.raf.push(v, t);
         this.minute.add(t, 1, 0, 0, v);
       }
     }
@@ -256,14 +291,14 @@ export class Meter {
   }
   draw(t, cpu, state, requestedAt = t) {
     if (state.perf_owner) {
-      this.owner = state.perf_owner;
+      this.observeOwner(state.perf_owner, t);
     }
-    this.draws.push(cpu);
+    this.draws.push(cpu, t);
     this.minute.add(t, 0, 1, cpu, 0);
     this.drawn++;
     // A snapshot requested before the acknowledgement may describe an older identical pose.
     if (this.armed && requestedAt >= this.armed.ack && state.player_guard === this.armed.on) {
-      this.input.push(t - this.armed.at);
+      this.input.push(t - this.armed.at, t);
       this.armed = null;
     }
   }
@@ -280,10 +315,32 @@ export class Meter {
     this.owner = null;
   }
   guardApplied(on, at, ack) {
-    this.acks.push(ack - at);
+    this.acks.push(ack - at, ack);
     this.armed = { on, at, ack };
   }
-  display(into, level) {
+  observeOwner(owner, at) {
+    this.owner = owner;
+    this.ownerAt = at;
+  }
+  expire(now) {
+    if (now < this.nextExpiry) {
+      return;
+    }
+    const cutoff = now - 60000;
+    if (this.ownerAt <= cutoff) {
+      this.owner = null;
+    }
+    let oldest = Math.min(now, this.net.expire(cutoff));
+    if (this.owner) {
+      oldest = Math.min(oldest, this.ownerAt);
+    }
+    for (const ring of [this.raf, this.draws, this.hud, this.acks, this.input]) {
+      oldest = Math.min(oldest, ring.expire(cutoff));
+    }
+    this.nextExpiry = oldest + 60000;
+  }
+  display(into, level, now = performance.now()) {
+    this.expire(now);
     const frames = this.raf.length;
     into.raf_fps = this.raf.total > 0 ? 1000 * frames / this.raf.total : null;
     const net = this.net, count = net.answers.length;
@@ -304,11 +361,13 @@ export class Meter {
     }
     return into;
   }
-  current() {
-    const report = this.display({ net: this.net.data() }, 3);
+  current(now = performance.now()) {
+    this.expire(now);
+    const report = this.display({ net: this.net.data() }, 3, now);
     return Object.assign(report, {
       source: "independent local practice telemetry",
       maximum_retention_seconds: 60,
+      lifetime_counters: ["dojo_draws", "replaced_stale_snapshots"],
       frame_intervals_collected: this.raf.length,
       dojo_draws: this.drawn,
       hud_update_samples: this.hud.length,
@@ -328,7 +387,7 @@ export class Meter {
   }
   snapshot(now) {
     return {
-      ...this.current(),
+      ...this.current(now),
       observed_seconds: this.minute.export(now),
       hud_update_durations_ms: this.hud.chronological(),
       clock: sourceClock(),
