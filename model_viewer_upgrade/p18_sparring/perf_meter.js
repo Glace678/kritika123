@@ -325,6 +325,10 @@ export class Meter {
     this.armed = { on, at, ack };
   }
   observeOwner(owner, at) {
+    // A report and the canvas can arrive out of order within the same lesson.
+    if (owner && this.owner && at - this.ownerAt < 60000 && owner.samples < this.owner.samples) {
+      return;
+    }
     this.owner = owner;
     this.ownerAt = at;
   }

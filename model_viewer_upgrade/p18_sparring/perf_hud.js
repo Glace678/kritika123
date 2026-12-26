@@ -328,6 +328,7 @@ class PerformanceHud {
     return this.pendingReport;
   }
   async refreshReport(lesson) {
+    const ownerAtRequest = this.m.owner;
     let owner = null, unavailable = false;
     try {
       const response = await fetch("owner-perf", {
@@ -350,8 +351,12 @@ class PerformanceHud {
       clearOwnerNotice();
     }
     const now = performance.now();
-    this.m.observeOwner(owner, now);
+    // A failed request cannot erase a live tick drawn while the report was in flight.
+    if (owner || this.m.owner === ownerAtRequest) {
+      this.m.observeOwner(owner, now);
+    }
     this.frozen = this.m.snapshot(now);
+    this.frozen.authoritative_owner = owner; // Export the actual reply, never a substituted live sample.
     by("perf-json").textContent = JSON.stringify(this.frozen, null, 2);
     by("perf-report").hidden = false;
     by("perf-report").open = true;
