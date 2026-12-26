@@ -136,7 +136,7 @@ public:
             }
         }
     }
-    template <class F> void pairs(int first, int second, F &f) const
+    template <class F> void pairs(int first, int second, F &visit) const
     {
         const Node &a = nodes[first];
         const Node &b = nodes[second];
@@ -144,33 +144,37 @@ public:
         {
             return;
         }
-
         if (first == second && a.left >= 0)
         {
-            pairs(a.left, a.left, f);
-            pairs(a.left, a.right, f);
-            pairs(a.right, a.right, f);
+            pairs(a.left, a.left, visit);
+            pairs(a.left, a.right, visit);
+            pairs(a.right, a.right, visit);
+            return;
         }
-        else if (a.left >= 0 && (b.left < 0 || a.end - a.start > b.end - b.start))
+        if (a.left >= 0 && (b.left < 0 || a.end - a.start > b.end - b.start))
         {
-            pairs(a.left, second, f);
-            pairs(a.right, second, f);
+            pairs(a.left, second, visit);
+            pairs(a.right, second, visit);
+            return;
         }
-        else if (b.left >= 0)
+        if (b.left >= 0)
         {
-            pairs(first, b.left, f);
-            pairs(first, b.right, f);
+            pairs(first, b.left, visit);
+            pairs(first, b.right, visit);
+            return;
         }
-        else
+        visitLeafPairs(a, b, first == second, visit);
+    }
+
+    template <class F> void visitLeafPairs(const Node &a, const Node &b, bool same, F &visit) const
+    {
+        for (int i = a.start; i < a.end; ++i)
         {
-            for (int i = a.start; i < a.end; ++i)
+            for (int j = same ? i + 1 : b.start; j < b.end; ++j)
             {
-                for (int j = first == second ? i + 1 : b.start; j < b.end; ++j)
+                if (boxes[order[i]].meets(boxes[order[j]]))
                 {
-                    if (boxes[order[i]].meets(boxes[order[j]]))
-                    {
-                        f(order[i], order[j]);
-                    }
+                    visit(order[i], order[j]);
                 }
             }
         }

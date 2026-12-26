@@ -8,7 +8,7 @@ import random
 import time
 
 from zenith_physics import WaterCell
-from zenith_physics_capture import require
+from operator_receipts import require
 from zenith_physics_catalog import measure, region_entry
 from zenith_physics_wading import Exchange, Path, Triple, Wading, stride_entry
 

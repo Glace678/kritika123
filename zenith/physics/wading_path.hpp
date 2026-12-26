@@ -27,6 +27,17 @@ struct Exposure
         return std::clamp(depth / thickness, 0., 1.);
     }
 
+    static void insertCrossing(double (&cuts)[6], int &count, double crossing)
+    {
+        int position = count++;
+        while (position > 0 && cuts[position - 1] > crossing)
+        {
+            cuts[position] = cuts[position - 1];
+            --position;
+        }
+        cuts[position] = crossing;
+    }
+
     void sample(double low, double high, double y, double dy, double radius, const KpuWaterCell &cell)
     {
         const double base = cell.bed;
@@ -41,13 +52,7 @@ struct Exposure
                 const double t = (height - y) / dy;
                 if (t > low && t < high)
                 {
-                    int k = count++;
-                    while (k > 0 && cuts[k - 1] > t)
-                    {
-                        cuts[k] = cuts[k - 1];
-                        --k;
-                    }
-                    cuts[k] = t;
+                    insertCrossing(cuts, count, t);
                 }
             }
         }
