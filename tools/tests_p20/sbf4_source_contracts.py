@@ -57,6 +57,43 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_declared_utf16_without_bom_matches_canonical_unicode(self):
+        from compile_sbf4 import compile_job
+
+        body = '<allm><Label type="wstring" value="春雪 🌿"/><Level type="int" value="7"/></allm>'
+        plain = body.encode("utf-8")
+        reference = compile_xml_bytes(plain)
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "ordinary.xml"
+            target = Path(folder) / "ordinary.bin"
+            for codec in ("utf-16-le", "utf-16-be"):
+                declared = "UTF-16LE" if codec.endswith("le") else "UTF-16BE"
+                raw = ('<?xml version="1.0" encoding="' + declared + '"?>' + body).encode(codec)
+                self.assertEqual(ET.fromstring(raw)[0].get("value"), "春雪 🌿")
+                source.write_bytes(raw)
+                self.assertEqual(compile_job((source, target))["status"], "persisted_readback")
+                self.assertEqual(target.read_bytes(), reference)
+                verify_bytes(raw, reference, is_action=False)
+
+    def test_invalid_xml_declaration_does_not_overwrite_accepted_output(self):
+        from compile_sbf4 import compile_job
+
+        body = '<allm><Value type="uint32" value="7"/></allm>'
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "declared.xml"
+            target = Path(folder) / "prior.bin"
+            accepted = compile_xml_bytes(body.encode("utf-8"))
+            target.write_bytes(accepted)
+            for decl in ('<?xml broken="yes"?>', '<?xml version="1.0" nonsense="yes"?>'):
+                raw = (decl + body.replace('"7"', '"19"')).encode("utf-8")
+                with self.assertRaises(ET.ParseError):
+                    ET.fromstring(raw)
+                source.write_bytes(raw)
+                self.assertEqual(compile_job((source, target))["status"], "failed")
+                self.assertEqual(target.read_bytes(), accepted)
+            pi = '<?xml-stylesheet href="local.xsl" type="text/xsl"?>'
+            self.assertEqual(compile_xml_bytes((pi + body).encode("utf-8")), accepted)
+
     def test_peer_kind_uses_the_explicit_reader_outer_whitespace_rule(self):
         from compile_sbf4 import compile_job
         from tempfile import TemporaryDirectory

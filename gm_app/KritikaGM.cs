@@ -51,13 +51,13 @@ internal sealed partial class GMApp : Form
         BackColor = Night;
         ForeColor = Color.White;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        info.Text = "输入本次启动管理员口令连接自建服。仅收藏地址，不保存口令。";
         FlowLayoutPanel top = CreateConnectionBar();
         FlowLayoutPanel nav = CreateNavigation();
         Panel surface = CreateMainSurface();
         info.Dock = DockStyle.Bottom;
         info.Height = 44;
         info.Padding = new Padding(18, 8, 0, 0);
-        info.Text = "输入本次启动管理员口令连接自建服。仅收藏地址，不保存口令。";
         info.DoubleClick += delegate
         {
             MessageBox.Show(this, GmViewDiagnostics.Summary(), "本机界面诊断");

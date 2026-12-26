@@ -107,7 +107,6 @@ VEC_RE = re.compile(
 )
 # Old source also writes exact integral literals with a float suffix (e.g., 5f).
 PAIR_NUMERIC = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?[fF]?)")
-XML_DECLARATION = re.compile(r"^\s*<\?xml\b[^?]*\?>")
 # Only the GoldDropInfo business reader treats one parenthesized decimal as a scalar probability.
 GOLD_DECIMAL = re.compile(r"\([ \t]*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[ \t]*\)")
 VECTOR_ARITY = {"float2": 2, "float3": 3, "int2": 2, **dict.fromkeys(FLOAT4_TYPES, 4)}
@@ -210,12 +209,20 @@ def normalize_legacy_markup(text, counts):
     return TOKEN.sub(lambda m: adapt_markup(m[0], counts), text)
 
 
-def parse_xml(raw: bytes, normalized=None) -> ET.Element:
+def source_document(raw: bytes, normalized=None) -> ET.Element:
+    # UTF-16LE/BE documents may explicitly declare their byte order without a BOM.
+    # Expat checks both the declaration and the source bytes on this unambiguous branch.
+    if raw.startswith((b"<\x00?\x00x\x00m\x00l\x00", b"\x00<\x00?\x00x\x00m\x00l")):
+        return ET.fromstring(raw)
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         text = raw.decode("utf-16")
     else:
         text = raw.decode("utf-8-sig")
-    text = XML_DECLARATION.sub("", text, count=1)
+    # Preserve the original physical-codec rule for legacy files with a stale encoding label.
+    # A real declaration must still pass XML syntax; never erase a malformed prolog.
+    start = XML_SPACE.match(text).end()
+    if start and DECL.match(text, start):
+        text = text[start:]
     try:
         root = ET.fromstring(text)
     except ET.ParseError:
@@ -226,6 +233,11 @@ def parse_xml(raw: bytes, normalized=None) -> ET.Element:
         root = ET.fromstring(fixed)
         if normalized is not None:
             normalized.update(counts)
+    return root
+
+
+def parse_xml(raw: bytes, normalized=None) -> ET.Element:
+    root = source_document(raw, normalized)
     restore_declared_peers(root, UNTYPED_LEAF_MAP)
     return root
 

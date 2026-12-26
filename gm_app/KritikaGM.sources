@@ -1,5 +1,6 @@
 KritikaGM.cs
 GM/GmApiClient.cs
+GM/GmBookmarks.cs
 GM/GmCommandCatalog.cs
 GM/GmCommandDialog.cs
 GM/GmDataViews.cs

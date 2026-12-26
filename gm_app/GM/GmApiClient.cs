@@ -1,4 +1,4 @@
-﻿// 【模块职责】本机授权连接、断开与错误处理。
+// 【模块职责】本机授权连接、断开与错误处理。
 // 【上游入口与下游输出】窗口事件驱动 Connection 向授权服务 api/ 发请求，结果回传界面。
 // 【线程模型与不变量】UI 更新与后台请求分离，旧连接流不能当作当前响应；不写真实存档。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改传输约定须用 IsolatedTransport 夹具复核，不连接真实账户。
@@ -117,51 +117,6 @@ internal sealed partial class GMApp
         }
 
         return endpoint;
-    }
-    void LoadBookmarks()
-    {
-        try
-        {
-            if (File.Exists(bookmarks))
-            {
-                foreach (var address in File.ReadAllLines(bookmarks))
-                {
-                    if (server.Items.Count < 32)
-                    {
-                        server.Items.Add(ParseServer(address).AbsoluteUri);
-                    }
-                }
-            }
-        }
-        catch (Exception)
-        {
-            info.Text = "地址收藏加载失败，仍可直接输入服务器地址。";
-        }
-    }
-    void SaveBookmark()
-    {
-        try
-        {
-            string addr = ParseServer(server.Text).AbsoluteUri;
-            if (!server.Items.Contains(addr) && server.Items.Count < 32)
-            {
-                server.Items.Add(addr);
-            }
-
-            var list = new List<string>();
-            foreach (string address in server.Items)
-            {
-                list.Add(address);
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(bookmarks));
-            File.WriteAllLines(bookmarks, list);
-            info.Text = "已保存服务器地址";
-        }
-        catch (Exception)
-        {
-            info.Text = "无法收藏：请检查本机或局域网地址格式。";
-        }
     }
     void Post(int id, Action callback)
     {
