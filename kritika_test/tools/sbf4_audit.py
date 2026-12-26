@@ -17,8 +17,16 @@ from xml.etree.ElementTree import ParseError
 
 from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, must_keep_xml, xml_paths
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
-from sbf4_schema import parse_xml
+from sbf4_schema import plain_document
 from sbf4_numeric_source import SourceReview
+
+
+def inspect_plain(raw, record):
+    try:
+        plain_document(raw)
+    except LookupError as error:  # Expat cannot decode the manifest's declared charset.
+        return {**record, "status": "invalid_encoding", "error": type(error).__name__}
+    return {**record, "status": "plain_xml"}
 
 
 def inspect_one(request):
@@ -28,9 +36,7 @@ def inspect_one(request):
         raw = (root / relative).read_bytes()
         record.update(source_sha256=sha256(raw).hexdigest(), source_bytes=len(raw))
         if must_keep_xml(relative):
-            parse_xml(raw)
-            record["status"] = "plain_xml"
-            return record
+            return inspect_plain(raw, record)
         is_action = action_path(relative)
         binary = compile_xml_bytes(raw, is_action=is_action)
         review = SourceReview()

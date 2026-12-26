@@ -416,6 +416,12 @@ class CatalogEvidence(unittest.TestCase):
             (src / "good.xml").write_bytes(good)
             (src / "bad.xml").write_bytes(bad)
             (src / "DBList.xml").write_bytes(b'<root/>')
+            # A directly read manifest must never rely on a repair available only to compiled SBF4.
+            broken = Path("QuestList.xml")
+            retained = b'<root><Caution type="wstring" value="a<br />b"/></root>'
+            (src / broken).write_bytes(retained)
+            unknown = Path("StageList.xml")
+            (src / unknown).write_bytes(b'<?xml version="1.0" encoding="Unknown-Owned-Codec"?><root/>')
             dest, receipt = base / "overlay", base / "proof.json"
             cmd = [sys.executable, TOOLS / "compile_sbf4.py", "--batch",
                    "--all-xml", "--jobs", "1", "--receipt", receipt, src, dest]
@@ -424,7 +430,12 @@ class CatalogEvidence(unittest.TestCase):
             self.assertFalse(dest.exists())
             report = json.loads(receipt.read_text(encoding="utf8"))
             self.assertFalse(report["published_complete_overlay"])
-            self.assertEqual(report["counts"], {"failed": 1, "keep_plain_xml": 1, "persisted_readback": 1})
+            self.assertEqual(report["counts"], {"failed": 3, "keep_plain_xml": 1, "persisted_readback": 1})
+            from sbf4_audit import inspect_one
+            audited = inspect_one((src, broken))
+            self.assertEqual(audited["status"], "invalid_xml")
+            self.assertEqual(inspect_one((src, unknown))["status"], "invalid_encoding")
+            self.assertEqual(audited["source_sha256"], sha256(retained).hexdigest())
             row = next(r for r in report["entries"] if r["path"] == "good.xml")
             canonical = good.replace(b"9007199254740993.0", b"9007199254740993").replace(b"0.5 f", b"0.5")
             self.assertEqual(row["source_sha256"], sha256(good).hexdigest())
@@ -432,8 +443,6 @@ class CatalogEvidence(unittest.TestCase):
             self.assertEqual((src / "bad.xml").read_bytes(), bad)
             with self.assertRaises(OSError):
                 persisted_bytes(src / "bad.xml", good)
-
-
 
 if __name__ == "__main__":
     test()
