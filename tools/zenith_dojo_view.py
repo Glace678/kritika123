@@ -7,6 +7,7 @@ import ctypes as ct
 from argparse import ArgumentParser
 from hashlib import file_digest, sha256
 import json
+import os
 from pathlib import Path
 import re
 
@@ -37,7 +38,9 @@ def local_input(path, limit):
 
 
 def artifact(path, expected):
-    require(path.name == "libkritika_physics_next.so" and SHA.fullmatch(expected), "需要已审本机原生库 SHA")
+    # Match the actual per-platform release target in engine_physics_next/Makefile.
+    name = "kritika_physics_next.dll" if os.name == "nt" else "libkritika_physics_next.so"
+    require(path.name == name and SHA.fullmatch(expected), "需要已审本机原生库 SHA")
     require(path.is_file() and 0 < path.stat().st_size <= NATIVE_LIMIT, "本机原生库容量")
     with path.open("rb") as stream:
         before = file_digest(stream, "sha256").hexdigest()

@@ -256,23 +256,32 @@ function play() {
   request = requestAnimationFrame(tick);
 }
 
-try {
-  view = new DojoWire(field('canvas'));
-  view.draw(null);
-  field('file').addEventListener('change', event => load(event.target.files[0]));
-  toggle.addEventListener('change', () => render(selected));
-  warning.addEventListener('change', () => render(selected));
-  slider.addEventListener('input', () => {
-    stop();
-    render(Number(slider.value));
-  });
-  button.addEventListener('click', play);
-  window.addEventListener('pagehide', stop);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      stop();
+// The record reader and the link to the live room do not need a GPU.
+function toggleWire() {
+  if (toggle.checked && !view) {
+    try {
+      view = new DojoWire(field('canvas'));
+    } catch (error) {
+      toggle.checked = false;
+      render(selected);
+      field('report').value += ' · ' + error.message;
+      return;
     }
-  });
-} catch (error) {
-  field('report').value = error.message;
+  }
+  render(selected);
 }
+
+field('file').addEventListener('change', event => load(event.target.files[0]));
+toggle.addEventListener('change', toggleWire);
+warning.addEventListener('change', () => render(selected));
+slider.addEventListener('input', () => {
+  stop();
+  render(Number(slider.value));
+});
+button.addEventListener('click', play);
+window.addEventListener('pagehide', stop);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stop();
+  }
+});
