@@ -132,7 +132,8 @@ struct Text
             auto &glyph = output[i];
             glyph.rect[0] = start + step * i;
             glyph.rect[1] = label.center[1] - half;
-            glyph.rect[2] = start + step * (i + 1);
+            // Match the occupied box's exact right edge before the host rounds to whole pixels.
+            glyph.rect[2] = i + 1 == length ? label.center[0] + span * .5 : start + step * (i + 1);
             glyph.rect[3] = label.center[1] + half;
             glyph.uv[0] = id / double(glyphs);
             glyph.uv[1] = 0.;

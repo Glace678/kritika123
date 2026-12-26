@@ -17,6 +17,31 @@ sys.path.insert(0, str(TOOLS))
 
 
 class FullXmlGate(unittest.TestCase):
+    def test_vector_rejection_reports_the_original_shape_without_repair(self):
+        from compile_sbf4 import compile_job
+
+        cases = [
+            ("int2", "(,)", "empty_component", 2),
+            ("float2", "(0.0.0)", "wrong_component_count", 1),
+            ("float3", "(8.2,3.2,8.2", "missing_close_parenthesis", 3),
+            ("float3", "x,2,3)", "missing_open_parenthesis", 3),
+            ("float3", "(2,3,4))", "extra_parenthesis", 3),
+        ]
+        source, output = self.source / "owned.xml", self.root / "owned.bin"
+        output.write_bytes(b"previous accepted output")
+        for kind, token, problem, count in cases:
+            source.write_text(f'<allm><Vector type="{kind}" value="{token}"/></allm>', encoding="utf8")
+            row = compile_job((source, output))
+            self.assertEqual(row["status"], "failed")
+            field = row["source_field_location"]
+            self.assertEqual(field["declared_type"], kind)
+            self.assertEqual(field["steps"], [{"element": "Vector", "child_index": 1}])
+            self.assertEqual(field["vector_shape"], {
+                "problem": problem, "expected_components": int(kind[-1]), "observed_components": count,
+            })
+            self.assertEqual(output.read_bytes(), b"previous accepted output")
+
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

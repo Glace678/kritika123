@@ -157,7 +157,34 @@ static bool singleLane(double width, double height, double boxWidth, double boxH
       && !overlaps(labels[0], labels[1]);
 }
 
+static bool exactLastPixelColumn() {
+  KpuHudLabel label{};
+  label.serial = 12;
+  label.lifetime = 1.;
+  label.size[0] = 25.7;
+  label.size[1] = 12.;
+  label.anchor[0] = 83.15;
+  label.anchor[1] = 20.;
+  if (kpu_hud_relax(&label, 1, 96., 40.) != 1) {
+    return false;
+  }
+  const std::uint64_t number = 123;
+  std::array<KpuHudSprite, 3> glyphs{};
+  if (kpu_hud_batch(&label, &number, 1, glyphs.data(), glyphs.size()) != 3) {
+    return false;
+  }
+  const double left = label.center[0] - label.size[0] * label.scale * .5;
+  const double right = label.center[0] + label.size[0] * label.scale * .5;
+  std::printf("fractional caption: layout=%.17g glyph=%.17g physical end=%.0f\n",
+              right, glyphs.back().rect[2], std::ceil(glyphs.back().rect[2]));
+  return right == 96. && glyphs.front().rect[0] == left && glyphs.back().rect[2] == right
+      && glyphs[0].rect[2] == glyphs[1].rect[0] && glyphs[1].rect[2] == glyphs[2].rect[0];
+}
+
 int main() {
+  if (!exactLastPixelColumn()) {
+    return 10;
+  }
   if (!singleLane(64., 100., 64., 12.) || !singleLane(100., 64., 12., 64.)) {
     return 9;
   }

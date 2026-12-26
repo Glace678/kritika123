@@ -19,6 +19,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+from sbf4_decimal import InvalidVectorSpelling
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
     Context, NARROW_STRING_FIELDS, SBF4_MAGIC, field_for, mirror_radius,
@@ -53,6 +54,7 @@ class InvalidSourceField(ValueError):
         super().__init__(str(reason))
         self.declared_type = child.get("type")
         self.parent_type = scope.parent_type
+        self.vector_shape = reason.shape if isinstance(reason, InvalidVectorSpelling) else None
         self.steps = []
         self.at(scope.parent_tag, child.tag, ordinal)
 
@@ -61,8 +63,11 @@ class InvalidSourceField(ValueError):
         self.steps.append({"element": tag, "child_index": ordinal})
 
     def location(self):
-        return {"root": self.root, "steps": self.steps[::-1], "parent_type": self.parent_type,
-                "declared_type": self.declared_type}
+        result = {"root": self.root, "steps": self.steps[::-1], "parent_type": self.parent_type,
+                  "declared_type": self.declared_type}
+        if self.vector_shape is not None:
+            result["vector_shape"] = self.vector_shape
+        return result
 
 
 def parser_location(error):

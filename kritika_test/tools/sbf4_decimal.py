@@ -16,6 +16,34 @@ INTEGRAL_POINT = re.compile(r"[+-]?(?:[0-9]+[.]|[.]0+)[fF]?")
 EXACT_EXPONENT = re.compile(r"[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+[fF]?")
 
 
+def vector_problem(text, body, parts, expected):
+    if not text:
+        return "empty_value"
+    if not text.startswith("("):
+        return "missing_open_parenthesis"
+    if not text.endswith(")"):
+        return "missing_close_parenthesis"
+    if "(" in body or ")" in body:
+        return "extra_parenthesis"
+    if any(not word.strip() for word in parts):
+        return "empty_component"
+    if len(parts) != expected:
+        return "wrong_component_count"
+    return "invalid_component_spelling"
+
+
+class InvalidVectorSpelling(ValueError):
+    """A refused vector's component shape, without retaining its source text."""
+
+    def __init__(self, kind, value, expected):
+        super().__init__(f"Unrecognized {kind} vector spelling")
+        text = value.strip()
+        body = text.removeprefix("(").removesuffix(")")
+        parts = body.split(",") if body else []
+        self.shape = {"expected_components": expected, "observed_components": len(parts),
+                      "problem": vector_problem(text, body, parts, expected)}
+
+
 def unsigned_decimal_text(text):
     """Only an explicitly unsigned field can use this canonical decimal C-family spelling."""
     if not text.rstrip().endswith(("U", "u")):

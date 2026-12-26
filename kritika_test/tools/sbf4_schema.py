@@ -11,7 +11,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
-from sbf4_decimal import unsigned_decimal_text
+from sbf4_decimal import InvalidVectorSpelling, unsigned_decimal_text
 from sbf4_source_types import restore_declared_peers
 
 SBF4_MAGIC = 0x000FE126
@@ -391,7 +391,7 @@ def vector_values(kind: str, value: str) -> tuple:
     if not match:
         if kind in ("float2", "float3") and FLOAT_LEAD_RE.match(STRIP_NUMERIC.sub("", value)):
             return (as_float32(value),) + (0.0,) * (size - 1)
-        raise ValueError(f"Unrecognized {kind} vector spelling")
+        raise InvalidVectorSpelling(kind, value, size)
     parse = as_int if kind == "int2" else as_float32
     return tuple(parse(part) if part is not None else 0.0 for part in match.groups()[:size])
 
