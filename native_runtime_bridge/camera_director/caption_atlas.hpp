@@ -14,10 +14,15 @@ constexpr int textureBytes = width * glyphs * height * 3;
 
 struct Segment
 {
-    Point a;
-    Point b;
+    struct Edge
+    {
+        Point start;
+        Point direction;
+        double lengthSquared;
+    };
+    std::array<Edge, 6> edges;
 
-    void evaluate(Point p, double *distance) const
+    Segment(Point a, Point b)
     {
         const Point delta = b - a;
         const Point along = delta * (2.2 / std::sqrt(delta.norm2()));
@@ -25,14 +30,24 @@ struct Segment
         const Point outline[]{
             a, a + along - side, b - along - side, b, b - along + side, a + along + side, a,
         };
+        for (std::size_t edge = 0; edge < edges.size(); ++edge)
+        {
+            const Point direction = outline[edge + 1] - outline[edge];
+            edges[edge] = {outline[edge], direction, direction.norm2()};
+        }
+    }
+
+    void evaluate(Point p, double *distance) const
+    {
         double square[]{64., 64., 64.};
         bool inside = true;
         for (int edge = 0; edge < 6; ++edge)
         {
-            const Point local = p - outline[edge];
-            const Point direction = outline[edge + 1] - outline[edge];
+            const Edge &line = edges[edge];
+            const Point local = p - line.start;
+            const Point direction = line.direction;
             const double dot = local.x * direction.x + local.y * direction.y;
-            const double parameter = std::clamp(dot / direction.norm2(), 0., 1.);
+            const double parameter = std::clamp(dot / line.lengthSquared, 0., 1.);
             const double gap = (local - direction * parameter).norm2();
             // 相邻边分别分配青、品红、黄；每条边对两路距离有贡献，保留斜切棱角。
             const int first = (edge + 1) % 3;
@@ -52,7 +67,8 @@ struct Segment
 inline void pixel(int glyph, Point p, std::uint8_t *rgb)
 {
     constexpr unsigned masks[]{63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 896};
-    constexpr Segment segments[]{
+    // The slanted outline is fixed for every pixel of the first-party atlas.
+    static const Segment segments[]{
         {{5., 5.}, {27., 5.}}, {{27., 6.}, {27., 23.}}, {{27., 25.}, {27., 42.}},
         {{5., 43.}, {27., 43.}}, {{5., 25.}, {5., 42.}}, {{5., 6.}, {5., 23.}},
         {{5., 24.}, {27., 24.}}, {{23., 4.}, {8., 24.}}, {{7., 24.}, {25., 24.}},
