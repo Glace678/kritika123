@@ -97,7 +97,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         poll.Enabled = toggle.Checked;
         if (!toggle.Checked)
         {
-            ReleaseKey();
+            ReleaseReceiver();
             return;
         }
         TrackFocus();
@@ -137,11 +137,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     private void RetireGame()
     {
         poll.Stop();
-        ReleaseKey();
-        if (Handle != IntPtr.Zero)
-        {
-            DestroyHandle();
-        }
+        ReleaseReceiver();
         toggle.Enabled = false;
     }
 
@@ -182,6 +178,15 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
                 FallbackJournal.Observe(FallbackKind.Closing);
                 DestroyHandle();
             }
+        }
+    }
+
+    private void ReleaseReceiver()
+    {
+        ReleaseKey();
+        if (Handle != IntPtr.Zero)
+        {
+            DestroyHandle();
         }
     }
 
@@ -233,14 +238,10 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     {
         menu.Opening -= OnMenuOpening;
         poll.Dispose();
-        ReleaseKey();
+        ReleaseReceiver();
         if (window != null)
         {
             window.Dispose();
-        }
-        if (Handle != IntPtr.Zero)
-        {
-            DestroyHandle();
         }
     }
 
