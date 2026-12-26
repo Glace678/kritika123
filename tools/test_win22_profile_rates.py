@@ -4,12 +4,14 @@
 【复核】在客户端运行本文件。
 """
 
+import codecs
 import json
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from p9_profile_builder import PROFILES, specify_eco
+from p9_profile_builder import PROFILES, build, specify_eco, update_gpu
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = ROOT / "kritika_test" / "profiles"
@@ -32,6 +34,39 @@ class ShippedProfileRates(unittest.TestCase):
                 generated = rates(ET.fromstring(specify_eco(template, catalog, name, values)))
                 self.assertEqual(generated, shipped)
                 self.assertEqual((plans[name]["foreground"], plans[name]["background"]), shipped)
+
+
+class ProfilePublication(unittest.TestCase):
+    def test_vendor_table_endianness_preserves_all_rows(self):
+        raw = (ROOT / "kritika_test/fast_overlay/PerformanceStateReferenceTable.xml").read_bytes()
+        expected = update_gpu(raw)
+        for codec, mark in (("utf-16-le", codecs.BOM_UTF16_LE), ("utf-16-be", codecs.BOM_UTF16_BE)):
+            with self.subTest(codec=codec):
+                converted = mark + raw.decode("utf-8-sig").encode(codec)
+                self.assertEqual(update_gpu(converted), expected)
+
+    def test_bad_second_vendor_table_leaves_all_existing_outputs_unchanged(self):
+        raw = b"<allm><table><Etc></Etc><AMD></AMD><Nvidia></Nvidia></table></allm>"
+        catalog = json.loads((ROOT / "docs/ENGINE_CONFIG_CATALOG.json").read_text("utf-8-sig"))
+        with TemporaryDirectory(prefix="p9-profile-") as directory:
+            root = Path(directory)
+            inputs = {
+                "profiles/p6/handheld-60hz-eco.xml": (PROFILES_DIR / "p6/handheld-60hz-eco.xml").read_bytes(),
+                "fast_overlay_turbo/PerformanceStateReferenceTable.xml": raw,
+                "fast_overlay/PerformanceStateReferenceTable.xml": b"<allm><table><AMD></AMD></table></allm>",
+                "profiles/p9/hardware-matrix.json": b"previous completed matrix",
+            }
+            for name, data in inputs.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "missing vendor"):
+                build(root, catalog)
+            saved = {path.relative_to(root).as_posix(): path.read_bytes()
+                     for path in root.rglob("*") if path.is_file()}
+            self.assertEqual(saved.keys(), inputs.keys())
+            for name, data in inputs.items():
+                self.assertEqual(saved[name], data, name)
 
 
 if __name__ == "__main__":

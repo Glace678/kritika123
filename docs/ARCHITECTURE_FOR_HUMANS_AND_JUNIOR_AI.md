@@ -163,3 +163,9 @@ python3 -B "$CHECK" audit --server "$SERVER" --client "$CLIENT" --work "${EVIDEN
 
 普通入口是 `python -m kritika_client_toolkit pad`。单次重开必须在同一个前台焦点周期内读完所有座位；中途失焦、重新获焦或第二席断开，都不会清掉现有回合并误发重开。断连会让两席释放输入，要求完整对局时则明确不给录像或分数。
 `tools/test_zenith_pad_batch.py` 覆盖读第二席期间焦点切换与断开。SDL 自带的虚拟手柄、离线输入回放与真实 USB 手柄是三种不同证据；不能互换。
+
+### 硬件档位与原生物理：先核输入，再核输出
+
+- 桌面档位生成入口：`python tools/p9_profile_builder.py docs/ENGINE_CONFIG_CATALOG.json --client <独立测试目录>`。输入是 p6 模板与两套 GPU 登记 XML；两套表都通过验证才发布，逐文件原子替换。显卡别名里的分数是配置策略，不是帧率实测。重新运行应得到相同字节；坏掉的第二套表不得动已有档位。
+- 源码和回归分别在 `tools/p9_profile_builder.py` 与 `tools/test_win22_profile_rates.py`。二者检验的是这 12 个桌面策略，不替代其他硬件档位或手机手势实测。
+- 自有物理库从 `engine_physics_next/Makefile` 的 `all ultra` 构建；`ultra_room.hpp` 将基础态和带版本的状态依次写入同一快照。先比较连续帧的原始字节，再看耗时。JDK 21 的 `NativePhysicsBridge` 有独立的完整 120/1,000 步入口；`--fracture` 只验证断裂输出，不能代替它。

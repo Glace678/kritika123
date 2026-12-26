@@ -1,7 +1,14 @@
-"""Compile resource-only profile deltas from known keys; scores are policy tiers, never benchmarks."""
+"""【模块职责】从自有模板生成硬件档位、PhysX 步进与显卡别名。
+【上游入口与下游输出】读取配置目录及两份 GPU 登记表，输出独立测试目录中的档位和矩阵。
+【线程模型与不变量】所有输入先验证，再逐文件原子替换；显卡策略分并非设备实测。
+【安全修改指南】保留原有别名与档位字节；坏掉的第二份输入不能改动现有输出。
+"""
 
 import argparse
+import codecs
 import json
+import os
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from p9_bundle import js
@@ -25,15 +32,16 @@ CACHE = [
 
 def amd_aliases():
     amd = {}
-    for n in ("610m", "660m", "680m", "740m", "760m", "780m", "820m", "840m", "860m", "880m", "890m"):
+    models = ("610m", "660m", "680m", "740m", "760m", "780m", "820m", "840m", "860m", "880m", "890m")
+    high = {"680m", "780m", "880m", "890m"}
+    for model in models:
+        score = 2600
+        if model == "610m":
+            score = 1600
+        elif model in high:
+            score = 3600
         for prefix in ("amd radeon ", "radeon ", "amd radeon(tm) "):
-            if n == "610m":
-                amd[prefix + n] = 1600
-            else:
-                if n in ("680m", "780m", "880m", "890m"):
-                    amd[prefix + n] = 3600
-                else:
-                    amd[prefix + n] = 2600
+            amd[prefix + model] = score
     return amd
 
 
@@ -60,14 +68,13 @@ def add_generic_intel_aliases(intel):
         "arc(tm) 130t gpu",
         "arc(tm) 140t gpu",
     ):
+        score = 1500
+        if name.startswith("arc"):
+            score = 4250
+        elif name.startswith("iris"):
+            score = 2650
         for prefix in ("intel ", "intel(r) "):
-            if name.startswith("arc"):
-                intel[prefix + name] = 4250
-            else:
-                if name.startswith("iris"):
-                    intel[prefix + name] = 2650
-                else:
-                    intel[prefix + name] = 1500
+            intel[prefix + name] = score
 
 
 def aliases():
@@ -98,7 +105,8 @@ def aliases():
 
 
 def update_gpu(raw):
-    encoding = "utf-16" if raw.startswith(b"\xff\xfe") else "utf8"
+    utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    encoding = "utf-16" if utf16 else "utf-8-sig"
     s = raw.decode(encoding)
     table = ET.fromstring(raw)[0]
     stats = {}
@@ -165,16 +173,28 @@ def specify_eco(template, catalog, profile, values):
     return ET.tostring(root, encoding="utf8", xml_declaration=True) + b"\n"
 
 
+def publish_file(path, data):
+    # Stage beside the destination so replacement never exposes a partially written file.
+    output = NamedTemporaryFile(dir=path.parent, prefix=".p9-profile-", delete=False)
+    staged = Path(output.name)
+    try:
+        with output:
+            output.write(data)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def build(client, catalog):
     profiles = client / "profiles" / "p9"
-    profiles.mkdir(exist_ok=True)
+    pending = {}
     template = (client / "profiles/p6/handheld-60hz-eco.xml").read_bytes()
     stats = {}
     for profile, values in PROFILES.items():
         xml = specify_eco(template, catalog, profile, values)
         if profile in BANDS:
             xml = xml.replace(b"encoding='utf8'", b"encoding='utf-8'")
-        (profiles / (profile + ".xml")).write_bytes(xml)
+        pending[profiles / (profile + ".xml")] = xml
         stats[profile] = dict(
             cacheMiB=sum(values[2]),
             foreground=values[0],
@@ -195,15 +215,18 @@ def build(client, catalog):
         root = ET.Element("Physx")
         ET.SubElement(root, "timestepinverse", value=str(hz))
         ET.SubElement(root, "interation", value=str(iterations))
-        (profiles / f"physx-{hz}.xml").write_bytes(ET.tostring(root, encoding="utf8") + b"\n")
-    (profiles / "hardware-matrix.json").write_bytes(js(stats))
+        pending[profiles / f"physx-{hz}.xml"] = ET.tostring(root, encoding="utf8") + b"\n"
+    pending[profiles / "hardware-matrix.json"] = js(stats)
     for sub in ("fast_overlay_turbo", "fast_overlay"):
         f = client / sub / "PerformanceStateReferenceTable.xml"
         data, counts = update_gpu(f.read_bytes())
         if update_gpu(data)[0] != data:
             raise ValueError("GPU update not idempotent")
-        f.write_bytes(data)
+        pending[f] = data
         stats[sub] = counts
+    profiles.mkdir(exist_ok=True)
+    for path, data in pending.items():
+        publish_file(path, data)
     return stats
 
 
