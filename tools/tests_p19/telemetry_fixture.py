@@ -120,12 +120,105 @@ sys.stdin.read()
     print("OWNED_PROCESS_CONTRACT", case, "ok; no browser or real game data")
 
 
+def output_contract(folder, case):
+    from unittest.mock import Mock, patch
+    import p18_perf_browser as runner
+
+    fixture = Path(__file__)
+    args = SimpleNamespace(folder=folder, java=fixture, jar=fixture, npc=fixture,
+                           lib=folder, test_classes=folder)
+    owner = Mock()
+    invoked = []
+
+    def observe(*_):
+        invoked.append("entered")
+        if case == "concurrent" and len(invoked) == 1:
+            expect_refusal()
+        return {"fresh": len(invoked)}
+
+    def expect_refusal():
+        try:
+            runner.main(args)
+        except FileExistsError as refused:
+            assert "fresh" in str(refused), refused
+        else:
+            raise AssertionError("another measurement was allowed into an occupied folder")
+
+    with patch.object(runner, "Operator", return_value=owner), patch.object(runner, "run_workshop", observe):
+        if case in ("complete", "partial", "interrupted"):
+            reserved = {"complete": "browser.json", "partial": "practice-ui-before-operator.json",
+                        "interrupted": "browser.json.partial"}
+            prior = folder / reserved[case]
+            prior.write_bytes(b"previous operator's bytes")
+            expect_refusal()
+            assert prior.read_bytes() == b"previous operator's bytes" and not invoked
+        else:
+            log = folder / "standing-native.log"
+            log.write_text("separate caller log")
+            runner.main(args)
+            assert json.loads((folder / "browser.json").read_text("utf8")) == {"fresh": 1}
+            assert len(invoked) == 1 and log.read_text() == "separate caller log"
+    assert not (folder / ".p18-perf-active").exists()
+    print("OWNED_OUTPUT_CONTRACT", case, "ok")
+
+
+def failure_contract(folder, case):
+    from unittest.mock import patch
+    import p18_perf_browser as runner
+
+    child = """from pathlib import Path
+import sys
+
+print('Open http://127.0.0.1:38123', flush=True)
+sys.stdin.read()
+Path('owned-stopped').write_text('EOF')
+"""
+    observed = []
+    primary = ValueError("first practice failure")
+    secondary = RuntimeError("owned output reader cleanup failed")
+
+    def observe(*_):
+        observed.append(True)
+        if case == "both":
+            raise primary
+        return "normal"
+
+    original = runner.ReadyPort.joined
+
+    def finish(port):
+        original(port)
+        raise secondary
+
+    with patch.object(runner, "browse", observe), patch.object(runner.ReadyPort, "joined", finish):
+        try:
+            runner.run_workshop(SimpleNamespace(folder=folder), None, [sys.executable, "-u", "-c", child],
+                                os.environ.copy())
+        except Exception as actual:
+            assert observed == [True] and (folder / "owned-stopped").read_text() == "EOF"
+            if case == "both":
+                assert actual is primary, "cleanup replaced the first observable failure"
+                assert any(str(secondary) in note for note in primary.__notes__)
+            else:
+                assert actual is secondary, "a cleanup-only failure was discarded"
+        else:
+            raise AssertionError("failure was not reported")
+    print("OWNED_FAILURE_CONTRACT", case, "ok")
+
+
 def main():
     cli = argparse.ArgumentParser(description="Original synthetic NPC fixture for the F9 UI regression only.")
     cli.add_argument("folder", type=Path)
     cli.add_argument("--child-output", choices=("busy", "silent"), help="check the owned F9 launcher only")
+    cli.add_argument("--output-folder", choices=("complete", "partial", "interrupted", "concurrent", "fresh"))
+    cli.add_argument("--preserve-failure", choices=("both", "cleanup"))
     args = cli.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
+    if args.output_folder:
+        output_contract(args.folder, args.output_folder)
+        return
+    if args.preserve_failure:
+        failure_contract(args.folder, args.preserve_failure)
+        return
     if args.child_output:
         child_output_contract(args.folder, args.child_output)
         return

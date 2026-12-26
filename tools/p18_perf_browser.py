@@ -6,6 +6,7 @@
 
 import csv
 import argparse, hashlib, json, os, re, subprocess, sys, time
+from contextlib import contextmanager
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from p18_perf_operator_browser import Operator, ReadyPort
@@ -16,6 +17,47 @@ WORKSHOP_READY_SECONDS = 45
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@contextmanager
+def finish_after(cleanup):
+    try:
+        yield
+    except BaseException as primary:
+        try:
+            cleanup()
+        except Exception as secondary:
+            primary.add_note(f"Additional cleanup failure: {type(secondary).__name__}: {secondary}")
+        raise
+    else:
+        cleanup()
+
+
+@contextmanager
+def fresh_output(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    claim = folder / ".p18-perf-active"
+    try:
+        claim.touch(exist_ok=False)
+    except FileExistsError as active:
+        raise FileExistsError(f"Performance output is already claimed; use a fresh folder: {folder}") from active
+    with finish_after(claim.unlink):
+        reserved = ("browser.json", "browser.json.partial", "practice-ui-before-operator.json",
+                    "practice-ui-before-operator.json.partial", "operator-report.json",
+                    "operator-report.csv", "telemetry-hud.png")
+        for name in reserved:
+            if (folder / name).exists():
+                raise FileExistsError(f"Preserving existing {name}; use a fresh output folder: {folder}")
+        yield
+
+
+def publish_report(path, report):
+    # Publish only a complete JSON document. An interrupted write remains explicitly partial.
+    partial = path.with_suffix(path.suffix + ".partial")
+    with partial.open("x", encoding="utf8") as stream:
+        json.dump(report, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    partial.replace(path)
 
 
 def verify_next_lesson(page, previous):
@@ -166,7 +208,7 @@ def browse(a, url, operator):
                 "--use-angle=swiftshader",
             ],
         )
-        try:
+        with finish_after(b.close):
             page = b.new_page(
                 viewport={"width": 900, "height": 780}, accept_downloads=True
             )
@@ -174,16 +216,17 @@ def browse(a, url, operator):
             result = test(page, url, a.folder, a.steady_seconds)
             result["steady_seconds"] = a.steady_seconds
             result["chromium"] = b.version
-            (a.folder / "practice-ui-before-operator.json").write_text(
-                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8"
-            )
+            publish_report(a.folder / "practice-ui-before-operator.json", result)
             result["operator_http"] = operator.verify(b)
-        finally:
-            b.close()
     return result
 
 
 def main(a):
+    with fresh_output(a.folder):
+        publish_report(a.folder / "browser.json", observe(a))
+
+
+def observe(a):
     script = ROOT / "model_viewer_upgrade/p9_workshop.py"
     env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
     env["PYTHONIOENCODING"] = "utf-8"
@@ -202,15 +245,19 @@ def main(a):
         str(a.npc.resolve()),
         digest(a.npc),
     ]
-    a.folder.mkdir(parents=True, exist_ok=True)
     operator = Operator(a.java, a.test_classes, a.jar, a.lib)
+    with finish_after(operator.close):
+        return run_workshop(a, operator, args, env)
+
+
+def stop_workshop(process):
+    process.stdin.close()
     try:
-        result = run_workshop(a, operator, args, env)
-    finally:
-        operator.close()
-    (a.folder / "browser.json").write_text(
-        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf8"
-    )
+        process.wait(timeout=8)
+    except subprocess.TimeoutExpired as stalled:
+        process.terminate()
+        process.wait(timeout=3)
+        raise RuntimeError("the owned workshop did not stop after input closed") from stalled
 
 
 def run_workshop(a, operator, args, env):
@@ -221,19 +268,9 @@ def run_workshop(a, operator, args, env):
     )
     ready = ReadyPort(process.stdout, r"Open http://127[.]0[.]0[.]1:([0-9]{1,5})(?:\s|/|$)",
                       "the owned workshop")
-    try:
+    with finish_after(ready.joined), finish_after(lambda: stop_workshop(process)):
         port = ready.wait(WORKSHOP_READY_SECONDS)
         return browse(a, "http://127.0.0.1:" + str(port), operator)
-    finally:
-        process.stdin.close()
-        try:
-            process.wait(timeout=8)
-        except subprocess.TimeoutExpired as stalled:
-            process.terminate()
-            process.wait(timeout=3)
-            raise RuntimeError("the owned workshop did not stop after input closed") from stalled
-        finally:
-            ready.joined()
 
 
 if __name__ == "__main__":
