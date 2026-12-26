@@ -75,6 +75,32 @@ class CatalogEvidence(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), reference)
                 verify_bytes(raw, reference, is_action=False)
 
+    def test_four_byte_xml_roundtrips_only_with_consistent_physical_order(self):
+        import codecs
+        from compile_sbf4 import compile_job
+
+        body = '<allm><Label type="wstring" value="春雪 🌿"/><Level type="int" value="7"/></allm>'
+        expected = compile_xml_bytes(body.encode("utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "ordinary.xml"
+            output = Path(directory) / "ordinary.bin"
+            for byte_order, bom in (("le", codecs.BOM_UTF32_LE), ("be", codecs.BOM_UTF32_BE)):
+                codec = "utf-32-" + byte_order
+                explicit = "UTF-32" + byte_order.upper()
+                for prefix, label in ((bom, None), (bom, "UTF-32"), (bom, explicit), (b"", explicit)):
+                    prolog = f'<?xml version="1.0" encoding="{label}"?>' if label else ""
+                    raw = prefix + (prolog + body).encode(codec)
+                    source.write_bytes(raw)
+                    self.assertEqual(compile_job((source, output))["status"], "persisted_readback")
+                    self.assertEqual(output.read_bytes(), expected)
+                    verify_bytes(raw, expected, is_action=False)
+                wrong = "UTF-32BE" if byte_order == "le" else "UTF-32LE"
+                for rejected in (bom + (f'<?xml version="1.0" encoding="{wrong}"?>' + body).encode(codec),
+                                 bom + body.encode(codec)[:-1], body.encode(codec), bom + b"\\xff"):
+                    source.write_bytes(rejected)
+                    self.assertEqual(compile_job((source, output))["status"], "failed")
+                    self.assertEqual(output.read_bytes(), expected)
+
     def test_invalid_xml_declaration_does_not_overwrite_accepted_output(self):
         from compile_sbf4 import compile_job
 

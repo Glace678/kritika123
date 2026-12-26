@@ -209,7 +209,32 @@ def normalize_legacy_markup(text, counts):
     return TOKEN.sub(lambda m: adapt_markup(m[0], counts), text)
 
 
+FOUR_BYTE_XML = {
+    b"\xff\xfe\x00\x00": ("utf-32-le", 4),
+    b"\x00\x00\xfe\xff": ("utf-32-be", 4),
+    b"<\x00\x00\x00": ("utf-32-le", 0),
+    b"\x00\x00\x00<": ("utf-32-be", 0),
+}
+XML_PROLOG = re.compile(r"^<\?xml\s+[^?]*\?>")
+XML_ENCODING = re.compile(r"""\bencoding\s*=\s*(["'])([A-Za-z][A-Za-z0-9_.-]*)\1""")
+
+
+def parse_four_byte_xml(raw, codec, bom_size):
+    # XML parsers that lack a four-byte byte stream can still check the exact Unicode document.
+    text = raw[bom_size:].decode(codec)
+    prolog = XML_PROLOG.match(text)
+    encoding = XML_ENCODING.search(prolog[0]) if prolog else None
+    declared = encoding[2].lower() if encoding else None
+    endian = codec.replace("32-", "32")
+    if declared != endian and not (bom_size and declared in (None, "utf-32")):
+        raise ValueError("UTF-32 XML needs a matching byte order or a matching BOM")
+    return ET.fromstring(text)
+
+
 def source_document(raw: bytes, normalized=None) -> ET.Element:
+    four_byte = FOUR_BYTE_XML.get(raw[:4])
+    if four_byte:
+        return parse_four_byte_xml(raw, *four_byte)
     # UTF-16LE/BE documents may explicitly declare their byte order without a BOM.
     # Expat checks both the declaration and the source bytes on this unambiguous branch.
     if raw.startswith((b"<\x00?\x00x\x00m\x00l\x00", b"\x00<\x00?\x00x\x00m\x00l")):
