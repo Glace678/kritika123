@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# 【模块职责】用自有交换网格与粒子样本验证导出、还原与逐字节读取。
+# 【上游入口与下游输出】标准 unittest 调用正式工具；只产出隔离的临时文件。
+# 【线程模型与不变量】每项独占测试目录，不写原版素材；浮点时标以 GLB 实际数据为准。
+# 【安全修改指南】保留临界值、旧文件不覆盖及普通导出字节验证。
 """Deterministic, synthetic QA for compatibility/safety, not native game evidence."""
 
 import json, os, struct, subprocess, sys, tempfile, unittest, zipfile
@@ -18,6 +22,8 @@ def xml(s):
 
 def fixture():
     identity = [float(i in (0, 5, 10, 15)) for i in range(16)]
+    rotation = {"bone": 1, "path": "rotation", "times": [0, 1],
+                "values": [[0, 0, 0, 1], [0, 0, 0, -2]]}
     return {
         "version": 1,
         "bones": [
@@ -35,20 +41,7 @@ def fixture():
             }
         ],
         "attachmentBones": ["missing"],
-        "animations": [
-            {
-                "name": "swing",
-                "loop": True,
-                "tracks": [
-                    {
-                        "bone": 1,
-                        "path": "rotation",
-                        "times": [0, 1],
-                        "values": [[0, 0, 0, 1], [0, 0, 0, -2]],
-                    }
-                ],
-            }
-        ],
+        "animations": [{"name": "swing", "loop": True, "tracks": [rotation]}],
     }
 
 
@@ -133,6 +126,27 @@ class P6(unittest.TestCase):
             self.assertEqual(accessor["min"], [min(column) for column in columns])
             self.assertEqual(accessor["max"], [max(column) for column in columns])
 
+    def test_glb_key_times_must_stay_distinct_as_float32(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "keys.glb"
+            for times in ([0, 1e-49], [1., 1. + 2**-25], [16777216, 16777217], [0., 1e100]):
+                source = fixture()
+                source["animations"][0]["tracks"][0]["times"] = times
+                mesh, _, _ = audit(source)  # The higher-precision interchange is valid.
+                with self.assertRaisesRegex(ValueError, "animation key time"):
+                    write_glb(mesh, target)
+                self.assertFalse(target.exists())
+            source["animations"][0]["tracks"][0]["times"] = [1., 1. + 2**-23]
+            write_glb(audit(source)[0], target)
+            output = target.read_bytes()
+            count = struct.unpack_from("<I", output, 12)[0]
+            gltf = json.loads(output[20 : 20 + count])
+            sampler = gltf["animations"][0]["samplers"][0]
+            accessor = gltf["accessors"][sampler["input"]]
+            view = gltf["bufferViews"][accessor["bufferView"]]
+            self.assertEqual(struct.unpack_from("<2f", output, 28 + count + view["byteOffset"]),
+                             (1., 1. + 2**-23))
+
     def test_bad_rig(self):
         for mut in (
             lambda j: j["bones"][0].update(parent=1),
@@ -145,58 +159,66 @@ class P6(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(rig)
 
+    @staticmethod
+    def vfx_fixture(base):
+        src = base / "loose"
+        src.mkdir()
+        names = ["AppleMain/Effect/Particle2/" + x + ".particleinfo2" for x in ("dust", "ring")]
+        raw = xml(
+            '<p><!-- immutable -->\r\n<Spawn><Amount value="20"/><Interval value="0.1"/></Spawn>'
+            '<LifeTime value="0.8"/><RenderOrder value="0"/><Alpha value="0.8"/></p>'
+        )
+        files = {n: raw for n in names}
+        for n in ("AoeVisualInfo", "DamageFontInfo", "OutlineInfo"):
+            files["Common/Database/" + n + ".xml"] = xml(
+                '<root><Ref value="/Effect/Particle2/ring.particleinfo2"/></root>'
+            )
+        for name, data in files.items():
+            p = src / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        with zipfile.ZipFile(base / "assets.zip", "w") as z:
+            for k, v in files.items():
+                z.writestr("Resource/" + k, v)
+        auth = {n: digest(raw) for n in names}
+        return src, names, raw, auth
+
+    def check_vfx_preset(self, base, src, names, raw, auth, preset, cfg):
+        bundles = []
+        for i, location in enumerate((src, base / "assets.zip")):
+            s = Source(location, select)
+            try:
+                changes, audit = compile_at(s, auth, preset, cfg)
+            finally:
+                s.close()
+            self.assertEqual(set(changes), {names[0]})
+            self.assertLessEqual(
+                audit["occupancy_proxy"]["after"], audit["occupancy_proxy"]["before"]
+            )
+            self.assertTrue(changes[names[0]][1].startswith(b"\xff\xfe"))
+            self.assertIn("<!-- immutable -->\r\n".encode("utf-16le"), changes[names[0]][1])
+            b = base / (preset + str(i))
+            emit(b, changes, audit)
+            emit(b, changes, audit)
+            bundles.append(b)
+        self.assertEqual(
+            (bundles[0] / "manifest.json").read_bytes(),
+            (bundles[1] / "manifest.json").read_bytes(),
+        )
+        backup = base / ("backup-" + preset)
+        self.assertEqual(switch(src, bundles[0], backup), 1)
+        self.assertEqual(switch(src, bundles[0], backup), 0)
+        self.assertEqual((src / names[1]).read_bytes(), raw)
+        self.assertEqual(switch(src, bundles[0], backup, True), 1)
+        self.assertEqual(switch(src, bundles[0], backup, True), 0)
+        self.assertEqual((src / names[0]).read_bytes(), raw)
+
     def test_vfx(self):
         with tempfile.TemporaryDirectory() as t:
             base = Path(t)
-            src = base / "loose"
-            src.mkdir()
-            names = ["AppleMain/Effect/Particle2/" + x + ".particleinfo2" for x in ("dust", "ring")]
-            raw = xml(
-                '<p><!-- immutable -->\r\n<Spawn><Amount value="20"/><Interval value="0.1"/></Spawn>'
-                '<LifeTime value="0.8"/><RenderOrder value="0"/><Alpha value="0.8"/></p>'
-            )
-            files = {n: raw for n in names}
-            for n in ("AoeVisualInfo", "DamageFontInfo", "OutlineInfo"):
-                files["Common/Database/" + n + ".xml"] = xml(
-                    '<root><Ref value="/Effect/Particle2/ring.particleinfo2"/></root>'
-                )
-            for name, data in files.items():
-                p = src / name
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-            with zipfile.ZipFile(base / "assets.zip", "w") as z:
-                for k, v in files.items():
-                    z.writestr("Resource/" + k, v)
-            auth = {n: digest(raw) for n in names}
+            src, names, raw, auth = self.vfx_fixture(base)
             for preset, cfg in CFG.items():
-                bundles = []
-                for i, location in enumerate((src, base / "assets.zip")):
-                    s = Source(location, select)
-                    try:
-                        changes, audit = compile_at(s, auth, preset, cfg)
-                    finally:
-                        s.close()
-                    self.assertEqual(set(changes), {names[0]})
-                    self.assertLessEqual(
-                        audit["occupancy_proxy"]["after"], audit["occupancy_proxy"]["before"]
-                    )
-                    self.assertTrue(changes[names[0]][1].startswith(b"\xff\xfe"))
-                    self.assertIn("<!-- immutable -->\r\n".encode("utf-16le"), changes[names[0]][1])
-                    b = base / (preset + str(i))
-                    emit(b, changes, audit)
-                    emit(b, changes, audit)
-                    bundles.append(b)
-                self.assertEqual(
-                    (bundles[0] / "manifest.json").read_bytes(),
-                    (bundles[1] / "manifest.json").read_bytes(),
-                )
-                backup = base / ("backup-" + preset)
-                self.assertEqual(switch(src, bundles[0], backup), 1)
-                self.assertEqual(switch(src, bundles[0], backup), 0)
-                self.assertEqual((src / names[1]).read_bytes(), raw)
-                self.assertEqual(switch(src, bundles[0], backup, True), 1)
-                self.assertEqual(switch(src, bundles[0], backup, True), 0)
-                self.assertEqual((src / names[0]).read_bytes(), raw)
+                self.check_vfx_preset(base, src, names, raw, auth, preset, cfg)
             (src / "Common/Database/AoeVisualInfo.xml").unlink()
             s = Source(src, select)
             try:

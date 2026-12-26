@@ -4,6 +4,7 @@
 【安全修改指南】改标量编码后，用独立解包器比较实际范围、二进制块与文件边界。
 """
 import json
+import math
 import struct
 
 from common.new_output import new_output_path
@@ -43,13 +44,28 @@ def pack_mesh_primitives(doc, binary):
     return primitives
 
 
+def stored_key_times(times):
+    """glTF samplers must increase in the written FLOAT stream, not just in the source doubles."""
+    previous = -1.0
+    scalar = struct.Struct("<f")
+    for index, value in enumerate(times):
+        try:
+            rounded = scalar.unpack(scalar.pack(value))[0]
+        except (OverflowError, struct.error) as error:
+            raise ValueError(f"animation key time {index} is outside FLOAT range") from error
+        require(math.isfinite(rounded) and rounded >= 0, f"invalid animation key time {index}")
+        require(rounded > previous, f"animation key times not strictly increasing as FLOAT at {index}")
+        yield (rounded,)
+        previous = rounded
+
+
 def pack_animation_channels(doc, binary):
     anims = []
     for a in doc.get("animations", []):
         channels = []
         samplers = []
         for t in a["tracks"]:
-            inp = binary(((value,) for value in t["times"]), 1, "f", 5126, "SCALAR", True)
+            inp = binary(stored_key_times(t["times"]), 1, "f", 5126, "SCALAR", True)
             k = 4 if t["path"] == "rotation" else 3
             out = binary(t["values"], k, "f", 5126, "VEC" + str(k))
             channels.append({"sampler": len(samplers), "target": {"node": t["bone"], "path": t["path"]}})
@@ -84,31 +100,33 @@ class GlbBuffer:
         self.data.extend(bytes(-len(self.data) % 4))
         start = len(self.data)
         packed = struct.Struct("<" + fmt * width)
-        rows = iter(rows)
+        bounds = {}
         if limits:
-            first = next(rows)
-            self.data.extend(packed.pack(*first))
-            smallest = list(first)
-            largest = smallest.copy()
-        for row in rows:
-            self.data.extend(packed.pack(*row))
-            if limits:
-                for index, value in enumerate(row):
-                    if value < smallest[index]:
-                        smallest[index] = value
-                    if value > largest[index]:
-                        largest[index] = value
+            bounds = self.append_with_bounds(iter(rows), packed)
+        else:
+            for row in rows:
+                self.data.extend(packed.pack(*row))
         view = {"buffer": 0, "byteOffset": start, "byteLength": len(self.data) - start}
         if target:
             view["target"] = target
-        accessor = {"bufferView": len(self.views), "componentType": component, "count": view["byteLength"] // packed.size, "type": shape}
-        if limits:
-            # Conversion to the stored scalar type is monotone for these validated finite inputs.
-            accessor["min"] = list(packed.unpack(packed.pack(*smallest)))
-            accessor["max"] = list(packed.unpack(packed.pack(*largest)))
+        accessor = {"bufferView": len(self.views), "componentType": component,
+                    "count": view["byteLength"] // packed.size, "type": shape, **bounds}
         self.views.append(view)
         self.accessors.append(accessor)
         return len(self.accessors) - 1
+
+    def append_with_bounds(self, rows, packed):
+        first = next(rows)
+        self.data.extend(packed.pack(*first))
+        smallest, largest = list(first), list(first)
+        for row in rows:
+            self.data.extend(packed.pack(*row))
+            for index, value in enumerate(row):
+                smallest[index] = min(smallest[index], value)
+                largest[index] = max(largest[index], value)
+        # Round both limits to the exact stored scalar type.
+        return {"min": list(packed.unpack(packed.pack(*smallest))),
+                "max": list(packed.unpack(packed.pack(*largest)))}
 
 
 def write_glb(doc, path):

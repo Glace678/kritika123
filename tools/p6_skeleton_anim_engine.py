@@ -41,43 +41,45 @@ def topology(prim, nb):
     return sums
 
 
+def audit_track(track, bone_count, seen, label, fix):
+    bone, kind = track["bone"], track["path"]
+    require(type(bone) is int and 0 <= bone < bone_count and kind in ("rotation", "translation", "scale"),
+            "invalid track")
+    times, values = track["times"], track["values"]
+    require((bone, kind) not in seen and len(times) == len(values) > 0, "ambiguous or empty channel")
+    seen.add((bone, kind))
+    vec(times, len(times))
+    require(times[0] >= 0 and all(x < y for x, y in zip(times, times[1:])), "non-monotonic key times")
+    width = 4 if kind == "rotation" else 3
+    for index, value in enumerate(values):
+        vec(value, width)
+        if kind != "rotation":
+            continue
+        rotation = unit(value) if abs(dot(value, value) - 1) > 1e-6 else value
+        if index and dot(values[index - 1], rotation) < 0:
+            rotation = [-component for component in rotation]
+        if rotation != value:
+            fix(f"{label}/{index}", values, index, rotation)
+
+
+def loop_seam(track):
+    first, last = track["values"][0], track["values"][-1]
+    if track["path"] == "rotation":
+        return 1 - abs(dot(unit(first), unit(last)))
+    return math.dist(first, last)
+
+
 def audit_animation_tracks(out, fix, notes):
-    for n, a in enumerate(out.get("animations", [])):
+    for animation_index, animation in enumerate(out.get("animations", [])):
         seen = set()
-        for ti, t in enumerate(a["tracks"]):
-            dest = t["bone"]
-            kind = t["path"]
-            times = t["times"]
-            v = t["values"]
-            require(
-                type(dest) is int
-                and 0 <= dest < len(out["bones"])
-                and kind in ("rotation", "translation", "scale"),
-                "invalid track",
-            )
-            require((dest, kind) not in seen and len(times) == len(v) > 0, "ambiguous or empty channel")
-            seen.add((dest, kind))
-            vec(times, len(times))
-            require(
-                times[0] >= 0 and all(x < y for x, y in zip(times, times[1:])), "non-monotonic key times"
-            )
-            for i, x in enumerate(v):
-                vec(x, 4 if kind == "rotation" else 3)
-                if kind != "rotation":
-                    continue
-                q = unit(x) if abs(dot(x, x) - 1) > 1e-6 else x
-                if i and dot(v[i - 1], q) < 0:
-                    q = [-y for y in q]
-                if q != x:
-                    fix(f"anim/{n}/track/{ti}/{i}", v, i, q)
-            if a.get("loop") and len(v) > 1:
-                distance = (
-                    (1 - abs(dot(unit(v[0]), unit(v[-1]))))
-                    if kind == "rotation"
-                    else math.dist(v[0], v[-1])
-                )
-                if distance > 1e-3:
-                    notes.append({"loop_seam": [n, ti], "difference": distance})
+        for track_index, track in enumerate(animation["tracks"]):
+            label = f"anim/{animation_index}/track/{track_index}"
+            audit_track(track, len(out["bones"]), seen, label, fix)
+            if not animation.get("loop") or len(track["values"]) <= 1:
+                continue
+            distance = loop_seam(track)
+            if distance > 1e-3:
+                notes.append({"loop_seam": [animation_index, track_index], "difference": distance})
 
 
 def audit(doc):
@@ -190,10 +192,11 @@ def inventory(path):
         for n, _ in s.items.values():
             ext = PurePosixPath(n.lower()).suffix
             kinds[ext] += 1
-            if ext == ".mesh":
-                data = s.read(n)
-                if len(data) >= 4:
-                    native_headers[hex(struct.unpack_from("<I", data)[0])] += 1
+            if ext != ".mesh":
+                continue
+            data = s.read(n)
+            if len(data) >= 4:
+                native_headers[hex(struct.unpack_from("<I", data)[0])] += 1
         return {
             "format": s.meta,
             "files": dict(kinds),
