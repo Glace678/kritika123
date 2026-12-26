@@ -7,8 +7,13 @@ import ctypes as ct
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import sys
+
+
+# Release basename selected by the same platform rule as engine_physics_next/Makefile.
+PHYSICS_RELEASE_NAME = "kritika_physics_next.dll" if os.name == "nt" else "libkritika_physics_next.so"
 
 
 class WaterCell(ct.Structure):

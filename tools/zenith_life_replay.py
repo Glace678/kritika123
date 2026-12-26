@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import re
 
-from zenith_physics import bind
+from zenith_physics import PHYSICS_RELEASE_NAME, bind
 from zenith_physics_duel import SIZE, configure, decode
 from zenith_physics_replay import LIMIT, play, setup
 
@@ -25,7 +25,7 @@ def require(valid, label):
 
 
 def stable_artifact(path, pin):
-    require(SHA.fullmatch(pin) and path.name == "libkritika_physics_next.so", "需要经审核的本机库摘要")
+    require(SHA.fullmatch(pin) and path.name == PHYSICS_RELEASE_NAME, "需要经审核的本机库摘要")
     require(path.is_file() and 0 < path.stat().st_size <= MAX_NATIVE, "本机库大小不符")
     with path.open("rb") as stream:
         actual = file_digest(stream, "sha256").hexdigest()

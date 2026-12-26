@@ -13,7 +13,7 @@ import sys
 LOCAL = Path(__file__).resolve().parent
 sys.path.insert(0, str(LOCAL))
 
-from zenith_physics import bind, vector
+from zenith_physics import PHYSICS_RELEASE_NAME, bind, vector
 from zenith_physics_slice import Handle, active_pieces, configure, geometry, prepare, slice_mesh
 
 
@@ -107,7 +107,7 @@ def main():
     sys.path.insert(0, str(LOCAL / "zenith_physics_tests"))
     name, slot, nonce, lib_sha, source_sha = sys.argv[1:]
     compiled = Path(name).resolve(strict=True)
-    require(compiled.name == "libkritika_physics_next.so" and compiled.is_file(), "wrong native file")
+    require(compiled.name == PHYSICS_RELEASE_NAME and compiled.is_file(), "wrong native file")
     with compiled.open("rb") as f:
         actual = file_digest(f, "sha256").hexdigest()
     require(actual == lib_sha, "native identity changed")

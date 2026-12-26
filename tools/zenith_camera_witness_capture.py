@@ -15,6 +15,7 @@ import struct
 import subprocess
 import time
 
+from zenith_physics import PHYSICS_RELEASE_NAME
 from zenith_physics_motion import spring
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,7 +76,7 @@ def record(handle, native, challenge, slot, trial, rate):
 
 def sample(directory, nonce, slot, build_report):
     manifest = build_report
-    library = directory / "compiled" / "libkritika_physics_next.so"
+    library = directory / "compiled" / PHYSICS_RELEASE_NAME
     digest = fingerprint(library)
     if digest != manifest["library_sha256"]:
         raise ValueError("Private cold build no longer matches")
@@ -99,12 +100,12 @@ def build(directory):
     sources = source_files()
     start = time.monotonic_ns()
     target = directory / "compiled"
-    recipe = ["make", "-j1", "-C", str(ROOT / "engine_physics_next"), "ultra", f"OUT={target}"]
+    recipe = ["make", "-j1", "-C", str(ROOT / "engine_physics_next"), "ultra", f"OUT={target.as_posix()}"]
     with (directory / "build.log").open("xb") as log:
         subprocess.run(recipe, check=True, stdout=log, stderr=subprocess.STDOUT)
     if sources != source_files():
         raise ValueError("Source changed during native build")
-    library = target / "libkritika_physics_next.so"
+    library = target / PHYSICS_RELEASE_NAME
     report = {"inputs": sources, "source_sha256": origin(sources),
               "library_sha256": fingerprint(library), "command": recipe, "build_start_ns": start,
               "build_end_ns": time.monotonic_ns(), "build_log_sha256": fingerprint(directory / "build.log")}
