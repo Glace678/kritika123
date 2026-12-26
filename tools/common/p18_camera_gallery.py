@@ -28,6 +28,8 @@ def pose(raw):
     index, status = map(int, raw[:2])
     f = {"i": index, "status": status}
     if status != 1:
+        if len(raw) != 2:
+            raise ValueError("失败取景不能附带成功姿态")
         return f
     v = numbers(raw[2:])
     if len(v) != 41:
@@ -54,6 +56,8 @@ def pose(raw):
 def hud(raw):
     code, ns, quads = map(int, raw[:3])
     coords = numbers(raw[3:])
+    if ns < 0 or (code != 1 and coords):
+        raise ValueError("字幕时间或失败记录不合法")
     if code == 1 and len(coords) != 192:
         raise ValueError("64字幕布局不完整")
     return {
@@ -64,27 +68,52 @@ def hud(raw):
     }
 
 
+def add_gallery_record(room, tag, raw):
+    frames = room["frames"]
+    if tag == "F":
+        frame = pose(raw)
+        if frame["i"] != len(frames) or frame["i"] >= 144:
+            raise ValueError("展厅帧号必须按房间从 0 连续递增")
+        frames.append(frame)
+        return
+    if tag == "H":
+        if not frames or frames[-1]["status"] != 1 or "hud" in frames[-1]:
+            raise ValueError("字幕记录没有对应的成功取景，或该帧已有字幕")
+        frames[-1]["hud"] = hud(raw)
+        return
+    if tag == "B" and not frames:
+        box = numbers(raw)
+        if len(box) != 6:
+            raise ValueError("展厅盒体必须有六个坐标")
+        room["boxes"].append(box)
+        return
+    raise ValueError("未知或顺序错误的展厅记录")
+
+
+def complete_room(room):
+    frames = room["frames"]
+    if len(frames) != 144:
+        return False
+    return all(frame["status"] != 1 or "hud" in frame for frame in frames)
+
+
 def parse(text):
     lines = iter(text.splitlines())
     if next(lines, None) != "P18_CAMERA_GALLERY_V1":
         raise ValueError("不是自建摄影输出")
     rooms = []
     for line in lines:
-        tag, *r = line.split()
+        tag, *raw = line.split()
         if tag == "R":
-            rooms.append({"id": int(r[0]), "boxes": [], "frames": []})
-        elif tag == "B":
-            rooms[-1]["boxes"].append(numbers(r))
-        elif tag == "F":
-            rooms[-1]["frames"].append(pose(r))
-        elif tag == "H":
-            rooms[-1]["frames"][-1]["hud"] = hud(r)
+            if len(raw) != 1 or len(rooms) >= 2 or int(raw[0]) != len(rooms):
+                raise ValueError("展厅房间编号或顺序不符")
+            rooms.append({"id": len(rooms), "boxes": [], "frames": []})
+        elif rooms:
+            add_gallery_record(rooms[-1], tag, raw)
         else:
-            raise ValueError("未知展厅记录")
-    if [r["id"] for r in rooms] != [0, 1] or any(
-        len(r["frames"]) != 144 for r in rooms
-    ):
-        raise ValueError("两组展品的取景序列不完整")
+            raise ValueError("展厅记录出现在第一个房间之前")
+    if len(rooms) != 2 or not all(map(complete_room, rooms)):
+        raise ValueError("两组展品的取景或字幕序列不完整")
     return rooms
 
 
@@ -106,24 +135,25 @@ def gather(a):
 def run(a):
     rows = gather(a)
     data = json.dumps(rows, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
-    template = (ASSETS / "index.html").read_text()
+    template = (ASSETS / "index.html").read_text(encoding="utf-8")
     replacements = {
         "P18_GALLERY_DATA": data,
-        "P18_GALLERY_SCRIPT": (ASSETS / "gallery.js").read_text(),
-        "P18_GALLERY_STYLE": (ASSETS / "style.css").read_text(),
+        "P18_GALLERY_SCRIPT": (ASSETS / "gallery.js").read_text(encoding="utf-8"),
+        "P18_GALLERY_STYLE": (ASSETS / "style.css").read_text(encoding="utf-8"),
     }
     for token, content in replacements.items():
         if template.count(token) != 1:
             raise ValueError("模板占位数量不符")
         template = template.replace(token, content, 1)
+    page = template.encode("utf-8")
     with new_stage(a.output) as d:
-        (d / "index.html").write_text(template)
-        (d / "gallery.json").write_text(data)
+        (d / "index.html").write_bytes(page)
+        (d / "gallery.json").write_bytes(data.encode("utf-8"))
     return {
         "rooms": len(rows),
         "samples": sum(len(r["frames"]) for r in rows),
         "commercial_assets": 0,
-        "bytes": len(template.encode()),
+        "bytes": len(page),
     }
 
 

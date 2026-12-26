@@ -13,9 +13,6 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import numpy as np
-from PIL import Image
-from playwright.sync_api import sync_playwright, expect
 
 TOOLS = Path(__file__).resolve().parents[1]
 
@@ -48,6 +45,8 @@ def separation(a, b, box):
 
 
 def project(f, v):
+    import numpy as np
+
     eye = np.asarray(f["eye"])
     forward = np.asarray(f["forward"])
     right = np.cross([0.0, 1.0, 0.0], forward)
@@ -65,6 +64,8 @@ def project(f, v):
 
 
 def labels(h):
+    import numpy as np
+
     if h["code"] != 1:
         return 0, 0
     a = np.array(h["labels"])
@@ -81,6 +82,8 @@ def labels(h):
 
 
 def room(r):
+    import numpy as np
+
     frames = [f for f in r["frames"] if f["status"] == 1]
     if not frames:
         return {"submitted": len(r["frames"]), "accepted": 0, "refused": len(r["frames"]), "coverage": "no valid pose; no minima or HUD timing"}
@@ -129,16 +132,23 @@ def room(r):
 
 
 def view(page):
+    import numpy as np
+    from PIL import Image
+
     return np.array(
         Image.open(BytesIO(page.locator("canvas").screenshot())).convert("RGB")
     )
 
 
 def diff(a, b):
+    import numpy as np
+
     return int(np.any(np.abs(a.astype(int) - b.astype(int)) > 8, axis=2).sum())
 
 
 def browser(a):
+    from playwright.sync_api import sync_playwright, expect
+
     with sync_playwright() as pw:
         b = pw.chromium.launch(executable_path=str(a.chromium), args=["--disable-gpu"])
         page = b.new_page(viewport={"width": 1000, "height": 755})
@@ -172,11 +182,55 @@ def browser(a):
     }
 
 
+def expect_rejected(parse, lines, reason):
+    try:
+        parse("\n".join(lines))
+    except ValueError:
+        return reason
+    raise AssertionError("Accepted an incomplete gallery: " + reason)
+
+
+def check_record_stream(path):
+    sys.path.insert(0, str(TOOLS))
+    from common.p18_camera_gallery import parse
+
+    lines = path.read_text(encoding="ascii").splitlines()
+    rooms = parse("\n".join(lines))
+    position = next(i for i, line in enumerate(lines) if line.startswith("F 0 1 "))
+    hud = position + 1
+    if not lines[hud].startswith("H "):
+        raise AssertionError("The selected native frame did not emit its HUD")
+    wrong_number = list(lines)
+    wrong_number[position] = lines[position].replace("F 0 ", "F 1 ", 1)
+    repeated = lines[:hud] + [lines[hud]] + lines[hud:]
+    missing = lines[:hud] + lines[hud + 1:]
+    refusals = [
+        expect_rejected(parse, wrong_number, "duplicate frame number"),
+        expect_rejected(parse, repeated, "second HUD for one frame"),
+        expect_rejected(parse, missing, "missing HUD for a successful frame"),
+    ]
+    failed = list(missing)
+    failed[position] = "F 0 -1"
+    preserved = parse("\n".join(failed))[0]["frames"][0]
+    if preserved != {"i": 0, "status": -1}:
+        raise AssertionError("Failed native pose was converted into a successful sample")
+    return {
+        "native_rooms": len(rooms), "native_camera_frames": sum(len(row["frames"]) for row in rooms),
+        "rejected_record_edits": refusals, "failed_pose_preserved": True, "browser_run": False,
+    }
+
+
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--record-stream", type=Path, help="Check an existing native text stream without a browser")
     for k in ("program", "chromium", "out"):
-        p.add_argument("--" + k, type=Path, required=True)
+        p.add_argument("--" + k, type=Path)
     a = p.parse_args()
+    if a.record_stream:
+        print(json.dumps(check_record_stream(a.record_stream), allow_nan=False))
+        return
+    if not (a.program and a.chromium and a.out):
+        p.error("Full gallery requires --program, --chromium and --out")
     t = time.perf_counter()
     sha = sha256(a.program.read_bytes()).hexdigest()
     cmd = [
