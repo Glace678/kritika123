@@ -6,6 +6,8 @@ import argparse
 import hashlib
 import io
 import json
+import os
+import time
 from pathlib import Path
 import sys
 import tarfile
@@ -69,11 +71,64 @@ def write_archive(output):
     return hashlib.sha256(archive).hexdigest()
 
 
+def child_output_contract(folder, case):
+    """Exercise the existing owner launcher without networking or collecting child log content."""
+    from unittest.mock import patch
+    import p18_perf_browser as runner
+
+    complete = folder / "owned-child-finished.txt"
+    if complete.exists():
+        raise FileExistsError(complete)
+    common = "from pathlib import Path\nimport os, sys, threading\n"
+    if case == "silent":
+        # Even the unfixed operator eventually gets EOF from this owned negative control.
+        source = common + """timer = threading.Timer(3, lambda: os._exit(0))
+timer.daemon = True
+timer.start()
+sys.stdin.read()
+Path('owned-child-finished.txt').write_text('stopped after EOF')
+"""
+    else:
+        source = common + """print('Open http://127.0.0.1:38123', flush=True)
+for _ in range(512):
+    print('x' * 4095)
+sys.stdout.flush()
+Path('owned-child-finished.txt').write_text('after 2 MiB')
+sys.stdin.read()
+"""
+
+    def browse(_args, url, _operator):
+        assert url == "http://127.0.0.1:38123"
+        deadline = time.monotonic() + 4
+        while not complete.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert complete.read_text() == "after 2 MiB", "normal output stalled its child"
+        return "done"
+
+    args = [sys.executable, "-u", "-c", source]
+    with patch.object(runner, "browse", browse), patch.object(runner, "WORKSHOP_READY_SECONDS", 0.4, create=True):
+        if case == "busy":
+            assert runner.run_workshop(SimpleNamespace(folder=folder), None, args, os.environ.copy()) == "done"
+        else:
+            try:
+                runner.run_workshop(SimpleNamespace(folder=folder), None, args, os.environ.copy())
+            except RuntimeError as failure:
+                assert "timed out before local readiness" in str(failure), str(failure)
+            else:
+                raise AssertionError("a silent child announced a port")
+            assert complete.read_text() == "stopped after EOF"
+    print("OWNED_PROCESS_CONTRACT", case, "ok; no browser or real game data")
+
+
 def main():
     cli = argparse.ArgumentParser(description="Original synthetic NPC fixture for the F9 UI regression only.")
     cli.add_argument("folder", type=Path)
+    cli.add_argument("--child-output", choices=("busy", "silent"), help="check the owned F9 launcher only")
     args = cli.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
+    if args.child_output:
+        child_output_contract(args.folder, args.child_output)
+        return
     archive = args.folder / "teaching-fixture.tar.zst"
     checksum = write_archive(archive)
     result = p18_npc_codex.build(SimpleNamespace(

@@ -3,7 +3,9 @@
 【不变量】不读取会话令牌；调图表时钟只影响专用临时页面，不影响性能门禁。
 【修改指南】用正常登录和 DOM 画出的数据点检验，勿虚构事件或数据库。"""
 
-import json, os, secrets, subprocess, tempfile
+from concurrent.futures import Future
+import json, os, re, secrets, subprocess, tempfile
+from threading import Thread
 from pathlib import Path
 
 
@@ -71,6 +73,50 @@ def offline_shell(page):
     return keys
 
 
+class ReadyPort:
+    """Read only the child's loopback port, then drain output without retaining any log content."""
+
+    def __init__(self, stream, expression, label):
+        self.port = Future()
+        self.label = label
+        pattern = re.compile(expression)
+        self.worker = Thread(target=self._read, args=(stream, pattern), daemon=True)
+        self.worker.start()
+
+    def _read(self, stream, pattern):
+        try:
+            with stream:
+                for line in stream:
+                    self._observe(pattern, line)
+        except (OSError, UnicodeError) as failure:
+            if not self.port.done():
+                self.port.set_exception(failure)
+        finally:
+            if not self.port.done():
+                self.port.set_exception(RuntimeError(self.label + " ended before local readiness"))
+
+    def _observe(self, pattern, line):
+        if self.port.done():
+            return
+        match = pattern.search(line)
+        if match is None:
+            return
+        port = int(match[1])
+        if 0 < port < 65536:
+            self.port.set_result(port)
+
+    def wait(self, timeout):
+        try:
+            return self.port.result(timeout)
+        except TimeoutError as failure:
+            raise RuntimeError(self.label + " timed out before local readiness") from failure
+
+    def joined(self):
+        self.worker.join(timeout=2)
+        if self.worker.is_alive():
+            raise RuntimeError(self.label + " still has an open output pipe after process exit")
+
+
 class Operator:
     def __init__(self, java, classes, jar, lib):
         self.tmp = tempfile.TemporaryDirectory(prefix="p18-perf-authorized-ui-")
@@ -94,16 +140,17 @@ class Operator:
             stderr=subprocess.DEVNULL,
             text=True,
         )
-        self.proc.stdin.write(self.once + "\n")
-        self.proc.stdin.flush()
+        self.ready = ReadyPort(self.proc.stdout, r"^P26_LOCAL_BROWSER ([0-9]{1,5})(?:\s|$)",
+                               "the read-only operator")
+        try:
+            self.proc.stdin.write(self.once + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            self.close()
+            raise
 
     def verify(self, browser, *, dashboard=False):
-        row = next(
-            (x for x in self.proc.stdout if x.startswith("P26_LOCAL_BROWSER ")), None
-        )
-        if row is None:
-            raise RuntimeError("isolated read-only operator fixture did not start")
-        port = int(row.split()[1])
+        port = self.ready.wait(45)
         url = "http://127.0.0.1:" + str(port)
         page = browser.new_page()
         page.set_default_timeout(1800)
@@ -146,13 +193,19 @@ class Operator:
             page.close()
 
     def close(self):
-        if self.proc.poll() is None:
-            self.proc.stdin.write("stop\n")
-            self.proc.stdin.flush()
+        # The private witness waits on one input line after announcing its port. EOF finishes it too.
+        try:
+            try:
+                self.proc.stdin.close()
+            except BrokenPipeError:
+                if self.proc.poll() is None:
+                    self.proc.terminate()
             try:
                 self.proc.wait(timeout=0.45)
             except subprocess.TimeoutExpired:
                 self.proc.terminate()
-                self.proc.wait(timeout=1)
-        self.once = None
-        self.tmp.cleanup()
+                self.proc.wait(timeout=2)
+            self.ready.joined()
+        finally:
+            self.once = None
+            self.tmp.cleanup()

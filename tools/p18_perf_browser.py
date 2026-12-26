@@ -8,9 +8,10 @@ import csv
 import argparse, hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from p18_perf_operator_browser import Operator
+from p18_perf_operator_browser import Operator, ReadyPort
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKSHOP_READY_SECONDS = 45
 
 
 def digest(path):
@@ -218,12 +219,11 @@ def run_workshop(a, operator, args, env):
         args, cwd=a.folder.resolve(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         encoding="utf8", errors="replace", env=env,
     )
+    ready = ReadyPort(process.stdout, r"Open http://127[.]0[.]0[.]1:([0-9]{1,5})(?:\s|/|$)",
+                      "the owned workshop")
     try:
-        line = next((s for s in process.stdout if "Open http://127.0.0.1:" in s), None)
-        if not line:
-            raise RuntimeError("workshop did not bind a local owner")
-        url = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)[1]
-        return browse(a, url, operator)
+        port = ready.wait(WORKSHOP_READY_SECONDS)
+        return browse(a, "http://127.0.0.1:" + str(port), operator)
     finally:
         process.stdin.close()
         try:
@@ -232,6 +232,8 @@ def run_workshop(a, operator, args, env):
             process.terminate()
             process.wait(timeout=3)
             raise RuntimeError("the owned workshop did not stop after input closed") from stalled
+        finally:
+            ready.joined()
 
 
 if __name__ == "__main__":
