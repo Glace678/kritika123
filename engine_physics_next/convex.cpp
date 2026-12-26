@@ -116,56 +116,44 @@ struct Simplex
             }
         }
     }
-    bool advance(V &d)
+    bool outsideFace(int first, int second, int opposite, V &direction)
     {
-        if (count == 1)
+        V normal = cross(p[first] - p[0], p[second] - p[0]);
+        if (dot(normal, p[opposite] - p[0]) > 0)
         {
-            d = -p[0];
+            normal = -normal;
+            std::swap(first, second);
         }
+        if (!(dot(normal, -p[0]) > 0))
+        {
+            return false;
+        }
+        // Both vertices come from the old tetrahedron, even for the face (2, 1).
+        const V firstVertex = p[first], secondVertex = p[second];
+        p[1] = firstVertex;
+        p[2] = secondVertex;
+        triangle(direction);
+        return true;
+    }
 
-        else if (count == 2)
+    bool advance(V &direction)
+    {
+        switch (count)
         {
-            edge(d);
+        case 1:
+            direction = -p[0];
+            return false;
+        case 2:
+            edge(direction);
+            return false;
+        case 3:
+            triangle(direction);
+            return false;
+        default:
+            return !outsideFace(1, 2, 3, direction) &&
+                   !outsideFace(2, 3, 1, direction) &&
+                   !outsideFace(3, 1, 2, direction);
         }
-
-        else if (count == 3)
-        {
-            triangle(d);
-        }
-
-        else
-        {
-            for (int i = 1; i <= 3; ++i)
-            {
-                int j = 1 + i % 3, k = 1 + j % 3;
-                V normal = cross(p[i] - p[0], p[j] - p[0]);
-                if (dot(normal, p[k] - p[0]) > 0)
-                {
-                    normal = -normal;
-                    std::swap(i, j);
-                    if (dot(normal, -p[0]) > 0)
-                    {
-                        auto s = p;
-                        p[1] = s[i];
-                        p[2] = s[j];
-                        triangle(d);
-                        return false;
-                    }
-                    std::swap(i, j);
-                    continue;
-                }
-                if (dot(normal, -p[0]) > 0)
-                {
-                    auto s = p;
-                    p[1] = s[i];
-                    p[2] = s[j];
-                    triangle(d);
-                    return false;
-                }
-            }
-            return true;
-        }
-        return false;
     }
 };
 // Fixed-capacity EPA workspace. A polytope with 100 vertices needs at most 196 faces.

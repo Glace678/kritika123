@@ -78,11 +78,8 @@ static void checkWaterNormals(const kp_world *world)
     }
 }
 
-int main()
+static void checkConvexSweep()
 {
-    assert(kp_step(nullptr) == 0);
-    assert(kp_last_world_error() == KP_WORLD_MISSING);
-    checkBroadphase();
     float cube[24], other[24], out[4];
     for (int i = 0; i < 8; ++i)
     {
@@ -120,6 +117,49 @@ int main()
             assert(hit == 0);
         }
     }
+}
+
+static void checkConvexVertexOrder(int axis, int direction, int order)
+{
+    std::array<float, 24> cube{}, other{};
+    for (int vertex = 0; vertex < 8; ++vertex)
+    {
+        for (int dim = 0; dim < 3; ++dim)
+        {
+            cube[3 * vertex + dim] = (vertex & (1 << dim)) ? .5f : -.5f;
+            const float base = ((vertex ^ order) & (1 << dim)) ? .5f : -.5f;
+            other[3 * vertex + dim] = base + (dim == axis ? direction * .375f : .03125f);
+        }
+    }
+    std::array<float, 4> result{};
+    assert(kp_convex(cube.data(), 8, other.data(), 8, result.data()) == 1);
+    assert(std::abs(result[3] - .625f) < 1.e-4f);
+    for (int vertex = 0; vertex < 8; ++vertex)
+    {
+        other[3 * vertex + axis] += direction;
+    }
+    assert(kp_convex(cube.data(), 8, other.data(), 8, result.data()) == 0);
+}
+
+static void checkConvexOrders()
+{
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        for (int order : {0, 3, 7})
+        {
+            checkConvexVertexOrder(axis, -1, order);
+            checkConvexVertexOrder(axis, 1, order);
+        }
+    }
+}
+
+int main()
+{
+    assert(kp_step(nullptr) == 0);
+    assert(kp_last_world_error() == KP_WORLD_MISSING);
+    checkBroadphase();
+    checkConvexSweep();
+    checkConvexOrders();
     float enter;
     V n{};
     assert(body::sweep({-9, 0, 0}, {20, 0, 0}, {.1f, 1, 1}, enter, n));
