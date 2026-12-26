@@ -59,6 +59,11 @@ class Run:
         if not self.out.is_relative_to(self.root / "p22-validation") or self.out.exists():
             raise ValueError("Select a new directory under Workspace/p22-validation")
         self.out.mkdir(parents=True)
+        self.process_temp = self.out / ".owned-process-temp"
+        self.process_temp.mkdir()
+        scratch = str(self.process_temp)
+        self.child_env = {**os.environ, "TEMP": scratch, "TMP": scratch, "TMPDIR": scratch,
+                          "KRITIKA_VERIFY_BROWSER_SCRATCH": scratch}
         self.quick = args.quick
         self.initial_heads = {}
         self.final_heads = {}
@@ -117,7 +122,8 @@ class Run:
                 (self.out / (name + ".err")).open("xb") as err,
             ):
                 result = subprocess.run(
-                    cmd, cwd=cwd or self.client, stdout=out, stderr=err, timeout=timeout
+                    cmd, cwd=cwd or self.client, stdout=out, stderr=err, timeout=timeout,
+                    env=self.child_env,
                 )
             row["returncode"] = result.returncode
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -140,7 +146,8 @@ class Run:
 
 
 def environment(r):
-    info = {"windows": os.name == "nt", "host": platform.node(), "systems": {}}
+    info = {"windows": os.name == "nt", "host": platform.node(), "systems": {},
+            "process_temp": str(r.process_temp), "output": str(r.out)}
     for label, root in (("server", r.server), ("client", r.client)):
         dirty = repo_git(root, "status", "--porcelain").splitlines()
         info["systems"][label] = {
@@ -162,6 +169,13 @@ def business_fixtures(run):
         return
     work = run.out / "business-fixtures"
     jar = run.out / "java/server.jar"
+    built = any(row.get("step") == "java-build" and row.get("returncode") == 0 for row in run.steps)
+    if not built or not jar.is_file():
+        run.block("W03", "java-build", "business-fixtures")
+        run.mark(
+            "W03", "not_run", "No server.jar from a successful build in this run; business cases not executed."
+        )
+        return
     cli = run.server / "tools/win22_business_fixtures.py"
     if not run.step("W03", "business-fixtures", run.python(cli, "--jar", jar, "--output", work), 160):
         run.mark("W03", "failed", "One or more isolated business regressions failed.")
