@@ -63,21 +63,6 @@ def xml(path):
     return ET.fromstring(xml_text(path)[0])
 
 
-def signed_pe(path):
-    """Only the owner-supplied reference PE is accepted, and never executed."""
-    require(digest(path) == BUILD, "wrong PE hash")
-    with path.open("rb") as f:
-        f.seek(0x3C)
-        offset = int.from_bytes(f.read(4), "little")
-        f.seek(offset)
-        header = f.read(26)
-    require(
-        header[:4] == b"PE\x00\x00" and header[4:6] == b"\x4c\x01" and header[24:26] == b"\x0b\x01",
-        "expected PE32/x86 reference",
-    )
-    return {"machine": "x86", "large_address_aware": bool(header[22] & 0x20), "sha256": BUILD}
-
-
 def source_only(root, rel):
     path = no_links(root / rel)
     require(path.is_file(), f"source missing: {rel}")

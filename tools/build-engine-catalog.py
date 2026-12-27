@@ -126,7 +126,7 @@ def evidence_rows(registry, audit):
             "register_va": row["register_va"],
             "classification": scope,
             "native_reader_vas": readers.get(k, []),
-            "profile_writable": bool(k in used),
+            "profile_writable": k in used,
         }
         if (k in readers or k in used) and NUMERIC.fullmatch(row["default"]):
             entry["registration_default"] = row["default"]
