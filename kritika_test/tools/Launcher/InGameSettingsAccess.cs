@@ -4,10 +4,8 @@
 // 【复核】Win11 窗口/无边框下检查焦点、占键提示、取消和关闭游戏后释放。
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using System.Xml;
 
 namespace KritikaOfflineLauncher
 {
@@ -68,20 +66,12 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         {
             toggle.Checked = PlayerVideoChoices.ShortcutEnabled(PlayerVideoChoices.Read(root));
         }
-        catch (IOException)
+        catch (Exception error)
         {
-            PreferenceUnavailable();
-        }
-        catch (UnauthorizedAccessException)
-        {
-            PreferenceUnavailable();
-        }
-        catch (FormatException)
-        {
-            PreferenceUnavailable();
-        }
-        catch (XmlException)
-        {
+            if (!PlayerVideoChoices.IsOptionAccessError(error))
+            {
+                throw;
+            }
             PreferenceUnavailable();
         }
     }
@@ -215,16 +205,12 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
             }
             window.Activate();
         }
-        catch (IOException error) {
-            Warn(error);
-        }
-        catch (UnauthorizedAccessException error) {
-            Warn(error);
-        }
-        catch (FormatException error) {
-            Warn(error);
-        }
-        catch (XmlException error) {
+        catch (Exception error)
+        {
+            if (!PlayerVideoChoices.IsOptionAccessError(error))
+            {
+                throw;
+            }
             Warn(error);
         }
     }
