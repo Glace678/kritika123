@@ -247,7 +247,11 @@ def source_document(raw: bytes, normalized=None) -> ET.Element:
     # UTF-16LE/BE documents may explicitly declare their byte order without a BOM.
     # Expat checks both the declaration and the source bytes on this unambiguous branch.
     if raw.startswith((b"<\x00?\x00x\x00m\x00l\x00", b"\x00<\x00?\x00x\x00m\x00l")):
-        return ET.fromstring(raw)
+        try:
+            return ET.fromstring(raw)
+        except LookupError as error:
+            # An unknown declared codec is an input error, not a failed batch worker.
+            raise UnicodeError(str(error)) from error
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         text = raw.decode("utf-16")
     else:
@@ -400,7 +404,15 @@ def vector_values(kind: str, value: str) -> tuple:
             return (as_float32(value),) + (0.0,) * (size - 1)
         raise InvalidVectorSpelling(kind, value, size)
     parse = as_int if kind == "int2" else as_float32
-    return tuple(parse(part) if part is not None else 0.0 for part in match.groups()[:size])
+    values = []
+    for ordinal, part in enumerate(match.groups()[:size], start=1):
+        try:
+            values.append(parse(part) if part is not None else 0.0)
+        except ValueError as error:
+            issue = InvalidVectorSpelling(kind, value, size)
+            issue.shape["component_ordinal_1based"] = ordinal
+            raise issue from error
+    return tuple(values)
 
 
 def number_field(kind: str, value: str) -> tuple[str, tuple] | None:
