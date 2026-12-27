@@ -33,8 +33,6 @@ def normalized(name):
 
 
 def append_sb4_string(raw, pos, end, fields):
-    import struct
-
     if pos + 4 > end:
         return
     size = struct.unpack_from("<I", raw, pos)[0]

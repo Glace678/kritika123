@@ -1,6 +1,5 @@
-from collections import Counter, defaultdict
+from collections import Counter
 from decimal import Decimal as D
-from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from combat_feel_overlay import XmlSource, fmt, val
@@ -20,7 +19,6 @@ PROJ_COLUMNS = (
     "Id, SkillIds, Duration, TimeToLive, ActionListId, DestroyActionId,"
     " ProjectileActionsWhenHit_ActionId"
 )
-PROJ_LIFES = {"duration", "timetolive", "pvp_duration", "pvp_timetolive"}
 
 
 def finite(v):
