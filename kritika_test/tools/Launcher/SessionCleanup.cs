@@ -75,17 +75,7 @@ internal static partial class Program
         private void Cleanup()
         {
             CloseSplash(splash);
-            if (governor != null)
-            {
-                try
-                {
-                    governor.Dispose();
-                }
-                catch
-                {
-                    FallbackJournal.Observe(FallbackKind.Closing);
-                }
-            }
+            DisposeSessionHandle(governor);
             thermal.Stop();
             if (warmer != null)
             {
