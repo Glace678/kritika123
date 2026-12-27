@@ -15,8 +15,8 @@ MODE = {"walk": 1, "combat": 2, "unknown": 0}
 
 def local_heels(clip, i):
     p = clip.pose[i]
-    f = p[6:8]
-    axes = np.array([f, (-f[1], f[0])])
+    # Use the measured hip axis, even if the recording is mirrored in laboratory coordinates.
+    axes = p[6:10].reshape(2, 2)
     return (p[2:6].reshape(2, 2) - p[:2]) @ axes.T
 
 

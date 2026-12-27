@@ -1,3 +1,7 @@
+# 【模块职责】以独立标记坐标核对自有步态工坊的脚跟、匹配帧及 C² 过渡。
+# 【上游入口与下游输出】两段获准的本地 TRC 进入正式原生索引，逐级给出几何与选帧回执。
+# 【线程模型与不变量】保留录制帧号和左右髋方向；合成压力样本不冒充真人采集。
+# 【安全修改指南】更改坐标基底时同时验证原方向及其镜像，不能只对照画面。
 """【职责】一次比较真实独立步行的全部有效查询、C²边界及受控大样本的主机耗时，不据此宣称真机通过。"""
 
 import argparse
@@ -7,9 +11,9 @@ import json
 from pathlib import Path
 import time
 import numpy as np
-from common.p18_motion_features import Clip
+from common.p18_motion_features import Clip, raw_trc
 from common.p18_motion_match import Choice, FP, Index
-from common.p18_motion_room import Room
+from common.p18_motion_room import Room, view
 
 D = C.c_double
 
@@ -174,6 +178,33 @@ def stress(lib, base):
         ix.close()
 
 
+
+def measured_feet(clip, path, digest):
+    names, frames, _, _, pos = raw_trc(path, digest)
+    rows = np.searchsorted(frames, clip.frames)
+    markers = {name: pos[rows, i][:, (0, 2)] for i, name in enumerate(names)}
+    pelvis_front = (markers["L.ASIS"] + markers["R.ASIS"]) * 0.5
+    rear = markers.get("V.Sacral")
+    if rear is None:
+        rear = (markers["L.PSIS"] + markers["R.PSIS"]) * 0.5
+    center = (pelvis_front + rear) * 0.5
+    right = markers["R.ASIS"] - markers["L.ASIS"]
+    right /= np.linalg.norm(right, axis=1, keepdims=True)
+    # The anterior vector projected off the hip axis is independent of the room's construction.
+    front = pelvis_front - rear
+    front -= np.sum(front * right, axis=1, keepdims=True) * right
+    front /= np.linalg.norm(front, axis=1, keepdims=True)
+    expected = []
+    for name in ("L.Heel", "R.Heel"):
+        offset = markers[name] - center
+        expected.append(np.column_stack((np.sum(offset * front, axis=1), np.sum(offset * right, axis=1))))
+    observed = np.array([view(clip, i)["heels"] for i in range(len(rows))])
+    error = float(np.max(np.abs(observed - np.stack(expected, axis=1))))
+    if not error < 1e-9:
+        raise AssertionError(f"displayed heel offsets disagree with measured marker axes by {error:.9f} m")
+    return {"checked_poses": len(rows), "max_metres": error}
+
+
 def main(a):
     room = Room(a.sources)
     try:
@@ -183,6 +214,8 @@ def main(a):
         )
         witness = dict(
             sources=room.metadata(),
+            index_measured_heel_axes=measured_feet(room.train, *a.sources[2:4]),
+            holdout_measured_heel_axes=measured_feet(room.observe, *a.sources[4:6]),
             real_holdout_oracle=oracle(room.index, actual),
             steady_holdout=latency(room.index, actual),
             transition_counts=dict(flags),

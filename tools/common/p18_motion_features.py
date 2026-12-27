@@ -144,8 +144,8 @@ def make_features(path, digest):
     features = np.column_stack(
         (displacement.reshape(-1, 6), heading.reshape(-1, 6), *velocities)
     )
-    pose = np.concatenate((root, left_heel, right_heel, forward), axis=1)
-    invalid = np.any(~np.isfinite(np.column_stack((pose, right))), axis=1)
+    pose = np.concatenate((root, left_heel, right_heel, forward, right), axis=1)
+    invalid = np.any(~np.isfinite(pose), axis=1)
     bad = np.r_[0, np.cumsum(invalid)]
     valid = (bad[idx + offsets[-1] + 1] == bad[idx - 1]) & np.isfinite(features).all(
         axis=1
