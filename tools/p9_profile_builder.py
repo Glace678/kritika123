@@ -163,6 +163,13 @@ def specify_eco(template, catalog, profile, values):
 
 
 def publish_file(path, data):
+    # A reader may own a delete-denying Windows handle to an already correct output.
+    try:
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        existing = None
+    if existing == data:
+        return
     # Stage beside the destination so replacement never exposes a partially written file.
     output = NamedTemporaryFile(dir=path.parent, prefix=".p9-profile-", delete=False)
     staged = Path(output.name)

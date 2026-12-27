@@ -6,6 +6,7 @@
 
 import codecs
 import json
+import os
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -68,6 +69,36 @@ class ProfilePublication(unittest.TestCase):
         raw = b"<allm><table><AMD/><AMD/><Etc/><Nvidia/></table></allm>"
         with self.assertRaisesRegex(ValueError, "ambiguous vendor AMD"):
             update_gpu(raw)
+
+    @unittest.skipUnless(os.name == "nt", "requires real Windows file sharing")
+    def test_unchanged_open_output_does_not_require_replacement(self):
+        import ctypes
+        from ctypes import wintypes
+        from p9_profile_builder import publish_file
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        with TemporaryDirectory(prefix="p9-active-profile-") as directory:
+            path = Path(directory) / "component.xml"
+            publish_file(path, b"<profile/>")
+            original = path.stat()
+            # FILE_SHARE_READ lets the ordinary consumer read, but not replace, its live profile.
+            handle = kernel.CreateFileW(str(path), 0x80000000, 1, None, 3, 0x80, None)
+            self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+            try:
+                publish_file(path, b"<profile/>")
+                with self.assertRaises(PermissionError):
+                    publish_file(path, b"<changed/>")
+                self.assertEqual(path.read_bytes(), b"<profile/>")
+                self.assertEqual(path.stat().st_mtime_ns, original.st_mtime_ns)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+            finally:
+                self.assertTrue(kernel.CloseHandle(handle))
+            publish_file(path, b"<changed/>")
+            self.assertEqual(path.read_bytes(), b"<changed/>")
 
     def test_bad_second_vendor_table_leaves_all_existing_outputs_unchanged(self):
         raw = b"<allm><table><Etc></Etc><AMD></AMD><Nvidia></Nvidia></table></allm>"
