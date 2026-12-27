@@ -23,24 +23,29 @@ namespace KritikaOfflineLauncher
 internal static partial class Program
 {
 
+    private static bool TryConnectWithTimeout(TcpClient tcp, string host, int port, int timeoutMs)
+    {
+        IAsyncResult ar = tcp.BeginConnect(host, port, null, null);
+        using (WaitHandle wait = ar.AsyncWaitHandle)
+        {
+            if (!wait.WaitOne(timeoutMs, false))
+            {
+                FallbackJournal.Observe(FallbackKind.Connection);
+                return false;
+            }
+        }
+
+        tcp.EndConnect(ar);
+        return tcp.Connected;
+    }
+
     private static bool IsPortListening(string host, int port)
     {
         try
         {
             using (TcpClient tcp = new TcpClient())
             {
-                IAsyncResult ar = tcp.BeginConnect(host, port, null, null);
-                using (WaitHandle wait = ar.AsyncWaitHandle)
-                {
-                    if (!wait.WaitOne(500, false))
-                    {
-                        FallbackJournal.Observe(FallbackKind.Connection);
-                        return false;
-                    }
-                }
-
-                tcp.EndConnect(ar);
-                return tcp.Connected;
+                return TryConnectWithTimeout(tcp, host, port, 500);
             }
         }
         catch (SocketException)
@@ -99,17 +104,11 @@ internal static partial class Program
 
             using (TcpClient tcp = new TcpClient())
             {
-                IAsyncResult ar = tcp.BeginConnect("127.0.0.1", port, null, null);
-                using (WaitHandle wait = ar.AsyncWaitHandle)
+                if (!TryConnectWithTimeout(tcp, "127.0.0.1", port, 1500))
                 {
-                    if (!wait.WaitOne(1500, false))
-                    {
-                        FallbackJournal.Observe(FallbackKind.Connection);
-                        return false;
-                    }
+                    return false;
                 }
 
-                tcp.EndConnect(ar);
                 using (NetworkStream ns = tcp.GetStream())
                 {
                     ns.ReadTimeout = 2000;
