@@ -106,6 +106,37 @@ def refuse_invalid_market_amounts(root, inputs, field, value):
     raise AssertionError(f"invalid quote published a ledger: {field}={value}")
 
 
+def service_quote_case(field, value):
+    data = fixture()
+    weapon = data["weapons"][0]
+    if field == "material_units":
+        weapon["recipes"][0]["outputs"][0][1:] = value
+    elif field == "probability":
+        weapon["recipes"][0]["probability"] = value
+    elif field == "wear_per_hit":
+        data[field] = value
+    elif field == "quest_rewards":
+        data[field][0] = value
+    else:
+        weapon[field] = value
+    return data
+
+
+def reject_unfunded_service_quotes(root, inputs):
+    cases = (("upgrade_fee", -30), ("salvage_fee", -9), ("equip_price", -60), ("repair_rate", -2),
+             ("material_units", [-5, -3]), ("clear_gold", [50, 10]), ("wear_per_hit", -0.1),
+             ("probability", 1.2), ("quest_rewards", -5), ("max_durability", 0))
+    for field, value in cases:
+        inputs.write_text(json.dumps(service_quote_case(field, value)))
+        out = root / f"rejected-{field}"
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=out, days=365))
+        except ValueError as failure:
+            assert field in str(failure) and not out.exists()
+        else:
+            raise AssertionError(f"invalid service quote published a ledger: {field}")
+
+
 def refuse_incomplete_summary(root, inputs):
     output = root / "summary-failure"
     with patch("common.p20_stock_market.report", side_effect=ValueError("incomplete summary")):
@@ -198,6 +229,8 @@ def main():
         reject_unverified_trades(root, inputs)
         for field, value in (("vendor", -1), ("vendor", True), ("gold", -90), ("gold", 0), ("stack", -2)):
             refuse_invalid_market_amounts(root, inputs, field, value)
+        inputs.write_text(json.dumps(fixture()))
+        reject_unfunded_service_quotes(root, inputs)
         inputs.write_text(json.dumps(fixture()))
         refuse_incomplete_summary(root, inputs)
         for issue in ("missing-actor", "incorrect-actor-salvage"):

@@ -9,7 +9,7 @@ import json
 import os
 from collections import Counter
 from dataclasses import dataclass
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -125,14 +125,17 @@ def totals(bags):
     return tuple(map(sum, zip(*bags, strict=True)))
 
 
+def check_units(value, name, minimum):
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{name} 必须是大于等于 {minimum} 的整数")
+
+
 def check_lot(lot):
     sources = lot.get("item_definition_xml")
     if not lot.get("item") or lot.get("bind_type") != "NONE" or not isinstance(sources, list) or not sources:
         raise ValueError("绑定、未知绑定或缺少物品定义的商品不能进入玩家交易篮子")
     for field, minimum in (("gold", 1), ("stack", 1), ("vendor", 0)):
-        value = lot.get(field)
-        if type(value) is not int or value < minimum:
-            raise ValueError(f"商品 {lot['item']} 的 {field} 必须是大于等于 {minimum} 的整数")
+        check_units(lot.get(field), f"商品 {lot['item']} 的 {field}", minimum)
 
 
 def check_trade_basket(cfg):
@@ -145,8 +148,47 @@ def check_trade_basket(cfg):
         check_lot(lot)
 
 
-def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None):
+def check_amount(value, name):
+    if type(value) is int and value >= 0:
+        return
+    if type(value) is not float or not isfinite(value) or value < 0:
+        raise ValueError(f"{name} 必须是非负有限数值")
+
+
+def check_range(low, high, name):
+    check_units(low, name, 0)
+    check_units(high, name, low)
+
+
+def check_weapon(weapon):
+    check_units(weapon["max_durability"], "max_durability", 1)
+    low, high = weapon["clear_gold"]
+    check_range(low, high, "clear_gold")
+    for name in ("equip_price", "repair_rate", "upgrade_fee"):
+        check_amount(weapon[name], name)
+    check_units(weapon["salvage_fee"], "salvage_fee", 0)
+    for recipe in weapon["recipes"]:
+        chance = recipe["probability"]
+        check_amount(chance, "probability")
+        if chance > 1:
+            raise ValueError("probability 不能大于 1")
+        for _, low, high in recipe["outputs"]:
+            check_range(low, high, "material_units")
+
+
+def check_market_inputs(cfg):
     check_trade_basket(cfg)
+    check_amount(cfg["wear_per_hit"], "wear_per_hit")
+    for reward in cfg["quest_rewards"]:
+        check_units(reward, "quest_rewards", 0)
+    if not cfg["weapons"]:
+        raise ValueError("weapons 不能为空")
+    for weapon in cfg["weapons"]:
+        check_weapon(weapon)
+
+
+def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None):
+    check_market_inputs(cfg)
     if actors not in (AGENTS, 500):
         raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
     wallets = [INITIAL + 1000 * (i % 4) for i in range(actors)]
