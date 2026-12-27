@@ -125,6 +125,16 @@ def totals(bags):
     return tuple(map(sum, zip(*bags, strict=True)))
 
 
+def check_lot(lot):
+    sources = lot.get("item_definition_xml")
+    if not lot.get("item") or lot.get("bind_type") != "NONE" or not isinstance(sources, list) or not sources:
+        raise ValueError("绑定、未知绑定或缺少物品定义的商品不能进入玩家交易篮子")
+    for field, minimum in (("gold", 1), ("stack", 1), ("vendor", 0)):
+        value = lot.get(field)
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"商品 {lot['item']} 的 {field} 必须是大于等于 {minimum} 的整数")
+
+
 def check_trade_basket(cfg):
     if cfg.get("format") != "p20-static-market-v2":
         raise ValueError("此报价未证明玩家可交易；请重新运行 economy-sources 生成 v2 原件报价")
@@ -132,9 +142,7 @@ def check_trade_basket(cfg):
     if len(lots) != len(WEIGHTS) or len({lot.get("item") for lot in lots}) != len(lots):
         raise ValueError("需要三件不同且有来源的商品")
     for lot in lots:
-        sources = lot.get("item_definition_xml")
-        if not lot.get("item") or lot.get("bind_type") != "NONE" or not isinstance(sources, list) or not sources:
-            raise ValueError("绑定、未知绑定或缺少物品定义的商品不能进入玩家交易篮子")
+        check_lot(lot)
 
 
 def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None):
@@ -251,6 +259,19 @@ def publish_ledger(staged, target):
         raise
 
 
+def ledger_report(raw, rows, observed, actors, books):
+    first_books = [row for row in books if row.day <= 365]
+    return {
+        "inputs_sha256": hashlib.sha256(raw).hexdigest(),
+        "first_365": report(rows[:365], observed[:365], actors, first_books),
+        "full": report(rows, observed, actors, books),
+        "scope": (
+            "单机合成角色；一天一次 A 评定、明示纯金币商品、每种武器固定档报价。"
+            "普通怪掉金未硬接关卡，强化只记尝试费，材料不折现；不代表实服通胀。"
+        ),
+    }
+
+
 def command_run(args):
     raw = args.inputs.read_bytes()
     cfg = json.loads(raw)
@@ -261,17 +282,9 @@ def command_run(args):
         staged = Path(tmp) / "ledger"
         staged.mkdir()
         rows, observed, books = write_rows(staged, cfg, args.days, actors)
-        # 完整写出所有账本后只发布到专属新目录，不覆盖旧目录。
+        result = ledger_report(raw, rows, observed, actors, books)
         publish_ledger(staged, args.output)
-    return {
-        "inputs_sha256": hashlib.sha256(raw).hexdigest(),
-        "first_365": report(rows[:365], observed[:365], actors, [row for row in books if row.day <= 365]),
-        "full": report(rows, observed, actors, books),
-        "scope": (
-            "单机合成角色；一天一次 A 评定、明示纯金币商品、每种武器固定档报价。"
-            "普通怪掉金未硬接关卡，强化只记尝试费，材料不折现；不代表实服通胀。"
-        ),
-    }
+    return result
 
 
 def command(parsers):

@@ -93,6 +93,31 @@ def reject_unverified_trades(root, inputs):
             raise AssertionError(f"unverified or duplicate tradable good was accepted: {condition}")
 
 
+def refuse_invalid_market_amounts(root, inputs, field, value):
+    case = fixture()
+    case["shop_lots"][0][field] = value
+    inputs.write_text(json.dumps(case))
+    output = root / f"invalid-{field}-{value}"
+    try:
+        command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+    except ValueError as failure:
+        assert field in str(failure) and not output.exists()
+        return
+    raise AssertionError(f"invalid quote published a ledger: {field}={value}")
+
+
+def refuse_incomplete_summary(root, inputs):
+    output = root / "summary-failure"
+    with patch("common.p20_stock_market.report", side_effect=ValueError("incomplete summary")):
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+        except ValueError as failure:
+            assert str(failure) == "incomplete summary"
+        else:
+            raise AssertionError("summary error was hidden")
+    assert not output.exists(), "a rejected summary still published a ledger"
+
+
 def verify_order_books():
     # day 2, first good: seats 0 and 2 can buy. An expensive seller's cash isn't buyer demand.
     money = [11, 1000, 9, 800]
@@ -171,7 +196,10 @@ def main():
         root = Path(tmp)
         inputs = root / "data.json"
         reject_unverified_trades(root, inputs)
+        for field, value in (("vendor", -1), ("vendor", True), ("gold", -90), ("gold", 0), ("stack", -2)):
+            refuse_invalid_market_amounts(root, inputs, field, value)
         inputs.write_text(json.dumps(fixture()))
+        refuse_incomplete_summary(root, inputs)
         for issue in ("missing-actor", "incorrect-actor-salvage"):
             refuse_inconsistent_actor_report(root, inputs, issue)
         refuse_partial_publication(root, inputs)
