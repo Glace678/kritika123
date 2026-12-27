@@ -98,7 +98,7 @@ def reconcile(opening, wallets, postings, transfers):
     return tuple(map(sum, zip(*postings, strict=True)))
 
 
-def simulate(table, quest_gold, payout=1, *, days=365):
+def simulate(table, quest_gold, payout=1, *, days=365, on_fills=None):
     """原计价和下单次序不变；逐日独立核对 24 位合成角色再汇总，物价不钳位。"""
     if len(quest_gold) != len(QUEST_DAYS):
         raise ValueError("本情景需要六条已核验的任务金币记录")
@@ -119,6 +119,9 @@ def simulate(table, quest_gold, payout=1, *, days=365):
         if base is None:
             base = cost
         flows = reconcile(opening, wallets, postings, transfers)
+        if on_fills is not None:
+            for good, fills in enumerate(matches):
+                on_fills(day, good, len(fills), sum(fills))
         rows.append(
             (
                 day,

@@ -202,6 +202,35 @@ static bool tightLane(unsigned cols, unsigned rows, double boxWidth, double boxH
   return true;
 }
 
+static bool tightSeatMatchesNearest(double x, double y, double expectedX, double expectedY) {
+  std::array<KpuHudLabel, 6> labels{};
+  for (unsigned i = 0; i < labels.size(); ++i) {
+    auto &label = labels[i];
+    label.serial = (i + 1) * 12;
+    label.lifetime = 1.;
+    label.size[0] = 10.;
+    label.size[1] = 8.;
+    label.anchor[0] = x;
+    label.anchor[1] = y;
+  }
+  if (kpu_hud_relax(labels.data(), labels.size(), 32., 17.) != 1) {
+    return false;
+  }
+  const auto &first = labels.front();
+  std::printf("tight anchor %.2f,%.2f -> %.2f,%.2f; nearest %.2f,%.2f\\n",
+              x, y, first.center[0], first.center[1], expectedX, expectedY);
+  return first.center[0] == expectedX && first.center[1] == expectedY;
+}
+
+static bool tightSeatBoundaries() {
+  // Centers are (5,16,27) by (4,13); exact halfway retains the original lower index.
+  return tightSeatMatchesNearest(10.75, 4., 16., 4.)
+      && tightSeatMatchesNearest(5., 8.75, 5., 13.)
+      && tightSeatMatchesNearest(10.75, 8.75, 16., 13.)
+      && tightSeatMatchesNearest(10.25, 8.25, 5., 4.)
+      && tightSeatMatchesNearest(10.5, 8.5, 5., 4.);
+}
+
 static bool exactLastPixelColumn() {
   KpuHudLabel label{};
   label.serial = 12;
@@ -227,6 +256,9 @@ static bool exactLastPixelColumn() {
 }
 
 int main() {
+  if (!tightSeatBoundaries()) {
+    return 12;
+  }
   if (!tightLane(2, 1, 25., 20.) || !tightLane(1, 2, 25., 20.)
       || !tightLane(3, 1, 25., 20.) || !tightLane(1, 3, 25., 20.)
       || !tightLane(2, 2, 25., 20.) || !tightLane(3, 2, 25.25, 20.5)) {

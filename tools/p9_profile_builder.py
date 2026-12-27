@@ -11,6 +11,7 @@ import os
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from p9_gpu_table import vendor_closures, new_vendor_items
 from p9_bundle import js
 from p9_gpu_bands import BANDS, POLICY, rules
 
@@ -90,8 +91,8 @@ def aliases():
     ]:
         for n in numbers.split():
             tail = group + " " + n + (" graphics" if group == "arc" else "")
-            for prefix in ("intel ", "intel(r) ", ""):
-                intel[prefix + tail] = band
+            names = (prefix + tail for prefix in ("intel ", "intel(r) ", ""))
+            intel.update(dict.fromkeys(names, band))
     add_generic_intel_aliases(intel)
     for soc in ("n95", "n97", "n100", "n200"):
         # CPU/product aliases; the generic driver name is also listed independently.
@@ -105,38 +106,26 @@ def aliases():
 
 
 def update_gpu(raw):
-    utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
-    encoding = "utf-16" if utf16 else "utf-8-sig"
-    s = raw.decode(encoding)
-    table = ET.fromstring(raw)[0]
-    stats = {}
-    for tag, models in aliases().items():
-        branch = table.find(tag)
-        if branch is None:
-            raise ValueError("missing vendor " + tag)
-        known = {row.find("key").get("value").casefold() for row in branch}
-        new = {n: v for n, v in models.items() if n.casefold() not in known}
-        items = "".join(
-            f'<item type="pair"><key value="{n}"/><value value="{v}"/></item>'
-            for n, v in sorted(new.items())
-        )
-        close = "</" + tag + ">"
-        if not len(branch) and close not in s:
-            import re
-
-            s = re.sub(r"(<" + tag + r"\b[^>]*)\/>", lambda m: m[1] + ">" + close, s, count=1)
-        if s.count(close) != 1:
-            raise ValueError("ambiguous vendor")
-        s = s.replace(close, items + close)
-        stats[tag] = len(new)
-    data = s.lstrip("\ufeff").replace("\r\n", "\n").encode("utf-8")
+    encoding = "utf-16" if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+    data = raw.decode(encoding).lstrip("\ufeff").replace("\r\n", "\n").encode("utf-8")
     if not data.startswith(b"<allm"):
         raise ValueError("expected a BOM-free allm file")
-    check = ET.fromstring(data)[0]
-    for branch in table:
-        for old, current in zip(branch, check.find(branch.tag)):
-            if [e.attrib for e in old] != [e.attrib for e in current]:
-                raise ValueError("changed a legacy row")
+    table = ET.fromstring(data)[0]
+    models = aliases()
+    closures = vendor_closures(data, models)
+    edits = []
+    stats = {}
+    for name, entries in models.items():
+        branch = table.find(name)
+        if branch is None:
+            raise ValueError("missing vendor " + name)
+        items, stats[name] = new_vendor_items(branch, entries)
+        start, end = closures[name]
+        if start != end:
+            items = b">" + items + ("</" + name + ">").encode("ascii")
+        edits.append((start, end, items))
+    for start, end, items in sorted(edits, reverse=True):
+        data = data[:start] + items + data[end:]
     return data, stats
 
 
@@ -174,6 +163,13 @@ def specify_eco(template, catalog, profile, values):
 
 
 def publish_file(path, data):
+    # A reader may own a delete-denying Windows handle to an already correct output.
+    try:
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        existing = None
+    if existing == data:
+        return
     # Stage beside the destination so replacement never exposes a partially written file.
     output = NamedTemporaryFile(dir=path.parent, prefix=".p9-profile-", delete=False)
     staged = Path(output.name)

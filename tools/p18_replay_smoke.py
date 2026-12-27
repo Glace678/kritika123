@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from statistics import median
 import struct
+import sqlite3
+from unittest.mock import patch
 from time import perf_counter
 from common.p18_replay_reader import Replay, digest, UNKNOWN
 from common import p18_replay_library as lib
@@ -68,6 +70,43 @@ def dojo(folder):
         )
 
 
+def failed_library_creation(path):
+    connect = sqlite3.connect
+
+    def refuse_new_index(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        def authorize(action, name, *unused):
+            if action == sqlite3.SQLITE_CREATE_INDEX and name == "replay_recent":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        db.set_authorizer(authorize)
+        return db
+
+    with patch.object(sqlite3, "connect", refuse_new_index):
+        try:
+            lib.init(path)
+        except sqlite3.DatabaseError as failure:
+            assert failure.sqlite_errorcode == sqlite3.SQLITE_AUTH
+        else:
+            raise AssertionError("failed SQLite index was reported as a ready replay library")
+    assert not path.exists(), "failed initialization kept its incomplete private library"
+    lib.init(path)
+    assert lib.catalogue(path) == []
+
+
+def verify_unpin_window(database, small):
+    before = lib.catalogue(database)
+    assert len(before) == 51 and sum(row["pinned"] for row in before) == 1
+    lib.pin(database, "s00", False)
+    after = lib.catalogue(database)
+    expected = {f"s{number:02}" for number in range(2, 52)}
+    assert {row["match_id"] for row in after} == expected, "unpin did not enforce the most recent 50"
+    assert not any(row["pinned"] for row in after) and small.is_file()
+    lib.pin(database, "s50", True)
+    lib.pin(database, "s50", False)
+    assert lib.catalogue(database) == after, "a recent unpin changed retention order"
+
+
 def history(folder):
     d = folder / "history.sqlite"
     lib.init(d)
@@ -85,12 +124,16 @@ def history(folder):
     output = folder / "exported.kd2"
     receipt = lib.extract(d, "s00", output)
     assert small.read_bytes() == output.read_bytes()
+    verify_unpin_window(d, small)
+    failed_library_creation(folder / "failed-then-repaired.sqlite")
     return {
         "inserted": 52,
         "retained": len(entries),
         "pinned_retained": 1,
         "recent_unpinned": 50,
         "oldest_unpinned_removed": "s01",
+        "immediate_unpin_window": 50,
+        "failed_creation_repaired": True,
         "original_source_retained": small.is_file(),
         "duplicate_changed_history": False,
         "export_sha256": receipt["sha256"],

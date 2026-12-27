@@ -5,6 +5,7 @@
 """
 
 import argparse
+from collections import deque
 from contextlib import contextmanager
 import json
 import os
@@ -30,15 +31,21 @@ def workshop(file, sha):
     cmd = [sys.executable, "-u", str(script), "--port", "0", "--p18-replay", str(file), sha]
     p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
+        startup = deque(maxlen=8)
         for row in p.stdout:
+            startup.append(row.rstrip())
             m = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", row)
             if m:
                 break
         else:
-            raise ValueError("local replay workshop did not open")
+            raise ValueError("local replay workshop did not open: " + "\n".join(startup))
         yield m.group(1)
     finally:
-        p.send_signal(signal.SIGINT)
+        if p.poll() is None:
+            if os.name == "nt":
+                p.terminate()  # This smoke test owns only the workshop it just started.
+            else:
+                p.send_signal(signal.SIGINT)
         try:
             p.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -46,9 +53,83 @@ def workshop(file, sha):
             p.wait()
 
 
+def wait_for_frame(page, minimum):
+    arena = page.locator("#arena")
+    end = perf_counter() + 4
+    while perf_counter() < end:
+        frame = arena.get_attribute("data-frame")
+        if frame is not None and int(frame) >= minimum:
+            return
+        page.wait_for_timeout(25)
+    raise AssertionError("displayed replay did not reach frame " + str(minimum))
+
+
+def transient_block(page, origin):
+    """An actual HTTP error may be retried with the same slider position."""
+    route = origin + "/zenith/replays/block/1"
+    count = 0
+
+    def fail_once(request):
+        nonlocal count
+        count += 1
+        if count == 1:
+            request.fulfill(status=503, body="temporarily unavailable")
+        else:
+            request.continue_()
+
+    page.route(route, fail_once)
+    try:
+        slider = page.locator("#seek")
+        slider.press("End")
+        page.locator("#status:not(:empty)").wait_for()
+        slider.press("ArrowLeft")
+        page.locator('#arena[data-frame="158"]').wait_for()
+        assert count == 2 and page.locator("#status").inner_text() == ""
+    finally:
+        page.unroute(route, fail_once)
+    return count
+
+
+def obsolete_block(page, origin):
+    """A late failure of the abandoned seek must not stop the new playback."""
+    route = origin + "/zenith/replays/block/1"
+    pending = []
+    def hold(route):
+        pending.append(route)
+    page.route(route, hold)
+    try:
+        page.locator("#seek").press("End")
+        for _ in range(100):
+            if pending:
+                break
+            page.wait_for_timeout(10)
+        assert len(pending) == 1
+        page.locator("#seek").press("Home")
+        page.locator('#arena[data-frame="0"]').wait_for()
+        page.locator("#play").click()
+        pending[0].fulfill(status=503, body="abandoned segment")
+        wait_for_frame(page, 16)
+        assert page.locator("#status").inner_text() == ""
+        assert page.locator("#play").inner_text() == "暂停"
+        page.locator("#play").click()
+    finally:
+        page.unroute(route, hold)
+
+
+def recover_blocks(page, origin):
+    page.goto(origin + "/zenith/replays/")
+    page.locator('#arena[data-frame="0"]').wait_for()
+    attempts = transient_block(page, origin)
+    page.reload()
+    page.locator('#arena[data-frame="0"]').wait_for()
+    obsolete_block(page, origin)
+    return {"retry_requests": attempts, "abandoned_failure_stopped_playback": False}
+
+
 def observe(page, origin, out):
     page.set_default_timeout(3200)
     page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+    recovered = recover_blocks(page, origin)
     page.goto(origin + "/zenith")
     page.locator('a[href="/zenith/replays/"]').click()
     page.locator("#seek:not([disabled])").wait_for()
@@ -75,11 +156,12 @@ def observe(page, origin, out):
     page.locator(f'#arena[data-frame="{rewind}"]').wait_for()
     page.locator("#speed").select_option("4")
     page.locator("#play").click()
-    page.wait_for_function("(x)=>Number(document.querySelector('#arena').dataset.frame)>=x+3", arg=rewind)
+    wait_for_frame(page, rewind + 3)
     page.locator("#play").click()
     moved = int(arena.get_attribute("data-frame"))
     arena.screenshot(path=str(out / "replay-workshop.png"))
     return {
+        "block_recovery": recovered,
         "last_tick": 159,
         "previous_tick": 158,
         "free_camera_image_changed": a != b,

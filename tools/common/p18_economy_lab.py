@@ -15,7 +15,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .p18_economy_ledger import WEIGHTS, simulate
+from .p18_economy_ledger import BASKET, WEIGHTS, simulate
 
 BASE = Path(__file__).resolve().parent
 FILES = (
@@ -64,8 +64,11 @@ def checked_sources(root, quests):
     pins = json.loads((BASE.parent / "formula-source-sha256.json").read_text())
     paths = {k + ".lua": root / (k + ".lua") for k in FILES}
     actual = {name: digest(path) for name, path in paths.items()}
-    if any(h != pins[n] for n, h in actual.items()) or digest(quests) != QUEST_SHA:
-        raise ValueError("普通公式或任务 XML 不是本版本登记原件；未执行")
+    changed = [name for name, fingerprint in actual.items() if fingerprint != pins[name]]
+    if digest(quests) != QUEST_SHA:
+        changed.append("Quest.xml")
+    if changed:
+        raise ValueError("下列输入不是本版本登记原件，未执行：" + "、".join(changed))
     return {**actual, "Quest.xml": QUEST_SHA}
 
 
@@ -117,6 +120,8 @@ def fill(db, values, rewards, sources, days=365):
     db.executescript(
         f"PRAGMA application_id={APP};CREATE TABLE native({NATIVE_SCHEMA});"
         f"CREATE TABLE daily({DAILY_SCHEMA});CREATE TABLE source(name TEXT PRIMARY KEY, sha256 TEXT);"
+        "CREATE TABLE daily_good(scenario TEXT, day INTEGER, good INTEGER, trades INTEGER, turnover INTEGER,"
+        "PRIMARY KEY(scenario,day,good));"
         "CREATE TABLE quest_gold(ordinal INTEGER PRIMARY KEY,id TEXT UNIQUE,gold INTEGER);"
         "CREATE TABLE study(id INTEGER PRIMARY KEY CHECK(id=1), horizon_days INTEGER NOT NULL);"
     )
@@ -131,19 +136,29 @@ def fill(db, values, rewards, sources, days=365):
         ((*key, *(row[field] for field in FIELDS)) for key, row in values.items()),
     )
     for scenario, multiplier in (("reference", 1), ("drop_stress", 4)):
-        ledger = simulate(values, [g for _, g in rewards], multiplier, days=days)
-        db.executemany(
-            "INSERT INTO daily VALUES(" + ",".join("?" * 15) + ")",
-            ((scenario, *row) for row in ledger),
-        )
+        save_scenario(db, scenario, values, [gold for _, gold in rewards], multiplier, days)
+
+
+def save_scenario(db, scenario, values, rewards, multiplier, days):
+    goods = []
+
+    def record(day, good, trades, turnover):
+        goods.append((scenario, day, good, trades, turnover))
+
+    ledger = simulate(values, rewards, multiplier, days=days, on_fills=record)
+    db.executemany(
+        "INSERT INTO daily VALUES(" + ",".join("?" * 15) + ")",
+        ((scenario, *row) for row in ledger),
+    )
+    db.executemany("INSERT INTO daily_good VALUES(?,?,?,?,?)", goods)
 
 
 def bake(a):
+    if a.output.exists():
+        raise ValueError("输出已存在，不覆盖")
     sources = checked_sources(a.formulas, a.quests)
     values = stock_values(a.formulas, a.lua)
     rewards = quest_rewards(a.quests)
-    if a.output.exists():
-        raise ValueError("输出已存在，不覆盖")
     extra_rules = {}
     with tempfile.TemporaryDirectory(
         dir=a.output.parent, prefix=".p18-economy-"
@@ -195,11 +210,28 @@ def ledger_horizon(db, days):
     return basis
 
 
-def recorded_basket(row):
+def recorded_prices(row):
     prices = (row["price1"], row["price2"], row["price3"])
     if not all(isinstance(price, (int, float)) and math.isfinite(price) and price > 0 for price in prices):
         raise ValueError(f"第 {row['day']} 日的篮子含无效报价")
+    return prices
+
+
+def basket_cost(prices):
     return sum(weight * price for weight, price in zip(WEIGHTS, prices, strict=True))
+
+
+def check_price_carry(row, prices, previous):
+    # The book records a count, not product IDs. Unchanged prices may also have traded.
+    traded_goods = len(prices) - row["carry"]
+    changed = [] if previous is None else [i for i, price in enumerate(prices) if price != previous[i]]
+    if len(changed) > traded_goods:
+        raise ValueError(f"第 {row['day']} 日的沿用报价与前日不符")
+    if traded_goods == 1:
+        average = row["turnover"] / row["trades"]
+        possible = changed or range(len(prices))
+        if all(prices[i] != average for i in possible):
+            raise ValueError(f"第 {row['day']} 日唯一成交品类的均价与成交金额不符")
 
 
 def check_daily_book(row, yesterday, basket, basis):
@@ -221,11 +253,15 @@ def check_daily_book(row, yesterday, basket, basis):
 
 def checked_coverage(days):
     """Verify the published daily aggregates, not an invented per-actor history or a market-price target."""
-    basis = recorded_basket(days[0])
+    basis = basket_cost(recorded_prices(days[0]))
+    previous = None
     yesterday = days[0]["opening"]
     fully_observed = no_trade = 0
     for row in days:
-        check_daily_book(row, yesterday, recorded_basket(row), basis)
+        prices = recorded_prices(row)
+        check_daily_book(row, yesterday, basket_cost(prices), basis)
+        check_price_carry(row, prices, previous)
+        previous = prices
         yesterday = row["closing"]
         fully_observed += row["carry"] == 0
         no_trade += row["trades"] == 0
@@ -233,47 +269,93 @@ def checked_coverage(days):
             "no_trade_days": no_trade}
 
 
-def view(a):
-    db = open_db(a.database)
-    try:
-        row = db.execute(
-            "SELECT * FROM native WHERE level=? AND grade=? AND step=?",
-            (a.level, a.grade, a.step),
-        ).fetchone()
-        if row is None:
-            raise ValueError("没有对应等级/品级/强化的实测格点")
-        days = [
-            dict(x)
-            for x in db.execute(
-                "SELECT * FROM daily WHERE scenario=? ORDER BY day", (a.scenario,)
-            )
-        ]
-        horizon_basis = ledger_horizon(db, days)
-        result = {
-            "native": dict(row),
-            "day_count_basis": horizon_basis,
-            "observed_price_coverage": checked_coverage(days),
-            "scenario": a.scenario,
-            "days": len(days),
-            "cpi_low": min(x["cpi"] for x in days),
-            "cpi_high": max(x["cpi"] for x in days),
-            "outside_12pct_days": sum(not 88 <= x["cpi"] <= 112 for x in days),
-            "last": days[-1],
-            "scope": "纯合成市场；无原版经济改动",
-        }
-        if a.rule_group:
-            rate = db.execute(
-                "SELECT * FROM rule WHERE group_id=? AND ordinal=?",
-                (a.rule_group, a.rule_ordinal),
-            ).fetchone()
-            result["base_rule"] = None if rate is None else dict(rate)
-        if a.html:
-            from .p18_economy_page import write_page
+def confirmed_product_coverage(db, scenario, days):
+    """Only actual fills identify a product; an unchanged price is not a missing trade."""
+    registered = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='daily_good'").fetchone()
+    if not registered:
+        return {"basis": "旧库没有逐品成交分录，不推定单品覆盖", "products": None}
+    entries = iter(db.execute(
+        "SELECT day,good,trades,turnover FROM daily_good WHERE scenario=? ORDER BY day,good", (scenario,)
+    ))
+    products = [
+        {"level": level, "grade": grade, "traded_days": 0, "units": 0, "turnover": 0}
+        for level, grade in BASKET
+    ]
+    for row in days:
+        reconcile_products(entries, row, products)
+    if next(entries, None) is not None:
+        raise ValueError("逐品成交分录多出日期或商品")
+    return {"basis": "逐品实际撮合分录，与每日成交总表及报价交叉核对", "products": products}
 
-            write_page(a.html, result, days)
-        return result
-    finally:
-        db.close()
+
+def reconcile_products(entries, row, products):
+    units = amount = carried = 0
+    for good, price in enumerate(recorded_prices(row)):
+        entry = next(entries, None)
+        if entry is None or tuple(entry[:2]) != (row["day"], good):
+            raise ValueError("逐品成交分录缺日、缺商品或次序不符")
+        count, turnover = entry[2:]
+        if type(count) is not int or type(turnover) is not int or not 0 <= count <= turnover:
+            raise ValueError("逐品成交数量或金额无效")
+        if (count == 0) != (turnover == 0) or (count and turnover / count != price):
+            raise ValueError("逐品成交金额不支持账面均价")
+        product = products[good]
+        product["traded_days"] += count > 0
+        product["units"] += count
+        product["turnover"] += turnover
+        units += count
+        amount += turnover
+        carried += count == 0
+    if (units, amount, carried) != (row["trades"], row["turnover"], row["carry"]):
+        raise ValueError("逐品成交与当日总数、金额或沿用数量不符")
+
+
+def read_study(db, a):
+    row = db.execute(
+        "SELECT * FROM native WHERE level=? AND grade=? AND step=?",
+        (a.level, a.grade, a.step),
+    ).fetchone()
+    if row is None:
+        raise ValueError("没有对应等级/品级/强化的实测格点")
+    days = [
+        dict(x)
+        for x in db.execute(
+            "SELECT * FROM daily WHERE scenario=? ORDER BY day", (a.scenario,)
+        )
+    ]
+    horizon_basis = ledger_horizon(db, days)
+    result = {
+        "native": dict(row),
+        "day_count_basis": horizon_basis,
+        "observed_price_coverage": checked_coverage(days),
+        "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days),
+        "scenario": a.scenario,
+        "days": len(days),
+        "cpi_low": min(x["cpi"] for x in days),
+        "cpi_high": max(x["cpi"] for x in days),
+        "outside_12pct_days": sum(not 88 <= x["cpi"] <= 112 for x in days),
+        "last": days[-1],
+        "scope": "纯合成市场；无原版经济改动",
+    }
+    if a.rule_group:
+        rate = db.execute(
+            "SELECT * FROM rule WHERE group_id=? AND ordinal=?",
+            (a.rule_group, a.rule_ordinal),
+        ).fetchone()
+        result["base_rule"] = None if rate is None else dict(rate)
+    return result, days
+
+
+def view(a):
+    with closing(open_db(a.database)) as db:
+        # Quotes, both ledgers and the optional rule must describe the same committed study.
+        db.execute("BEGIN")
+        result, days = read_study(db, a)
+    if a.html:
+        from .p18_economy_page import write_page
+
+        write_page(a.html, result, days)
+    return result
 
 
 def command(p):

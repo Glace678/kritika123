@@ -7,6 +7,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
+import time
 from playwright.sync_api import sync_playwright
 from common.p18_workshop_browser import open_workshop
 
@@ -43,6 +45,49 @@ def interact(page, url, screenshot):
         unknown=unknown["transition"]["state"],
         screenshot_sha256=hashlib.sha256(screenshot.read_bytes()).hexdigest(),
     )
+
+
+def stale_frame_failure(page, url):
+    """A late failed request cannot erase a newer real selection or its plotted pixels."""
+    slider = page.locator("#row")
+    label = page.locator("#status")
+    page.locator("#mode").select_option("walk")
+    slider.press("Home")
+    frame = lambda row: page.request.get(url + f"/zenith/motion-room/frame/walk/{row}").json()["observed"]["frame"]
+    label.filter(has_text=f"观测源帧 {frame(0)}｜").wait_for()
+    held = []
+    stale = "**/frame/walk/1"
+    page.route(stale, lambda route: held.append(route))
+    with page.expect_request(lambda r: r.url.endswith("/frame/walk/1")):
+        slider.press("ArrowRight")
+    deadline = time.monotonic() + 1.7
+    while not held and time.monotonic() < deadline:
+        page.wait_for_timeout(5)
+    assert held, "the local test did not hold the earlier request"
+    slider.press("ArrowRight")
+    label.filter(has_text=f"观测源帧 {frame(2)}｜").wait_for()
+    expected = label.inner_text()
+    canvas = page.locator("#plot")
+    before = canvas.screenshot()
+    with page.expect_response(lambda r: r.url.endswith("/frame/walk/1") and r.status == 503):
+        held[0].fulfill(status=503, content_type="text/plain", body="owned delayed test")
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    kept = label.inner_text() == expected
+    pixels = before == canvas.screenshot()
+    page.unroute(stale)
+    latest = "**/frame/walk/3"
+    page.route(latest, lambda route: route.fulfill(status=503, body="owned current test"))
+    slider.press("ArrowRight")
+    label.filter(has_text=re.compile("未绑定|HTTP 503")).wait_for()
+    current_error = label.inner_text()
+    page.unroute(latest)
+    slider.press("ArrowRight")
+    label.filter(has_text=f"观测源帧 {frame(4)}｜").wait_for()
+    result = dict(newer_status_preserved=kept, unchanged_current_pixels=pixels,
+                  current_failure_shown=current_error, next_selection_recovered=True)
+    print("MOTION_REQUEST_ORDER", json.dumps(result, ensure_ascii=False), flush=True)
+    assert kept and pixels and "HTTP 503" in current_error
+    return result
 
 
 def recovery_fixture():
@@ -117,7 +162,9 @@ def main(a):
         try:
             page = b.new_page(viewport={"width": 850, "height": 730})
             data = interact(page, url, a.picture)
-            data["replay_gpu_recovery"] = replay_context_recovery(page, url)
+            data["request_order"] = stale_frame_failure(page, url)
+            if not a.motion_only:
+                data["replay_gpu_recovery"] = replay_context_recovery(page, url)
             data["chromium"] = b.version
         finally:
             b.close()
@@ -127,6 +174,7 @@ def main(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("sources", nargs=6)
+    ap.add_argument("--motion-only", action="store_true", help="Only the ordinary motion room")
     for k in ("picture", "out", "chromium"):
         ap.add_argument("--" + k, required=True, type=Path)
     main(ap.parse_args())

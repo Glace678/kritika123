@@ -3,6 +3,7 @@
 // 【线程模型与不变量】旧房间不可写新房间；同一房间旧回执不回拨实时刻度。
 // 【安全修改指南】保留正在展示的快照与明确导出的报告两个独立断言。
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 
 // Same-lesson refreshes coalesce, but a snapshot from an old lesson cannot satisfy a new request.
 async function checkReportLessonOwnership(createPane) {
@@ -89,7 +90,42 @@ async function checkLiveAndFrozen(createPane) {
   }
 }
 
-export async function checkReportCases(createPane) {
+async function checkUnconsumedErrorBody(createPane, nativeFetch) {
+  const pane = createPane(), previousFetch = globalThis.fetch;
+  let finishResponse, reportClosed, deadline;
+  const closed = new Promise(resolve => {
+    reportClosed = resolve;
+  });
+  const server = createServer((_request, response) => {
+    response.writeHead(503, { "Content-Type": "text/plain", "Connection": "close" });
+    response.write("part one");
+    finishResponse = () => response.end(" and final part");
+    response.once("close", () => reportClosed(!response.writableEnded));
+  });
+  await new Promise((ready, reject) => server.once("error", reject).listen(0, "127.0.0.1", ready));
+  const base = "http://127.0.0.1:" + server.address().port + "/";
+  globalThis.fetch = (url, options) => nativeFetch(new URL(url, base), options);
+  try {
+    pane.set(1);
+    await pane.probe();
+    assert.equal(pane.m.net.data().http_failure_fraction, 1);
+    assert.equal(typeof finishResponse, "function", "the server actually sent the 503 header");
+    const fallback = new Promise(resolve => {
+      deadline = setTimeout(() => resolve(false), 1500);
+    });
+    assert.equal(await Promise.race([closed, fallback]), true, "unread HTTP error body was not released");
+    assert.equal(pane.m.net.data().probe_samples, 1, "one rejected status is one attempt");
+  } finally {
+    clearTimeout(deadline);
+    finishResponse?.();
+    pane.set(0);
+    globalThis.fetch = previousFetch;
+    await new Promise(done => server.close(done));
+  }
+}
+
+export async function checkReportCases(createPane, nativeFetch) {
+  await checkUnconsumedErrorBody(createPane, nativeFetch);
   await checkReportLessonOwnership(createPane);
   await checkLiveAndFrozen(createPane);
 }

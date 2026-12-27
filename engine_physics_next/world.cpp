@@ -318,7 +318,9 @@ size_t snapshotSize(const kp_world &world)
 {
     static const size_t required = [&world] {
         size_t bytes = 0;
-        visitSnapshot(world, [&bytes](const auto &field) { bytes += sizeof(field); });
+        visitSnapshot(world, [&bytes](const auto &field) {
+            bytes += sizeof(field);
+        });
         return bytes;
     }();
     return required;

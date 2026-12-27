@@ -38,9 +38,11 @@ def finish_after(cleanup):
 
 
 def workshop_env():
+    paths = [str(ROOT), str(WORKSHOP_SCRIPT.parent), os.environ.get("PYTHONPATH", "")]
     return dict(
         os.environ,
-        PYTHONPATH=str(ROOT) + os.pathsep + str(WORKSHOP_SCRIPT.parent),
+        PYTHONPATH=os.pathsep.join(filter(None, paths)),
+        PYTHONUTF8="1",
     )
 
 
@@ -49,7 +51,10 @@ def stop_workshop(proc, timeout):
         proc.wait()
         return
     try:
-        proc.send_signal(signal.SIGINT)
+        if os.name == "nt":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGINT)
     except ProcessLookupError:
         proc.wait()
         return

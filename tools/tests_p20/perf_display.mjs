@@ -55,13 +55,21 @@ function checkClockRollover() {
 }
 checkClockRollover();
 
+globalThis.Path2D = class {
+  constructor() { this.points = []; }
+  moveTo(x, y) { this.points.push([x, y]); }
+  lineTo(x, y) { this.points.push([x, y]); }
+};
 const pen = {
   canvas: new EventTarget(), draws: 0, points: [],
   beginPath() {},
   clearRect() { this.points = []; },
   moveTo(x, y) { this.points.push([x, y]); },
   lineTo(x, y) { this.points.push([x, y]); },
-  stroke() { this.draws++; }
+  stroke(path) {
+    this.points = path.points;
+    this.draws++;
+  }
 };
 const meter = new Meter(), graph = new FrameGraph(pen), ring = new Ring(120);
 const view = { net: {} };
@@ -235,7 +243,7 @@ async function checkVisibilityAndReport() {
   assert.equal(notice.textContent, "operator notice", "unrelated status remains visible");
 }
 await checkVisibilityAndReport();
-await checkReportCases(visibleHudFixture);
+await checkReportCases(visibleHudFixture, nativeFetch);
 
 console.log("paused/hidden guard, next visible guard, single in-flight report and fresh report pass");
 

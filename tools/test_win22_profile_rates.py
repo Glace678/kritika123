@@ -6,6 +6,7 @@
 
 import codecs
 import json
+import os
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -44,6 +45,60 @@ class ProfilePublication(unittest.TestCase):
             with self.subTest(codec=codec):
                 converted = mark + raw.decode("utf-8-sig").encode(codec)
                 self.assertEqual(update_gpu(converted), expected)
+
+    def test_comments_and_neighboring_tables_are_not_vendor_closures(self):
+        note = b"<!-- archived </AMD> and <Etc/> -->"
+        neighbor = b"<other><AMD></AMD><Etc/><Nvidia/></other>"
+        raw = b"<allm><table>" + note + b"<AMD></AMD><Etc/><Nvidia/></table>" + neighbor + b"</allm>"
+        updated, counts = update_gpu(raw)
+        self.assertIn(note, updated)
+        self.assertIn(neighbor, updated)
+        table = ET.fromstring(updated)[0]
+        for name, count in counts.items():
+            self.assertGreater(count, 0)
+            self.assertEqual(len(table.find(name)), count)
+        self.assertEqual(update_gpu(updated)[0], updated)
+
+    def test_empty_vendor_tag_preserves_quoted_delimiters(self):
+        raw = b'<allm><table><AMD label="a>b" /><Etc/><Nvidia/></table></allm>'
+        expected, stats = update_gpu(raw.replace(b'<AMD label="a>b" />', b'<AMD label="a>b" ></AMD>'))
+        self.assertEqual(update_gpu(raw), (expected, stats))
+        self.assertIn(b'<AMD label="a>b" >', expected)
+
+    def test_duplicate_registered_vendor_is_rejected(self):
+        raw = b"<allm><table><AMD/><AMD/><Etc/><Nvidia/></table></allm>"
+        with self.assertRaisesRegex(ValueError, "ambiguous vendor AMD"):
+            update_gpu(raw)
+
+    @unittest.skipUnless(os.name == "nt", "requires real Windows file sharing")
+    def test_unchanged_open_output_does_not_require_replacement(self):
+        import ctypes
+        from ctypes import wintypes
+        from p9_profile_builder import publish_file
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        with TemporaryDirectory(prefix="p9-active-profile-") as directory:
+            path = Path(directory) / "component.xml"
+            publish_file(path, b"<profile/>")
+            original = path.stat()
+            # FILE_SHARE_READ lets the ordinary consumer read, but not replace, its live profile.
+            handle = kernel.CreateFileW(str(path), 0x80000000, 1, None, 3, 0x80, None)
+            self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+            try:
+                publish_file(path, b"<profile/>")
+                with self.assertRaises(PermissionError):
+                    publish_file(path, b"<changed/>")
+                self.assertEqual(path.read_bytes(), b"<profile/>")
+                self.assertEqual(path.stat().st_mtime_ns, original.st_mtime_ns)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+            finally:
+                self.assertTrue(kernel.CloseHandle(handle))
+            publish_file(path, b"<changed/>")
+            self.assertEqual(path.read_bytes(), b"<changed/>")
 
     def test_bad_second_vendor_table_leaves_all_existing_outputs_unchanged(self):
         raw = b"<allm><table><Etc></Etc><AMD></AMD><Nvidia></Nvidia></table></allm>"

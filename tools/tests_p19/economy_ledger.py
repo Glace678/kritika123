@@ -112,6 +112,9 @@ def check_saved_market(path, horizon, damage=None):
     if not damage:
         answer = view(args)
         cov = answer["observed_price_coverage"]
+        goods = answer["observed_product_coverage"]["products"]
+        assert sum(product["units"] for product in goods) > 0
+        assert all(0 <= product["traded_days"] <= horizon for product in goods)
         assert cov["all_three_traded_days"] + cov["carried_price_days"] == horizon and html.is_file()
         assert f"均成交 {cov['all_three_traded_days']} 天" in html.read_text("utf8")
         return
@@ -121,6 +124,29 @@ def check_saved_market(path, horizon, damage=None):
         assert not html.exists()
         return
     raise AssertionError("published an inconsistent stored annual book: " + damage)
+
+
+def check_price_carry():
+    from common.p18_economy_lab import check_price_carry
+
+    previous = (10, 20, 30)
+    valid = [
+        (3, 0, 0, previous), (2, 2, 40, previous),
+        (2, 2, 45, (10, 22.5, 30)), (1, 3, 60, (11, 19, 30)),
+        (0, 3, 65, (11, 21, 33)),
+    ]
+    invalid = [
+        (3, 0, 0, (10, 21, 30)), (2, 2, 42, (11, 21, 30)),
+        (2, 2, 40, (10, 21, 30)), (2, 2, 22, previous),
+    ]
+    for carry, trades, turnover, prices in valid:
+        check_price_carry(dict(day=7, carry=carry, trades=trades, turnover=turnover), prices, previous)
+    for carry, trades, turnover, prices in invalid:
+        try:
+            check_price_carry(dict(day=7, carry=carry, trades=trades, turnover=turnover), prices, previous)
+        except ValueError:
+            continue
+        raise AssertionError("accepted an impossible carried price or one-good turnover")
 
 
 def saved_market_cases():
@@ -134,7 +160,76 @@ def saved_market_cases():
             check_saved_market(case, horizon, damage)
 
 
+def check_actual_product_receipts():
+    from common.p18_economy_lab import confirmed_product_coverage
+
+    row = dict(day=1, trades=3, turnover=60, carry=1, price1=10, price2=20, price3=30)
+    rows = [(1, 0, 0, 0), (1, 1, 3, 60), (1, 2, 0, 0)]
+    with closing(sqlite3.connect(":memory:")) as db:
+        assert confirmed_product_coverage(db, "own", [row])["products"] is None
+        db.execute("CREATE TABLE daily_good(scenario,day,good,trades,turnover)")
+        # A trade with yesterday's identical quote must count as observed.
+        db.executemany("INSERT INTO daily_good VALUES('own',?,?,?,?)", rows)
+        row["carry"] = 2
+        goods = confirmed_product_coverage(db, "own", [row])["products"]
+        assert [p["traded_days"] for p in goods] == [0, 1, 0]
+        assert [p["turnover"] for p in goods] == [0, 60, 0]
+        for edit in (
+            "UPDATE daily_good SET turnover=57 WHERE good=1",
+            "UPDATE daily_good SET trades=2,turnover=40 WHERE good=1",
+            "DELETE FROM daily_good WHERE good=0",
+            "INSERT INTO daily_good VALUES('own',2,0,0,0)",
+        ):
+            db.execute("SAVEPOINT authored")
+            db.execute(edit)
+            try:
+                confirmed_product_coverage(db, "own", [row])
+            except ValueError:
+                db.execute("ROLLBACK TO authored")
+                db.execute("RELEASE authored")
+                continue
+            raise AssertionError("inconsistent per-product evidence was published")
+
+
+def verify_single_study_revision():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from common import p18_economy_lab as lab
+
+    with TemporaryDirectory() as directory, closing(sqlite3.connect(Path(directory) / "study.db")) as writer:
+        path = Path(directory) / "study.db"
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        values = {(level, grade, step): {name: level + step + 1 for name in lab.FIELDS}
+                  for level, grade in BASKET for step in (0, 7, 15)}
+        lab.fill(writer, values, [(f"owned-{i}", 50 + i) for i in range(6)], {"owned": "fixture"}, 365)
+        writer.execute("CREATE TABLE rule(group_id TEXT, ordinal INTEGER, generation INTEGER)")
+        writer.execute("INSERT INTO rule VALUES('owned',7,1)")
+        quote = "UPDATE native SET common=? WHERE level=70 AND grade='LEGENDARY' AND step=7"
+        writer.execute(quote, (111,))
+        writer.commit()
+        original_coverage = lab.confirmed_product_coverage
+
+        def finish_coverage(*arguments):
+            coverage = original_coverage(*arguments)
+            writer.execute(quote, (222,))
+            writer.execute("UPDATE rule SET generation=2")
+            writer.commit()
+            return coverage
+
+        args = SimpleNamespace(database=path, level=70, grade="LEGENDARY", step=7, scenario="reference",
+                               rule_group="owned", rule_ordinal=7, html=None)
+        with patch.object(lab, "confirmed_product_coverage", finish_coverage):
+            earlier = lab.view(args)
+        later = lab.view(args)
+        observed = [(report["native"]["common"], report["base_rule"]["generation"])
+                    for report in (earlier, later)]
+        assert observed == [(111, 1), (222, 2)], f"mixed two committed study revisions: {observed}"
+
+
 def main():
+    verify_single_study_revision()
+    check_price_carry()
+    check_actual_product_receipts()
     saved_market_cases()
     check_economy_grid()
     check_economy_horizon()

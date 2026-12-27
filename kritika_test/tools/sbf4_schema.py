@@ -11,7 +11,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
-from sbf4_decimal import InvalidVectorSpelling, unsigned_decimal_text
+from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
 from sbf4_source_types import restore_declared_peers
 
 SBF4_MAGIC = 0x000FE126
@@ -247,7 +247,11 @@ def source_document(raw: bytes, normalized=None) -> ET.Element:
     # UTF-16LE/BE documents may explicitly declare their byte order without a BOM.
     # Expat checks both the declaration and the source bytes on this unambiguous branch.
     if raw.startswith((b"<\x00?\x00x\x00m\x00l\x00", b"\x00<\x00?\x00x\x00m\x00l")):
-        return ET.fromstring(raw)
+        try:
+            return ET.fromstring(raw)
+        except LookupError as error:
+            # An unknown declared codec is an input error, not a failed batch worker.
+            raise UnicodeError(str(error)) from error
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         text = raw.decode("utf-16")
     else:
@@ -367,7 +371,14 @@ def leaf_kind(label: str, declared: str, value: str, scope: Context) -> str:
 
 def pair_number_kind(declared: str, value: str) -> str:
     number = STRIP_NUMERIC.sub("", value)
-    return "wstring" if number and not PAIR_NUMERIC.fullmatch(number) else declared
+    if not number or PAIR_NUMERIC.fullmatch(number):
+        return declared
+    # A declared integer keeps the same unambiguous grammar inside a pair as in a scalar.
+    if INTEGRAL_POINT.fullmatch(number) or EXACT_EXPONENT.fullmatch(number):
+        return declared
+    if declared in UINT_TYPES and unsigned_decimal_text(number) != number:
+        return declared
+    return "wstring"
 
 
 def bool_field_type(kind: str, value: str) -> str:
@@ -393,7 +404,15 @@ def vector_values(kind: str, value: str) -> tuple:
             return (as_float32(value),) + (0.0,) * (size - 1)
         raise InvalidVectorSpelling(kind, value, size)
     parse = as_int if kind == "int2" else as_float32
-    return tuple(parse(part) if part is not None else 0.0 for part in match.groups()[:size])
+    values = []
+    for ordinal, part in enumerate(match.groups()[:size], start=1):
+        try:
+            values.append(parse(part) if part is not None else 0.0)
+        except ValueError as error:
+            issue = InvalidVectorSpelling(kind, value, size)
+            issue.shape["component_ordinal_1based"] = ordinal
+            raise issue from error
+    return tuple(values)
 
 
 def number_field(kind: str, value: str) -> tuple[str, tuple] | None:

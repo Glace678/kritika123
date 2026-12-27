@@ -17,6 +17,48 @@ sys.path.insert(0, str(TOOLS))
 
 
 class FullXmlGate(unittest.TestCase):
+    def test_unknown_declared_utf16_codec_does_not_abort_sibling_files(self):
+        from compile_sbf4 import run_batch
+        from sbf4_audit import inspect_one
+
+        body = '<root><v type="int" value="7"/></root>'
+        for endian, declaration in (("le", "UTF-16LE"), ("be", "UTF-16BE")):
+            for label, codec in (("good", declaration), ("bad", "UNREGISTERED-KRI")):
+                source = self.source / f"{label}-{endian}.xml"
+                prolog = f'<?xml version="1.0" encoding="{codec}"?>'
+                source.write_bytes((prolog + body).encode("utf-16-" + endian))
+        (self.source / "DBList.xml").write_bytes(b"<manifest/>")
+        receipt = self.root / "codec.json"
+        self.assertEqual(run_batch(self.source, self.output, 2, True, receipt), 1)
+        result = json.loads(receipt.read_bytes())
+        self.assertEqual(result["counts"], {"failed": 2, "persisted_readback": 2, "keep_plain_xml": 1})
+        self.assertEqual(result["consumed_source_tree"]["unreadable"], 0)
+        self.assertFalse(result["published_complete_overlay"])
+        self.assertFalse(self.output.exists())
+        rows = {row["path"]: row for row in result["entries"]}
+        self.assertEqual(rows["good-le.xml"]["binary_sha256"], rows["good-be.xml"]["binary_sha256"])
+        for endian in ("le", "be"):
+            name = f"bad-{endian}.xml"
+            self.assertIn("UNREGISTERED-KRI", rows[name]["reason"])
+            self.assertEqual(inspect_one((self.source, Path(name)))["status"], "invalid_encoding")
+
+    def test_rejected_vector_number_reports_its_tuple_component_not_a_scalar(self):
+        from compile_sbf4 import compile_job
+
+        source, output = self.source / "tuple.xml", self.root / "previous.bin"
+        output.write_bytes(b"prior accepted generation")
+        for kind, token, ordinal in (("int2", "(0, .)", 2), ("float3", "(bad, 0, 1)", 1)):
+            source.write_text(f'<root><v type="{kind}" value="{token}"/></root>', "utf8")
+            row = compile_job((source, output))
+            self.assertEqual(row["status"], "failed")
+            field = row["source_field_location"]
+            self.assertEqual(field["declared_type"], kind)
+            self.assertEqual(field["vector_shape"], {
+                "expected_components": int(kind[-1]), "observed_components": int(kind[-1]),
+                "problem": "invalid_component_spelling", "component_ordinal_1based": ordinal,
+            })
+            self.assertEqual(output.read_bytes(), b"prior accepted generation")
+
     def test_vector_rejection_reports_the_original_shape_without_repair(self):
         from compile_sbf4 import compile_job
 
