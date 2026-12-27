@@ -281,16 +281,19 @@ def confirmed_product_coverage(db, scenario, days):
         {"level": level, "grade": grade, "traded_days": 0, "units": 0, "turnover": 0}
         for level, grade in BASKET
     ]
+    previous = None
     for row in days:
-        reconcile_products(entries, row, products)
+        prices = recorded_prices(row)
+        reconcile_products(entries, row, products, prices, previous)
+        previous = prices
     if next(entries, None) is not None:
         raise ValueError("逐品成交分录多出日期或商品")
     return {"basis": "逐品实际撮合分录，与每日成交总表及报价交叉核对", "products": products}
 
 
-def reconcile_products(entries, row, products):
+def reconcile_products(entries, row, products, prices, previous):
     units = amount = carried = 0
-    for good, price in enumerate(recorded_prices(row)):
+    for good, price in enumerate(prices):
         entry = next(entries, None)
         if entry is None or tuple(entry[:2]) != (row["day"], good):
             raise ValueError("逐品成交分录缺日、缺商品或次序不符")
@@ -299,6 +302,8 @@ def reconcile_products(entries, row, products):
             raise ValueError("逐品成交数量或金额无效")
         if (count == 0) != (turnover == 0) or (count and turnover / count != price):
             raise ValueError("逐品成交金额不支持账面均价")
+        if not count and previous is not None and price != previous[good]:
+            raise ValueError(f"第 {row['day']} 日无成交的商品 {good} 更改了沿用价")
         product = products[good]
         product["traded_days"] += count > 0
         product["units"] += count

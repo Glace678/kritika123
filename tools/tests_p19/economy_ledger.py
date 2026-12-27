@@ -191,6 +191,46 @@ def check_actual_product_receipts():
             raise AssertionError("inconsistent per-product evidence was published")
 
 
+def product_carry_fixture(path, days):
+    from common.p18_economy_lab import FIELDS, fill
+
+    prices = (10, 20, 30)
+    values = {(level, grade, step): {key: price for key in FIELDS}
+              for (level, grade), price in zip(BASKET, prices, strict=True) for step in (0, 7, 15)}
+    with closing(sqlite3.connect(path)) as db, db:
+        fill(db, values, [(f"owned-{i}", 10) for i in range(6)], {"owned": "test"}, days)
+        db.execute("""UPDATE daily SET trades=2,turnover=30,carry=1,price1=10,price2=20,price3=30,cpi=100
+                      WHERE scenario='reference'""")
+        for good, count, amount in ((0, 1, 10), (1, 1, 20), (2, 0, 0)):
+            db.execute("UPDATE daily_good SET trades=?,turnover=? WHERE scenario='reference' AND good=?",
+                       (count, amount, good))
+
+
+def check_carried_price_by_product(days):
+    from types import SimpleNamespace
+    from common.p18_economy_lab import view
+
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path, output = root / "authored.sqlite", root / "chart.html"
+        product_carry_fixture(path, days)
+        args = SimpleNamespace(database=path, level=70, grade="LEGENDARY", step=7,
+                               scenario="reference", rule_group=None, html=output)
+        clean = view(args)
+        assert clean["last"]["cpi"] == 100 and output.is_file()
+        output.unlink()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE daily SET price3=31,cpi=? WHERE scenario='reference' AND day=?",
+                       (111 / 110 * 100, days))
+        try:
+            wrong = view(args)
+        except ValueError as refused:
+            assert "商品 2" in str(refused) and not output.exists()
+            print(f"PRODUCT_CARRY {days}: two traded goods retained; untraded high-price edit refused")
+            return
+        raise AssertionError(f"published an untraded price change at day {days}: {wrong['last']['cpi']}")
+
+
 def verify_single_study_revision():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -227,7 +267,13 @@ def verify_single_study_revision():
 
 
 def main():
+    if sys.argv[1:] == ["--product-carry"]:
+        for days in (365, 730):
+            check_carried_price_by_product(days)
+        return
     verify_single_study_revision()
+    for days in (365, 730):
+        check_carried_price_by_product(days)
     check_price_carry()
     check_actual_product_receipts()
     saved_market_cases()

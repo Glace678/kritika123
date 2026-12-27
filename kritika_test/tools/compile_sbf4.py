@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from hashlib import sha256
 from itertools import chain
 import json
@@ -20,6 +21,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from sbf4_decimal import InvalidVectorSpelling
+from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
     Context, NARROW_STRING_FIELDS, SBF4_MAGIC, field_for, mirror_radius,
@@ -130,10 +132,6 @@ def compile_xml_bytes(raw: bytes, is_action: bool = False, normalized=None) -> b
     return bytes(data)
 
 
-def action_path(path: Path) -> bool:
-    return any(part.casefold() == "action" for part in path.parts)
-
-
 def source_identity(raw):
     return {"source_bytes": len(raw), "source_sha256": sha256(raw).hexdigest()}
 
@@ -222,11 +220,11 @@ def save_batch_receipt(path, rows, published, final_errors=()):
             temp.unlink(missing_ok=True)
 
 
-def read_input(src: Path, dst: Path):
+def read_input(src: Path, dst: Path, catalog=None):
     resolved = src.resolve()
     if resolved == dst.resolve() or (dst.exists() and src.samefile(dst)):
         raise ValueError("source and output must be distinct")
-    return src.read_bytes(), action_path(resolved)
+    return src.read_bytes(), action_path(src, catalog)
 
 
 def compile_input(raw, dst, is_action, identity):
@@ -293,10 +291,10 @@ def selected_inputs(source, destination, complete, sources):
     return result
 
 
-def compile_job(paths):
+def compile_job(paths, *, catalog=None):
     src, dst = paths
     try:
-        raw, is_action = read_input(src, dst)
+        raw, is_action = read_input(src, dst, catalog)
     except (OSError, ValueError) as issue:
         return {"status": "failed", "reason": str(issue), "source_read_error": type(issue).__name__}
     identity = source_identity(raw)
@@ -354,7 +352,7 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     sources = xml_paths(source)
     jobs = selected_inputs(source, destination, complete, sources)
     if not complete:
-        return run_jobs(jobs, workers)
+        return run_jobs(jobs, workers, root=source)
     from sbf4_roundtrip_verify import verify_tree
     if destination.exists():
         raise ValueError("full XML mode requires a new, separate overlay directory")
@@ -391,7 +389,8 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
 def run_jobs(jobs, workers: int, root=None, rows=None) -> int:
     ok = fail = raw_bytes = result_bytes = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for (src, _), record in zip(jobs, pool.map(compile_job, jobs, chunksize=2)):
+        worker = partial(compile_job, catalog=root)
+        for (src, _), record in zip(jobs, pool.map(worker, jobs, chunksize=2)):
             if record["status"] == "failed":
                 print(f"{src}: {record['reason']}", file=sys.stderr)
                 fail += 1

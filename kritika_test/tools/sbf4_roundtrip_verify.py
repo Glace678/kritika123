@@ -244,10 +244,10 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
         source_review.trace_refused_leaves(root)
 
 
-def proof(source: Path, binary: Path) -> dict:
+def proof(source: Path, binary: Path, *, catalog=None) -> dict:
     raw, output = source.read_bytes(), binary.read_bytes()
     issues = SourceReview()
-    verify_bytes(raw, output, is_action=action_path(source.resolve()), source_review=issues)
+    verify_bytes(raw, output, is_action=action_path(source, catalog), source_review=issues)
     if issues:
         raise InvalidSbf4(f"numeric source needs native evidence: {dict(sorted(issues.items()))}")
     return {
@@ -275,7 +275,7 @@ def verify_tree(source: Path, output: Path) -> dict:
         if must_keep_xml(relative):
             check_plain(path, relative, output, report, entry)
             continue
-        check_compiled(path, relative, output, report, entry)
+        check_compiled(path, relative, output, report, entry, source)
     for path in xml_paths(output):
         relative = path.relative_to(output)
         if relative not in expected:
@@ -300,10 +300,10 @@ def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: d
     report["plain_xml"] += 1
 
 
-def check_compiled(path: Path, relative: Path, output: Path, report: dict, entry: dict) -> None:
+def check_compiled(path: Path, relative: Path, output: Path, report: dict, entry: dict, catalog: Path) -> None:
     label = relative.as_posix()
     try:
-        details = proof(path, output / relative)
+        details = proof(path, output / relative, catalog=catalog)
     except (OSError, ValueError, OverflowError, ET.ParseError) as error:
         report["errors"].append(f"{label}: {error}")
         return

@@ -87,6 +87,36 @@ def check_batch(work: Path):
     assert full_cli(source, output).returncode == 1
 
 
+def catalog_scoped_action(root):
+    # The same declared value has two different, known wire widths in these two catalog families.
+    xml = b'<root><FixedZoom type="uint32" value="1"/></root>'
+    neutral, nested = (root / name / "copy" / "Common" / "Database" for name in ("neutral", "Action"))
+    files = {"Item/visible.xml": 4, "Item/Action/visible.xml": 4, "aCtIoN/visible.xml": 1}
+    results = {}
+    for source in (neutral, nested):
+        overlay = source.parents[2] / "owned-overlay"
+        for name in files:
+            file = source / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(xml)
+        run = full_cli(source, overlay)
+        assert run.returncode == 0, (run.stdout, run.stderr)
+        report = verify_tree(source, overlay)
+        assert report["verified"] == len(files) and not report["errors"]
+        widths = {}
+        for name, expected in files.items():
+            wire = (overlay / name).read_bytes()
+            start = struct.unpack_from("<I", wire, 4)[0]
+            widths[name] = start - 8
+            assert wire[8:start] == (1).to_bytes(widths[name], "little")
+            direct = overlay.parent / ("single-" + name.replace("/", "-"))
+            record = compile_job((source / name, direct))
+            assert record["status"] == "persisted_readback" and direct.read_bytes() == wire
+        results[str(source)] = widths
+        print("OWNED_SCHEMA_ROOT", source, widths, flush=True)
+    assert all(widths == files for widths in results.values()), results
+
+
 def pair_document(kind, value):
     return (f'<allm><Owner type="pair"><key type="{kind}" value="{value}"/>'
             '<value type="wstring" value="fixture"/></Owner></allm>').encode("utf-8")
@@ -117,9 +147,14 @@ def check_declared_pair_numbers(root):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--catalog-scope"]:
+        with tempfile.TemporaryDirectory() as scratch:
+            catalog_scoped_action(Path(scratch))
+        raise SystemExit(0)
     check_corruption()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:
         check_batch(Path(temporary))
+        catalog_scoped_action(Path(temporary))
         check_declared_pair_numbers(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")
