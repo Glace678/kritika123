@@ -126,10 +126,48 @@ def recover_blocks(page, origin):
     return {"retry_requests": attempts, "abandoned_failure_stopped_playback": False}
 
 
+def unknown_samples_on_canvas(page):
+    result = page.evaluate("""async () => {
+      const file = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname.endsWith('/plot.js'));
+      if (!file) throw Error('actual replay plot module was not loaded');
+      const {chart, paint, fresh} = await import(file.name);
+      const canvas = document.createElement('canvas');
+      canvas.width = 160; canvas.height = 64;
+      const g = canvas.getContext('2d', {willReadFrequently: true});
+      chart(canvas, {seconds:[5, 5, null, 5, 5, null, 3].map(v => ({dps:[v]}))}, 0);
+      function changed(x, y, w, h) {
+        const v = g.getImageData(x, y, w, h).data;
+        let n = 0;
+        for (let i = 0; i < v.length; i += 4) {
+          if (v[i] !== 21 || v[i+1] !== 35 || v[i+2] !== 48) n++;
+        }
+        return n;
+      }
+      const gap = changed(53, 4, 5, 7), line = changed(10, 4, 10, 7), single = changed(152, 24, 7, 8);
+      const u = -2147483648, tracks = [[u, u, u, u, 0, 50, u, u, 0, 0, u],
+                                         [900000, 0, 900000, u, 0, 60, u, u, 0, 0, u]];
+      function render(mode, track) {
+        paint(canvas, tracks, mode, fresh(), track, 1);
+        return g.getImageData(0, 24, 160, 40).data;
+      }
+      const free = render('free',0), pov = render('pov',0), automatic = render('auto',0);
+      let actor = 0;
+      for (let i = 0; i < automatic.length; i += 4) {
+        if (automatic[i] === 254 && automatic[i+1] === 149 && automatic[i+2] === 117) actor++;
+      }
+      return {gap, line, single, missing_pov_is_free: free.every((v,i) => v === pov[i]), visible_auto_pixels: actor};
+    }""")
+    print("REPLAY_CANVAS", json.dumps(result, sort_keys=True), flush=True)
+    assert result["gap"] == 0 and result["line"] > 0 and result["single"] > 0, result
+    assert result["missing_pov_is_free"] and result["visible_auto_pixels"] > 5, result
+    return result
+
+
 def observe(page, origin, out):
     page.set_default_timeout(3200)
     page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
     recovered = recover_blocks(page, origin)
+    sparse = unknown_samples_on_canvas(page)
     page.goto(origin + "/zenith")
     page.locator('a[href="/zenith/replays/"]').click()
     page.locator("#seek:not([disabled])").wait_for()
@@ -162,6 +200,7 @@ def observe(page, origin, out):
     arena.screenshot(path=str(out / "replay-workshop.png"))
     return {
         "block_recovery": recovered,
+        "sparse_canvas": sparse,
         "last_tick": 159,
         "previous_tick": 158,
         "free_camera_image_changed": a != b,

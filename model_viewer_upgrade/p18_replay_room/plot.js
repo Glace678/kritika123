@@ -48,7 +48,16 @@ function camera(mode, manual, actors, focus, frame) {
   if (mode === "free") {
     return manual;
   }
-  const p = position(actors[focus]) || [0, 0, 0];
+  let p = position(actors[focus]);
+  if (!p) {
+    if (mode === "pov") {
+      return manual;
+    }
+    p = actors.map(position).find(Boolean);
+    if (!p) {
+      return manual;
+    }
+  }
   if (mode === "pov") {
     const raw = actors[focus][3],
       yaw = raw === U ? manual.yaw : (raw * Math.PI) / 18000;
@@ -116,7 +125,9 @@ export function paint(canvas, actors, mode, manual, focus, frame) {
   actors.forEach((a, i) => actor(c, cam, a, i, focus, w, h));
   c.fillStyle = "#d2e7e5";
   c.font = "12px system-ui";
-  c.fillText("轨道 " + (focus + 1) + "   ·   帧 " + frame, 13, 20);
+  const missingPov = mode === "pov" && !position(actors[focus]);
+  const note = missingPov ? "   ·   轨道位置未知，显示自由镜头" : "";
+  c.fillText("轨道 " + (focus + 1) + "   ·   帧 " + frame + note, 13, 20);
 }
 export function chart(canvas, stats, focus) {
   const c = canvas.getContext("2d"),
@@ -134,10 +145,33 @@ export function chart(canvas, stats, focus) {
   const max = Math.max(1, ...known);
   c.strokeStyle = colors[focus % colors.length];
   c.beginPath();
+  let last = null, connected = false;
+  const isolated = [];
   vals.forEach((v, i) => {
-    if (v !== null) {
-      c.lineTo(5 + (i * (w - 10)) / Math.max(1, vals.length - 1), h - 5 - (v * (h - 12)) / max);
+    if (v === null) {
+      if (last && !connected) {
+        isolated.push(last);
+      }
+      last = null;
+      connected = false;
+      return;
     }
+    const x = 5 + (i * (w - 10)) / Math.max(1, vals.length - 1);
+    const y = h - 5 - (v * (h - 12)) / max;
+    if (last) {
+      c.lineTo(x, y);
+      connected = true;
+    } else {
+      c.moveTo(x, y);
+    }
+    last = [x, y];
   });
+  if (last && !connected) {
+    isolated.push(last);
+  }
   c.stroke();
+  c.fillStyle = colors[focus % colors.length];
+  for (const [x, y] of isolated) {
+    c.fillRect(x - 1, y - 1, 2, 2);
+  }
 }

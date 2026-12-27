@@ -13,6 +13,10 @@ import struct
 import sqlite3
 from unittest.mock import patch
 from time import perf_counter
+from types import SimpleNamespace
+import re
+from common.p18_replay_director import analyse
+from common.p18_replay_film import scene_commands
 from common.p18_replay_reader import Replay, digest, UNKNOWN
 from common import p18_replay_library as lib
 
@@ -148,6 +152,41 @@ def public_replay_list(database):
     assert json.loads(process.stdout) == lib.catalogue(database)
 
 
+def partial_observations():
+    def track(x, dealt):
+        return (x, 0, x, UNKNOWN, UNKNOWN, 100, UNKNOWN, UNKNOWN, 0, 0, dealt)
+
+    rows = [
+        (track(UNKNOWN, outgoing), track(position, other))
+        for outgoing, position, other in [
+            (7, UNKNOWN, UNKNOWN), (UNKNOWN, 900000, UNKNOWN),
+            (0, 900000, 3), (0, 900000, UNKNOWN), (11, 900000, UNKNOWN),
+        ]
+    ]
+    return SimpleNamespace(frames=len(rows), actors=2, rate=2, source="controlled_fixture", frame=rows.__getitem__)
+
+
+def partial_damage():
+    report = analyse(partial_observations())
+    values = [second["dps"] for second in report["seconds"]]
+    assert values == [[None, None], [0.0, None], [22.0, None]], values
+    assert report["observed_damage_dealt"] and report["damage_markers_total"] == 3
+    return values
+
+
+def partial_camera():
+    records = partial_observations()
+    result = {}
+    for name, tick in [("unknown_at_mark", 0), ("other_actor_at_mark", 1)]:
+        mark = {"tick": tick, "track": 0}
+        script = "".join(scene_commands(records, 0, mark, 1, 320, 180))
+        actor_labels = [line for line in script.splitlines() if line.endswith("&}2")]
+        points = [re.search(r"\\pos\((-?\d+),(-?\d+)\)", line).groups() for line in actor_labels]
+        assert len(points) == 30 and all(0 < int(x) < 320 and 0 < int(y) < 180 for x, y in points), points[:2]
+        result[name] = [len(points), points[0]]
+    return result
+
+
 def selected_file_metadata(folder):
     """A second ordinary writer must not make the open report mix two file sizes."""
     source = folder / "eight.kd2"
@@ -216,6 +255,8 @@ if __name__ == "__main__":
         "actual_dojo_owner": dojo(a.folder),
         "private_history": history(a.folder),
         "opened_selection": selected_file_metadata(a.folder),
+        "partial_damage": partial_damage(),
+        "unknown_focus": partial_camera(),
         "production_raid_or_arena_recorded": False,
     }
     data["reader_library_smoke_seconds"] = round(perf_counter() - start, 3)

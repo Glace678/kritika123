@@ -8,7 +8,7 @@ from .p18_replay_reader import UNKNOWN
 
 
 def aggregate(n):
-    return {"out": [0] * n, "out_known": [False] * n, "toughness": [None] * n}
+    return {"out": [0] * n, "out_frames": [0] * n, "toughness": [None] * n}
 
 
 def mark(i, t, row, critical_known):
@@ -53,7 +53,7 @@ def save_mark(ledger, m, rate):
 def sample_actor(i, t, row, bin, ledger, active, rate):
     if row[10] != UNKNOWN:
         bin["out"][t] += row[10]
-        bin["out_known"][t] = True
+        bin["out_frames"][t] += 1
     if row[7] != UNKNOWN:
         bin["toughness"][t] = row[7]
     if row[8] > 0 or row[10] > 0:
@@ -78,8 +78,12 @@ def analyse(r):
         skill_change(ledger, active, r.frames, t, UNKNOWN)
     dps = []
     for i, b in enumerate(seconds):
-        observed_time = min(r.rate, r.frames - i * r.rate) / r.rate
-        ds = [round(v / observed_time, 3) if known else None for v, known in zip(b["out"], b["out_known"])]
+        frames = min(r.rate, r.frames - i * r.rate)
+        observed_time = frames / r.rate
+        ds = [
+            round(value / observed_time, 3) if known == frames else None
+            for value, known in zip(b["out"], b["out_frames"])
+        ]
         dps.append({"second": i, "dps": ds, "toughness": b["toughness"]})
     peaks = []
     for m in sorted(ledger["buckets"].values(), key=lambda v: (-v["strength"], v["tick"], v["track"])):
@@ -95,7 +99,7 @@ def analyse(r):
         "damage_markers_total": ledger["mark_count"],
         "peak_marks": sorted(peaks, key=lambda x: x["tick"]),
         "critical_observed": r.source == "controlled_fixture",
-        "observed_damage_dealt": any(any(x is not None for x in b["dps"]) for b in dps),
+        "observed_damage_dealt": any(any(b["out_frames"]) for b in seconds),
         "note": "Source-limited telemetry; no original model, music beat or hidden combat fields.",
     }
 

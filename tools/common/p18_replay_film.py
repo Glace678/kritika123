@@ -118,20 +118,32 @@ def track(i, row, xy, start, end, w, h, focus):
     return [event(start, end, 3, v) for v in forms]
 
 
+def observed_focus(samples, selected):
+    row = samples[selected]
+    if row[0] != UNKNOWN and row[2] != UNKNOWN:
+        return row[0], row[2]
+    for row in samples:
+        if row[0] != UNKNOWN and row[2] != UNKNOWN:
+            return row[0], row[2]
+    return None
+
+
 def scene_commands(recording, start, focus_mark, seconds, width, height):
     total = round(seconds * 60)
     yield HEADER.format(w=width, h=height, font=round(height * 0.025))
     yield from base(width, height, recording.source, seconds)
     focus_tick = min(recording.frames - 1, max(0, focus_mark["tick"]))
     focused = focus_mark["track"]
-    center = recording.frame(focus_tick)[focused]
-    focus = (center[0], center[2])
+    focus = observed_focus(recording.frame(focus_tick), focused)
     for frame in range(total):
         begin, end = frame / 60, (frame + 1) / 60
         time = (frame + 0.5) / total
         blend = time**3 * (10 - 15 * time + 6 * time * time)
         tick = min(recording.frames - 1, int((start + begin) * recording.rate))
-        for actor, sample in enumerate(recording.frame(tick)):
+        samples = recording.frame(tick)
+        if focus is None:
+            focus = observed_focus(samples, focused)
+        for actor, sample in enumerate(samples):
             if sample[0] == UNKNOWN or sample[2] == UNKNOWN:
                 continue
             point = project(sample, focus, blend, width, height, height * 0.105)
