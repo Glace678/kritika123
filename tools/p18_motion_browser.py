@@ -182,6 +182,56 @@ def replay_context_recovery(page, url, snapshot=None):
             "canvas_png_sha256": hashlib.sha256(after).hexdigest(), "source": "local two-actor fixture"}
 
 
+def crowd_steps(page):
+    text = page.locator("#zenith-orca-status").text_content()
+    match = re.search(r"(\d+) 步", text)
+    return int(match[1]) if match else 0
+
+
+def crowd_panel_lifecycle(page, url, screenshot):
+    """A collapsed exercise must pause its current 64-disc simulation, not restart or finish it offscreen."""
+    page.goto(url + "/zenith", wait_until="domcontentloaded")
+    panel = page.locator("details").filter(has=page.locator("#zenith-orca-start"))
+    toggle = panel.locator("summary")
+    toggle.click()
+    results = {}
+    for layout in ("open", "baffle"):
+        page.locator("#zenith-orca-layout").select_option(layout)
+        page.locator("#zenith-orca-start").click()
+        wait_crowd_after(page, 2)
+        toggle.click()
+        before = crowd_steps(page)
+        page.evaluate("""async () => {
+            for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame);
+        }""")
+        after = crowd_steps(page)
+        toggle.click()
+        wait_crowd_after(page, after)
+        results[layout] = {"closed_at": before, "after_20_browser_frames": after, "reopened_at": crowd_steps(page)}
+    panel.screenshot(path=str(screenshot))
+    print("CROWD_PANEL", json.dumps(results, ensure_ascii=False), flush=True)
+    for counts in results.values():
+        assert counts["closed_at"] == counts["after_20_browser_frames"] < counts["reopened_at"]
+    return results
+
+
+def wait_crowd_after(page, steps):
+    page.wait_for_function(r"""threshold => {
+        const match = document.querySelector('#zenith-orca-status').value.match(/(\d+) 步/);
+        return match && Number(match[1]) > threshold;
+    }""", arg=steps)
+
+
+def view_witnesses(page, url, args):
+    if args.crowd_only:
+        return {"crowd": crowd_panel_lifecycle(page, url, args.picture)}
+    data = interact(page, url, args.picture)
+    data["request_order"] = stale_frame_failure(page, url)
+    if not args.motion_only:
+        data["replay_gpu_recovery"] = replay_context_recovery(page, url)
+    return data
+
+
 def main(a):
     with workshop(a.sources) as url, sync_playwright() as p:
         b = p.chromium.launch(
@@ -196,10 +246,7 @@ def main(a):
         )
         try:
             page = b.new_page(viewport={"width": 850, "height": 730})
-            data = interact(page, url, a.picture)
-            data["request_order"] = stale_frame_failure(page, url)
-            if not a.motion_only:
-                data["replay_gpu_recovery"] = replay_context_recovery(page, url)
+            data = view_witnesses(page, url, a)
             data["chromium"] = b.version
         finally:
             b.close()
@@ -209,7 +256,9 @@ def main(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("sources", nargs=6)
-    ap.add_argument("--motion-only", action="store_true", help="Only the ordinary motion room")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--motion-only", action="store_true", help="Only the ordinary motion room")
+    mode.add_argument("--crowd-only", action="store_true", help="Only the authored crowd panel pause and resume")
     for k in ("picture", "out", "chromium"):
         ap.add_argument("--" + k, required=True, type=Path)
     main(ap.parse_args())

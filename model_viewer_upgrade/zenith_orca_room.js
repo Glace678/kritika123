@@ -158,8 +158,13 @@ function velocityFor(agents, index, baffle) {
         planes.push(bafflePlane(agent.p));
     }
     const reach = SPACE + 2 * SPEED * HORIZON;
-    for (const [other, neighbor] of agents.entries()) {
-        if (other !== index && length(sub(agent.p, neighbor.p)) <= reach) {
+    for (let other = 0; other < agents.length; other++) {
+        if (other === index) {
+            continue;
+        }
+        const neighbor = agents[other];
+        const distance = Math.hypot(agent.p[0] - neighbor.p[0], agent.p[1] - neighbor.p[1]);
+        if (distance <= reach) {
             planes.push(pairPlane(agent, neighbor));
         }
     }
@@ -187,15 +192,17 @@ function pairMinimum(agents, next) {
     let minimum = Infinity;
     for (let i = 0; i < agents.length; i++) {
         for (let j = i + 1; j < agents.length; j++) {
-            const before = sub(agents[i].p, agents[j].p);
-            const after = sub(next[i].p, next[j].p);
-            const change = sub(after, before);
-            const squared = dot(change, change);
+            const beforeX = agents[i].p[0] - agents[j].p[0];
+            const beforeY = agents[i].p[1] - agents[j].p[1];
+            const deltaX = next[i].p[0] - next[j].p[0] - beforeX;
+            const deltaY = next[i].p[1] - next[j].p[1] - beforeY;
+            const squared = deltaX * deltaX + deltaY * deltaY;
             let fraction = 0;
             if (squared > EPSILON) {
-                fraction = clamp(-dot(before, change) / squared, 0, 1);
+                fraction = clamp(-(beforeX * deltaX + beforeY * deltaY) / squared, 0, 1);
             }
-            minimum = Math.min(minimum, length(sum(before, scale(change, fraction))));
+            const closest = Math.hypot(beforeX + deltaX * fraction, beforeY + deltaY * fraction);
+            minimum = Math.min(minimum, closest);
         }
     }
     return minimum;
@@ -304,11 +311,34 @@ function install() {
     const status = document.querySelector("#zenith-orca-status");
     const layout = document.querySelector("#zenith-orca-layout");
     const canvas = document.querySelector("#zenith-orca-canvas");
-    const ctx = canvas.getContext("2d");
+    const panel = control.closest("details");
+    let ctx;
     let request = null;
     let room;
+
+    function playing() {
+        return room && panel.open && !document.hidden
+            && !room.failed && room.arrived !== COUNT && room.ticks < 600;
+    }
+
+    function sync() {
+        if (!playing()) {
+            if (request !== null) {
+                cancelAnimationFrame(request);
+                request = null;
+            }
+            return;
+        }
+        if (request === null) {
+            request = requestAnimationFrame(tick);
+        }
+    }
+
     function tick() {
         request = null;
+        if (!playing()) {
+            return;
+        }
         room.advance();
         draw(ctx, room);
         const lead = room.failed ? "不可行或检测到冲突；已停止" : "作者二维训练区";
@@ -318,19 +348,17 @@ function install() {
             status.value += " · 上行 " + room.upper + "／下行 " + room.lower +
                 " · 中轴净空 " + room.baffleGap.toFixed(4);
         }
-        if (!room.failed && room.arrived !== COUNT && room.ticks < 600) {
-            request = requestAnimationFrame(tick);
-        }
+        sync();
     }
     control.addEventListener("click", () => {
-        if (request !== null) {
-            cancelAnimationFrame(request);
-        }
         room = new CrowdRoom(layout.value === "baffle");
+        ctx = canvas.getContext("2d");
         canvas.hidden = false;
         draw(ctx, room);
-        request = requestAnimationFrame(tick);
+        sync();
     });
+    panel.addEventListener("toggle", sync);
+    document.addEventListener("visibilitychange", sync);
 }
 
 install();
