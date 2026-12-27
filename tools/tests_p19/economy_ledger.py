@@ -123,6 +123,29 @@ def check_saved_market(path, horizon, damage=None):
     raise AssertionError("published an inconsistent stored annual book: " + damage)
 
 
+def check_price_carry():
+    from common.p18_economy_lab import check_price_carry
+
+    previous = (10, 20, 30)
+    valid = [
+        (3, 0, 0, previous), (2, 2, 40, previous),
+        (2, 2, 45, (10, 22.5, 30)), (1, 3, 60, (11, 19, 30)),
+        (0, 3, 65, (11, 21, 33)),
+    ]
+    invalid = [
+        (3, 0, 0, (10, 21, 30)), (2, 2, 42, (11, 21, 30)),
+        (2, 2, 40, (10, 21, 30)), (2, 2, 22, previous),
+    ]
+    for carry, trades, turnover, prices in valid:
+        check_price_carry(dict(day=7, carry=carry, trades=trades, turnover=turnover), prices, previous)
+    for carry, trades, turnover, prices in invalid:
+        try:
+            check_price_carry(dict(day=7, carry=carry, trades=trades, turnover=turnover), prices, previous)
+        except ValueError:
+            continue
+        raise AssertionError("accepted an impossible carried price or one-good turnover")
+
+
 def saved_market_cases():
     edits = ("closing=closing+1", "opening=opening+1,closing=closing+1", "cpi=cpi+0.125",
              "carry=4", "trades=0,turnover=17,carry=3")
@@ -135,6 +158,7 @@ def saved_market_cases():
 
 
 def main():
+    check_price_carry()
     saved_market_cases()
     check_economy_grid()
     check_economy_horizon()

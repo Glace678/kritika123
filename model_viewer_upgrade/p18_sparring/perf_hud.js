@@ -110,17 +110,17 @@ export class FrameGraph {
     }
     this.drawn = count;
     g.clearRect(0, 0, 120, 20);
-    g.beginPath();
+    const path = new Path2D();
     if (count) {
-      g.moveTo(0, this.heights[0]);
+      path.moveTo(0, this.heights[0]);
     }
     for (let x = 1; x < count; ++x) {
       if (x + 1 < count && this.heights[x - 1] === this.heights[x] && this.heights[x] === this.heights[x + 1]) {
         continue;
       }
-      g.lineTo(x, this.heights[x]);
+      path.lineTo(x, this.heights[x]);
     }
-    g.stroke();
+    g.stroke(path);
   }
 }
 function saveReport(s, format) {

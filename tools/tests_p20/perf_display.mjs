@@ -55,13 +55,21 @@ function checkClockRollover() {
 }
 checkClockRollover();
 
+globalThis.Path2D = class {
+  constructor() { this.points = []; }
+  moveTo(x, y) { this.points.push([x, y]); }
+  lineTo(x, y) { this.points.push([x, y]); }
+};
 const pen = {
   canvas: new EventTarget(), draws: 0, points: [],
   beginPath() {},
   clearRect() { this.points = []; },
   moveTo(x, y) { this.points.push([x, y]); },
   lineTo(x, y) { this.points.push([x, y]); },
-  stroke() { this.draws++; }
+  stroke(path) {
+    this.points = path.points;
+    this.draws++;
+  }
 };
 const meter = new Meter(), graph = new FrameGraph(pen), ring = new Ring(120);
 const view = { net: {} };

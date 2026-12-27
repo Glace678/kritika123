@@ -195,11 +195,28 @@ def ledger_horizon(db, days):
     return basis
 
 
-def recorded_basket(row):
+def recorded_prices(row):
     prices = (row["price1"], row["price2"], row["price3"])
     if not all(isinstance(price, (int, float)) and math.isfinite(price) and price > 0 for price in prices):
         raise ValueError(f"第 {row['day']} 日的篮子含无效报价")
+    return prices
+
+
+def basket_cost(prices):
     return sum(weight * price for weight, price in zip(WEIGHTS, prices, strict=True))
+
+
+def check_price_carry(row, prices, previous):
+    # The book records a count, not product IDs. Unchanged prices may also have traded.
+    traded_goods = len(prices) - row["carry"]
+    changed = [] if previous is None else [i for i, price in enumerate(prices) if price != previous[i]]
+    if len(changed) > traded_goods:
+        raise ValueError(f"第 {row['day']} 日的沿用报价与前日不符")
+    if traded_goods == 1:
+        average = row["turnover"] / row["trades"]
+        possible = changed or range(len(prices))
+        if all(prices[i] != average for i in possible):
+            raise ValueError(f"第 {row['day']} 日唯一成交品类的均价与成交金额不符")
 
 
 def check_daily_book(row, yesterday, basket, basis):
@@ -221,11 +238,15 @@ def check_daily_book(row, yesterday, basket, basis):
 
 def checked_coverage(days):
     """Verify the published daily aggregates, not an invented per-actor history or a market-price target."""
-    basis = recorded_basket(days[0])
+    basis = basket_cost(recorded_prices(days[0]))
+    previous = None
     yesterday = days[0]["opening"]
     fully_observed = no_trade = 0
     for row in days:
-        check_daily_book(row, yesterday, recorded_basket(row), basis)
+        prices = recorded_prices(row)
+        check_daily_book(row, yesterday, basket_cost(prices), basis)
+        check_price_carry(row, prices, previous)
+        previous = prices
         yesterday = row["closing"]
         fully_observed += row["carry"] == 0
         no_trade += row["trades"] == 0
