@@ -112,6 +112,9 @@ def check_saved_market(path, horizon, damage=None):
     if not damage:
         answer = view(args)
         cov = answer["observed_price_coverage"]
+        goods = answer["observed_product_coverage"]["products"]
+        assert sum(product["units"] for product in goods) > 0
+        assert all(0 <= product["traded_days"] <= horizon for product in goods)
         assert cov["all_three_traded_days"] + cov["carried_price_days"] == horizon and html.is_file()
         assert f"均成交 {cov['all_three_traded_days']} 天" in html.read_text("utf8")
         return
@@ -157,8 +160,40 @@ def saved_market_cases():
             check_saved_market(case, horizon, damage)
 
 
+def check_actual_product_receipts():
+    from common.p18_economy_lab import confirmed_product_coverage
+
+    row = dict(day=1, trades=3, turnover=60, carry=1, price1=10, price2=20, price3=30)
+    rows = [(1, 0, 0, 0), (1, 1, 3, 60), (1, 2, 0, 0)]
+    with closing(sqlite3.connect(":memory:")) as db:
+        assert confirmed_product_coverage(db, "own", [row])["products"] is None
+        db.execute("CREATE TABLE daily_good(scenario,day,good,trades,turnover)")
+        # A trade with yesterday's identical quote must count as observed.
+        db.executemany("INSERT INTO daily_good VALUES('own',?,?,?,?)", rows)
+        row["carry"] = 2
+        goods = confirmed_product_coverage(db, "own", [row])["products"]
+        assert [p["traded_days"] for p in goods] == [0, 1, 0]
+        assert [p["turnover"] for p in goods] == [0, 60, 0]
+        for edit in (
+            "UPDATE daily_good SET turnover=57 WHERE good=1",
+            "UPDATE daily_good SET trades=2,turnover=40 WHERE good=1",
+            "DELETE FROM daily_good WHERE good=0",
+            "INSERT INTO daily_good VALUES('own',2,0,0,0)",
+        ):
+            db.execute("SAVEPOINT authored")
+            db.execute(edit)
+            try:
+                confirmed_product_coverage(db, "own", [row])
+            except ValueError:
+                db.execute("ROLLBACK TO authored")
+                db.execute("RELEASE authored")
+                continue
+            raise AssertionError("inconsistent per-product evidence was published")
+
+
 def main():
     check_price_carry()
+    check_actual_product_receipts()
     saved_market_cases()
     check_economy_grid()
     check_economy_horizon()

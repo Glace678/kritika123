@@ -15,7 +15,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .p18_economy_ledger import WEIGHTS, simulate
+from .p18_economy_ledger import BASKET, WEIGHTS, simulate
 
 BASE = Path(__file__).resolve().parent
 FILES = (
@@ -117,6 +117,8 @@ def fill(db, values, rewards, sources, days=365):
     db.executescript(
         f"PRAGMA application_id={APP};CREATE TABLE native({NATIVE_SCHEMA});"
         f"CREATE TABLE daily({DAILY_SCHEMA});CREATE TABLE source(name TEXT PRIMARY KEY, sha256 TEXT);"
+        "CREATE TABLE daily_good(scenario TEXT, day INTEGER, good INTEGER, trades INTEGER, turnover INTEGER,"
+        "PRIMARY KEY(scenario,day,good));"
         "CREATE TABLE quest_gold(ordinal INTEGER PRIMARY KEY,id TEXT UNIQUE,gold INTEGER);"
         "CREATE TABLE study(id INTEGER PRIMARY KEY CHECK(id=1), horizon_days INTEGER NOT NULL);"
     )
@@ -131,11 +133,21 @@ def fill(db, values, rewards, sources, days=365):
         ((*key, *(row[field] for field in FIELDS)) for key, row in values.items()),
     )
     for scenario, multiplier in (("reference", 1), ("drop_stress", 4)):
-        ledger = simulate(values, [g for _, g in rewards], multiplier, days=days)
-        db.executemany(
-            "INSERT INTO daily VALUES(" + ",".join("?" * 15) + ")",
-            ((scenario, *row) for row in ledger),
-        )
+        save_scenario(db, scenario, values, [gold for _, gold in rewards], multiplier, days)
+
+
+def save_scenario(db, scenario, values, rewards, multiplier, days):
+    goods = []
+
+    def record(day, good, trades, turnover):
+        goods.append((scenario, day, good, trades, turnover))
+
+    ledger = simulate(values, rewards, multiplier, days=days, on_fills=record)
+    db.executemany(
+        "INSERT INTO daily VALUES(" + ",".join("?" * 15) + ")",
+        ((scenario, *row) for row in ledger),
+    )
+    db.executemany("INSERT INTO daily_good VALUES(?,?,?,?,?)", goods)
 
 
 def bake(a):
@@ -254,6 +266,47 @@ def checked_coverage(days):
             "no_trade_days": no_trade}
 
 
+def confirmed_product_coverage(db, scenario, days):
+    """Only actual fills identify a product; an unchanged price is not a missing trade."""
+    registered = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='daily_good'").fetchone()
+    if not registered:
+        return {"basis": "旧库没有逐品成交分录，不推定单品覆盖", "products": None}
+    entries = iter(db.execute(
+        "SELECT day,good,trades,turnover FROM daily_good WHERE scenario=? ORDER BY day,good", (scenario,)
+    ))
+    products = [
+        {"level": level, "grade": grade, "traded_days": 0, "units": 0, "turnover": 0}
+        for level, grade in BASKET
+    ]
+    for row in days:
+        reconcile_products(entries, row, products)
+    if next(entries, None) is not None:
+        raise ValueError("逐品成交分录多出日期或商品")
+    return {"basis": "逐品实际撮合分录，与每日成交总表及报价交叉核对", "products": products}
+
+
+def reconcile_products(entries, row, products):
+    units = amount = carried = 0
+    for good, price in enumerate(recorded_prices(row)):
+        entry = next(entries, None)
+        if entry is None or tuple(entry[:2]) != (row["day"], good):
+            raise ValueError("逐品成交分录缺日、缺商品或次序不符")
+        count, turnover = entry[2:]
+        if type(count) is not int or type(turnover) is not int or not 0 <= count <= turnover:
+            raise ValueError("逐品成交数量或金额无效")
+        if (count == 0) != (turnover == 0) or (count and turnover / count != price):
+            raise ValueError("逐品成交金额不支持账面均价")
+        product = products[good]
+        product["traded_days"] += count > 0
+        product["units"] += count
+        product["turnover"] += turnover
+        units += count
+        amount += turnover
+        carried += count == 0
+    if (units, amount, carried) != (row["trades"], row["turnover"], row["carry"]):
+        raise ValueError("逐品成交与当日总数、金额或沿用数量不符")
+
+
 def view(a):
     db = open_db(a.database)
     try:
@@ -274,6 +327,7 @@ def view(a):
             "native": dict(row),
             "day_count_basis": horizon_basis,
             "observed_price_coverage": checked_coverage(days),
+            "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days),
             "scenario": a.scenario,
             "days": len(days),
             "cpi_low": min(x["cpi"] for x in days),
