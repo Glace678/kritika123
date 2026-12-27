@@ -4,6 +4,7 @@
 【修改指南】打击标记属于受击者，不把被打写成输出。红点回看最多退三秒，永远夹在档案起点。
 """
 
+from fractions import Fraction
 from .p18_replay_reader import UNKNOWN
 
 
@@ -118,5 +119,8 @@ def shot(analysis, rate, total, seconds):
         if peaks
         else {"tick": total // 2, "track": 0, "strength": 0}
     )
-    start = max(0, min(total / rate - seconds, pick["tick"] / rate - seconds * 0.45))
+    length = Fraction(str(seconds))
+    latest = Fraction(total, rate) - length
+    peak_start = Fraction(pick["tick"], rate) - length * 9 / 20
+    start = max(0, min(latest, peak_start))
     return start, pick

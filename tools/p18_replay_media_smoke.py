@@ -15,11 +15,12 @@ import signal
 import subprocess
 import sys
 from time import perf_counter
+from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 from common.p18_replay_reader import digest
-from common.p18_replay_film import export
+from common.p18_replay_film import encode, export, scene_commands
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -234,7 +235,40 @@ def browser(args, path, sha):
             b.close()
 
 
-def film_probe(path):
+def alternating_actor_clock(folder):
+    """Independently decode every H.264 picture, not just the first/last caption time."""
+    def sample(tick):
+        return ((4000 * (tick % 2), 0, 0, 0, 0, 100, 0, 0, 0, 0, 0),)
+
+    size = (320, 180)
+    work = folder / "actor-clock"
+    work.mkdir()
+    recording = SimpleNamespace(source="controlled_fixture", rate=60, frames=60, frame=sample)
+    scene = scene_commands(recording, 0, {"tick": 0, "track": 0}, 1, *size)
+    with (work / "scene.ass").open("w", encoding="utf-8") as script:
+        script.writelines(scene)
+    movie = work / "clock.mp4"
+    encode(movie, work, *size, 60)
+    command = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-i", str(movie),
+               "-filter_threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+    pixels = subprocess.check_output(command, timeout=20)
+    pictures = np.frombuffer(pixels, dtype="u1").reshape(60, 180, 320, 3)
+    wrong = []
+    for index, picture in enumerate(pictures):
+        region = picture[55:130, :, :].astype(np.int16)
+        red, green, blue = region.transpose(2, 0, 1)
+        _, occupied = np.where((green - red > 75) & (blue - red > 60) & (green > 145))
+        assert occupied.size > 5, f"no observed actor on picture {index}"
+        right = np.median(occupied) > 195
+        if bool(right) != bool(index % 2):
+            wrong.append(index)
+    result = {"decoded": len(pictures), "wrong_actor_side_at": wrong, "movie_sha256": digest(movie)}
+    print("REPLAY_DECODE_CLOCK", json.dumps(result), flush=True)
+    assert not wrong, result
+    return result
+
+
+def film_probe(path, expected_frames=60):
     command = [
         "ffprobe",
         "-v",
@@ -253,7 +287,7 @@ def film_probe(path):
         3840,
         2160,
         "60/1",
-        60,
+        expected_frames,
     )
     return meta
 
@@ -314,6 +348,7 @@ if __name__ == "__main__":
     data = {
         "export": make,
         "independent_decode": meta,
+        "every_picture_clock": alternating_actor_clock(a.output),
         "browser": browser(a, a.file.resolve(), sha),
         "total_media_browser_seconds": round(perf_counter() - t, 4),
     }

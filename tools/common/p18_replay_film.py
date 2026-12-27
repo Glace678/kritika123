@@ -5,6 +5,7 @@
 """
 
 import json
+from fractions import Fraction
 from math import cos, sin, pi
 import os
 from pathlib import Path
@@ -28,8 +29,8 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
 
 
-def stamp(s):
-    n = int(round(s * 100))
+def stamp(centiseconds):
+    n = centiseconds
     return f"{n // 360000}:{n // 6000 % 60:02}:{n // 100 % 60:02}.{n % 100:02}"
 
 
@@ -38,7 +39,7 @@ def rgb(code):
 
 
 def event(start, end, level, body):
-    return f"Dialogue: {level},{stamp(start)},{stamp(end)},Main,,0,0,0,,{body}\n"
+    return f"Dialogue: {level},{start},{end},Main,,0,0,0,,{body}\n"
 
 
 def polygon(points, col):
@@ -76,24 +77,25 @@ def label(x, y, size, col, text):
     )
 
 
-def base(w, h, source, sec):
+def base(w, h, source, frames):
+    start, end = stamp(0), stamp(frames * 100 // 60)
     out = []
     for k in range(1, 14):
         x = w * k / 14
-        out.append(event(0, sec, 0, box(x, h * 0.20, 2, h * 0.62, "283547")))
+        out.append(event(start, end, 0, box(x, h * 0.20, 2, h * 0.62, "283547")))
     for k in range(1, 9):
         y = h * (0.20 + 0.62 * k / 9)
-        out.append(event(0, sec, 0, box(w * 0.05, y, w * 0.90, 2, "263548")))
-    out.append(event(0, sec, 1, label(w * 0.05, h * 0.05, h * 0.036, "E7F4F1", "KRITIKA   /   MATCH FILM")))
+        out.append(event(start, end, 0, box(w * 0.05, y, w * 0.90, 2, "263548")))
+    out.append(event(start, end, 1, label(w * 0.05, h * 0.05, h * 0.036, "E7F4F1", "KRITIKA   /   MATCH FILM")))
     out.append(
         event(
-            0,
-            sec,
+            start,
+            end,
             1,
             label(w * 0.05, h * 0.105, h * 0.018, "8FA7B9", "ANONYMOUS TELEMETRY   /   " + source.upper()),
         )
     )
-    out.append(event(0, sec, 1, box(w * 0.05, h * 0.86, w * 0.90, 3, "3D5268")))
+    out.append(event(start, end, 1, box(w * 0.05, h * 0.86, w * 0.90, 3, "3D5268")))
     return out
 
 
@@ -131,15 +133,20 @@ def observed_focus(samples, selected):
 def scene_commands(recording, start, focus_mark, seconds, width, height):
     total = round(seconds * 60)
     yield HEADER.format(w=width, h=height, font=round(height * 0.025))
-    yield from base(width, height, recording.source, seconds)
+    yield from base(width, height, recording.source, total)
     focus_tick = min(recording.frames - 1, max(0, focus_mark["tick"]))
     focused = focus_mark["track"]
     focus = observed_focus(recording.frame(focus_tick), focused)
+    origin = Fraction(str(start)) * recording.rate
+    first = 60 * origin.numerator
+    step = recording.rate * origin.denominator
+    denominator = 60 * origin.denominator
     for frame in range(total):
-        begin, end = frame / 60, (frame + 1) / 60
+        # ASS uses centiseconds. The event must already be active when this 60 Hz frame arrives.
+        begin, end = stamp(frame * 100 // 60), stamp((frame + 1) * 100 // 60)
         time = (frame + 0.5) / total
         blend = time**3 * (10 - 15 * time + 6 * time * time)
-        tick = min(recording.frames - 1, int((start + begin) * recording.rate))
+        tick = min(recording.frames - 1, (first + frame * step) // denominator)
         samples = recording.frame(tick)
         if focus is None:
             focus = observed_focus(samples, focused)
@@ -223,7 +230,7 @@ def export(path, expected, target, height, seconds):
         "fps": 60,
         "frames": round(seconds * 60),
         "source": source,
-        "start_seconds": start,
+        "start_seconds": float(start),
         "focus": pick,
         "sound": "silent; no authorized source audio in this trace",
         "original_models": False,

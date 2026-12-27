@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from fractions import Fraction
 from statistics import median
 import struct
 import sqlite3
@@ -187,6 +188,39 @@ def partial_camera():
     return result
 
 
+def film_clock():
+    """Every native 60 Hz presentation must see this frame, never a rounded later caption."""
+    rates = (15, 20, 24, 30, 45, 60, 90, 120)
+    origins = ((0, 1), (3, 8), (37, 30))
+    timing_errors = tick_errors = checked = 0
+    actor = ((UNKNOWN,) * 11,)
+
+    def centiseconds(text):
+        hours, minutes, remainder = text.split(":")
+        seconds, hundredths = remainder.split(".")
+        return int(hours) * 360000 + int(minutes) * 6000 + int(seconds) * 100 + int(hundredths)
+
+    for rate in rates:
+        record = SimpleNamespace(frames=9000, rate=rate, source="controlled_fixture", frame=lambda tick: actor)
+        for numerator, denominator in origins:
+            start = Fraction(numerator, denominator)
+            commands = scene_commands(record, start, {"tick": 0, "track": 0}, 9, 320, 180)
+            captions = [line for line in commands if "SOURCE FRAME " in line]
+            assert len(captions) == 540
+            for frame, line in enumerate(captions):
+                head, tail = line.split("SOURCE FRAME ", 1)
+                begin, end = [centiseconds(text) for text in head.split(",")[1:3]]
+                present = frame * 100
+                timing_errors += not (begin * 60 <= present < end * 60)
+                expected = ((60 * numerator + frame * denominator) * rate) // (60 * denominator)
+                tick_errors += int(tail.split()[0]) != expected
+                checked += 1
+    actual = {"frames": checked, "source_tick_errors": tick_errors, "presentation_errors": timing_errors}
+    print("REPLAY_CLOCK", json.dumps(actual))
+    assert checked == 12960 and not timing_errors and not tick_errors, actual
+    return actual
+
+
 def selected_file_metadata(folder):
     """A second ordinary writer must not make the open report mix two file sizes."""
     source = folder / "eight.kd2"
@@ -257,6 +291,7 @@ if __name__ == "__main__":
         "opened_selection": selected_file_metadata(a.folder),
         "partial_damage": partial_damage(),
         "unknown_focus": partial_camera(),
+        "export_60hz_clock": film_clock(),
         "production_raid_or_arena_recorded": False,
     }
     data["reader_library_smoke_seconds"] = round(perf_counter() - start, 3)
