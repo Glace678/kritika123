@@ -10,6 +10,11 @@ function authoredSlotToken(mesh) {
     ? motion.token : null;
 }
 
+function slotsMatchMotionMesh(slots, mesh) {
+  return Boolean(slots?.motionToken && authoredSlotToken(mesh) === slots.motionToken &&
+    mesh?.sourceSha256 === slots.mesh.sourceSha256 && mesh.triangles === slots.mesh.triangles);
+}
+
 function slotsMatchMesh(slots, mesh) {
   if (!slots || !mesh) {
     return false;
@@ -17,8 +22,7 @@ function slotsMatchMesh(slots, mesh) {
   if (!slots.motionToken) {
     return !state.motion && slots.mesh === mesh;
   }
-  return mesh === state.view?.source && authoredSlotToken(mesh) === slots.motionToken &&
-    mesh.sourceSha256 === slots.mesh.sourceSha256 && mesh.triangles === slots.mesh.triangles;
+  return mesh === state.view?.source && slotsMatchMotionMesh(slots, mesh);
 }
 
 function clearSlots() {
@@ -217,5 +221,5 @@ function bindLodSlotDye(slots) {
 
 export {
   authoredSlotToken, bindLodSlotDye, changeSlot, clearSlots, decodeLodTexture, importSlotPreset,
-  loadSlots, resetSlotPreset, saveSlotPreset, slotsMatchMesh
+  loadSlots, resetSlotPreset, saveSlotPreset, slotsMatchMesh, slotsMatchMotionMesh
 };

@@ -76,8 +76,7 @@ function styledFrame() {
 
   const selected = shutterSelection();
   const mesh = state.view[selected.version];
-  if (!mesh || Number(byId('motion-frame').value) !== selected.frame
-      || byId('motion-method').value !== selected.method) {
+  if (!mesh) {
     throw Error('所选动作与几何尚未就绪。');
   }
   if (state.materialStatus.startsWith('等待') && byId('mesh-face').checked) {

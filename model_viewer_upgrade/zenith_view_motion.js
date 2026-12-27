@@ -2,10 +2,10 @@
 // 【上游入口与下游输出】由同源工坊入口或相邻 ES 模块调用，不改游戏协议。
 // 【线程模型与不变量】同页主线程持有会话；异步请求必须遵守当前选择的代次。
 // 【安全修改指南】保留现有固定路由、资源所有权、取消旧请求语义和观测顺序。
-import {authoredSlotToken, clearSlots} from '/zenith-view-dyes.js';
+import {clearSlots, slotsMatchMotionMesh} from '/zenith-view-dyes.js';
 import {clearFaceForLoad, loadFaceForPose, setFaceForPose} from '/zenith-view-faces.js';
 import {updatePhotoActions} from '/zenith-view-photo.js';
-import {accepted} from '/zenith-view-scenes.js';
+import {accepted, beginLoadGeneration} from '/zenith-view-scenes.js';
 import {byId, photoMotions, state, status, viewSession} from '/zenith-view-session.js';
 import {fetchData} from '/zenith-view-wire.js';
 
@@ -86,15 +86,10 @@ function toggleClip() {
   queueClip(viewSession.clipPlayback, viewSession.clipPlayback.interval);
 }
 
-function slotsMatchOnMotion(slots, mesh) {
-  return Boolean(slots.motionToken && authoredSlotToken(mesh) === slots.motionToken &&
-    mesh.sourceSha256 === slots.mesh.sourceSha256 && mesh.triangles === slots.mesh.triangles);
-}
-
 function motionAccepted(data) {
   const current = data.motion;
   state.motion = current;
-  if (state.dyeSlots && !slotsMatchOnMotion(state.dyeSlots, data.source)) {
+  if (state.dyeSlots && !slotsMatchMotionMesh(state.dyeSlots, data.source)) {
     clearSlots();
   }
   byId('motion-play').disabled = current.frames < 2;
@@ -128,15 +123,7 @@ async function selectMotion(event, author = false) {
   if (!file) {
     return;
   }
-  const generation = ++state.generation;
-  clearSlots();
-  clearFaceForLoad();
-  state.motion = null;
-  state.file = null;
-  byId('subdivide').disabled = true;
-  byId('motion-frame').disabled = true;
-  byId('motion-play').disabled = true;
-  byId('motion-method').disabled = true;
+  const generation = beginLoadGeneration();
   status.textContent = '正在核对同代模型、骨骼、动画和机主来源描述…';
   try {
     const slot = byId('motion-slot').selectedIndex;
@@ -160,15 +147,7 @@ async function selectMotion(event, author = false) {
 
 async function chooseRecovered() {
   stopClip();
-  const generation = ++state.generation;
-  clearSlots();
-  clearFaceForLoad();
-  state.motion = null;
-  state.file = null;
-  byId('subdivide').disabled = true;
-  byId('motion-frame').disabled = true;
-  byId('motion-play').disabled = true;
-  byId('motion-method').disabled = true;
+  const generation = beginLoadGeneration();
   status.textContent = '正在计算已授权的归档原始动作…';
   try {
     const data = await fetchData('/zenith/recovered');

@@ -62,22 +62,27 @@ function accepted(data, bitmap = null, meshVersion = 'refined') {
   renderMesh();
 }
 
+function beginLoadGeneration() {
+  const generation = ++state.generation;
+  clearSlots();
+  clearFaceForLoad();
+  state.motion = null;
+  state.file = null;
+  byId('subdivide').disabled = true;
+  byId('motion-frame').disabled = true;
+  byId('motion-play').disabled = true;
+  byId('motion-method').disabled = true;
+  return generation;
+}
+
 async function selectFile(event, lod = false) {
   stopClip();
   const file = event.target.files[0];
   if (!file) {
     return;
   }
-  const generation = ++state.generation;
-  clearSlots();
-  clearFaceForLoad();
-  state.file = null;
-  state.motion = null;
-  byId('motion-frame').disabled = true;
-  byId('motion-play').disabled = true;
-  byId('motion-method').disabled = true;
+  const generation = beginLoadGeneration();
   byId('motion-clock').value = '尚未加载动作';
-  byId('subdivide').disabled = true;
   status.textContent = '正在核验本机网格…';
   if (lod || state.view?.lod) {
     if (viewSession.demoMesh) {
@@ -198,4 +203,6 @@ async function switchScene(scene) {
   }
 }
 
-export {accepted, bindMeshFiles, refineFile, renderMesh, switchScene, unpack};
+export {
+  accepted, beginLoadGeneration, bindMeshFiles, refineFile, renderMesh, switchScene, unpack
+};
