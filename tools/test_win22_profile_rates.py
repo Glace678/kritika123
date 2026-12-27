@@ -45,6 +45,30 @@ class ProfilePublication(unittest.TestCase):
                 converted = mark + raw.decode("utf-8-sig").encode(codec)
                 self.assertEqual(update_gpu(converted), expected)
 
+    def test_comments_and_neighboring_tables_are_not_vendor_closures(self):
+        note = b"<!-- archived </AMD> and <Etc/> -->"
+        neighbor = b"<other><AMD></AMD><Etc/><Nvidia/></other>"
+        raw = b"<allm><table>" + note + b"<AMD></AMD><Etc/><Nvidia/></table>" + neighbor + b"</allm>"
+        updated, counts = update_gpu(raw)
+        self.assertIn(note, updated)
+        self.assertIn(neighbor, updated)
+        table = ET.fromstring(updated)[0]
+        for name, count in counts.items():
+            self.assertGreater(count, 0)
+            self.assertEqual(len(table.find(name)), count)
+        self.assertEqual(update_gpu(updated)[0], updated)
+
+    def test_empty_vendor_tag_preserves_quoted_delimiters(self):
+        raw = b'<allm><table><AMD label="a>b" /><Etc/><Nvidia/></table></allm>'
+        expected, stats = update_gpu(raw.replace(b'<AMD label="a>b" />', b'<AMD label="a>b" ></AMD>'))
+        self.assertEqual(update_gpu(raw), (expected, stats))
+        self.assertIn(b'<AMD label="a>b" >', expected)
+
+    def test_duplicate_registered_vendor_is_rejected(self):
+        raw = b"<allm><table><AMD/><AMD/><Etc/><Nvidia/></table></allm>"
+        with self.assertRaisesRegex(ValueError, "ambiguous vendor AMD"):
+            update_gpu(raw)
+
     def test_bad_second_vendor_table_leaves_all_existing_outputs_unchanged(self):
         raw = b"<allm><table><Etc></Etc><AMD></AMD><Nvidia></Nvidia></table></allm>"
         catalog = json.loads((ROOT / "docs/ENGINE_CONFIG_CATALOG.json").read_text("utf-8-sig"))

@@ -1,5 +1,7 @@
-"""P9 R2 profiles shared by the catalog compiler and the deterministic load estimator.
-These scores are policy choices, not claims to be driver performance measurements.
+"""【模块职责】登记显卡别名、评分与配置档位。
+【上游入口与下游输出】配置编译器与资源预算估算器共用型号到分数的映射。
+【线程模型与不变量】每次生成独立映射；数值是档位策略，不是显卡实测成绩。
+【安全修改指南】比较两份登记表的别名、分数和生成文件，再调整分类。
 """
 
 BANDS = {
@@ -105,12 +107,13 @@ def adapter_aliases(vendor, model):
     return names
 
 
+def vendor_rules(vendor, families):
+    scores = {}
+    for score, series in families.items():
+        for model in series.split("|"):
+            scores.update(dict.fromkeys(adapter_aliases(vendor, model), score))
+    return scores
+
+
 def rules():
-    result = {"Nvidia": {}, "AMD": {}, "Etc": {}}
-    for vendor, families in models().items():
-        for score, series in families.items():
-            for model in series.split("|"):
-                names = adapter_aliases(vendor, model)
-                for name in names:
-                    result[vendor][name] = score
-    return result
+    return {vendor: vendor_rules(vendor, families) for vendor, families in models().items()}
