@@ -141,10 +141,26 @@ struct Slots
         }
     }
 
-    Nearest claim(Point at)
+    // A tight grid removes half a pixel from each center. Keep the former seat on exact ties.
+    static int nearerTightSeat(double at, int home, const double *centers, int count)
     {
-        const int row = std::min(int(at.y / cell.y), rows - 1);
-        const int col = std::min(int(at.x / cell.x), cols - 1);
+        const int next = home + 1;
+        if (next < count && at - centers[home] > centers[next] - at)
+        {
+            return next;
+        }
+        return home;
+    }
+
+    Nearest claim(Point at, bool tight = false)
+    {
+        int row = std::min(int(at.y / cell.y), rows - 1);
+        int col = std::min(int(at.x / cell.x), cols - 1);
+        if (tight)
+        {
+            row = nearerTightSeat(at.y, row, rowCenter, rows);
+            col = nearerTightSeat(at.x, col, columnCenter, cols);
+        }
         const auto best = select(row, col, at);
         open[best.row] &= ~(Bits{1} << best.column);
         return best;
@@ -161,7 +177,7 @@ struct Slots
 
     void centerInTightSeat(Point &at, Point half, Point view)
     {
-        const auto best = claim(at);
+        const auto best = claim(at, true);
         at.x = std::clamp(columnCenter[best.column], half.x, view.x - half.x);
         at.y = std::clamp(rowCenter[best.row], half.y, view.y - half.y);
     }
