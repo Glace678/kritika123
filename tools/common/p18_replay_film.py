@@ -118,33 +118,28 @@ def track(i, row, xy, start, end, w, h, focus):
     return [event(start, end, 3, v) for v in forms]
 
 
-def drawing(r, stats, start, pick, sec, w, h):
-    n = round(sec * 60)
-    out = base(w, h, r.source, sec)
-    center = r.frame(min(r.frames - 1, max(0, pick["tick"])))[pick["track"]]
+def scene_commands(recording, start, focus_mark, seconds, width, height):
+    total = round(seconds * 60)
+    yield HEADER.format(w=width, h=height, font=round(height * 0.025))
+    yield from base(width, height, recording.source, seconds)
+    focus_tick = min(recording.frames - 1, max(0, focus_mark["tick"]))
+    focused = focus_mark["track"]
+    center = recording.frame(focus_tick)[focused]
     focus = (center[0], center[2])
-    scale = h * 0.105
-    for j in range(n):
-        a = j / 60
-        b = (j + 1) / 60
-        t = (j + 0.5) / n
-        blend = t**3 * (10 - 15 * t + 6 * t * t)
-        tick = min(r.frames - 1, int((start + a) * r.rate))
-        for i, row in enumerate(r.frame(tick)):
-            if row[0] != UNKNOWN and row[2] != UNKNOWN:
-                out.extend(
-                    track(i, row, project(row, focus, blend, w, h, scale), a, b, w, h, pick["track"])
-                )
-        out.append(event(a, b, 4, box(w * 0.05, h * 0.86, w * 0.90 * (j + 1) / n, h * 0.005, "57E2C4")))
-        out.append(
-            event(
-                a,
-                b,
-                4,
-                label(w * 0.05, h * 0.89, h * 0.021, "BDD5D7", f"SOURCE FRAME {tick:05}   /   {r.rate} Hz"),
-            )
-        )
-    return HEADER.format(w=w, h=h, font=round(h * 0.025)) + "".join(out)
+    for frame in range(total):
+        begin, end = frame / 60, (frame + 1) / 60
+        time = (frame + 0.5) / total
+        blend = time**3 * (10 - 15 * time + 6 * time * time)
+        tick = min(recording.frames - 1, int((start + begin) * recording.rate))
+        for actor, sample in enumerate(recording.frame(tick)):
+            if sample[0] == UNKNOWN or sample[2] == UNKNOWN:
+                continue
+            point = project(sample, focus, blend, width, height, height * 0.105)
+            yield from track(actor, sample, point, begin, end, width, height, focused)
+        progress = box(width * 0.05, height * 0.86, width * 0.90 * (frame + 1) / total, height * 0.005, "57E2C4")
+        yield event(begin, end, 4, progress)
+        caption = f"SOURCE FRAME {tick:05}   /   {recording.rate} Hz"
+        yield event(begin, end, 4, label(width * 0.05, height * 0.89, height * 0.021, "BDD5D7", caption))
 
 
 def encode(stage, work, w, h, n):
@@ -194,16 +189,17 @@ def export(path, expected, target, height, seconds):
     ):
         raise ValueError("new 1080p/4K MP4 and 0.25–30 seconds required")
     w = height * 16 // 9
-    with Replay(path, expected) as r:
-        stats = analyse(r)
-        if r.frames / r.rate < seconds:
-            raise ValueError("requested length exceeds observed recording")
-        start, pick = shot(stats, r.rate, r.frames, seconds)
-        ass = drawing(r, stats, start, pick, seconds, w, height)
-        source = r.source
-    with tempfile.TemporaryDirectory(dir=dst.parent) as work:
-        work = Path(work)
-        (work / "scene.ass").write_text(ass, encoding="utf-8")
+    with tempfile.TemporaryDirectory(dir=dst.parent) as folder:
+        work = Path(folder)
+        with Replay(path, expected) as recording:
+            stats = analyse(recording)
+            if recording.frames / recording.rate < seconds:
+                raise ValueError("requested length exceeds observed recording")
+            start, pick = shot(stats, recording.rate, recording.frames, seconds)
+            source = recording.source
+            # Keep only the current target frame's vector commands before the encoder starts.
+            with (work / "scene.ass").open("w", encoding="utf-8") as script:
+                script.writelines(scene_commands(recording, start, pick, seconds, w, height))
         stage = work / "film.mp4"
         encode(stage, work, w, height, round(seconds * 60))
         os.link(stage, dst)

@@ -6,6 +6,7 @@
 
 from collections import OrderedDict
 import hashlib
+import os
 from pathlib import Path
 import struct
 import zlib
@@ -92,17 +93,19 @@ class Replay:
         if (
             self.path.is_symlink()
             or not self.path.is_file()
-            or not 60 <= self.path.stat().st_size <= 129 * 1024**2
         ):
             raise ValueError("selected bounded KD2P18 file required")
         self.file = self.path.open("rb")
         self.cache = OrderedDict()
         try:
+            self.size = os.fstat(self.file.fileno()).st_size
+            if not 60 <= self.size <= 129 * 1024**2:
+                raise ValueError("selected bounded KD2P18 file required")
             self.sha = hashlib.file_digest(self.file, "sha256").hexdigest()
             if self.sha != expected:
                 raise ValueError("replay SHA-256 differs")
             self.file.seek(0)
-            self._index(self.path.stat().st_size)
+            self._index(self.size)
         except BaseException:
             self.file.close()
             raise
@@ -187,7 +190,7 @@ class Replay:
             "channels": list(NAMES),
             "duration_ms": self.frames * 1000 / self.rate,
             "sha256": self.sha,
-            "bytes": self.path.stat().st_size,
+            "bytes": self.size,
         }
 
     def close(self):

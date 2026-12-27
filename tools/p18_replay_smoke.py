@@ -148,6 +148,28 @@ def public_replay_list(database):
     assert json.loads(process.stdout) == lib.catalogue(database)
 
 
+def selected_file_metadata(folder):
+    """A second ordinary writer must not make the open report mix two file sizes."""
+    source = folder / "eight.kd2"
+    chosen = folder / "opened-selection.kd2"
+    with source.open("rb") as original, chosen.open("xb") as copied:
+        copied.write(original.read())
+    expected = digest(chosen)
+    with Replay(chosen, expected) as session:
+        before = session.metadata()
+        with chosen.open("ab") as other:
+            other.write(b"another writer started saving")
+        after = session.metadata()
+        assert after == before and after["bytes"] < chosen.stat().st_size
+        assert session.frame(0) and after["sha256"] == expected
+    try:
+        with Replay(chosen, expected):
+            raise AssertionError("a different reopened selection accepted the older digest")
+    except ValueError as changed:
+        assert "SHA-256 differs" in str(changed)
+    return {"verified_bytes": before["bytes"], "later_path_bytes": chosen.stat().st_size}
+
+
 def history(folder):
     d = folder / "history.sqlite"
     lib.init(d)
@@ -193,6 +215,7 @@ if __name__ == "__main__":
         "controlled_four_track": fixture(a.folder),
         "actual_dojo_owner": dojo(a.folder),
         "private_history": history(a.folder),
+        "opened_selection": selected_file_metadata(a.folder),
         "production_raid_or_arena_recorded": False,
     }
     data["reader_library_smoke_seconds"] = round(perf_counter() - start, 3)

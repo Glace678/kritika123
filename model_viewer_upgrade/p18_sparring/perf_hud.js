@@ -88,6 +88,7 @@ export class FrameGraph {
   restore() {
     this.drawn = -1;
     this.context.strokeStyle = "#80d9bd";
+    this.context.globalCompositeOperation = "copy";
   }
   draw(history) {
     const g = this.context;
@@ -109,7 +110,10 @@ export class FrameGraph {
       return;
     }
     this.drawn = count;
-    g.clearRect(0, 0, 120, 20);
+    if (count < 2) {
+      g.clearRect(0, 0, 120, 20);
+      return;
+    }
     const path = new Path2D();
     if (count) {
       path.moveTo(0, this.heights[0]);
