@@ -10,7 +10,7 @@ import tempfile
 
 TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 sys.path.insert(0, str(TOOLS))
-from compile_sbf4 import compile_xml_bytes
+from compile_sbf4 import compile_job, compile_xml_bytes
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes, verify_tree
 
 ACTION = b"""<allm><Action type="Apple::Sdb::ActionInfo::State">
@@ -87,9 +87,39 @@ def check_batch(work: Path):
     assert full_cli(source, output).returncode == 1
 
 
+def pair_document(kind, value):
+    return (f'<allm><Owner type="pair"><key type="{kind}" value="{value}"/>'
+            '<value type="wstring" value="fixture"/></Owner></allm>').encode("utf-8")
+
+
+def check_declared_pair_numbers(root):
+    from collections import Counter
+
+    cases = [("int", "2e+1", "20"), ("int32", ".0", "0"), ("int", "10.f", "10"),
+             ("uint32", "8U", "8"), ("uint32", "10.E+2", "1000"), ("uint32", "0u", "0")]
+    for kind, text, number in cases:
+        sample = pair_document(kind, text)
+        binary = compile_xml_bytes(sample)
+        assert binary == compile_xml_bytes(pair_document(kind, number)), (kind, text)
+        review = Counter()
+        verify_bytes(sample, binary, is_action=False, source_review=review)
+        assert not review
+    for symbol in ("Belt.Link.HIGH", "Rune_1e3", "ITEM_2U", "0hero"):
+        actual = compile_xml_bytes(pair_document("int", symbol))
+        assert actual == compile_xml_bytes(pair_document("wstring", symbol))
+    source = root / "pair.xml"
+    target = root / "pair.bin"
+    for kind, text in (("int", "2e-1"), ("uint32", "4294967296U"), ("int32", "9e32")):
+        source.write_bytes(pair_document(kind, text))
+        assert compile_job((source, target))["status"] == "failed"
+        assert not target.exists()
+    print("Declared integer pairs: six exact wire values, four symbolic labels and three refused values")
+
+
 if __name__ == "__main__":
     check_corruption()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:
         check_batch(Path(temporary))
+        check_declared_pair_numbers(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")

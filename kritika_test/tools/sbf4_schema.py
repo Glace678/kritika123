@@ -11,7 +11,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
-from sbf4_decimal import InvalidVectorSpelling, unsigned_decimal_text
+from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
 from sbf4_source_types import restore_declared_peers
 
 SBF4_MAGIC = 0x000FE126
@@ -367,7 +367,14 @@ def leaf_kind(label: str, declared: str, value: str, scope: Context) -> str:
 
 def pair_number_kind(declared: str, value: str) -> str:
     number = STRIP_NUMERIC.sub("", value)
-    return "wstring" if number and not PAIR_NUMERIC.fullmatch(number) else declared
+    if not number or PAIR_NUMERIC.fullmatch(number):
+        return declared
+    # A declared integer keeps the same unambiguous grammar inside a pair as in a scalar.
+    if INTEGRAL_POINT.fullmatch(number) or EXACT_EXPONENT.fullmatch(number):
+        return declared
+    if declared in UINT_TYPES and unsigned_decimal_text(number) != number:
+        return declared
+    return "wstring"
 
 
 def bool_field_type(kind: str, value: str) -> str:
