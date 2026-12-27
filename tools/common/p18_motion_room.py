@@ -13,14 +13,17 @@ D = C.c_double
 MODE = {"walk": 1, "combat": 2, "unknown": 0}
 
 
-def view(clip, i):
+def local_heels(clip, i):
     p = clip.pose[i]
     f = p[6:8]
     axes = np.array([f, (-f[1], f[0])])
-    feet = (p[2:6].reshape(2, 2) - p[:2]) @ axes.T
+    return (p[2:6].reshape(2, 2) - p[:2]) @ axes.T
+
+
+def view(clip, i):
     return dict(
         frame=int(clip.frames[i]),
-        heels=feet.tolist(),
+        heels=local_heels(clip, i).tolist(),
         path=clip.feature[i, :6].reshape(3, 2).tolist(),
     )
 
@@ -32,9 +35,7 @@ def foot_derivatives(clip, i):
         or int(clip.frames[i + 1]) - int(clip.frames[i - 1]) != 2
     ):
         return None
-    prev, now, nxt = [
-        np.array(view(clip, k)["heels"]).ravel() for k in (i - 1, i, i + 1)
-    ]
+    prev, now, nxt = (local_heels(clip, k).ravel() for k in (i - 1, i, i + 1))
     rate = clip.report["rate_hz"]
     return np.array((now, 0.5 * (nxt - prev) * rate, (nxt + prev - 2 * now) * rate**2))
 
@@ -44,12 +45,13 @@ def curves(lib, old, new):
         return {"state": "defer-boundary"}
     offsets = old - new
     for t in (0.22, 0.2, 0.18, 0.16, 0.14, 0.12, 0.10, 0.08):
-        polynomials = [(D * 6)() for _ in range(4)]
-        codes = [
-            lib.p18_mm_curve(*values, t, coeff)
-            for values, coeff in zip(offsets.T, polynomials, strict=True)
-        ]
-        if all(x == 1 for x in codes):
+        polynomials = []
+        for values in offsets.T:
+            coeff = (D * 6)()
+            if lib.p18_mm_curve(*values, t, coeff) != 1:
+                break
+            polynomials.append(coeff)
+        else:
             return {
                 "state": "C2",
                 "seconds": t,

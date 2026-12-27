@@ -37,7 +37,7 @@ let revision = 0;
 async function request(key) {
   const r = await fetch(key);
   if (!r.ok) {
-    throw Error("未绑定两段已核准的本地步态");
+    throw Error(`无法读取所选步态（HTTP ${r.status}）`);
   }
   return r.json();
 }
@@ -72,8 +72,10 @@ async function draw() {
       cue = `候选源帧 ${d.match.frame} · 代价 ${d.match.cost.toFixed(3)} · ${d.transition.state}`;
     }
     one("status").textContent = `观测源帧 ${d.observed.frame}｜${cue}`;
-  } catch (e) {
-    one("status").textContent = e.message;
+  } catch (error) {
+    if (seq === revision) {
+      one("status").textContent = error.message;
+    }
   }
 }
 async function start() {
