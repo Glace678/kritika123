@@ -29,17 +29,25 @@ async function takeTemporalPhoto() {
     }
     const bytes = unpack(data.image);
     const image = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
-    if (state.motion !== motion) {
+    try {
+      if (state.motion !== motion) {
+        return;
+      }
+      const canvas = byId('temporal-picture');
+      const context = canvas.getContext('2d');
+      if (!context) {
+        throw Error('无法建立时序照片画布。');
+      }
+      context.drawImage(image, 0, 0);
+      canvas.hidden = false;
+      report.value = data.mode + ' · 历史像素 ' + data.historyPixels;
+    } finally {
       image.close();
-      return;
     }
-    const canvas = byId('temporal-picture');
-    canvas.getContext('2d').drawImage(image, 0, 0);
-    image.close();
-    canvas.hidden = false;
-    report.value = data.mode + ' · 历史像素 ' + data.historyPixels;
   } catch (error) {
-    report.value = error.message;
+    if (state.motion === motion) {
+      report.value = error.message;
+    }
   } finally {
     button.disabled = false;
   }
@@ -235,13 +243,19 @@ async function choosePhotoAction(event) {
       motionAccepted(data);
     }
   } catch (error) {
-    if (generation === state.generation) {
-      releasedMotion(error, selected.token);
-      setFaceForPose(null, '所选动作未通过脸部材质核验。');
-      photoMotions.delete(action);
-      updatePhotoActions();
-      byId('photo-action-report').value = error.message;
+    if (generation !== state.generation) {
+      return;
     }
+    if (error.motionGone) {
+      releasedMotion(error, selected.token);
+      photoMotions.delete(action);
+    }
+    setFaceForPose(null, '所选动作尚未载入，未复用上一帧的脸部材质。');
+    updatePhotoActions();
+    if (!error.motionGone) {
+      byId('photo-action').value = '';
+    }
+    byId('photo-action-report').value = error.message;
   }
 }
 

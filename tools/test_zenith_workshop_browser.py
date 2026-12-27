@@ -27,6 +27,14 @@ def own_lod_motion():
     points, faces, uv = sphere(5, 8, irregular=.9, azimuth_bias=.83)
     points *= [.76, 1.4, .53]
     points[2, 1] += .15
+    # Angle the coarse, closed shape between rings so the old LOD crop differs by a visible pixel.
+    pitch = np.deg2rad(18.)
+    roll = np.deg2rad(22.5)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cr, sr = np.cos(roll), np.sin(roll)
+    turn_x = np.array([[1., 0., 0.], [0., cp, -sp], [0., sp, cp]])
+    turn_z = np.array([[cr, -sr, 0.], [sr, cr, 0.], [0., 0., 1.]])
+    points = points @ (turn_z @ turn_x).T
     normals = points / np.linalg.norm(points, axis=1)[:, None]
     weights = np.repeat([[.4, .6]], len(points), axis=0)
     material = np.zeros(len(faces), dtype=np.int64)
@@ -237,18 +245,107 @@ MESHLET_CHECK = """async () => {
 }"""
 
 
+def photo_lifecycle(browser, base):
+    import json
+
+    context, page = page_for(browser, base)
+    try:
+        page.goto(base + "/zenith", wait_until="domcontentloaded")
+        result = page.evaluate(PHOTO_LIFECYCLE)
+        print("PHOTO_LIFECYCLE", json.dumps(result, sort_keys=True), flush=True)
+        assert result["pending_keeps_new_notice"], "a previous frame replaced the current notice"
+        assert result["closed_after_draw_failure"] == 1, "decoded frame survived failed drawing"
+        assert result["bitmap_wrong_size"] == 0, "the fixture did not decode a real PNG"
+        assert result["kept_after_temporary"] and result["retry_selectable"], "a transient error unbound the action"
+        assert result["removed_on_gone"], "released local motion remained bound"
+        assert result["temporal_button_enabled"], "the photo control remained blocked"
+    finally:
+        context.close()
+
+
+PHOTO_LIFECYCLE = """async () => {
+  const {takeTemporalPhoto, choosePhotoAction, updatePhotoActions} = await import('/zenith-view-photo.js');
+  const {state, viewSession, photoMotions} = await import('/zenith-view-session.js');
+  const dom = id => document.getElementById(id);
+  const report = dom('temporal-report'), picture = dom('temporal-picture');
+  const originalFetch = globalThis.fetch, getContext = picture.getContext;
+  const savedClose = ImageBitmap.prototype.close;
+  const canvas = document.createElement('canvas');
+  canvas.width = 2; canvas.height = 2;
+  const image = canvas.toDataURL('image/png').split(',')[1];
+  let resolveOld, mode = 'pending', closed = 0, wrongSize = 0;
+  const json = (data, status=200) => Response.json(data, {status});
+  const first = {token: 'self-owned-previous', frame: 0, faceOnly: true};
+  const next = {token: 'self-owned-current', frame: 1, faceOnly: true};
+  globalThis.fetch = (url, ...options) => {
+    const path = new URL(url, location.href).pathname;
+    if (path.startsWith('/zenith/temporal-photo/self-owned-')) {
+      if (mode === 'pending') return new Promise(resolve => resolveOld = resolve);
+      return Promise.resolve(json({image, mode: 'owned', historyPixels: 4}));
+    }
+    if (path.startsWith('/zenith/pose/self-owned-action/')) {
+      if (mode === 'gone') return Promise.resolve(json({code:'motion-gone', error:'released'},404));
+      return Promise.resolve(json({error:'still restarting'},503));
+    }
+    return originalFetch.call(globalThis, url, ...options);
+  };
+  try {
+    state.motion = first;
+    const pending = takeTemporalPhoto();
+    if (!resolveOld) throw Error('the previous photo did not enter its request');
+    state.motion = next;
+    report.value = 'notice from current owned pose';
+    resolveOld(json({error:'older request failed'},503));
+    await pending;
+    const kept = report.value === 'notice from current owned pose';
+    mode = 'draw-failure';
+    ImageBitmap.prototype.close = function() {
+      if (this.width !== 2 || this.height !== 2) wrongSize++;
+      closed++;
+      return savedClose.call(this);
+    };
+    picture.getContext = () => ({drawImage() { throw Error('controlled draw failure'); }});
+    await takeTemporalPhoto();
+    if (report.value !== 'controlled draw failure') throw Error('did not reach the draw failure');
+    const action = 'owned-retry';
+    state.motion = null;
+    viewSession.photoEntries = [{id: action, label: 'owned demo'}];
+    const attach = () => { photoMotions.set(action, {token: 'self-owned-action', frame: 0, method: 'lbs'});
+                          updatePhotoActions(); dom('photo-action').value = action; };
+    mode = 'temporary'; attach();
+    await choosePhotoAction({target: dom('photo-action')});
+    const keptAction = photoMotions.has(action);
+    const canRetry = !dom('photo-action').disabled && dom('photo-action').value === '';
+    mode = 'gone'; attach();
+    await choosePhotoAction({target: dom('photo-action')});
+    return {pending_keeps_new_notice:kept,closed_after_draw_failure:closed,bitmap_wrong_size:wrongSize,
+            kept_after_temporary:keptAction,retry_selectable:canRetry,removed_on_gone:!photoMotions.has(action),
+            temporal_button_enabled:!dom('temporal-take').disabled};
+  } finally {
+    globalThis.fetch = originalFetch;
+    ImageBitmap.prototype.close = savedClose;
+    picture.getContext = getContext;
+  }
+}"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", type=Path, required=True, help="Existing verified local Chromium executable")
     parser.add_argument("--work", type=Path, required=True, help="Existing scratch directory")
     parser.add_argument("--meshlet-only", action="store_true", help="Only real-browser authored-mesh visibility")
+    parser.add_argument("--photo-lifecycle-only", action="store_true", help="Only real-browser local capture and retry status")
+    parser.add_argument("--save-photos", type=Path,
+                        help="Save the four verified exports in a new directory instead of deleting them")
     args = parser.parse_args()
+    if args.save_photos and (args.photo_lifecycle_only or args.meshlet_only):
+        parser.error("--save-photos requires the full export test")
     try:
         from playwright.sync_api import sync_playwright
     except ModuleNotFoundError:
         parser.error("Optional browser witness requires the separately installed Playwright package")
     motion = own_lod_motion()
-    if not args.meshlet_only:
+    if not (args.meshlet_only or args.photo_lifecycle_only):
         refined, _ = refine(motion.source)
         shift = framing_witness(motion, refined)
     switches = ["--disable-background-networking", "--disable-component-update"]
@@ -257,10 +354,18 @@ def main():
             browser = suite.chromium.launch(executable_path=str(args.chromium.resolve()), headless=True,
                                             chromium_sandbox=True, args=switches)
             try:
+                if not args.meshlet_only:
+                    photo_lifecycle(browser, base)
+                if args.photo_lifecycle_only:
+                    return
                 meshlet_witness(browser, base)
                 if args.meshlet_only:
                     return
-                photos = witness(browser, base, Path(folder), motion, refined)
+                destination = Path(folder)
+                if args.save_photos:
+                    destination = args.save_photos
+                    destination.mkdir(exist_ok=False)
+                photos = witness(browser, base, destination, motion, refined)
                 print(f"Browser {browser.version}: {len(photos)} distinct selected LOD/frame/skinning PNGs")
                 print(f"Previous 640×360 projection shifted by {shift:.3f} px; original framing matches oracle")
                 print("Ordered SHA-256:", " ".join(photos))
