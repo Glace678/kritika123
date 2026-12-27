@@ -22,17 +22,25 @@ async function get(url) {
   }
   return r.json();
 }
-async function block(i) {
-  if (!blocks.has(i)) {
-    blocks.set(i, get("block/" + i));
+function block(i) {
+  let request = blocks.get(i);
+  if (request) {
+    // A scrub back to a live block makes it the newest of the three retained segments.
+    blocks.delete(i);
+  } else {
+    request = get("block/" + i).catch((failure) => {
+      // An evicted request may finish after another request for this same block.
+      if (blocks.get(i) === request) {
+        blocks.delete(i);
+      }
+      throw failure;
+    });
   }
+  blocks.set(i, request);
   if (blocks.size > 3) {
-    const first = blocks.keys().next().value;
-    if (first !== i) {
-      blocks.delete(first);
-    }
+    blocks.delete(blocks.keys().next().value);
   }
-  return blocks.get(i);
+  return request;
 }
 function format(ms) {
   return (
@@ -47,11 +55,20 @@ async function show(n) {
   const gen = ++nonce;
   const fixed = Math.max(0, Math.min(meta.frames - 1, Math.round(n)));
   tick = fixed;
-  const span = meta.rate_hz * 5,
+  const span = meta.rate_hz * 5;
+  let data;
+  try {
     data = await block(Math.floor(fixed / span));
+  } catch (failure) {
+    if (gen === nonce) {
+      throw failure;
+    }
+    return;
+  }
   if (gen !== nonce) {
     return;
   }
+  $("status").textContent = "";
   const rows = data[fixed % span],
     mode = $("mode").value,
     selected = Number($("track").value);
