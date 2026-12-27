@@ -229,6 +229,10 @@ class PerformanceHud {
         signal: request.signal,
       });
       httpOk = r.ok;
+      if (!httpOk) {
+        // The status is final; release its unobserved body before allowing the next probe.
+        request.abort();
+      }
       const reply = httpOk ? await r.json() : null;
       const t3 = performance.now();
       if (request !== this.activeProbe || document.hidden) {

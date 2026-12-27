@@ -243,7 +243,7 @@ async function checkVisibilityAndReport() {
   assert.equal(notice.textContent, "operator notice", "unrelated status remains visible");
 }
 await checkVisibilityAndReport();
-await checkReportCases(visibleHudFixture);
+await checkReportCases(visibleHudFixture, nativeFetch);
 
 console.log("paused/hidden guard, next visible guard, single in-flight report and fresh report pass");
 
