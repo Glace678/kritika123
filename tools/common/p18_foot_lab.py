@@ -1,4 +1,5 @@
-"""非战斗公开 TRC 的实测表面标记→自有三角坡面/台阶→双骨显示骨架。不把标记当解剖关节或力板。"""
+"""【模块职责】用公开 TRC 表面标记驱动自有坡面、台阶上的双骨显示骨架。
+【上游与边界】保存左右腿标记原顺序；未实测的关节中心与地面反力不能当作输入。"""
 
 import ctypes as C
 import math
@@ -123,16 +124,17 @@ def appearance(lib, rows, rate):
     return out
 
 
+def leg_markers(names, side):
+    return [names.index(f"{side}.{marker}") for marker in ("ASIS", "Knee", "Ankle", "Heel")]
+
+
 class FootLab:
     def __init__(self, libpath, lsha, trc, tsha):
         self.lib = bind(libpath, lsha)
         names, frames, t, rate, pos = raw_trc(Path(trc), tsha)
         self.rate = rate
         self.sha = tsha
-        indices = [
-            [names.index(side + "." + m) for m in ("ASIS", "Knee", "Ankle", "Heel")]
-            for side in ("L", "R")
-        ]
+        indices = [leg_markers(names, "L"), leg_markers(names, "R")]
         tracks = pos[:, indices, :]
         present = np.isfinite(tracks).all(axis=(1, 2, 3))
         self.rows = np.flatnonzero(present)

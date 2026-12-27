@@ -1,13 +1,13 @@
-"""原创双孔展板、非凸侧口与可分离多岛。尺寸为任意展示单位，不需磁盘素材。"""
+"""【模块职责】生成原创双孔展板、非凸侧口与可分离多岛，不读取磁盘素材。
+【数据约定】几何以展示单位计，按横坐标再按纵坐标依次生成保留的方块。"""
+
+from itertools import product
+
+CUTOUTS = frozenset({(2, 2), (4, 2), (0, 0), (0, 1)})
 
 
 def cells():
-    return [
-        (x, y)
-        for x in range(7)
-        for y in range(5)
-        if (x, y) not in {(2, 2), (4, 2), (0, 0), (0, 1)}
-    ]
+    return [cell for cell in product(range(7), range(5)) if cell not in CUTOUTS]
 
 
 def tile(parts=None, shift=0.0, zmin=-1.0, zmax=1.0):

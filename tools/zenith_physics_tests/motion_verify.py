@@ -75,6 +75,34 @@ def display_run(output, script, name, options):
     return dict(arrays=arrays, report=report)
 
 
+def raster_release(output):
+    from unittest.mock import patch
+    sys.path.insert(0, str(ROOT / "vfx_engine_next"))
+    import curl_trails
+
+    captured = []
+    original = Path.open
+
+    def observe(path, *args, **kwargs):
+        stream = original(path, *args, **kwargs)
+        if path.name == "positions.xyz32" and args == ("wb",):
+            captured.append(stream)
+        return stream
+
+    with patch.object(Path, "open", observe), patch.object(
+        curl_trails.Particles, "advance", side_effect=ArithmeticError("owned simulation stopped")
+    ):
+        try:
+            curl_trails.run(output, 1, 613, motion=False, raster=True)
+        except ArithmeticError as cause:
+            require(str(cause) == "owned simulation stopped", "unexpected simulation error")
+            require(len(captured) == 1 and captured[0].closed,
+                    "failed raster simulation still owns its output handle")
+        else:
+            raise AssertionError("the simulated particle failure did not interrupt the real writer")
+    print("RASTER_CLOSED original error retained; native output handle released")
+
+
 def display(output, library, baseline):
     script = ROOT / "vfx_engine_next/curl_trails.py"
     default = display_run(output, script, "default", [])
@@ -117,6 +145,7 @@ def verify(output, pack, baseline):
             max_axial_deg=max(row["maximum_axial_twist_deg"] for row in rows),
             max_key_error=max(row["keyframe_error"] for row in rows), scope="two_wrists_and_head",
         )
+    raster_release(output / "interrupted-raster")
     display(output, library, baseline)
     files = ["display", "motion", "timings"] + (["markers"] if pack else [])
     result["evidence"] = {key: sha(output / (key + ".json")) for key in files}
@@ -131,9 +160,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path)
     parser.add_argument("--bench", type=Path)
+    parser.add_argument("--raster-closure", type=Path)
     parser.add_argument("--rig-pack", type=Path)
     parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
+    if args.raster_closure:
+        raster_release(args.raster_closure)
+        return 0
     if args.bench:
         bench(args.bench)
         return 0

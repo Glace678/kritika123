@@ -5,6 +5,7 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】调整轨迹后同时检验原版默认输出，以及显式原生模式的双边顶点。
 """Offline CPU simulation, Y-depth / Z-up. Optional native CPU kernels; no client hook."""
 
+from contextlib import nullcontext
 from pathlib import Path
 import argparse
 import hashlib
@@ -181,6 +182,26 @@ def display(out, seed, sim, vertices, faces, ground):
     )
 
 
+def simulate_frames(sim, seconds, motion, raster_output):
+    checkpoints = {}
+    clouds = []
+    capture = motion or raster_output is not None
+    if raster_output is not None:
+        raster_output.write(np.asarray([sim.n, seconds * 60], dtype="<u4").tobytes())
+    for tick in range((seconds + 1) * HZ):
+        sim.advance(tick)
+        if tick % HZ == HZ - 1:
+            checkpoints[str(tick + 1)] = hashlib.sha256(sim.pos.astype("<f8").tobytes()).hexdigest()
+        # The first simulated second warms the field. Export only the existing 60 Hz sample boundaries.
+        if not capture or tick < HZ or (tick + 1) * 60 // HZ <= tick * 60 // HZ:
+            continue
+        if motion:
+            clouds.append(sim.pos[::3].astype("<f4"))
+        if raster_output is not None:
+            raster_output.write(sim.pos.astype("<f4").tobytes())
+    return checkpoints, clouds
+
+
 def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz=240, ground=None):
     out.mkdir(exist_ok=True, parents=True)
     sim = Particles(seed, ground=ground)
@@ -192,25 +213,9 @@ def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz
     w = np.linalg.norm(np.diff(vertices, axis=1), axis=-1)
     if w.min() <= 0 or not np.isfinite(vertices).all():
         raise ArithmeticError("singular ribbon")
-    checkpoints = {}
-    clouds = []
-    raw = None
-    if raster:
-        raw = (out / "positions.xyz32").open("wb")
-        raw.write(np.asarray([sim.n, seconds * 60], dtype="<u4").tobytes())
-    for tick in range((seconds + 1) * HZ):
-        sim.advance(tick)
-        if tick % HZ == HZ - 1:
-            checkpoints[str(tick + 1)] = hashlib.sha256(sim.pos.astype("<f8").tobytes()).hexdigest()
-        if (motion or raster) and tick >= HZ:
-            # A uniformly decimated position buffer for a 60 Hz offline projection.
-            if (tick + 1) * 60 // HZ > tick * 60 // HZ:
-                if motion:
-                    clouds.append(sim.pos[::3].astype("<f4"))
-                if raw:
-                    raw.write(sim.pos.astype("<f4").tobytes())
-    if raw:
-        raw.close()
+    output = (out / "positions.xyz32").open("wb") if raster else nullcontext(None)
+    with output as raster_output:
+        checkpoints, clouds = simulate_frames(sim, seconds, motion, raster_output)
     if not np.isfinite(sim.pos).all():
         raise ArithmeticError("non-finite particles")
     if clouds:

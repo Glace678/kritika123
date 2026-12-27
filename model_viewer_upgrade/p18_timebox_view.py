@@ -1,4 +1,5 @@
-"""回环专用练习时间轴。不接受任何目录、账户、DLL、录像或快照上传；展示选配原始 TRC 仅从本机参数绑定。"""
+"""【模块职责】向回环练习室返回时间轴和可选的足底姿势样本。
+【数据约定】原始 TRC 只由机主本地参数绑定；不接收目录、账户、DLL、录像或快照上传。"""
 
 import json, os, re
 from pathlib import Path
@@ -71,12 +72,15 @@ def get(h):
     try:
         if key == "state" and clock:
             answer(h, clock.call("view"))
-        elif key == "rig-meta" and rig:
+            return True
+        if key == "rig-meta" and rig:
             answer(h, rig.metadata())
-        elif rig and (m := RIG.fullmatch(key)):
-            answer(h, rig.sample(int(m[2]), m[1]))
-        else:
-            h.send_error(404, "unbound feature or unknown route")
+            return True
+        match = RIG.fullmatch(key) if rig else None
+        if match:
+            answer(h, rig.sample(int(match[2]), match[1]))
+            return True
+        h.send_error(404, "unbound feature or unknown route")
     except (OSError, RuntimeError, ValueError):
         answer(h, {"error": "requested practice sample unavailable"}, 422)
     return True
