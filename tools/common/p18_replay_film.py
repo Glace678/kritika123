@@ -102,8 +102,9 @@ def base(w, h, source, frames):
 def project(a, center, u, w, h, scale):
     yaw = -0.28 + 0.56 * u
     x = (a[0] - center[0]) / 1000
-    z = (a[2] - center[1]) / 1000
-    height = 0 if a[1] == UNKNOWN else a[1] / 1000
+    z = (a[2] - center[2]) / 1000
+    # Elevation is relative to the observed focus, not the map origin. Unknown relief stays flat.
+    height = 0 if UNKNOWN in (a[1], center[1]) else (a[1] - center[1]) / 1000
     dx = x * cos(yaw) - z * sin(yaw)
     dz = x * sin(yaw) + z * cos(yaw)
     return w * 0.5 + dx * scale, h * 0.53 + dz * scale * 0.58 - height * scale * 0.24
@@ -123,10 +124,10 @@ def track(i, row, xy, start, end, w, h, focus):
 def observed_focus(samples, selected):
     row = samples[selected]
     if row[0] != UNKNOWN and row[2] != UNKNOWN:
-        return row[0], row[2]
+        return row[:3]
     for row in samples:
         if row[0] != UNKNOWN and row[2] != UNKNOWN:
-            return row[0], row[2]
+            return row[:3]
     return None
 
 

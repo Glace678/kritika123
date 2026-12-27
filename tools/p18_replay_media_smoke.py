@@ -235,13 +235,13 @@ def browser(args, path, sha):
             b.close()
 
 
-def alternating_actor_clock(folder):
+def alternating_actor_clock(folder, floor=0):
     """Independently decode every H.264 picture, not just the first/last caption time."""
     def sample(tick):
-        return ((4000 * (tick % 2), 0, 0, 0, 0, 100, 0, 0, 0, 0, 0),)
+        return ((4000 * (tick % 2), floor, 0, 0, 0, 100, 0, 0, 0, 0, 0),)
 
     size = (320, 180)
-    work = folder / "actor-clock"
+    work = folder / ("actor-clock" if not floor else f"actor-clock-floor-{floor}")
     work.mkdir()
     recording = SimpleNamespace(source="controlled_fixture", rate=60, frames=60, frame=sample)
     scene = scene_commands(recording, 0, {"tick": 0, "track": 0}, 1, *size)
@@ -349,6 +349,7 @@ if __name__ == "__main__":
         "export": make,
         "independent_decode": meta,
         "every_picture_clock": alternating_actor_clock(a.output),
+        "elevated_floor_all_pictures": alternating_actor_clock(a.output, 187000),
         "browser": browser(a, a.file.resolve(), sha),
         "total_media_browser_seconds": round(perf_counter() - t, 4),
     }

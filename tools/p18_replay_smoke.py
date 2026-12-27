@@ -17,7 +17,7 @@ from time import perf_counter
 from types import SimpleNamespace
 import re
 from common.p18_replay_director import analyse
-from common.p18_replay_film import scene_commands
+from common.p18_replay_film import project, scene_commands
 from common.p18_replay_reader import Replay, digest, UNKNOWN
 from common import p18_replay_library as lib
 
@@ -188,6 +188,29 @@ def partial_camera():
     return result
 
 
+def translated_elevations():
+    """The same four-person encounter upstairs, downstairs and at map zero must frame identically."""
+    def actors(tick, offset):
+        return tuple((1000 * i, offset + i * 1250 + tick * 10, -500 * i,
+                      0, 0, 100, 0, 0, 0, 0, 0) for i in range(4))
+
+    def render(offset):
+        rec = SimpleNamespace(frames=30, rate=30, source="controlled_fixture", frame=lambda t: actors(t, offset))
+        return tuple(scene_commands(rec, 0, {"tick": 15, "track": 2}, 1, 320, 180))
+
+    center = render(0)
+    for floor in (-78000, 187000):
+        assert render(floor) == center, "the same combat moved off screen on an elevated floor"
+    # Keep genuine relative height when both observations exist; don't invent a floor when either is unknown.
+    origin = (2000, 187000, -1000)
+    upper = project((2000, 188000, -1000), origin, 0, 320, 180, 20)
+    level = project(origin, origin, 0, 320, 180, 20)
+    assert upper[0] == level[0] and abs(level[1] - upper[1] - 4.8) < 1e-8
+    assert project((2000, UNKNOWN, -1000), origin, 0, 320, 180, 20) == level
+    assert project(origin, (2000, UNKNOWN, -1000), 0, 320, 180, 20) == level
+    return {"checked_floor_offsets_milli": [-78000, 0, 187000], "tracks": 4, "pictures": 60}
+
+
 def film_clock():
     """Every native 60 Hz presentation must see this frame, never a rounded later caption."""
     rates = (15, 20, 24, 30, 45, 60, 90, 120)
@@ -292,6 +315,7 @@ if __name__ == "__main__":
         "partial_damage": partial_damage(),
         "unknown_focus": partial_camera(),
         "export_60hz_clock": film_clock(),
+        "observed_floor": translated_elevations(),
         "production_raid_or_arena_recorded": False,
     }
     data["reader_library_smoke_seconds"] = round(perf_counter() - start, 3)
