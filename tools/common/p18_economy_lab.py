@@ -251,10 +251,21 @@ def check_daily_book(row, yesterday, basket, basis):
         raise ValueError(f"第 {day} 日存储 CPI 与固定权重篮值不一致")
 
 
-def checked_coverage(days):
+def opening_prices(db):
+    """A product with no first-day fill carries the registered step-zero quote, not an arbitrary first price."""
+    prices = []
+    for level, grade in BASKET:
+        row = db.execute("SELECT common FROM native WHERE level=? AND grade=? AND step=0", (level, grade)).fetchone()
+        if row is None or not isinstance(row[0], (int, float)) or not math.isfinite(row[0]):
+            raise ValueError(f"经济账本缺少有效期初报价：{level}/{grade}")
+        prices.append(max(1, row[0]))  # Same minimum as the simulator's initial quote.
+    return tuple(prices)
+
+
+def checked_coverage(days, opening=None):
     """Verify the published daily aggregates, not an invented per-actor history or a market-price target."""
     basis = basket_cost(recorded_prices(days[0]))
-    previous = None
+    previous = opening
     yesterday = days[0]["opening"]
     fully_observed = no_trade = 0
     for row in days:
@@ -269,7 +280,7 @@ def checked_coverage(days):
             "no_trade_days": no_trade}
 
 
-def confirmed_product_coverage(db, scenario, days):
+def confirmed_product_coverage(db, scenario, days, opening=None):
     """Only actual fills identify a product; an unchanged price is not a missing trade."""
     registered = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='daily_good'").fetchone()
     if not registered:
@@ -281,7 +292,7 @@ def confirmed_product_coverage(db, scenario, days):
         {"level": level, "grade": grade, "traded_days": 0, "units": 0, "turnover": 0}
         for level, grade in BASKET
     ]
-    previous = None
+    previous = opening
     for row in days:
         prices = recorded_prices(row)
         reconcile_products(entries, row, products, prices, previous)
@@ -329,11 +340,12 @@ def read_study(db, a):
         )
     ]
     horizon_basis = ledger_horizon(db, days)
+    opening = opening_prices(db)
     result = {
         "native": dict(row),
         "day_count_basis": horizon_basis,
-        "observed_price_coverage": checked_coverage(days),
-        "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days),
+        "observed_price_coverage": checked_coverage(days, opening),
+        "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days, opening),
         "scenario": a.scenario,
         "days": len(days),
         "cpi_low": min(x["cpi"] for x in days),

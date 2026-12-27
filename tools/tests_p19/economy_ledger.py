@@ -231,6 +231,39 @@ def check_carried_price_by_product(days):
         raise AssertionError(f"published an untraded price change at day {days}: {wrong['last']['cpi']}")
 
 
+def check_opening_product_price(days, damage=True):
+    from types import SimpleNamespace
+    from common.p18_economy_lab import view
+
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path, output = root / "authored.sqlite", root / "chart.html"
+        product_carry_fixture(path, days)
+        args = SimpleNamespace(database=path, level=70, grade="LEGENDARY", step=7,
+                               scenario="reference", rule_group=None, html=output)
+        with closing(sqlite3.connect(path)) as db, db:
+            if damage:
+                # The high item has no fill. Keeping the wrong price for the *entire* horizon and
+                # recomputing its base leaves all adjacent-day/turnover/CPI checks consistent.
+                db.execute("UPDATE daily SET price3=31 WHERE scenario='reference'")
+            else:
+                # A genuine opening fill is allowed to disagree with its static starting quote.
+                db.execute("UPDATE daily SET trades=3,turnover=61,carry=0,price3=31 WHERE scenario='reference'")
+                db.execute("UPDATE daily_good SET trades=1,turnover=31 WHERE good=2 AND scenario='reference'")
+        if not damage:
+            answer = view(args)
+            assert answer["observed_product_coverage"]["products"][2]["traded_days"] == days and output.is_file()
+            print(f"OPENING_TRADED {days}: real 31 bid, original 30, accepted")
+            return
+        try:
+            view(args)
+        except ValueError as refused:
+            assert "第 1 日" in str(refused) and "商品 2" in str(refused) and not output.exists()
+            print(f"OPENING_CARRY {days}: original 30, zero fills, all {days} rows at 31 refused, no chart")
+            return
+        raise AssertionError("published a wrong starting quote with zero recorded fills")
+
+
 def verify_single_study_revision():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -267,12 +300,17 @@ def verify_single_study_revision():
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] in ("--opening-carry", "--opening-fill"):
+        check_opening_product_price(int(sys.argv[2]), sys.argv[1] == "--opening-carry")
+        return
     if sys.argv[1:] == ["--product-carry"]:
         for days in (365, 730):
             check_carried_price_by_product(days)
         return
     verify_single_study_revision()
     for days in (365, 730):
+        check_opening_product_price(days)
+        check_opening_product_price(days, False)
         check_carried_price_by_product(days)
     check_price_carry()
     check_actual_product_receipts()
