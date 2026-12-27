@@ -4,7 +4,7 @@
 【修改指南】不能把购买、账户或原始网络资料塞进目录；导出以新文件和内部摘要验证。
 """
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -31,7 +31,7 @@ def init(path):
     with path.open("xb"):
         pass
     try:
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("PRAGMA application_id=" + str(APP))
             db.execute("PRAGMA user_version=1")
             db.execute("""CREATE TABLE p18_match_replays(
@@ -90,6 +90,8 @@ def pin(path, key, flag=True):
         )
         if row.rowcount != 1:
             raise ValueError("unknown local match")
+        if not flag:
+            trim_history(db)
         return {"match_id": key, "pinned": bool(flag)}
 
 
@@ -128,10 +130,14 @@ def store_in(db, key, replay, info, expected, finished_ms):
     with db.blobopen(TABLE, "kd2", row) as dest:
         if copy_checked(replay.file, dest, info["bytes"]) != expected:
             raise ValueError("replay changed during import")
-    removed = db.execute("""DELETE FROM p18_match_replays WHERE pinned=0 AND rowid IN(
-                    SELECT rowid FROM p18_match_replays WHERE pinned=0
-                    ORDER BY finished_ms DESC,match_id DESC LIMIT -1 OFFSET 50)""").rowcount
-    return {"match_id": key, "inserted": True, "expired_unpinned_rows": removed}
+    return {"match_id": key, "inserted": True, "expired_unpinned_rows": trim_history(db)}
+
+
+def trim_history(db):
+    """The unpinned window changes on import and on unpin, in the same transaction."""
+    return db.execute("""DELETE FROM p18_match_replays WHERE rowid IN(
+        SELECT rowid FROM p18_match_replays WHERE pinned=0
+        ORDER BY finished_ms DESC,match_id DESC LIMIT -1 OFFSET 50)""").rowcount
 
 
 def insert_row(db, k, o, stamp):
