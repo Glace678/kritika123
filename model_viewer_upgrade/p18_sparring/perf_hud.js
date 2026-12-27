@@ -196,9 +196,12 @@ class PerformanceHud {
     }
   }
   submit(state, requestedAt = performance.now()) {
-    if (this.pending !== null && this.level) {
+    const observation = this.guardObservation();
+    // A hidden or disabled queue still draws the latest state, but it is not a visible drop.
+    if (observation !== null && this.pending !== null && this.pendingObservation === observation) {
       this.m.replaced++;
     }
+    this.pendingObservation = observation;
     this.pending = state;
     this.pendingRequestedAt = requestedAt;
     if (!this.frameScheduled) {

@@ -124,7 +124,38 @@ async function checkUnconsumedErrorBody(createPane, nativeFetch) {
   }
 }
 
+function checkVisibleReplacements(createPane) {
+  const pane = createPane(), observed = [];
+  const submit = n => pane.submit({ marker: n });
+  pane.set(1);
+  submit(1);
+  submit(2);
+  observed.push(pane.m.replaced);
+  document.hidden = true;
+  pane.set(1);
+  submit(3);
+  submit(4);
+  observed.push(pane.m.replaced);
+  document.hidden = false;
+  pane.set(1);
+  submit(5);
+  observed.push(pane.m.replaced);
+  submit(6);
+  observed.push(pane.m.replaced);
+  pane.set(0);
+  submit(7);
+  pane.set(1);
+  submit(8);
+  observed.push(pane.m.replaced);
+  assert.equal(pane.pending.marker, 8, "coalescing always retains the newest game state");
+  pane.canvasFrame();
+  assert.equal(pane.m.drawn, 1);
+  assert.deepEqual(observed, [1, 1, 1, 2, 2], "only drops within one visible observation count");
+  pane.set(0);
+}
+
 export async function checkReportCases(createPane, nativeFetch) {
+  checkVisibleReplacements(createPane);
   await checkUnconsumedErrorBody(createPane, nativeFetch);
   await checkReportLessonOwnership(createPane);
   await checkLiveAndFrozen(createPane);
