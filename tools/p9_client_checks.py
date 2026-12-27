@@ -1,7 +1,6 @@
 """Offline asset contracts, rollback checks and plaintext synthetic GKPA fixture."""
 
 import argparse
-import json
 from pathlib import Path
 import shutil
 import struct

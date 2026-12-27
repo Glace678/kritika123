@@ -5,7 +5,7 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】改格式时运行本脚本 test 和 test_zenith_mips.py，核对 CPU 编码与独立解码。
 
 
-import argparse, hashlib, json, struct, os
+import argparse, hashlib, json, struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from p6_assets import js, digest, key

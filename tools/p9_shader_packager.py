@@ -4,8 +4,7 @@ import argparse
 import importlib.util
 from pathlib import Path
 import struct
-from p9_bundle import key, stage, digest
-from p6_assets import js
+from p9_bundle import key, stage
 
 spec = importlib.util.spec_from_file_location("gkpa", Path(__file__).with_name("inspect-alp-archive.py"))
 g = importlib.util.module_from_spec(spec)
