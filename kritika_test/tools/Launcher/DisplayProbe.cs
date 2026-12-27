@@ -186,6 +186,27 @@ internal static partial class P9Adapter
         }
         return Math.Max(30, Math.Min(displayHz, maxCap));
     }
+    internal static bool IsPotatoProfile(string profile)
+    {
+        return profile == "potato-512mb-720p-30fps";
+    }
+
+    internal static bool IsCoolProfile(string profile)
+    {
+        return profile != null && profile.IndexOf("-cool-", StringComparison.Ordinal) >= 0;
+    }
+
+    internal static bool IsHandheldEcoProfile(string profile)
+    {
+        return profile == "handheld-60hz-eco";
+    }
+
+    internal static bool PreferPowerSaving(string profile, bool onBattery)
+    {
+        return onBattery || IsCoolProfile(profile) || IsPotatoProfile(profile) ||
+               IsHandheldEcoProfile(profile);
+    }
+
     internal static void ResolveFrameTarget(string profile, int displayHz, bool battery, string explicitFps,
                                             bool matchMonitorHz, out int? targetFps, out int? physxHz)
     {
@@ -208,17 +229,14 @@ internal static partial class P9Adapter
         }
         else if (matchMonitorHz && displayHz >= 30 && profile != LaunchOptions.Existing)
         {
-            if (profile == "potato-512mb-720p-30fps")
+            if (IsPotatoProfile(profile))
             {
                 resolved = HarmonicDivisor(displayHz, 45);
             }
-
-            else if (battery || profile.IndexOf("-cool-", StringComparison.Ordinal) >= 0 ||
-                     profile == "handheld-60hz-eco")
+            else if (battery || IsCoolProfile(profile) || IsHandheldEcoProfile(profile))
             {
                 resolved = HarmonicDivisor(displayHz, 60);
             }
-
             else
             // Match active display's exact native refresh rate (60/75/90/120/144/165/180/240Hz): zero
             // wasted frames above Hz, full smoothness.
