@@ -108,17 +108,17 @@ def _ps_run(command: str, cwd: str | None = None, timeout: int = 120) -> dict:
         return {"exit_code": -1, "stdout": out, "stderr": f"Timed out after {timeout}s"}
 
 
-def _tool_read_file(args: dict) -> list[dict]:
+def _tool_read_file(args: dict) -> tuple[list[dict], bool]:
     p = Path(args["path"])
     if not p.is_file():
-        return [{"type": "text", "text": f"File not found: {p}"}]
+        return [{"type": "text", "text": f"File not found: {p}"}], True
     raw = p.read_bytes()
     text = raw.decode("utf-16", errors="replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", errors="replace")
     lines = text.splitlines()
     start = max(1, int(args.get("start_line") or 1))
     end = min(len(lines), int(args.get("end_line") or (start + 199)))
     body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
-    return [{"type": "text", "text": f"Lines {start}-{end} of {len(lines)}:\n{body}"}]
+    return [{"type": "text", "text": f"Lines {start}-{end} of {len(lines)}:\n{body}"}], False
 
 
 def _tool_write_file(args: dict) -> list[dict]:
@@ -130,20 +130,20 @@ def _tool_write_file(args: dict) -> list[dict]:
     return [{"type": "text", "text": f"OK wrote {len(args['content'])} chars to {p}"}]
 
 
-def _tool_list_dir(args: dict) -> list[dict]:
+def _tool_list_dir(args: dict) -> tuple[list[dict], bool]:
     p = Path(args["path"])
     if not p.is_dir():
-        return [{"type": "text", "text": f"Directory not found: {p}"}]
+        return [{"type": "text", "text": f"Directory not found: {p}"}], True
     limit = max(1, min(int(args.get("max_entries") or 100), 500))
     rows = []
     for entry in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:limit]:
         kind = "DIR " if entry.is_dir() else "FILE"
         size = 0 if entry.is_dir() else entry.stat().st_size
         rows.append(f"{kind} {size:>12d}  {entry.name}")
-    return [{"type": "text", "text": "\n".join(rows) or "(empty directory)"}]
+    return [{"type": "text", "text": "\n".join(rows) or "(empty directory)"}], False
 
 
-def _tool_screenshot(args: dict) -> list[dict]:
+def _tool_screenshot(args: dict) -> tuple[list[dict], bool]:
     save = Path(args.get("save_path") or (WORK_ROOT / f"shot_{int(time.time())}.png"))
     save.parent.mkdir(parents=True, exist_ok=True)
     title = (args.get("window_title") or "").replace("'", "''")
@@ -172,15 +172,15 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
 """
     res = _ps_run(ps, timeout=30)
     if res["exit_code"] != 0 or not save.is_file():
-        return [{"type": "text", "text": f"Screenshot failed: {res['stderr']}"}]
+        return [{"type": "text", "text": f"Screenshot failed: {res['stderr']}"}], True
     b64 = base64.b64encode(save.read_bytes()).decode("ascii")
     return [
         {"type": "text", "text": f"Saved {save} ({res['stdout'].strip()})"},
         {"type": "image", "data": b64, "mimeType": "image/png"},
-    ]
+    ], False
 
 
-def _tool_system_info() -> list[dict]:
+def _tool_system_info() -> tuple[list[dict], bool]:
     ps = r"""
 $os = (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, TotalVisibleMemorySize, FreePhysicalMemory)
 $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)
@@ -199,7 +199,7 @@ Write-Output "GAME_PROCS=$(if($procs){$procs}else{'NONE'})"
 """
     res = _ps_run(ps, timeout=25)
     text = res["stdout"].strip() or res["stderr"].strip()
-    return [{"type": "text", "text": f"Python={sys.version.split()[0]} Host={platform.node()}\n{text}"}]
+    return [{"type": "text", "text": f"Python={sys.version.split()[0]} Host={platform.node()}\n{text}"}], res["exit_code"] != 0
 
 
 def dispatch_tool(name: str, args: dict) -> tuple[list[dict], bool]:
@@ -207,15 +207,15 @@ def dispatch_tool(name: str, args: dict) -> tuple[list[dict], bool]:
         res = _ps_run(args["command"], args.get("cwd"), args.get("timeout_sec", 120))
         return [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}], res["exit_code"] != 0
     if name == "read_file":
-        return _tool_read_file(args), False
+        return _tool_read_file(args)
     if name == "write_file":
         return _tool_write_file(args), False
     if name == "list_dir":
-        return _tool_list_dir(args), False
+        return _tool_list_dir(args)
     if name == "take_screenshot":
-        return _tool_screenshot(args), False
+        return _tool_screenshot(args)
     if name == "system_info":
-        return _tool_system_info(), False
+        return _tool_system_info()
     return [{"type": "text", "text": f"Unknown tool: {name}"}], True
 
 
