@@ -170,24 +170,96 @@ def witness(chromium, base, directory, motion, refined):
         context.close()
 
 
+def meshlet_witness(browser, base):
+    import json
+
+    context, page = page_for(browser, base)
+    try:
+        page.goto(base + "/zenith", wait_until="domcontentloaded")
+        measured = page.evaluate(MESHLET_CHECK)
+        print("MESHLET_WITNESS", json.dumps(measured, sort_keys=True), flush=True)
+        assert measured["visible_triangles"] > 0 and measured["culled_triangles"] > 0
+        assert measured["source_views"] == 0, "per-visible-triangle temporary input views"
+        return measured
+    finally:
+        context.close()
+
+
+MESHLET_CHECK = """async () => {
+  const { DemoMeshlets } = await import('/zenith-meshlet.js');
+  const { source } = await (await fetch('/zenith/sample')).json();
+  class TracedIndices extends Uint16Array {
+    subarray(begin, end) {
+      this.views++;
+      return super.subarray(begin, end);
+    }
+  }
+  const indices = new TracedIndices(source.indices);
+  indices.views = 0;
+  const points = new Float32Array(source.positions);
+  const batch = new DemoMeshlets(points, indices);
+  const normals = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = [indices[i], indices[i + 1], indices[i + 2]].map(x => x * 3);
+    const u = [0, 1, 2].map(x => points[b + x] - points[a + x]);
+    const v = [0, 1, 2].map(x => points[c + x] - points[a + x]);
+    normals.push([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]);
+  }
+  const bytes = [], samples = 121;
+  let visible = 0, culled = 0;
+  for (let k = 0; k < samples; k++) {
+    const yaw = k * .173, pitch = Math.sin(k * .31) * 1.43;
+    const look = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+    const frame = batch.visible(yaw, pitch);
+    let cursor = 0;
+    for (let face = 0; face < normals.length; face++) {
+      const start = face * 3;
+      if (frame.indices[cursor] === indices[start] && frame.indices[cursor + 1] === indices[start + 1]
+          && frame.indices[cursor + 2] === indices[start + 2]) {
+        cursor += 3;
+        continue;
+      }
+      const n = normals[face];
+      if (n[0] * look[0] + n[1] * look[1] + n[2] * look[2] >= 0) {
+        throw Error('front-facing authored triangle disappeared');
+      }
+      culled++;
+    }
+    if (cursor !== frame.indices.length) throw Error('source face order changed');
+    visible += cursor / 3;
+    bytes.push(new Uint32Array([cursor, frame.skipped]), frame.indices.slice());
+  }
+  const joined = await new Blob(bytes).arrayBuffer();
+  const hash = await crypto.subtle.digest('SHA-256', joined);
+  const digest = [...new Uint8Array(hash)].map(x => x.toString(16).padStart(2, '0')).join('');
+  return {poses: samples, faces: normals.length, visible_triangles: visible, culled_triangles: culled,
+          source_views: indices.views, ordered_index_bytes: joined.byteLength, sha256: digest};
+}"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", type=Path, required=True, help="Existing verified local Chromium executable")
     parser.add_argument("--work", type=Path, required=True, help="Existing scratch directory")
+    parser.add_argument("--meshlet-only", action="store_true", help="Only real-browser authored-mesh visibility")
     args = parser.parse_args()
     try:
         from playwright.sync_api import sync_playwright
     except ModuleNotFoundError:
         parser.error("Optional browser witness requires the separately installed Playwright package")
     motion = own_lod_motion()
-    refined, _ = refine(motion.source)
-    shift = framing_witness(motion, refined)
+    if not args.meshlet_only:
+        refined, _ = refine(motion.source)
+        shift = framing_witness(motion, refined)
     switches = ["--disable-background-networking", "--disable-component-update"]
     with tempfile.TemporaryDirectory(prefix="zenith-ui-witness-", dir=args.work) as folder:
         with workshop(motion) as base, sync_playwright() as suite:
             browser = suite.chromium.launch(executable_path=str(args.chromium.resolve()), headless=True,
                                             chromium_sandbox=True, args=switches)
             try:
+                meshlet_witness(browser, base)
+                if args.meshlet_only:
+                    return
                 photos = witness(browser, base, Path(folder), motion, refined)
                 print(f"Browser {browser.version}: {len(photos)} distinct selected LOD/frame/skinning PNGs")
                 print(f"Previous 640×360 projection shifted by {shift:.3f} px; original framing matches oracle")

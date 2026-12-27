@@ -341,6 +341,37 @@ struct Cloth
         old[index] = position;
     }
 
+    void projectFabricCapsules()
+    {
+        for (int j = 0; j < capsules; j++)
+        {
+            for (int i = cols; i < C; ++i)
+            {
+                cage[j].project(p[i]);
+            }
+        }
+    }
+
+    void advanceHair(float wind, float cut)
+    {
+        for (int strand = 0; strand < H; ++strand)
+        {
+            for (int k = 1; k < L; ++k)
+            {
+                int i = strand * L + k;
+                V now = hair[i];
+                hair[i] += (now - last[i]) * .986f + V{wind + now.z * cut, -g, -2.f} * (ds * ds);
+                hair[i] = hair[i - 1] + unit(hair[i] - hair[i - 1]) * .108f;
+                for (int j = 0; j < capsules; ++j)
+                {
+                    cage[j].project(hair[i]);
+                }
+
+                last[i] = now;
+            }
+        }
+    }
+
     void step(int frame, Water &water)
     {
         float wind = 6 * std::sin(frame * dt * 5),
@@ -358,30 +389,8 @@ struct Cloth
                 separate();
             }
 
-            for (int j = 0; j < capsules; j++)
-            {
-                for (int i = cols; i < C; ++i)
-                {
-                    cage[j].project(p[i]);
-                }
-            }
-
-            for (int strand = 0; strand < H; ++strand)
-            {
-                for (int k = 1; k < L; ++k)
-                {
-                    int i = strand * L + k;
-                    V now = hair[i];
-                    hair[i] += (now - last[i]) * .986f + V{wind + now.z * cut, -g, -2.f} * (ds * ds);
-                    hair[i] = hair[i - 1] + unit(hair[i] - hair[i - 1]) * .108f;
-                    for (int j = 0; j < capsules; ++j)
-                    {
-                        cage[j].project(hair[i]);
-                    }
-
-                    last[i] = now;
-                }
-            }
+            projectFabricCapsules();
+            advanceHair(wind, cut);
         }
     }
 };

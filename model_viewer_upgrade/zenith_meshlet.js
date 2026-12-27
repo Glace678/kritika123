@@ -48,6 +48,15 @@ function cone(rows) {
   return {axis, cos, sin: Math.sqrt(1 - cos * cos), faces: rows.map(([face]) => face)};
 }
 
+function facingAway(part, look) {
+  const cosine = Math.max(-1, Math.min(1, dot(part.axis, look)));
+  if (cosine >= 0) {
+    return false;
+  }
+  const upper = part.cos * cosine + part.sin * Math.sqrt(1 - cosine * cosine);
+  return upper < -MARGIN;
+}
+
 export class DemoMeshlets {
   constructor(positions, indices) {
     this.indices = indices;
@@ -75,23 +84,23 @@ export class DemoMeshlets {
     this.keep.fill(1);
     let skipped = 0;
     for (const part of this.clusters) {
-      const cosine = Math.max(-1, Math.min(1, dot(part.axis, look)));
-      if (cosine < 0) {
-        const upper = part.cos * cosine + part.sin * Math.sqrt(1 - cosine * cosine);
-        if (upper < -MARGIN) {
-          skipped++;
-          for (const face of part.faces) {
-            this.keep[face] = 0;
-          }
-        }
+      if (!facingAway(part, look)) {
+        continue;
+      }
+      skipped++;
+      for (const face of part.faces) {
+        this.keep[face] = 0;
       }
     }
     let count = 0;
-    for (let i = 0; i < this.keep.length; ++i) {
-      if (this.keep[i]) {
-        this.scratch.set(this.indices.subarray(3 * i, 3 * i + 3), count);
-        count += 3;
+    for (let face = 0; face < this.keep.length; ++face) {
+      if (!this.keep[face]) {
+        continue;
       }
+      const source = face * 3;
+      this.scratch[count++] = this.indices[source];
+      this.scratch[count++] = this.indices[source + 1];
+      this.scratch[count++] = this.indices[source + 2];
     }
     return {indices: this.scratch.subarray(0, count), skipped};
   }
