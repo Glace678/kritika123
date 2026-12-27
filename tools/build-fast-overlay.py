@@ -7,6 +7,10 @@
 
 from __future__ import annotations
 
+import argparse
+import tempfile
+import uuid
+from pathlib import Path
 from unittest import TestCase
 
 from fast_overlay_catalogs import (
@@ -21,10 +25,8 @@ from fast_overlay_catalogs import (
     MANIFEST,
     MIB,
     OWNED,
-    Path,
     SPECS,
     ZH_FONT,
-    argparse,
     database_evidence,
     dedup_map_schedule,
     dedup_preload,
@@ -32,7 +34,6 @@ from fast_overlay_catalogs import (
     gpu_models,
     index_paths,
     json,
-    manifest_json,
     modern_gpu_table,
     no_links,
     prepare_overlay_locale,
@@ -40,12 +41,11 @@ from fast_overlay_catalogs import (
     require,
     shutil,
     source_only,
-    tempfile,
     tuned_preset,
-    uuid,
     xml,
     xml_bytes,
 )
+from p4_engine import manifest_json
 
 
 def write_overlay_manifest(
