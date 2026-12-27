@@ -71,7 +71,6 @@ function clearView() {
     meshSwitch.checked = false;
     meshSwitch.disabled = true;
     stopEffects();
-    streamSession.redraw = null;
     streamSession.redrawMeshes = null;
     fxSwitch.checked = false;
     fxSwitch.disabled = true;
