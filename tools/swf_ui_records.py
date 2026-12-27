@@ -1,15 +1,7 @@
 """Input records and byte limits for the historical read-only UI summary."""
 
-import argparse
-import collections
-import hashlib
-import json
 import struct
-import sys
 import zlib
-import re
-from as2_graph import compact, Graph, Symbol, FunctionRef, literal
-from pathlib import Path
 
 LIMIT = 128 << 20
 MAX_DEPTH = 48
