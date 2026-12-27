@@ -256,7 +256,8 @@ def photo_lifecycle(browser, base):
         assert result["pending_keeps_new_notice"], "a previous frame replaced the current notice"
         assert result["closed_after_draw_failure"] == 1, "decoded frame survived failed drawing"
         assert result["bitmap_wrong_size"] == 0, "the fixture did not decode a real PNG"
-        assert result["kept_after_temporary"] and result["retry_selectable"], "a transient error unbound the action"
+        assert result["kept_after_temporary"], "a transient error unbound the action"
+        assert result["retry_selectable"], "the action could not be retried"
         assert result["removed_on_gone"], "released local motion remained bound"
         assert result["temporal_button_enabled"], "the photo control remained blocked"
     finally:
@@ -329,12 +330,87 @@ PHOTO_LIFECYCLE = """async () => {
 }"""
 
 
+def clip_action_lifecycle(browser, base):
+    import json
+
+    context, page = page_for(browser, base)
+    try:
+        activate_motion(page, base)
+        result = page.evaluate(CLIP_ACTION_LIFECYCLE)
+        print("CLIP_ACTION_LIFECYCLE", json.dumps(result, sort_keys=True), flush=True)
+        assert result["stopped_on_selection"], "choosing a pose left the previous clip stuck on pause"
+        assert result["kept_current_notice"], "the previous clip's late failure replaced the current notice"
+    finally:
+        context.close()
+
+
+CLIP_ACTION_LIFECYCLE = """async () => {
+  const {toggleClip, stopClip} = await import('/zenith-view-motion.js');
+  const {state, status, viewSession, photoMotions} = await import('/zenith-view-session.js');
+  const {choosePhotoAction, updatePhotoActions} = await import('/zenith-view-photo.js');
+  const originalFetch = globalThis.fetch;
+  const original = state.motion, next = 'owned-clip-switch';
+  let entered, sendLate;
+  const awaitingFrame = new Promise(ready => { entered = ready; });
+  globalThis.fetch = (url, ...options) => {
+    const path = new URL(url, location.href).pathname;
+    if (path.startsWith('/zenith/pose/' + original.token + '/')) {
+      return new Promise(resolve => { sendLate = resolve; entered(); });
+    }
+    if (path.startsWith('/zenith/pose/' + next + '/')) {
+      return Promise.resolve(Response.json({error: 'temporary chosen pose failure'}, {status: 503}));
+    }
+    return originalFetch.call(globalThis, url, ...options);
+  };
+  try {
+    toggleClip();
+    await Promise.race([awaitingFrame, new Promise((_, fail) => setTimeout(() => fail(Error('no frame')), 5000))]);
+    viewSession.photoEntries = [{id: next, label: 'owned second pose'}];
+    photoMotions.set(next, {token: next, frame: 0, method: 'lbs'});
+    updatePhotoActions();
+    const select = document.getElementById('photo-action');
+    select.value = next;
+    await choosePhotoAction({target: select});
+    const stopped = !viewSession.clipPlayback &&
+      document.getElementById('motion-play').textContent === '播放已验证动作';
+    status.textContent = 'notice for the selected pose';
+    sendLate(Response.json({error: 'previous clip failed late'}, {status: 503}));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return {stopped_on_selection: stopped, kept_current_notice: status.textContent === 'notice for the selected pose'};
+  } finally {
+    stopClip();
+    globalThis.fetch = originalFetch;
+  }
+}"""
+
+
+def run_witnesses(browser, base, args, folder, motion, refined, shift):
+    if not args.meshlet_only:
+        photo_lifecycle(browser, base)
+        clip_action_lifecycle(browser, base)
+    if args.photo_lifecycle_only:
+        return
+    meshlet_witness(browser, base)
+    if args.meshlet_only:
+        return
+    destination = Path(folder)
+    if args.save_photos:
+        destination = args.save_photos
+        destination.mkdir(exist_ok=False)
+    photos = witness(browser, base, destination, motion, refined)
+    print(f"Browser {browser.version}: {len(photos)} distinct selected LOD/frame/skinning PNGs")
+    print(f"Previous 640×360 projection shifted by {shift:.3f} px; original framing matches oracle")
+    print("Ordered SHA-256:", " ".join(photos))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", type=Path, required=True, help="Existing verified local Chromium executable")
     parser.add_argument("--work", type=Path, required=True, help="Existing scratch directory")
-    parser.add_argument("--meshlet-only", action="store_true", help="Only real-browser authored-mesh visibility")
-    parser.add_argument("--photo-lifecycle-only", action="store_true", help="Only real-browser local capture and retry status")
+    parser.add_argument("--meshlet-only", action="store_true",
+                        help="Only real-browser authored-mesh visibility")
+    parser.add_argument("--photo-lifecycle-only", action="store_true",
+                        help="Only real-browser local capture and retry status")
     parser.add_argument("--save-photos", type=Path,
                         help="Save the four verified exports in a new directory instead of deleting them")
     args = parser.parse_args()
@@ -345,6 +421,7 @@ def main():
     except ModuleNotFoundError:
         parser.error("Optional browser witness requires the separately installed Playwright package")
     motion = own_lod_motion()
+    refined = shift = None
     if not (args.meshlet_only or args.photo_lifecycle_only):
         refined, _ = refine(motion.source)
         shift = framing_witness(motion, refined)
@@ -354,21 +431,7 @@ def main():
             browser = suite.chromium.launch(executable_path=str(args.chromium.resolve()), headless=True,
                                             chromium_sandbox=True, args=switches)
             try:
-                if not args.meshlet_only:
-                    photo_lifecycle(browser, base)
-                if args.photo_lifecycle_only:
-                    return
-                meshlet_witness(browser, base)
-                if args.meshlet_only:
-                    return
-                destination = Path(folder)
-                if args.save_photos:
-                    destination = args.save_photos
-                    destination.mkdir(exist_ok=False)
-                photos = witness(browser, base, destination, motion, refined)
-                print(f"Browser {browser.version}: {len(photos)} distinct selected LOD/frame/skinning PNGs")
-                print(f"Previous 640×360 projection shifted by {shift:.3f} px; original framing matches oracle")
-                print("Ordered SHA-256:", " ".join(photos))
+                run_witnesses(browser, base, args, folder, motion, refined, shift)
             finally:
                 browser.close()
 

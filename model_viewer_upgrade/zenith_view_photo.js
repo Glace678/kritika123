@@ -3,7 +3,7 @@
 // 【线程模型与不变量】同页主线程持有会话；异步请求必须遵守当前选择的代次。
 // 【安全修改指南】保留现有固定路由、资源所有权、取消旧请求语义和观测顺序。
 import {clearFaceForLoad, setFaceForPose} from '/zenith-view-faces.js';
-import {motionAccepted, releasedMotion} from '/zenith-view-motion.js';
+import {motionAccepted, releasedMotion, stopClip} from '/zenith-view-motion.js';
 import {unpack} from '/zenith-view-scenes.js';
 import {byId, photoMotions, state, viewSession} from '/zenith-view-session.js';
 import {GeometryViewport} from '/zenith-view-viewport.js';
@@ -235,6 +235,7 @@ async function choosePhotoAction(event) {
   if (!selected) {
     return;
   }
+  stopClip();
   const generation = ++state.generation;
   clearFaceForLoad();
   try {
