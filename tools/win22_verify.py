@@ -51,17 +51,24 @@ def publish_receipt(temp, target):
             time.sleep(delay)
 
 
-@contextmanager
-def selected_process_scratch(parent, workspace, catalog):
+def scratch_parent(parent, workspace, catalog):
     if parent is None:
-        yield None
-        return
+        return None
     root = parent.resolve(strict=True)
     allowed = Path(tempfile.gettempdir()).resolve()
     if not root.is_dir() or not root.is_relative_to(allowed):
         raise ValueError("--scratch-root must be an existing directory under the process TEMP")
     if any(root.is_relative_to(p.resolve()) for p in (workspace, catalog)):
         raise ValueError("--scratch-root cannot be inside the workspace or the read-only catalog")
+    return root
+
+
+@contextmanager
+def selected_process_scratch(parent, workspace, catalog):
+    root = scratch_parent(parent, workspace, catalog)
+    if root is None:
+        yield None
+        return
     # Only this freshly allocated private child is removed; never remove the operator's parent.
     with tempfile.TemporaryDirectory(prefix="kritika-p22-", dir=root) as fresh:
         yield Path(fresh)

@@ -117,6 +117,34 @@ def catalog_scoped_action(root):
     assert all(widths == files for widths in results.values()), results
 
 
+def catalog_action_subtrees(root):
+    catalog = root / "Action" / "work" / "Common" / "Database"
+    leaves = {"Action/Motions": 1, "Item/Action": 4, "Item/Views": 4}
+    xml = b'<root><FixedZoom type="uint32" value="1"/></root>'
+    for path in leaves:
+        folder = catalog / path
+        folder.mkdir(parents=True)
+        (folder / "field.xml").write_bytes(xml)
+    full = root / "whole"
+    run = full_cli(catalog, full)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    observed = {}
+    for index, (name, expected) in enumerate(leaves.items()):
+        for depth, subtree in (("family", (catalog / name).parent), ("leaf", catalog / name)):
+            partial = root / (str(index) + "-" + depth)
+            run = full_cli(subtree, partial)
+            assert run.returncode == 0, (run.stdout, run.stderr)
+            member = (catalog / name / "field.xml").relative_to(subtree)
+            published = (partial / member).read_bytes()
+            whole = (full / name / "field.xml").read_bytes()
+            independent = struct.unpack_from("<I", published, 4)[0] - 8
+            observed[(name, depth)] = (independent, published == whole)
+        assert len(verify_tree(catalog / name, root / (str(index) + "-leaf"))["errors"]) == 0
+    print("SCOPED_XML_SCHEMA", observed, flush=True)
+    assert all(observed[(name, depth)] == (width, True)
+               for name, width in leaves.items() for depth in ("family", "leaf")), observed
+
+
 def pair_document(kind, value):
     return (f'<allm><Owner type="pair"><key type="{kind}" value="{value}"/>'
             '<value type="wstring" value="fixture"/></Owner></allm>').encode("utf-8")
@@ -147,6 +175,10 @@ def check_declared_pair_numbers(root):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--subtree-scope"]:
+        with tempfile.TemporaryDirectory() as scratch:
+            catalog_action_subtrees(Path(scratch))
+        raise SystemExit(0)
     if sys.argv[1:] == ["--catalog-scope"]:
         with tempfile.TemporaryDirectory() as scratch:
             catalog_scoped_action(Path(scratch))
@@ -156,5 +188,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         check_batch(Path(temporary))
         catalog_scoped_action(Path(temporary))
+        catalog_action_subtrees(Path(temporary))
         check_declared_pair_numbers(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")

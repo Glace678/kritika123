@@ -211,12 +211,23 @@ def wincloud_verification(args):
     if not args.catalog or not args.catalog.is_dir():
         raise ValueError("supply --catalog for the read-only original XML directory")
     program = CLIENT / "tools" / "WIN11_ONECLICK_VERIFY.ps1"
+    from win22_verify import scratch_parent
+
+    catalog = args.catalog.resolve(strict=True)
+    scratch = scratch_parent(args.scratch_root, workspace, catalog)
+    command = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(program),
+               "-Workspace", str(workspace), "-Catalog", str(catalog)]
+    selection = {}
+    if scratch is not None:
+        command.extend(["-ScratchRoot", str(scratch)])
+        selection["child_scratch_parent"] = str(scratch)
+    if args.current_python:
+        command.extend(["-PythonPath", sys.executable])
+        selection["python_path"] = sys.executable
     if args.plan:
-        return {"status": "plan_only_not_run", "entry": program.name, "quick": False}
+        return {"status": "plan_only_not_run", "entry": program.name, "quick": False, **selection}
     if sys.platform != "win32":
         raise ValueError("run native validation on Windows")
-    command = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(program),
-               "-Workspace", str(workspace), "-Catalog", str(args.catalog.resolve(strict=True))]
     completed = subprocess.run(command, cwd=workspace, check=False)
     return {"entry": program.name, "quick": False, "exit_code": completed.returncode,
             "scope": "read the printed verification receipt; partial or unrun gates exit nonzero"}
@@ -225,8 +236,8 @@ def wincloud_verification(args):
 def verify(args):
     if args.win11_workspace:
         return wincloud_verification(args)
-    if args.catalog:
-        raise ValueError("--catalog requires --win11-workspace")
+    if args.catalog or args.scratch_root or args.current_python:
+        raise ValueError("--catalog, --scratch-root and --current-python require --win11-workspace")
     if args.plan:
         return {
             "status": "plan_only_not_run",
@@ -291,6 +302,8 @@ def qa_commands(commands):
     check.add_argument("--plan", action="store_true")
     check.add_argument("--win11-workspace", type=Path, help="在已配对的 Phase 22 双仓运行真实 Windows 总验")
     check.add_argument("--catalog", type=Path, help="明文 XML 基线；只读")
+    check.add_argument("--scratch-root", type=Path, help="进程 TEMP 下现有的专属子进程暂存父目录，不移动回执")
+    check.add_argument("--current-python", action="store_true", help="原生验收沿用当前 Python 环境")
     check.add_argument("--server-root", type=Path)
     check.add_argument("--evidence", type=Path)
     check.add_argument("--output", type=Path)

@@ -39,6 +39,45 @@ class VerificationScratchTest(unittest.TestCase):
         self.args = SimpleNamespace(workspace=self.workspace, catalog=self.catalog,
                                     output=self.workspace / "p22-validation/verify-fixture", quick=True)
 
+    def run_cli(self, *extra):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from kritika_ctl import main
+        from common import p18_qa
+
+        words = ["verify-all", "--win11-workspace", str(self.workspace), "--catalog", str(self.catalog), *extra]
+        buffer = StringIO()
+        pair = ({"server": self.workspace / "kritika_zero", "client": self.client}, p18_qa.WINCLOUD_LINT_BASES)
+        with patch.object(p18_qa, "CLIENT", self.client), patch.object(p18_qa, "lint_pair", return_value=pair):
+            with redirect_stdout(buffer), redirect_stderr(buffer):
+                code = main(words)
+        return code, buffer.getvalue()
+
+    def test_operator_plan_and_native_switches(self):
+        scratch = str(self.parent)
+        code, printed = self.run_cli("--plan", "--scratch-root", scratch, "--current-python")
+        self.assertEqual(code, 0, printed)
+        plan = json.loads(printed)
+        self.assertEqual(plan["status"], "plan_only_not_run")
+        self.assertEqual(plan["child_scratch_parent"], scratch)
+        self.assertEqual(Path(plan["python_path"]).resolve(), Path(sys.executable).resolve())
+        self.assertEqual(list(self.parent.iterdir()), [])
+
+        with patch("common.p18_qa.subprocess.run", return_value=SimpleNamespace(returncode=2)) as native:
+            code, printed = self.run_cli("--scratch-root", scratch, "--current-python")
+        self.assertEqual(code, 2, printed)
+        command = native.call_args.args[0]
+        self.assertTrue(command[command.index("-File") + 1].endswith("WIN11_ONECLICK_VERIFY.ps1"))
+        self.assertEqual(command[command.index("-ScratchRoot") + 1], scratch)
+        self.assertEqual(command[command.index("-PythonPath") + 1], sys.executable)
+        self.assertNotIn("-Quick", command)
+        for invalid in (self.workspace, self.client, self.catalog):
+            code, printed = self.run_cli("--plan", "--scratch-root", str(invalid))
+            self.assertNotEqual(code, 0, printed)
+        code, printed = self.run_cli("--plan")
+        self.assertEqual(code, 0, printed)
+        self.assertNotIn("child_scratch_parent", json.loads(printed))
+
     def test_private_child_temp_and_durable_receipt(self):
         from win22_verify import Run, selected_process_scratch
 

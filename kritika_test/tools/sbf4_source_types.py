@@ -20,17 +20,24 @@ CATALOG_FIELDS = {
 }
 
 
+def enclosing_catalog(folder):
+    for boundary in (folder, *folder.parents):
+        if boundary.name.casefold() == "database" and boundary.parent.name.casefold() == "common":
+            return boundary
+    return None
+
+
 def action_path(path, catalog=None):
-    """Action overrides describe the catalog's top-level Action folder, not the workstation path."""
-    if catalog is not None:
-        parts = path.relative_to(catalog).parts
-        return len(parts) > 1 and parts[0].casefold() == "action"
-    # A single-file command usually has the real Common/Database path but no explicit batch root.
-    folders = tuple(part.casefold() for part in path.resolve().parts[:-1])
-    for index in range(len(folders) - 1, 0, -1):
-        if folders[index - 1:index + 1] == ("common", "database"):
-            return folders[index + 1:index + 2] == ("action",)
-    return "action" in folders
+    """A partial batch keeps the schema of its owning Common/Database catalog."""
+    if catalog is None:
+        path = path.resolve()
+        catalog = enclosing_catalog(path.parent)
+        if catalog is None:
+            return any(folder.casefold() == "action" for folder in path.parts[:-1])
+    else:
+        catalog = enclosing_catalog(catalog) or catalog
+    parts = path.relative_to(catalog).parts
+    return len(parts) > 1 and parts[0].casefold() == "action"
 
 
 def contract_for(ancestors, label):
