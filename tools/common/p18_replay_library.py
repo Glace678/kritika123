@@ -56,16 +56,16 @@ def opened(path, write=False):
     db = sqlite3.connect(p.resolve().as_uri() + "?mode=" + ("rw" if write else "ro"), uri=True)
     try:
         db.execute("PRAGMA trusted_schema=OFF")
+        if not write:
+            db.execute("PRAGMA query_only=ON")
+        db.row_factory = sqlite3.Row
+        # Keep the selected match and its bytes in one snapshot even when another window unpins it.
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         if (
             db.execute("PRAGMA application_id").fetchone()[0] != APP
             or db.execute("PRAGMA user_version").fetchone()[0] != 1
         ):
             raise ValueError("not a local P18 match library")
-        if not write:
-            db.execute("PRAGMA query_only=ON")
-        db.row_factory = sqlite3.Row
-        if write:
-            db.execute("BEGIN IMMEDIATE")
         yield db
         if write:
             db.commit()

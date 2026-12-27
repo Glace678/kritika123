@@ -94,10 +94,38 @@ def failed_library_creation(path):
     assert lib.catalogue(path) == []
 
 
+def export_while_unpinning(database, small):
+    """Finish an already-selected export while the other window commits normal 50-game rotation."""
+    from contextlib import closing
+
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    connect = sqlite3.connect
+    committed = []
+
+    class Reader(sqlite3.Connection):
+        def blobopen(self, table, column, row, /, *, readonly=False, name="main"):
+            if table == lib.TABLE and column == "kd2" and readonly:
+                committed.append(lib.pin(database, "s00", False))
+            return super().blobopen(table, column, row, readonly=readonly, name=name)
+
+    def open_at_read(*args, **kwargs):
+        if str(args[0]).endswith("?mode=ro"):
+            kwargs["factory"] = Reader
+        return connect(*args, **kwargs)
+
+    output = small.parent / "selected-before-unpin.kd2"
+    with patch.object(sqlite3, "connect", open_at_read):
+        receipt = lib.extract(database, "s00", output)
+    assert committed == [{"match_id": "s00", "pinned": False}]
+    assert receipt["sha256"] == digest(small) == digest(output)
+    assert receipt["bytes"] == small.stat().st_size
+
+
 def verify_unpin_window(database, small):
     before = lib.catalogue(database)
     assert len(before) == 51 and sum(row["pinned"] for row in before) == 1
-    lib.pin(database, "s00", False)
+    export_while_unpinning(database, small)
     after = lib.catalogue(database)
     expected = {f"s{number:02}" for number in range(2, 52)}
     assert {row["match_id"] for row in after} == expected, "unpin did not enforce the most recent 50"
@@ -105,6 +133,19 @@ def verify_unpin_window(database, small):
     lib.pin(database, "s50", True)
     lib.pin(database, "s50", False)
     assert lib.catalogue(database) == after, "a recent unpin changed retention order"
+
+
+def public_replay_list(database):
+    import subprocess
+    import sys
+
+    executable = Path(__file__).with_name("kritika_ctl.py")
+    process = subprocess.run(
+        [sys.executable, "-B", str(executable), "replay", "list", "--library", str(database)],
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
+    )
+    assert process.returncode == 0, process.stderr
+    assert json.loads(process.stdout) == lib.catalogue(database)
 
 
 def history(folder):
@@ -125,6 +166,7 @@ def history(folder):
     receipt = lib.extract(d, "s00", output)
     assert small.read_bytes() == output.read_bytes()
     verify_unpin_window(d, small)
+    public_replay_list(d)
     failed_library_creation(folder / "failed-then-repaired.sqlite")
     return {
         "inserted": 52,
@@ -133,6 +175,7 @@ def history(folder):
         "recent_unpinned": 50,
         "oldest_unpinned_removed": "s01",
         "immediate_unpin_window": 50,
+        "selected_export_survived_concurrent_unpin": True,
         "failed_creation_repaired": True,
         "original_source_retained": small.is_file(),
         "duplicate_changed_history": False,

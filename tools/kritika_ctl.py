@@ -141,7 +141,9 @@ def main(argv=None):
     if isinstance(result, int):
         return result  # Direct workshop operators already emitted their own result.
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return int(result.get("exit_code", 0))
+    if isinstance(result, dict):
+        return int(result.get("exit_code", 0))
+    return 0
 
 
 if __name__ == "__main__":
