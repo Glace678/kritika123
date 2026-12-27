@@ -201,7 +201,7 @@ internal static class PlayerVideoChoices
             }
             element.SetAttribute(field.Key, value);
         }
-        Program.WritePlayerChoiceXml(FileName(root), doc);
+        Program.WriteUtf16LeXml(FileName(root), doc);
     }
 
     // Sound options are nested stock fields. Never manufacture an Audio tree on unrecognised versions.

@@ -13,11 +13,6 @@ namespace KritikaOfflineLauncher
 {
 internal static partial class Program
 {
-    internal static void WritePlayerChoiceXml(string path, XmlDocument doc)
-    {
-        WriteUtf16LeXml(path, doc);
-    }
-
     private static void OpenPlayerSettings(string root)
     {
         try
