@@ -191,7 +191,43 @@ def check_actual_product_receipts():
             raise AssertionError("inconsistent per-product evidence was published")
 
 
+def verify_single_study_revision():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from common import p18_economy_lab as lab
+
+    with TemporaryDirectory() as directory, closing(sqlite3.connect(Path(directory) / "study.db")) as writer:
+        path = Path(directory) / "study.db"
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        values = {(level, grade, step): {name: level + step + 1 for name in lab.FIELDS}
+                  for level, grade in BASKET for step in (0, 7, 15)}
+        lab.fill(writer, values, [(f"owned-{i}", 50 + i) for i in range(6)], {"owned": "fixture"}, 365)
+        writer.execute("CREATE TABLE rule(group_id TEXT, ordinal INTEGER, generation INTEGER)")
+        writer.execute("INSERT INTO rule VALUES('owned',7,1)")
+        quote = "UPDATE native SET common=? WHERE level=70 AND grade='LEGENDARY' AND step=7"
+        writer.execute(quote, (111,))
+        writer.commit()
+        original_coverage = lab.confirmed_product_coverage
+
+        def finish_coverage(*arguments):
+            coverage = original_coverage(*arguments)
+            writer.execute(quote, (222,))
+            writer.execute("UPDATE rule SET generation=2")
+            writer.commit()
+            return coverage
+
+        args = SimpleNamespace(database=path, level=70, grade="LEGENDARY", step=7, scenario="reference",
+                               rule_group="owned", rule_ordinal=7, html=None)
+        with patch.object(lab, "confirmed_product_coverage", finish_coverage):
+            earlier = lab.view(args)
+        later = lab.view(args)
+        observed = [(report["native"]["common"], report["base_rule"]["generation"])
+                    for report in (earlier, later)]
+        assert observed == [(111, 1), (222, 2)], f"mixed two committed study revisions: {observed}"
+
+
 def main():
+    verify_single_study_revision()
     check_price_carry()
     check_actual_product_receipts()
     saved_market_cases()
