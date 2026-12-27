@@ -115,14 +115,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     private bool GameInFront()
     {
-        IntPtr foreground = NativeMethods.GetForegroundWindow();
-        uint owner;
-        if (foreground == IntPtr.Zero)
-        {
-            return false;
-        }
-        NativeMethods.GetWindowThreadProcessId(foreground, out owner);
-        return owner == (uint)game.Id;
+        return NativeMethods.IsProcessForeground(game.Id);
     }
 
     // With the shortcut disabled no timer runs. Refresh the menu when it becomes visible.

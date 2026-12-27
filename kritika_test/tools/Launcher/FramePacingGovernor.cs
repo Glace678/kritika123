@@ -81,18 +81,11 @@ internal sealed class FramePacingGovernor : IDisposable
                 return;
             }
 
-            IntPtr fg = NativeMethods.GetForegroundWindow();
-            uint fgPid = 0;
-            if (fg != IntPtr.Zero)
-            {
-                NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
-            }
-
             IntPtr mainWnd = gameProc.MainWindowHandle;
             bool iconic = mainWnd != IntPtr.Zero && NativeMethods.IsIconic(mainWnd);
             // While window handle isn't created yet (initial loading), treat as foreground for fast startup
             // & stable pacing.
-            bool isFg = (mainWnd == IntPtr.Zero) || (fgPid == (uint)gameProc.Id && !iconic);
+            bool isFg = (mainWnd == IntPtr.Zero) || (NativeMethods.IsProcessForeground(gameProc.Id) && !iconic);
             int want = isFg ? 1 : 0;
             int line = (int)SystemInformation.PowerStatus.PowerLineStatus;
             bool currentBattery = PacingPower.OnBattery(battery, line);
