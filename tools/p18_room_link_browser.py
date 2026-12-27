@@ -1,10 +1,9 @@
 """【职责】用正常浏览器观察只复制命令的房码卡，不连接公开服务或真实游戏。"""
 
-import argparse, hashlib, json, os, re, signal, subprocess, sys
+import argparse, hashlib, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
+from common.p18_workshop_browser import open_workshop
 
 
 def interact(browser, url, shot):
@@ -37,41 +36,21 @@ def interact(browser, url, shot):
 
 
 def main(a):
-    script = ROOT / "model_viewer_upgrade/p9_workshop.py"
-    env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
-    p = subprocess.Popen(
-        [sys.executable, "-u", str(script), "--port", "0"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    try:
-        line = next(s for s in p.stdout if "Open http://127.0.0.1:" in s)
-        url = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)[1]
-        with sync_playwright() as pw:
-            b = pw.chromium.launch(
-                executable_path=str(a.chromium),
-                headless=True,
-                chromium_sandbox=True,
-                args=[
-                    "--disable-background-networking",
-                    "--disable-component-update",
-                    "--use-angle=swiftshader",
-                ],
-            )
-            try:
-                result = interact(b, url, a.shot)
-            finally:
-                b.close()
-    finally:
-        if p.poll() is None:
-            p.send_signal(signal.SIGINT)
-            try:
-                p.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+    with open_workshop([], label="room-link workshop") as url, sync_playwright() as pw:
+        b = pw.chromium.launch(
+            executable_path=str(a.chromium),
+            headless=True,
+            chromium_sandbox=True,
+            args=[
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--use-angle=swiftshader",
+            ],
+        )
+        try:
+            result = interact(b, url, a.shot)
+        finally:
+            b.close()
     a.out.write_text(json.dumps(result, ensure_ascii=False, indent=2))
 
 

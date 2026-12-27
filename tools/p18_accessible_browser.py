@@ -1,10 +1,9 @@
 """【职责】真浏览器验证静态显示设置、连续强度、降闪选项和同源持久化。不播放测试波形。"""
 
-import argparse, hashlib, json, os, re, signal, subprocess, sys
+import argparse, hashlib, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
+from common.p18_workshop_browser import open_workshop
 
 
 def digest(blob):
@@ -55,46 +54,27 @@ def interact(browser, base, shot):
 
 
 def main(a):
-    script = ROOT / "model_viewer_upgrade/p9_workshop.py"
-    env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
     bound = []
     for path in (a.runner, a.vertex, a.fragment, a.icd):
         bound.extend([str(path.resolve()), digest(path.read_bytes())])
-    p = subprocess.Popen(
-        [sys.executable, "-u", str(script), "--port", "0", "--p18-display", *bound],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    try:
-        line = next((s for s in p.stdout if "Open http://127.0.0.1:" in s), None)
-        if not line:
-            raise RuntimeError("local workshop did not open")
-        base = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)[1]
-        with sync_playwright() as pw:
-            b = pw.chromium.launch(
-                executable_path=str(a.chromium.resolve()),
-                headless=True,
-                chromium_sandbox=True,
-                args=[
-                    "--disable-background-networking",
-                    "--disable-component-update",
-                    "--use-angle=swiftshader",
-                ],
-            )
-            try:
-                result = interact(b, base, a.shot)
-            finally:
-                b.close()
-    finally:
-        if p.poll() is None:
-            p.send_signal(signal.SIGINT)
-            try:
-                p.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+    with (
+        open_workshop(["--p18-display", *bound], label="accessible workshop") as base,
+        sync_playwright() as pw,
+    ):
+        b = pw.chromium.launch(
+            executable_path=str(a.chromium.resolve()),
+            headless=True,
+            chromium_sandbox=True,
+            args=[
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--use-angle=swiftshader",
+            ],
+        )
+        try:
+            result = interact(b, base, a.shot)
+        finally:
+            b.close()
     a.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
 
 

@@ -1,39 +1,9 @@
 """真实 Chromium 读取自有闭合网格，改变分段与冷却值，核对两张画布的实际像素不同。"""
 
-from contextlib import contextmanager
-import hashlib, json, os, re, signal, subprocess, sys
+import hashlib, json, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@contextmanager
-def workshop(lib, sha):
-    path = ROOT / "model_viewer_upgrade/p9_workshop.py"
-    env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(path.parent))
-    proc = subprocess.Popen(
-        [sys.executable, "-u", str(path), "--port", "0", "--p18-prop", str(lib), sha],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    try:
-        for ln in proc.stdout:
-            m = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", ln)
-            if m:
-                yield m[1]
-                return
-        raise RuntimeError("prop host did not start")
-    finally:
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGINT)
-            try:
-                proc.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+from common.p18_workshop_browser import open_workshop
 
 
 def pixels(page):
@@ -67,7 +37,10 @@ def main():
     lib = Path(sys.argv[1]).resolve()
     out = Path(sys.argv[2])
     sha = hashlib.sha256(lib.read_bytes()).hexdigest()
-    with workshop(lib, sha) as url, sync_playwright() as p:
+    with (
+        open_workshop(["--p18-prop", lib, sha], label="prop workshop") as url,
+        sync_playwright() as p,
+    ):
         b = p.chromium.launch(
             executable_path=str(Path(sys.argv[3]).resolve()),
             chromium_sandbox=True,

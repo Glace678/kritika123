@@ -5,43 +5,13 @@
 """
 
 import argparse
-from contextlib import contextmanager
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
-import re
-import signal
-import subprocess
-import sys
 import wave
 from playwright.sync_api import sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@contextmanager
-def workshop(library, sha):
-    script = ROOT / "model_viewer_upgrade/p9_workshop.py"
-    env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + str(script.parent))
-    cmd = [sys.executable, "-u", str(script), "--port", "0", "--p18-acoustics", str(library), sha]
-    p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    try:
-        for line in p.stdout:
-            found = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)
-            if found:
-                break
-        else:
-            raise RuntimeError("workshop failed to start")
-        yield found[1]
-    finally:
-        p.send_signal(signal.SIGINT)
-        try:
-            p.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+from common.p18_workshop_browser import open_workshop
 
 
 def interact(page, url, out):
@@ -91,7 +61,10 @@ def interact(page, url, out):
 
 
 def main(a):
-    with workshop(a.library, a.sha256) as url, sync_playwright() as p:
+    with (
+        open_workshop(["--p18-acoustics", a.library, a.sha256], label="acoustic workshop") as url,
+        sync_playwright() as p,
+    ):
         b = p.chromium.launch(
             executable_path=str(a.chromium),
             chromium_sandbox=True,
