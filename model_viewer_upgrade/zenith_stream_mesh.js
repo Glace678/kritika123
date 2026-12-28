@@ -7,7 +7,6 @@ import {bindMud, reflectWetGround} from '/zenith-stream-ground.js';
 import {
   clearMaterialTextures, materialTexture, updateTextureStatus
 } from '/zenith-stream-material.js';
-import {cross, delta} from '/zenith-stream-project.js';
 import {
   canvas, ddsStatus, item, meshCanvas, meshColors, meshSwitch, reflectionSwitch, streamSession,
   textureBudget, textureBudgetStatus, view, warningSwitch
@@ -144,32 +143,63 @@ function clearMeshes() {
     }
 }
 
+function writeMeshVertex(out, offset, point, world, pos, uv, perspective, ground, marked, reflectionY) {
+    const depth = point[2];
+    const weight = perspective ? 1 / depth : 1;
+    const lx = world[0] - pos[0];
+    const ly = world[1] - pos[1];
+    const lz = world[2] - pos[2];
+    const vertical = reflectionY === null ? Number(marked) : ly;
+    const uvx = uv ? uv[0] : 0;
+    const uvy = uv ? uv[1] : 0;
+    out[offset] = 2 * point[0] / canvas.width - 1;
+    out[offset + 1] = 1 - 2 * point[1] / canvas.height;
+    out[offset + 2] = Math.tanh(depth * .03);
+    out[offset + 3] = lx * weight;
+    out[offset + 4] = vertical * weight;
+    out[offset + 5] = lz * weight;
+    out[offset + 6] = ground ? weight : 0;
+    out[offset + 7] = uvx * weight;
+    out[offset + 8] = uvy * weight;
+    out[offset + 9] = weight;
+    return offset + 10;
+}
+
 function meshTriangles(entry, project, markedTriangle, reflectionY = null) {
     const vertices = reflectionY === null ? entry.vertices :
         entry.vertices.map(([x, y, z]) => [x, 2 * reflectionY - y, z]);
     const projected = vertices.map(project);
-    const data = [];
-    for (let index = 0; index < entry.indices.length; index += 3) {
-        const ids = entry.indices.slice(index, index + 3);
-        const points = ids.map(i => projected[i]);
-        const world = ids.map(i => vertices[i]);
-        const normal = cross(delta(world[1], world[0]), delta(world[2], world[0]));
-        const ground = normal[1] > .8 * Math.hypot(...normal);
-        if (view.value === "perspective" && points.some(point => point[2] <= .01)) {
+    const indices = entry.indices;
+    const uvs = entry.texture?.uv;
+    const pos = entry.position;
+    const perspective = view.value === "perspective";
+    const out = new Float32Array(indices.length * 10);
+    let offset = 0;
+    for (let index = 0; index < indices.length; index += 3) {
+        const i0 = indices[index];
+        const i1 = indices[index + 1];
+        const i2 = indices[index + 2];
+        const p0 = projected[i0];
+        const p1 = projected[i1];
+        const p2 = projected[i2];
+        if (perspective && (p0[2] <= .01 || p1[2] <= .01 || p2[2] <= .01)) {
             continue;
         }
+        const w0 = vertices[i0];
+        const w1 = vertices[i1];
+        const w2 = vertices[i2];
+        const e1x = w1[0] - w0[0], e1y = w1[1] - w0[1], e1z = w1[2] - w0[2];
+        const e2x = w2[0] - w0[0], e2y = w2[1] - w0[1], e2z = w2[2] - w0[2];
+        const nx = e1y * e2z - e1z * e2y;
+        const ny = e1z * e2x - e1x * e2z;
+        const nz = e1x * e2y - e1y * e2x;
+        const ground = ny > .8 * Math.hypot(nx, ny, nz);
         const marked = ground && index === markedTriangle;
-        for (const [i, [x, y, depth]] of points.entries()) {
-            const weight = view.value === "perspective" ? 1 / depth : 1;
-            const local = delta(world[i], entry.position);
-            const uv = entry.texture?.uv[ids[i]] ?? [0, 0];
-            const vertical = reflectionY === null ? Number(marked) : local[1];
-            data.push(2 * x / canvas.width - 1, 1 - 2 * y / canvas.height, Math.tanh(depth * .03),
-                local[0] * weight, vertical * weight, local[2] * weight, ground ? weight : 0,
-                uv[0] * weight, uv[1] * weight, weight);
-        }
+        offset = writeMeshVertex(out, offset, p0, w0, pos, uvs?.[i0], perspective, ground, marked, reflectionY);
+        offset = writeMeshVertex(out, offset, p1, w1, pos, uvs?.[i1], perspective, ground, marked, reflectionY);
+        offset = writeMeshVertex(out, offset, p2, w2, pos, uvs?.[i2], perspective, ground, marked, reflectionY);
     }
-    return new Float32Array(data);
+    return offset === out.length ? out : out.subarray(0, offset);
 }
 
 function drawMeshes(meshes, project, marksMeshIndex, atmosphere, eye) {

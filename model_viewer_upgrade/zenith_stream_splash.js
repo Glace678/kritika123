@@ -48,20 +48,24 @@ function stopWalkSplash() {
     }
 }
 
+const SPLASH_POINTS = new Float32Array(60);
+
 function drawSplash(entry, seconds) {
     const project = streamSession.walkProjection();
-    const points = [];
+    let count = 0;
     for (let i = 0; i < 20; i++) {
         const [world, opacity] = waterParticle(entry, seconds, i);
         const [x, y, depth] = project(world);
         if (view.value !== "perspective" || depth > .01) {
-            points.push(2 * x / splashCanvas.width - 1, 1 - 2 * y / splashCanvas.height, opacity);
+            SPLASH_POINTS[count++] = 2 * x / splashCanvas.width - 1;
+            SPLASH_POINTS[count++] = 1 - 2 * y / splashCanvas.height;
+            SPLASH_POINTS[count++] = opacity;
         }
     }
     const {gl} = streamSession.splashGpu;
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STREAM_DRAW);
-    gl.drawArrays(gl.POINTS, 0, points.length / 3);
+    gl.bufferData(gl.ARRAY_BUFFER, SPLASH_POINTS.subarray(0, count), gl.STREAM_DRAW);
+    gl.drawArrays(gl.POINTS, 0, count / 3);
 }
 
 function triggerWalkSplash(before, step) {
