@@ -58,8 +58,11 @@ class DuelHud:
         # 与双焦点镜头相同的框架：水平 .16–.84，竖直 .18–.82。
         self.safe = (.16 * self.width, .18 * self.height, .68 * self.width, .64 * self.height)
 
+    def _area(self):
+        return self.safe or (0., 0., self.width, self.height)
+
     def place(self, tick, active, values, frame):
-        origin_x, origin_y, width, height = self.safe or (0., 0., self.width, self.height)
+        origin_x, origin_y, width, height = self._area()
         result = self.native.kpu_hud_relax(active, len(active), width, height)
         if result == -2 and self.safe is not None:
             frame["hudSafeCrowded"] = True
@@ -74,6 +77,7 @@ class DuelHud:
         return sprites
 
     def visible(self, tick, live, frame):
+        origin_x, origin_y, _, _ = self._area()
         items = []
         sizes = []
         values = []
@@ -85,7 +89,6 @@ class DuelHud:
             label.age = age
             if frame["status"] == 1:
                 x, y = frame["primary" if seat == 0 else "secondary"]
-                origin_x, origin_y, _, _ = self.safe or (0., 0., self.width, self.height)
                 label.anchor = Pair(x * self.width - origin_x, y * self.height - origin_y - age * 60.)
             items.append((created, seat, amount))
             sizes.append(label)
