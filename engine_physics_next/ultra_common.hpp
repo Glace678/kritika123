@@ -23,10 +23,6 @@ inline float len(V v)
 {
     return std::sqrt(mag2(v));
 }
-inline V limited(V v, float limit)
-{
-    return mag2(v) > limit * limit ? unit(v) * limit : v;
-}
 struct Random
 {
     uint32_t state;
