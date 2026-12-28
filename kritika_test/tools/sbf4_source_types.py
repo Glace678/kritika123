@@ -126,24 +126,60 @@ STATUS_STRING_PAIRS = (
 )
 
 
-def restore_native_status_strings(root, counts):
+# 81 original ChangeHpInfo maps contain exact counted UTF-16 buffId/npcId values.
+# The two owners whose native map is empty (and the flattened pair) are not evidence
+# for more fields or different hierarchy. Never infer a general float-to-string rule.
+CHANGE_HP_STRING_PAIRS = (
+    ("ChangeHpInfo", "array"), ("item", "Apple::Sdb::ChangeHpInfo"),
+    ("StringParams", "associative_array"), ("item", "pair"),
+)
+CHANGE_HP_STRING_KEYS = frozenset(("buffId", "npcId"))
+CHANGE_HP_SYMBOL = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def restore_native_string_maps(root, counts):
     if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
         return
-    total = sum(restore_status_string_pair(pair) for pair in owners_at(root, STATUS_STRING_PAIRS))
-    if total and counts is not None:
-        counts["native_status_delta_string_param_utf16"] += total
+    rules = (
+        (STATUS_STRING_PAIRS, restore_status_string_pair, "native_status_delta_string_param_utf16"),
+        (CHANGE_HP_STRING_PAIRS, restore_change_hp_string_pair, "native_change_hp_string_param_utf16"),
+    )
+    for path, restore, receipt in rules:
+        total = sum(restore(pair) for pair in owners_at(root, path))
+        if total and counts is not None:
+            counts[receipt] += total
+
+
+def misdeclared_string_pair(pair):
+    if len(pair) != 2 or pair.attrib != {"type": "pair"}:
+        return None
+    key, value = pair
+    token, literal = key.get("value", ""), value.get("value", "")
+    if key.tag != "key" or key.attrib != {"type": "wstring", "value": token} or len(key):
+        return None
+    if value.tag != "value" or len(value) or value.attrib != {"type": "float", "value": literal}:
+        return None
+    return key, value
 
 
 def restore_status_string_pair(pair):
-    if len(pair) != 2 or pair.attrib != {"type": "pair"}:
+    fields = misdeclared_string_pair(pair)
+    if fields is None:
         return False
-    key, value = pair
-    token = key.get("value", "")
-    if key.tag != "key" or key.attrib != {"type": "wstring", "value": token} or len(key):
+    key, value = fields
+    token = key.get("value")
+    if token not in STATUS_STRING_KEYS or value.get("value") != token + "_":
         return False
-    if token not in STATUS_STRING_KEYS:
+    value.set("type", "wstring")
+    return True
+
+
+def restore_change_hp_string_pair(pair):
+    fields = misdeclared_string_pair(pair)
+    if fields is None:
         return False
-    if value.tag != "value" or len(value) or value.attrib != {"type": "float", "value": token + "_"}:
+    key, value = fields
+    if key.get("value") not in CHANGE_HP_STRING_KEYS or not CHANGE_HP_SYMBOL.fullmatch(value.get("value")):
         return False
     value.set("type", "wstring")
     return True
