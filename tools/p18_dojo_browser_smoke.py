@@ -205,6 +205,46 @@ def superseded_lesson(page, origin):
         page.unroute(endpoint, hold)
 
 
+def superseded_stalled_state(page, origin):
+    """An obsolete state request should not suspend the new owner's visible clock."""
+    endpoint = origin + "/zenith/sparring/state"
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator('#arena[data-level="10"]').wait_for()
+    stalled, attempts = [], []
+
+    def hold_old_state(route):
+        attempts.append(monotonic())
+        if not stalled:
+            stalled.append(route)
+        else:
+            route.continue_()
+
+    page.route(endpoint, hold_old_state)
+    try:
+        limit = monotonic() + 1.5
+        while not stalled and monotonic() < limit:
+            page.wait_for_timeout(35)
+        assert stalled, "old state request was not in flight"
+        page.locator("#level").select_option("40")
+        page.locator("#begin").click()
+        page.locator('#arena[data-level="40"]').wait_for()
+        first = int(page.locator("#tick").inner_text().split()[1])
+        deadline = monotonic() + 2.5
+        tick = first
+        while tick < first + 5 and monotonic() < deadline:
+            page.wait_for_timeout(40)
+            tick = int(page.locator("#tick").inner_text().split()[1])
+        return dict(obsolete_state_canceled=bool(stalled[0].request.failure),
+                    fresh_visible_clock_advanced=tick >= first + 5,
+                    fresh_normal_poll_dispatched=len(attempts) > 1)
+    finally:
+        if stalled and not stalled[0].request.failure:
+            stalled[0].abort("failed")
+        page.unroute(endpoint, hold_old_state)
+
+
 def withdrawn_room(page, origin, owner_empty):
     """Replay the owner's real empty-room response only while observing the live UI withdrawal."""
     assert owner_empty["enabled"] and not owner_empty.get("room")
@@ -290,6 +330,16 @@ def proof(args, origin):
             b.close()
 
 
+def held_release_cases(page, origin):
+    recovered = held_delivery_recovery(page, origin)
+    stalled = stalled_held_delivery(page, origin)
+    switched = superseded_stalled_control(page, origin)
+    state = superseded_stalled_state(page, origin)
+    for result in (recovered, stalled, switched, state):
+        assert all(result.values()), result
+    return recovered, stalled, switched, state
+
+
 def drive(browser, args, origin):
     page = browser.new_page(viewport={"width": 874, "height": 1160})
     page.set_default_timeout(3700)
@@ -314,12 +364,7 @@ def drive(browser, args, origin):
     assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
     key_buttons = button_keyboard(page, origin)
     assert all(key_buttons.values()), key_buttons
-    recovered = held_delivery_recovery(page, origin)
-    assert all(recovered.values()), recovered
-    stalled = stalled_held_delivery(page, origin)
-    assert all(stalled.values()), stalled
-    switched_after_stall = superseded_stalled_control(page, origin)
-    assert all(switched_after_stall.values()), switched_after_stall
+    recovered, stalled, switched_after_stall, state_after_stall = held_release_cases(page, origin)
     shortcuts = shortcut_ownership(page, origin)
     assert all(shortcuts.values()), shortcuts
     withdrawal = withdrawn_room(page, origin, owner_empty)
@@ -333,6 +378,7 @@ def drive(browser, args, origin):
         "input_sources": inputs, "dropped_held_control": recovered,
         "stalled_held_control": stalled,
         "superseded_stalled_control": switched_after_stall,
+        "superseded_stalled_state": state_after_stall,
         "movement_ownership": moves,
         "keyboard_buttons": key_buttons, "browser_shortcuts": shortcuts,
         "rapid_lesson_switch": switched,

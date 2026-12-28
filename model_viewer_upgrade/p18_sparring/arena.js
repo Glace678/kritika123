@@ -18,7 +18,7 @@ let room = null,
   epoch = 0,
   lastWalkX = 0, lastWalkZ = 0,
   lastCue = "",
-  pending = Promise.resolve(), activeControl = null;
+  pending = Promise.resolve(), activeControl = null, activeState = null;
 const perf = performanceHud(canvas, draw);
 const heldDelivery = new HeldDelivery();
 const arrows = {
@@ -162,8 +162,10 @@ async function poll() {
     return;
   }
   const version = epoch, stateRequestedAt = performance.now();
+  const request = new AbortController();
+  activeState = request;
   try {
-    const d = await reply("state");
+    const d = await reply("state", { signal: request.signal });
     if (version !== epoch) {
       return;
     }
@@ -191,6 +193,10 @@ async function poll() {
     }
   } catch (error) {
     reportCurrent(version, error);
+  } finally {
+    if (activeState === request) {
+      activeState = null;
+    }
   }
 }
 async function loop() {
@@ -253,6 +259,7 @@ function resetRoom() {
   epoch++;
   // A superseded request must not hold the new lesson behind its old network deadline.
   activeControl?.abort();
+  activeState?.abort();
   perf.newLesson();
   heldDelivery.clear();
   buttonOwners.clear();
