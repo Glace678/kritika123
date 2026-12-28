@@ -9,24 +9,19 @@ Publishing and rollback belong to the command entry. These transformations do no
 
 from __future__ import annotations
 
-import argparse
 import collections
 import html
 import json
 import os
 import re
 import shutil
-import tempfile
-import uuid
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 from p4_engine import (
     BASE,
     BUILD,
     MIB,
     digest,
-    manifest_json,
     no_links,
     require,
     source_only,
