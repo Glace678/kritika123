@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.p20_stock_market import command_run, daily_postings
+from common.p20_stock_market import command_run, daily_postings, write_rows
 from common.p20_trade_coverage import coverage, observe_book
 
 
@@ -236,6 +236,73 @@ def refuse_partial_publication(root, inputs):
         raise AssertionError("the existing destination was incorrectly replaced")
 
 
+def mismatched_market_evidence(rows, observed, books, issue):
+    match issue:
+        case "missing-book":
+            books.pop(4)
+        case "duplicate-book":
+            books[4] = books[3]
+        case "wrong-volume":
+            changed = list(observed[3])
+            changed[4] += 1
+            observed[3] = tuple(changed)
+        case "wrong-cpi":
+            changed = list(rows[2])
+            changed[10] += 0.01
+            rows[2] = tuple(changed)
+        case "carried-price":
+            change_carried_price(rows, observed)
+        case "wrong-book-outcome":
+            assert observed[0][-1] == 0
+            books[2] = books[2]._replace(outcome="crossed")
+        case _:
+            raise ValueError(issue)
+    return rows, observed, books
+
+
+def change_carried_price(rows, observed):
+    # The expensive third commodity has no trade. Even an internally consistent fake CPI
+    # cannot transform a carried quote into an observed market price.
+    assert observed[1][-1] == 0
+    changed = list(observed[1])
+    changed[3] += 1
+    observed[1] = tuple(changed)
+    base = sum(w * p for w, p in zip((4, 2, 1), observed[0][1:4]))
+    cost = sum(w * p for w, p in zip((4, 2, 1), observed[1][1:4]))
+    daily = list(rows[1])
+    daily[10] = 100 * cost / base
+    rows[1] = tuple(daily)
+
+
+def refuse_inconsistent_market_evidence(root, inputs, issue):
+    target = root / issue
+
+    def incomplete(*args):
+        return mismatched_market_evidence(*write_rows(*args), issue)
+
+    with patch("common.p20_stock_market.write_rows", incomplete):
+        reject_market_evidence(inputs, target, issue)
+
+
+def reject_market_evidence(inputs, target, issue):
+    try:
+        command_run(SimpleNamespace(inputs=inputs, output=target, days=365))
+    except ValueError as error:
+        assert str(error) and not target.exists()
+        return
+    raise AssertionError(f"published inconsistent market evidence: {issue}")
+
+
+def refuse_short_market(root, inputs):
+    target = root / "short-market"
+    try:
+        command_run(SimpleNamespace(inputs=inputs, output=target, days=12))
+    except ValueError as failure:
+        assert "365" in str(failure) and not target.exists()
+        return
+    raise AssertionError("published incomplete annual market evidence")
+
+
 def main():
     verify_coverage()
     verify_order_books()
@@ -253,6 +320,10 @@ def main():
         for issue in ("missing-actor", "incorrect-actor-salvage"):
             refuse_inconsistent_actor_report(root, inputs, issue)
         refuse_partial_publication(root, inputs)
+        for issue in ("missing-book", "duplicate-book", "wrong-volume", "wrong-cpi",
+                      "carried-price", "wrong-book-outcome"):
+            refuse_inconsistent_market_evidence(root, inputs, issue)
+        refuse_short_market(root, inputs)
         for days in (365, 730):
             result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
             assert result["full"]["days_with_trade_per_commodity"][-1] == 0

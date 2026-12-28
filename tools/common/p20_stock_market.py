@@ -14,7 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
-from .p20_trade_coverage import book_coverage, coverage, observe_book, write_books, write_prices
+from .p20_trade_coverage import (
+    book_coverage, coverage, observe_book, verify_ledger_evidence, write_books, write_prices)
 
 FLOWS = ("quest", "clear", "resale", "purchase", "repair", "enhance", "salvage")
 ACTOR_HEADER = ("day", "actor", "opening", *FLOWS, "net_market", "closing", "material_units")
@@ -193,6 +194,8 @@ def check_market_inputs(cfg):
 
 def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None):
     check_market_inputs(cfg)
+    if days not in (365, 730):
+        raise ValueError("市场账本期限须为 365 或 730 天")
     if actors not in (AGENTS, 500):
         raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
     wallets = [INITIAL + 1000 * (i % 4) for i in range(actors)]
@@ -305,7 +308,8 @@ def publish_ledger(staged, target):
         raise
 
 
-def ledger_report(raw, rows, observed, actors, books):
+def ledger_report(raw, rows, observed, actors, books, anchors):
+    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors)
     first_books = [row for row in books if row.day <= 365]
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
@@ -328,7 +332,8 @@ def command_run(args):
         staged = Path(tmp) / "ledger"
         staged.mkdir()
         rows, observed, books = write_rows(staged, cfg, args.days, actors)
-        result = ledger_report(raw, rows, observed, actors, books)
+        anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
+        result = ledger_report(raw, rows, observed, actors, books, anchors)
         publish_ledger(staged, args.output)
     return result
 

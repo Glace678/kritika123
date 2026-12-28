@@ -5,6 +5,7 @@
 
 import csv
 from collections import Counter
+from math import isfinite
 from typing import NamedTuple
 
 
@@ -71,6 +72,52 @@ def observe_book(day, good, catalog, sells, buys, wallets):
     state = match_outcome(ask, bid, affordable)
     return Book(day, good + 1, catalog, len(sells), len(buys), len(buyers),
                 min(buyers, default=0), max(buyers, default=0), affordable, ask, bid, state)
+
+
+def verify_ledger_evidence(rows, observed, books, weights, anchors):
+    """Before publication, the three observed tables must describe the same complete ledger."""
+    days, width = len(rows), len(weights)
+    if days not in (365, 730) or len(observed) != days or len(books) != days * width:
+        raise ValueError("经济账本缺少完整的日线、价格或订单簿")
+    previous, base = anchors, None
+    for day, (daily, obs) in enumerate(zip(rows, observed, strict=True), 1):
+        prices = obs[1:1 + width]
+        volumes = obs[1 + width:]
+        check_daily_evidence(day, daily, obs, prices, volumes, width, previous)
+        cost = sum(w * p for w, p in zip(weights, prices, strict=True))
+        if base is None:
+            base = cost
+        if daily[10] != 100 * cost / base:
+            raise ValueError("经济账本 CPI 与同日实际价格不一致")
+        start = (day - 1) * width
+        check_book_evidence(day, books[start:start + width], volumes, anchors)
+        previous = prices
+
+
+def check_daily_evidence(day, daily, obs, prices, volumes, width, previous):
+    if daily[0] != day or obs[0] != day or len(prices) != width or len(volumes) != width:
+        raise ValueError("经济账本日线顺序或品类数不一致")
+    if any(not isfinite(price) or price <= 0 for price in prices):
+        raise ValueError("经济账本出现无效成交价格")
+    if any(type(volume) is not int or volume < 0 for volume in volumes):
+        raise ValueError("经济账本出现无效成交量")
+    if tuple(daily[13:13 + width]) != tuple(volumes):
+        raise ValueError("经济账本同日分品类成交量不一致")
+    if daily[11] != sum(volumes) or daily[12] != sum(not n for n in volumes):
+        raise ValueError("经济账本成交总数或沿用价数量不一致")
+    for price, volume, prior in zip(prices, volumes, previous, strict=True):
+        if not volume and price != prior:
+            raise ValueError("无成交品类不得改变上一次参考价格")
+
+
+def check_book_evidence(day, books, volumes, anchors):
+    for commodity, (book, volume, anchor) in enumerate(zip(books, volumes, anchors, strict=True), 1):
+        if book.day != day or book.commodity != commodity or book.catalog_unit_gold != anchor:
+            raise ValueError("经济账本订单簿的日期、品类或原报价不一致")
+        if (book.outcome == "crossed") != bool(volume):
+            raise ValueError("订单簿双边成交状态与实际成交量不一致")
+        if volume > min(book.sellers, book.positive_bids):
+            raise ValueError("实际成交量超过订单簿可用订单数")
 
 
 def write_books(path, books):
