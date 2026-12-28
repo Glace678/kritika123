@@ -155,8 +155,6 @@ def native_output(src, dest, doc, edits):
         require(files[rel][off : off + size] == before, "old float bytes differ")
         files[rel][off : off + size] = after
         spans[rel].append((off, off + size))
-    import tempfile
-
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as t:
         tree = Path(t) / "new"

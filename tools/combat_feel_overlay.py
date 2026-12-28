@@ -31,7 +31,6 @@ UNMODIFIED = (
     "Effects",
     "Buffs",
 )
-ACTION_KINDS = ("Light", "Heavy", "Core", "Ultimate", "Dash/Evade", "Unclassified")
 
 
 def sha(data):

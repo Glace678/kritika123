@@ -5,9 +5,8 @@ from hashlib import sha256
 import importlib.util
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
-import shutil
 import tempfile
 import zipfile
 
