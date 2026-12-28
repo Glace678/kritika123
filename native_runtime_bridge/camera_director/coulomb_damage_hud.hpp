@@ -44,17 +44,16 @@ struct Glyph
     Point force;
     double scale;
 
+    static bool validFields(const KpuHudLabel &label)
+    {
+        return label.serial && label.placed <= 1 && label.style < 32 && (label.style & 7) < 5
+            && label.age >= 0 && label.age < label.lifetime && label.lifetime <= 600
+            && label.size[0] >= 1 && label.size[1] >= 1 && label.size[0] <= 32768 && label.size[1] <= 32768;
+    }
+
     bool prepare(const KpuHudLabel &label)
     {
-        if (!label.serial || label.placed > 1 || label.style >= 32 || (label.style & 7) >= 5)
-        {
-            return false;
-        }
-        if (!(label.age >= 0 && label.age < label.lifetime && label.lifetime <= 600))
-        {
-            return false;
-        }
-        if (!(label.size[0] >= 1 && label.size[1] >= 1 && label.size[0] <= 32768 && label.size[1] <= 32768))
+        if (!validFields(label))
         {
             return false;
         }
@@ -72,6 +71,29 @@ struct Glyph
         at = label.placed ? Point{label.center[0], label.center[1]} : target;
         force = (target - at) * .18;
         return at.norm2() <= 1.e12 && target.norm2() <= 1.e12;
+    }
+
+    static bool validatesPlaced(const KpuHudLabel &label)
+    {
+        if (label.placed != 1 || !validFields(label))
+        {
+            return false;
+        }
+        const double scale = labelScale(label);
+        const Point center{label.center[0], label.center[1]};
+        if (label.scale != scale || !(center.norm2() <= 1.e12))
+        {
+            return false;
+        }
+        // Under this conservative anchor bound, even a maximum box and a direction
+        // component of two give a target norm below 1e6. Borderline inputs still use
+        // the original exact target check, not an approximation.
+        if (std::abs(label.anchor[0]) <= 100000. && std::abs(label.anchor[1]) <= 100000. && scale <= 2.)
+        {
+            return true;
+        }
+        Glyph exact;
+        return exact.prepare(label);
     }
 
     void confine(Point size, double maximum)
