@@ -109,6 +109,22 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+    internal static bool IsProcessForeground(int processId)
+    {
+        if (processId <= 0)
+        {
+            return false;
+        }
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+        uint owner;
+        GetWindowThreadProcessId(hwnd, out owner);
+        return owner == (uint)processId;
+    }
+
     [DllImport("winmm.dll")]
     public static extern uint timeBeginPeriod(uint uPeriod);
 
