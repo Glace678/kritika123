@@ -9,7 +9,7 @@ import json
 import os
 from collections import Counter
 from dataclasses import dataclass
-from math import ceil, isfinite
+from math import ceil, fsum, isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -167,13 +167,17 @@ def check_weapon(weapon):
     for name in ("equip_price", "repair_rate", "upgrade_fee"):
         check_amount(weapon[name], name)
     check_units(weapon["salvage_fee"], "salvage_fee", 0)
+    chances = []
     for recipe in weapon["recipes"]:
         chance = recipe["probability"]
         check_amount(chance, "probability")
         if chance > 1:
             raise ValueError("probability 不能大于 1")
+        chances.append(chance)
         for _, low, high in recipe["outputs"]:
             check_range(low, high, "material_units")
+    if fsum(chances) != 1.0:
+        raise ValueError("probability 必须构成完整的原配方概率质量")
 
 
 def check_market_inputs(cfg):

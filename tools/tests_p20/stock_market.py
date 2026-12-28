@@ -137,6 +137,22 @@ def reject_unfunded_service_quotes(root, inputs):
             raise AssertionError(f"invalid service quote published a ledger: {field}")
 
 
+def reject_probability_mass(root, inputs):
+    for index, chances in enumerate(([0.999999], [0.8, 0.8], [])):
+        case = fixture()
+        case["weapons"][0]["recipes"] = [
+            dict(probability=chance, outputs=[["fixture", 2, 4]]) for chance in chances
+        ]
+        inputs.write_text(json.dumps(case))
+        output = root / f"bad-mass-{index}"
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+        except ValueError as failure:
+            assert "probability" in str(failure) and not output.exists()
+        else:
+            raise AssertionError("incomplete or overfull recipe probability mass published a ledger")
+
+
 def refuse_incomplete_summary(root, inputs):
     output = root / "summary-failure"
     with patch("common.p20_stock_market.report", side_effect=ValueError("incomplete summary")):
@@ -231,6 +247,7 @@ def main():
             refuse_invalid_market_amounts(root, inputs, field, value)
         inputs.write_text(json.dumps(fixture()))
         reject_unfunded_service_quotes(root, inputs)
+        reject_probability_mass(root, inputs)
         inputs.write_text(json.dumps(fixture()))
         refuse_incomplete_summary(root, inputs)
         for issue in ("missing-actor", "incorrect-actor-salvage"):
