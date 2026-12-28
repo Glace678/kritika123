@@ -303,6 +303,67 @@ def failed_prepare(base):
     return {"removed_only_failed_new_vault": True, "normal_retry": True}
 
 
+def export_publication_race(base, kind):
+    from unittest.mock import patch
+    from common import p18_save_exchange as exchange
+
+    game = sqlite3.connect(":memory:", isolation_level=None)
+    game.execute("CREATE TABLE game_character(id INTEGER PRIMARY KEY,gold INTEGER)")
+    game.execute("INSERT INTO game_character VALUES(9,51)")
+    with closing(game), closing(prepare(base / (kind + "-source.db"))) as vault:
+        receipt = take(game, vault, 9)
+        key, data = vault.execute("SELECT h,packed FROM chunk").fetchone()
+        target = base / (kind + "-exchange")
+        target.mkdir()
+        chunk = target / (key + ".zst")
+        manifest = target / f"snapshot-{receipt['snapshot']}-{receipt['sha256'][:16]}.json"
+        if kind == "manifest-conflict":
+            chunk.write_bytes(data)
+            winner = manifest
+        else:
+            winner = chunk
+        winner_bytes = data if kind == "chunk-equal" else b"independent existing immutable object"
+        original = exchange.tempfile.mkstemp
+        raced = []
+
+        def mkstemp(*args, **kwargs):
+            if not raced:
+                with winner.open("xb") as competing:
+                    competing.write(winner_bytes)
+                raced.append(winner)
+            return original(*args, **kwargs)
+
+        with patch.object(exchange.tempfile, "mkstemp", mkstemp):
+            result = verify_publication(vault, receipt, target, kind)
+        assert raced == [winner] and winner.read_bytes() == winner_bytes
+        if kind == "chunk-equal":
+            with closing(prepare(base / "equal-race-private-replica.db")) as replica:
+                local = restore_exchange(replica, 9, manifest, result["manifest_sha256"])
+                assert local["sha256"] == receipt["sha256"]
+        elif kind == "chunk-conflict":
+            assert not manifest.exists()
+        assert not list(target.glob(".p18-save-*"))
+        return {"winner_unchanged": True, "new_write_only_ours": True}
+
+
+def verify_publication(vault, receipt, target, kind):
+    if kind == "chunk-equal":
+        result = export(vault, 9, receipt["snapshot"], target)
+        assert result["new_objects"] == [] and result["new_compressed_payload_bytes"] == 0, (
+            "concurrent equal immutable file was counted as a new write"
+        )
+        return result
+    try:
+        export(vault, 9, receipt["snapshot"], target)
+    except ValueError as failure:
+        assert str(failure) in (
+            "refusing to overwrite a different immutable object",
+            "different existing generation manifest",
+        )
+    else:
+        raise AssertionError("concurrent immutable winner was overwritten")
+
+
 def main(a):
     a.out.mkdir(parents=True, exist_ok=True)
     t = perf_counter()
@@ -312,6 +373,10 @@ def main(a):
         "retention": retention(a.out),
         "actual_write_faults": {mode: roll_fault(a.out, mode) for mode in ("part", "rotation", "orphan", "empty")},
         "initialization_fault": failed_prepare(a.out),
+        "publication_races": {
+            kind: export_publication_race(a.out, kind)
+            for kind in ("chunk-conflict", "chunk-equal", "manifest-conflict")
+        },
     }
     proof["core_elapsed_s"] = round(perf_counter() - t, 5)
     (a.out / "proof.json").write_text(
