@@ -40,7 +40,6 @@ FAST_OV = GAME_ROOT / "kritika_test" / "fast_overlay"
 FAST_OV_P4 = GAME_ROOT / "kritika_test" / "fast_overlay_p4"
 OUT_ROOT = GAME_ROOT / "kritika_test" / "fast_overlay_turbo"
 
-XML_DECL_RE = re.compile(r"<\?xml\b[^?]*\?>", re.IGNORECASE)
 LEADING_PROLOG_RE = re.compile(r"^(?:\s*(?:<!--.*?-->|<\?xml\b[^?]*\?>)\s*)+", re.IGNORECASE | re.DOTALL)
 WS_BETWEEN_TAGS_RE = re.compile(r">[ \t\r\n]+<")
 EMPTY_PAIR_RE = re.compile(r'<([A-Za-z0-9_:-]+)((?:\s+[^>"\']*="[^"]*")*)\s*></\1>')
@@ -56,62 +55,46 @@ TYPE_FIXES: tuple[tuple[str, str], ...] = (
     ('type="Apple::StaticDatabase::Quest::Condition"', 'type="Apple::Condition"'),
     ('type="Apple::Sdb::ItemOptionInfo::Status"', 'type="Apple::Sdb::BasicItemOptionInfo::Status"'),
     ('type="Apple::Sdb::StageInfo::AmbientSoundEvent"', 'type="Apple::AmbientSoundEvent"'),
-    (
-        'type="Apple::Sdb::DailyTodoInfo::AcceptConditionInfo"',
-        'type="Apple::Sdb::DailyTodoInfo::ConditionInfo"',
-    ),
-    (
-        'type="Apple::Sdb::SkillInfo::CreateProjectileIds"',
-        'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo::ProjectileOverrideInfo"',
-    ),
-    (
-        'type="Apple::Sdb::ItemOptionInfo::EventOption"',
-        'type="Apple::Sdb::BasicItemOptionInfo::EventOption"',
-    ),
+    ('type="Apple::Sdb::DailyTodoInfo::AcceptConditionInfo"', 'type="Apple::Sdb::DailyTodoInfo::ConditionInfo"'),
+    ('type="Apple::Sdb::SkillInfo::CreateProjectileIds"',
+     'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo::ProjectileOverrideInfo"'),
+    ('type="Apple::Sdb::ItemOptionInfo::EventOption"', 'type="Apple::Sdb::BasicItemOptionInfo::EventOption"'),
     ('type="Apple::Sdb::Skill::ActionListInfo"', 'type="Apple::Sdb::SkillInfo::_ActionListInfo"'),
     ('type="Apple::Sdb::Skill::SkillDetailInfo"', 'type="Apple::Sdb::SkillInfo::SkillDetailInfo"'),
     ('type="Apple::Sdb::DescParams::Params"', 'type="Apple::Sdb::SkillInfo::DescParamsInfo::ParamInfo"'),
-    (
-        'type="Apple::StaticDatabase::Quest::Condition::NpcCondition"',
-        'type="Apple::Condition::NpcCondition"',
-    ),
+    ('type="Apple::StaticDatabase::Quest::Condition::NpcCondition"', 'type="Apple::Condition::NpcCondition"'),
     ('type="Apple::Sdb::RaidInfo::StepClearReward"', 'type="Apple::Sdb::RaidInfo:::StepClearReward"'),
     ('type="associtive_array"', 'type="associative_array"'),
     ('type="Apple::Sdb::ArmorOverrideInfo"', 'type="Apple::Sdb::SkillTooltipInfo::ArmorOverrideInfo"'),
-    (
-        'type="Apple::Sdb::SuperArmorCrashOverrideInfo"',
-        'type="Apple::Sdb::SkillTooltipInfo::SuperArmorCrashOverrideInfo"',
-    ),
-    (
-        'type="Apple::Sdb::CreateProjectileInfo"',
-        'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo"',
-    ),
+    ('type="Apple::Sdb::SuperArmorCrashOverrideInfo"',
+     'type="Apple::Sdb::SkillTooltipInfo::SuperArmorCrashOverrideInfo"'),
+    ('type="Apple::Sdb::CreateProjectileInfo"', 'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo"'),
     ('type="Apple::Sdb::CreateProjectileIdsOverrideInfo"', 'type="array"'),
-    (
-        'type="Apple::Sdb::Skill::IncreaseStatusInfo"',
-        'type="Apple::Sdb::SkillInfo::SkillInfo::IncreaseStatusInfo"',
-    ),
+    ('type="Apple::Sdb::Skill::IncreaseStatusInfo"',
+     'type="Apple::Sdb::SkillInfo::SkillInfo::IncreaseStatusInfo"'),
     ('type="MeshInfo"', 'type="Apple::Sdb::ClassInfo::CustomizingInfo::CustomizingPartInfo::MeshInfo"'),
-    (
-        'type="Apple::Sdb::ItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
-        'type="Apple::Sdb::BasicItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
-    ),
+    ('type="Apple::Sdb::ItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
+     'type="Apple::Sdb::BasicItemOptionInfo::MasteryStatusInfo::MasteryStatus"'),
     ('type="Apple::Sdb::DescParams"', 'type="Apple::Sdb::SkillInfo::DescParamsInfo"'),
     ('type="Apple::Sdb::Effectinfo"', 'type="Apple::Sdb::EffectInfo"'),
-    (
-        'type="Apple::Sdb::FixedNpcinfo::RandomStandingAnimationInfo::Pose"',
-        'type="Apple::Sdb::FixedNpcInfo::RandomStandingAnimationInfo::Pose"',
-    ),
-    (
-        'type="Apple::Sdb::QuestInfo::EventInfo::CreateNpc"',
-        'type="Apple::Sdb::QuestInfo::CreateNpcInfo::CreateNpc"',
-    ),
+    ('type="Apple::Sdb::FixedNpcinfo::RandomStandingAnimationInfo::Pose"',
+     'type="Apple::Sdb::FixedNpcInfo::RandomStandingAnimationInfo::Pose"'),
+    ('type="Apple::Sdb::QuestInfo::EventInfo::CreateNpc"',
+     'type="Apple::Sdb::QuestInfo::CreateNpcInfo::CreateNpc"'),
     ('type="Apple::ItemInfo::Extend"', 'type="Apple::Sdb::ItemInfo::Extend"'),
-    (
-        'type="Apple::Sdb::EnhanceSupportInfo::DestroyPreventItemInfo"',
-        'type="Apple::Sdb::DestroyPreventItemInfo"',
-    ),
+    ('type="Apple::Sdb::EnhanceSupportInfo::DestroyPreventItemInfo"',
+     'type="Apple::Sdb::DestroyPreventItemInfo"'),
 )
+
+
+def decode_xml_bytes(raw: bytes) -> str:
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    return raw.decode("utf-8-sig")
+
+
+def strip_leading_prolog(txt: str) -> str:
+    return LEADING_PROLOG_RE.sub("", txt, count=1).lstrip()
 
 
 def update_xml_quote_state(character, quote, in_tag):
@@ -164,10 +147,7 @@ def strip_xml_comments_safe(text: str) -> str:
 
 
 def xml_signature(text: str) -> tuple[int, int, int, int] | None:
-    (
-        "Return (elem_count, non_leaf_type_attr_count, value_attr_count, "
-        "text_nonws_len) if well-formed XML, else None."
-    )
+    """Return (elem_count, non_leaf_type_attr_count, value_attr_count, text_nonws_len) or None."""
     try:
         root = ET.fromstring(text)
     except ET.ParseError:
@@ -211,16 +191,9 @@ def process_one_xml(args: tuple[str, str]) -> tuple[str, int, int, str]:
     raw = src.read_bytes()
     orig_len = len(raw)
 
-    # Decode strictly without loss
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        txt = raw.decode("utf-16")
-    elif raw[:3] == b"\xef\xbb\xbf":
-        txt = raw[3:].decode("utf-8")
-    else:
-        txt = raw.decode("utf-8")
-
+    txt = decode_xml_bytes(raw)
     # Strip leading XML declaration / comments so every XML starts with '<RootTag' (compatible with BOTH slot[16] and slot[27])
-    txt_clean = LEADING_PROLOG_RE.sub("", txt, count=1).lstrip()
+    txt_clean = strip_leading_prolog(txt)
 
     orig_sig = xml_signature(txt)
     if orig_sig is not None:
@@ -252,32 +225,27 @@ def process_one_xml(args: tuple[str, str]) -> tuple[str, int, int, str]:
 def build_gpu_table(dst_path: Path) -> tuple[int, int]:
     src = FAST_OV_P4 / "PerformanceStateReferenceTable.xml"
     raw = src.read_bytes()
-    txt = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig")
+    txt = decode_xml_bytes(raw)
 
     # Ensure local GPUs are present so PerformanceStateReference hits in <1ms without 5.9s benchmark
     low = txt.lower()
-    if '"amd radeon(tm) graphics"' not in low:
-        entry = (
-            '            <item type="pair">\n'
-            '                <key type="string" value="amd radeon(tm) graphics" />\n'
-            '                <value type="int32" value="5501" />\n'
-            "            </item>\n"
-            "        </AMD>"
-        )
-        txt = txt.replace("        </AMD>", entry, 1)
-    if '"gameviewer virtual display adapter"' not in low:
-        entry = (
-            '            <item type="pair">\n'
-            '                <key type="string" value="gameviewer virtual display adapter" />\n'
-            '                <value type="int32" value="5501" />\n'
-            "            </item>\n"
-            "        </Etc>"
-        )
-        txt = txt.replace("        </Etc>", entry, 1)
+    for gpu_name, closing_tag in (
+        ("amd radeon(tm) graphics", "</AMD>"),
+        ("gameviewer virtual display adapter", "</Etc>"),
+    ):
+        if f'"{gpu_name}"' not in low:
+            entry = (
+                '            <item type="pair">\n'
+                f'                <key type="string" value="{gpu_name}" />\n'
+                '                <value type="int32" value="5501" />\n'
+                "            </item>\n"
+                f"        {closing_tag}"
+            )
+            txt = txt.replace(f"        {closing_tag}", entry, 1)
 
     orig_sig = xml_signature(txt)
     assert orig_sig is not None, "PerformanceStateReferenceTable.xml became invalid!"
-    txt_clean = LEADING_PROLOG_RE.sub("", txt, count=1).lstrip()
+    txt_clean = strip_leading_prolog(txt)
     minified = minify_xml_lossless(txt_clean)
     assert xml_signature(minified) == orig_sig, "GPU table minification mismatch!"
     out_bytes = minified.encode("utf-8")
@@ -286,14 +254,7 @@ def build_gpu_table(dst_path: Path) -> tuple[int, int]:
     return (len(raw), len(out_bytes))
 
 
-def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
-    """Deduplicate ActionList.xml and split ActionCommandList/OverrideCommandList in DBList.xml
-    so the engine only parses files that actually contain non-empty commands (215 and 1 vs 2776)."""
-    al_path = db_root / "ActionList.xml"
-    dbl_path = db_root / "DBList.xml"
-    al_txt = al_path.read_text(encoding="utf-8")
-    raw_items = re.findall(r'<item\b[^>]*value="([^"]+)"[^>]*/?>', al_txt)
-
+def _classify_action_items(db_root: Path, raw_items: list[str]) -> tuple[list[str], list[str], list[str]]:
     dedup_items: list[str] = []
     seen_low: set[str] = set()
     cmd_items: list[str] = []
@@ -322,6 +283,17 @@ def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
         m_oc = re.search(r"<OverrideCommands\b[^/>]*>(.*?)</OverrideCommands>", s, re.S)
         if m_oc and m_oc.group(1).strip():
             ovr_items.append(val)
+    return dedup_items, cmd_items, ovr_items
+
+
+def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
+    """Deduplicate ActionList.xml and split ActionCommandList/OverrideCommandList in DBList.xml
+    so the engine only parses files that actually contain non-empty commands (215 and 1 vs 2776)."""
+    al_path = db_root / "ActionList.xml"
+    dbl_path = db_root / "DBList.xml"
+    al_txt = al_path.read_text(encoding="utf-8")
+    raw_items = re.findall(r'<item\b[^>]*value="([^"]+)"[^>]*/?>', al_txt)
+    dedup_items, cmd_items, ovr_items = _classify_action_items(db_root, raw_items)
 
     def _emit_list(items: list[str]) -> str:
         body = "".join(f'<item value="{v}"/>' for v in items)
@@ -332,18 +304,12 @@ def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
     (db_root / "OverrideCommandList_Turbo.xml").write_bytes(_emit_list(ovr_items).encode("utf-8"))
 
     dbl_txt = dbl_path.read_text(encoding="utf-8")
-    dbl_txt2 = re.sub(
-        r'(<ActionCommandListFilePath\b[^>]*value=")[^"]*(")',
-        r"\1/Database/ActionCommandList_Turbo.xml\2",
-        dbl_txt,
-        count=1,
-    )
-    dbl_txt2 = re.sub(
-        r'(<OverrideCommandListFilePath\b[^>]*value=")[^"]*(")',
-        r"\1/Database/OverrideCommandList_Turbo.xml\2",
-        dbl_txt2,
-        count=1,
-    )
+    dbl_txt2 = dbl_txt
+    for tag, fname in (
+        ("ActionCommandListFilePath", "ActionCommandList_Turbo.xml"),
+        ("OverrideCommandListFilePath", "OverrideCommandList_Turbo.xml"),
+    ):
+        dbl_txt2 = re.sub(rf'(<{tag}\b[^>]*value=")[^"]*(")', rf"\1/Database/{fname}\2", dbl_txt2, count=1)
     assert xml_signature(dbl_txt2) == xml_signature(dbl_txt), "DBList.xml signature changed!"
     dbl_path.write_bytes(dbl_txt2.encode("utf-8"))
     return {
@@ -355,14 +321,12 @@ def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
 
 
 def stage_turbo_extras(stage):
-    # 2. Copy verified 144Hz quality presets & DropRuleInfos.xml (224 B)
     # NOTE: Do NOT place FontConfig.txt here without FontConfig_zh-Hans.txt — Scaleform resolves
     # FontConfig_<lang>.txt relative to the directory containing FontConfig.txt (already served by path_6=fast_overlay_p4).
     for preset in ("DefaultHigh.xml", "DefaultMedium.xml", "DefaultLow.xml"):
         shutil.copy2(FAST_OV_P4 / preset, stage / preset)
     (stage / "Database").mkdir(parents=True, exist_ok=True)
 
-    # 2b. Replace 197.7 MB Intro.bik with game's own 2.3 KB 1-frame black.bik (eliminates Bink intro stall)
     black_bik = GAME_ROOT / "Resource" / "AppleMain" / "UI2" / "Movie" / "black.bik"
     if black_bik.is_file():
         for rel_bik in (Path("UI2/Movie/Intro.bik"), Path("Movie/Intro.bik")):
@@ -370,20 +334,13 @@ def stage_turbo_extras(stage):
             dst_bik.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(black_bik, dst_bik)
 
-    # Convert DropRuleInfos.xml stub to bare UTF-8 root tag too
     drop_raw = (FAST_OV / "Database" / "DropRuleInfos.xml").read_bytes()
-    drop_txt = (
-        drop_raw.decode("utf-16")
-        if drop_raw[:2] in (b"\xff\xfe", b"\xfe\xff")
-        else drop_raw.decode("utf-8-sig")
-    )
-    drop_clean = LEADING_PROLOG_RE.sub("", drop_txt, count=1).lstrip()
+    drop_clean = strip_leading_prolog(decode_xml_bytes(drop_raw))
     drop_min = WS_BETWEEN_TAGS_RE.sub("><", drop_clean).strip()
     (stage / "Database" / "DropRuleInfos.xml").write_bytes(drop_min.encode("utf-8"))
 
 
 def compact_database_jobs(stage):
-    # 3. Collect ALL XML files in Resource\Common\Database (excluding DropRuleInfos.xml & DropRules/*)
     jobs: list[tuple[str, str]] = []
     skipped_drop = 0
     for src in RES_COMMON_DB.rglob("*.xml"):
@@ -411,6 +368,47 @@ def compact_database_jobs(stage):
     return jobs, skipped_drop, total_orig, total_new, modes
 
 
+def _write_turbo_manifest(
+    stage: Path, elapsed: float, xml_count: int, skipped_drop: int, modes: dict[str, int],
+    acl_stats: dict[str, int], total_orig: int, total_new: int, gpu_bytes: tuple[int, int],
+) -> dict[str, object]:
+    gpu_orig, gpu_new = gpu_bytes
+    manifest: dict[str, object] = {
+        "schema": "kritika-turbo-overlay.v3",
+        "built_at_epoch": int(time.time()),
+        "build_seconds": round(elapsed, 2),
+        "xml_files_processed": xml_count,
+        "server_only_droprules_skipped": skipped_drop,
+        "modes": modes,
+        "action_list_split": acl_stats,
+        "original_bytes": total_orig,
+        "turbo_bytes": total_new,
+        "saved_bytes": total_orig - total_new,
+        "ratio_percent": round(total_new * 100.0 / max(1, total_orig), 2),
+        "gpu_table_bytes": {"before": gpu_orig, "after": gpu_new},
+        "extras": [
+            "PerformanceStateReferenceTable.xml", "DefaultHigh.xml", "DefaultMedium.xml",
+            "DefaultLow.xml", "Database/DropRuleInfos.xml", "Database/ActionCommandList_Turbo.xml",
+            "Database/OverrideCommandList_Turbo.xml", "UI2/Movie/Intro.bik", "Movie/Intro.bik",
+        ],
+    }
+    (stage / "turbo_manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return manifest
+
+
+def _swap_staging_dir(stage: Path, out_root: Path) -> None:
+    backup = out_root.parent / (out_root.name + ".old")
+    if backup.exists():
+        shutil.rmtree(backup)
+    if out_root.exists():
+        out_root.rename(backup)
+    stage.rename(out_root)
+    if backup.exists():
+        shutil.rmtree(backup)
+
+
 def main() -> int:
     t0 = time.perf_counter()
     if not RES_COMMON_DB.is_dir():
@@ -422,56 +420,19 @@ def main() -> int:
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
 
-    # 1. GPU PerformanceStateReferenceTable.xml (instant RTX 5060 Ti / AMD / GameViewer hit)
     gpu_orig, gpu_new = build_gpu_table(stage / "PerformanceStateReferenceTable.xml")
     print(f"[GPU Table] {gpu_orig:,} B -> {gpu_new:,} B (UTF-8 minified, RTX 5060 Ti + AMD + GameViewer)")
 
     stage_turbo_extras(stage)
     jobs, skipped_drop, total_orig, total_new, modes = compact_database_jobs(stage)
-    # 3b. Split ActionCommandList / OverrideCommandList and deduplicate ActionList
     acl_stats = optimize_action_command_lists(stage / "Database")
     print(f"[ActionList Split] {acl_stats}")
 
-    # 4. Write manifest
     elapsed = time.perf_counter() - t0
-    manifest = {
-        "schema": "kritika-turbo-overlay.v3",
-        "built_at_epoch": int(time.time()),
-        "build_seconds": round(elapsed, 2),
-        "xml_files_processed": len(jobs),
-        "server_only_droprules_skipped": skipped_drop,
-        "modes": modes,
-        "action_list_split": acl_stats,
-        "original_bytes": total_orig,
-        "turbo_bytes": total_new,
-        "saved_bytes": total_orig - total_new,
-        "ratio_percent": round(total_new * 100.0 / max(1, total_orig), 2),
-        "gpu_table_bytes": {"before": gpu_orig, "after": gpu_new},
-        "extras": [
-            "PerformanceStateReferenceTable.xml",
-            "DefaultHigh.xml",
-            "DefaultMedium.xml",
-            "DefaultLow.xml",
-            "Database/DropRuleInfos.xml",
-            "Database/ActionCommandList_Turbo.xml",
-            "Database/OverrideCommandList_Turbo.xml",
-            "UI2/Movie/Intro.bik",
-            "Movie/Intro.bik",
-        ],
-    }
-    (stage / "turbo_manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    manifest = _write_turbo_manifest(
+        stage, elapsed, len(jobs), skipped_drop, modes, acl_stats, total_orig, total_new, (gpu_orig, gpu_new)
     )
-
-    # 5. Atomic swap into OUT_ROOT
-    backup = OUT_ROOT.parent / (OUT_ROOT.name + ".old")
-    if backup.exists():
-        shutil.rmtree(backup)
-    if OUT_ROOT.exists():
-        OUT_ROOT.rename(backup)
-    stage.rename(OUT_ROOT)
-    if backup.exists():
-        shutil.rmtree(backup)
+    _swap_staging_dir(stage, OUT_ROOT)
 
     print(f"\n=== TURBO OVERLAY BUILD COMPLETE ({elapsed:.2f}s) ===")
     print(f"  Output         : {OUT_ROOT}")
