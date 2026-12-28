@@ -107,11 +107,11 @@ struct Slots
             return;
         }
         const double dy = rowCenter[row] - at.y;
-        if (dy * dy >= choice.squared)
+        const double dy2 = dy * dy;
+        if (dy2 >= choice.squared)
         {
             return;
         }
-        const double dy2 = dy * dy;
         const Bits available = open[row];
         if (available & (Bits{1} << column))
         {
