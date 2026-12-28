@@ -179,6 +179,22 @@ def stress(lib, base):
 
 
 
+def multi_clip_order(lib):
+    first = np.arange(18, dtype="f4")
+    second = first + 0.25
+    left = Clip(np.array([19, 21, 24], dtype="u4"), np.array([first, second, first]), None, {})
+    right = Clip(np.array([3, 7], dtype="u4"), np.array([first, second]), None, {})
+    index = Index(lib, [left, right])
+    try:
+        assert index.keys == [(1, 19), (1, 21), (1, 24), (2, 3), (2, 7)]
+        expected = oracle(index, [first, second, first])
+        assert index.choose(1, first)["clip"] == 1 and index.choose(1, first)["frame"] == 19
+        assert index.choose(1, second)["clip"] == 1 and index.choose(1, second)["frame"] == 21
+        return expected
+    finally:
+        index.close()
+
+
 def measured_feet(clip, path, digest):
     names, frames, _, _, pos = raw_trc(path, digest)
     rows = np.searchsorted(frames, clip.frames)
@@ -223,6 +239,7 @@ def main(a):
             quintic=polynomial(room.lib),
             lean=lean(room.lib),
             controlled_8192=stress(room.lib, room.train),
+            controlled_multi_clip_order=multi_clip_order(room.lib),
         )
     finally:
         room.close()
