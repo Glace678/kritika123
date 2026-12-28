@@ -56,7 +56,7 @@ def inspect_one(request):
         record.update(status="not_compiled", reason=str(error), source_field_location=error.location())
     except InvalidSbf4 as error:
         record.update(status="invalid_readback", reason=str(error))
-    except (OSError, ValueError, OverflowError, StructError) as error:
+    except (OSError, ValueError, OverflowError, StructError, RecursionError) as error:
         record.update(status="not_compiled", reason=str(error))
     return record
 

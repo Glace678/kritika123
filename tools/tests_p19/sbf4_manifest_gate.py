@@ -195,6 +195,7 @@ class FullXmlGate(unittest.TestCase):
 
     def test_deep_document_reports_failure_without_aborting_sibling_receipts(self):
         from compile_sbf4 import run_batch
+        from sbf4_audit import inspect_one
 
         depth = sys.getrecursionlimit() + 50
         raw = b"<root>" + b'<r type="array">' * depth + b"</r>" * depth + b"</root>"
@@ -208,6 +209,10 @@ class FullXmlGate(unittest.TestCase):
         rows = {row["path"]: row for row in record["entries"]}
         self.assertEqual(rows["deep.xml"]["source_sha256"], sha256(raw).hexdigest())
         self.assertIn("recursion", rows["deep.xml"]["reason"].lower())
+        audited = inspect_one((self.source, Path("deep.xml")))
+        self.assertEqual(audited["status"], "not_compiled")
+        self.assertEqual(audited["source_sha256"], sha256(raw).hexdigest())
+        self.assertIn("recursion", audited["reason"].lower())
         self.assertFalse(record["published_complete_overlay"])
         self.assertFalse(self.output.exists())
 
