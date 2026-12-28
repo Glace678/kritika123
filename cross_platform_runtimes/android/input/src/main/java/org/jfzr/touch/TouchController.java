@@ -100,10 +100,13 @@ public final class TouchController {
       }
       present |= 1L << id;
     }
+    if (frame.timeMillis() < eventTime) {
+      return false;
+    }
     if (frame.action() == TouchPacket.DOWN) {
       return count == 1;
     }
-    if (frame.timeMillis() < eventTime || active == 0) {
+    if (active == 0) {
       return false;
     }
     if (frame.action() == TouchPacket.POINTER_DOWN) {
