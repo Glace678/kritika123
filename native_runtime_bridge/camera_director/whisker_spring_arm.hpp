@@ -73,6 +73,27 @@ struct Navigator
     KpuCameraFrame &out;
     bool boundedGround;
 
+  private:
+    bool groundAdmissible(Vector point) const
+    {
+        return tree.aboveGround(point) && (!boundedGround || tree.groundSupports(point, lensRadius));
+    }
+
+    double sweepClearance(Vector origin, View view, double requested, double radius,
+                          bool checkGround, bool &clamped) const
+    {
+        const Vector delta = view.forward * -requested;
+        const Hit hit = probe(origin, delta, radius);
+        const double edge = checkGround ? tree.groundTravel(origin, delta, radius) : 1.;
+        clamped = hit.face != none || edge != 1.;
+        if (!clamped)
+        {
+            return requested;
+        }
+        return std::min(edge, hit.t) * requested - .003;
+    }
+
+  public:
     Hit probe(Vector start, Vector delta, double radius) const
     {
         const Hit hit = tree.cast({start, delta, radius});
@@ -105,15 +126,13 @@ struct Navigator
 
     double limit(View view, double length) const
     {
-        const Vector delta = view.forward * -length;
-        const Hit hit = probe(layout.pivot, delta, lensRadius);
-        const double edge = boundedGround ? tree.groundTravel(layout.pivot, delta, lensRadius) : 1.;
-        if (hit.face == none && edge == 1.)
+        bool clamped = false;
+        const double clearance = sweepClearance(layout.pivot, view, length, lensRadius, boundedGround, clamped);
+        if (clamped)
         {
-            return length;
+            out.flags |= 1;
         }
-        out.flags |= 1;
-        return std::min(edge, hit.t) * length - .003;
+        return clearance;
     }
 
     bool feasible(const KpuCameraPose &from, double yaw, double pitch, Arm arm, KpuCameraPose &next) const
@@ -231,14 +250,9 @@ struct Navigator
         {
             return .002;
         }
-        const Vector ray = view.forward * -requested;
-        const Hit hit = probe(anchor, ray, reserveRadius);
-        const double edge = tree.groundTravel(anchor, ray, reserveRadius);
-        if (hit.face == none && edge == 1.)
-        {
-            return requested;
-        }
-        return std::max(.002, std::min(edge, hit.t) * requested - .003);
+        bool clamped = false;
+        const double clearance = sweepClearance(anchor, view, requested, reserveRadius, true, clamped);
+        return clamped ? std::max(.002, clearance) : clearance;
     }
 
     double reserved(const KpuCameraPose &from, double yaw, double pitch, double dt) const
@@ -307,16 +321,8 @@ struct Navigator
 
     int step(const KpuCameraControl &input, const KpuCameraPose &from, KpuCameraPose &next) const
     {
-        if (!tree.aboveGround(layout.pivot) || (from.live && !tree.aboveGround(read(from.eye))))
-        {
-            return -4;
-        }
         // 两端在闭合凸矩形域的半径内缩范围，即能保证其间的镜头球不越过网格边界。
-        if (boundedGround && !tree.groundSupports(layout.pivot, lensRadius))
-        {
-            return -4;
-        }
-        if (boundedGround && from.live && !tree.groundSupports(read(from.eye), lensRadius))
+        if (!groundAdmissible(layout.pivot) || (from.live && !groundAdmissible(read(from.eye))))
         {
             return -4;
         }
