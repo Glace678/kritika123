@@ -103,3 +103,20 @@ function checkEvictedClockAnchor() {
 }
 checkEvictedClockAnchor();
 console.log("PASS: clock offsets and slopes discard evicted request-slot anchors");
+
+// A midpoint used for rate estimation is not the time a received observation leaves its window.
+function checkAnchorReceiptExpiry() {
+  const net = new Meter().net;
+  assert.equal(net.accept(0, 50, 50, 100), true);
+  assert.equal(net.accept(6000, 6051, 6051, 6100), true);
+  const before = net.data().clock_rate_estimate_ppm;
+  assert.equal(before, 1e6 / 6000);
+  net.expire(50);
+  assert.equal(net.data().probe_samples, 2);
+  assert.equal(net.data().clock_rate_estimate_ppm, before);
+  net.expire(100);
+  assert.equal(net.data().probe_samples, 1);
+  assert.equal(net.data().clock_rate_estimate_ppm, null);
+}
+checkAnchorReceiptExpiry();
+console.log("PASS: measured receipt age retains the offset anchor until its sample actually expires");

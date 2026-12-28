@@ -190,7 +190,7 @@ export class Probes {
     this.rtt.expire(cutoff);
     if (!this.rtt.length) {
       this.resetClock();
-    } else if (this.best && this.best.t <= cutoff) {
+    } else if (this.best && this.best.received <= cutoff) {
       this.best = null;
       this.drift = null;
     }
@@ -227,7 +227,7 @@ export class Probes {
     this.offset = offset;
     if (this.best === null || middle - this.best.t >= 60000) {
       // A slope between two old samples does not belong to the next clock window.
-      this.best = { slot, t: middle, rtt: delay, ms: this.offset };
+      this.best = { slot, t: middle, received: t3, rtt: delay, ms: this.offset };
       this.drift = null;
     } else if (middle - this.best.t >= 5000 && delay <= this.best.rtt + 3) {
       this.drift = ((offset - this.best.ms) * 1e6) / (middle - this.best.t);
