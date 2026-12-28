@@ -42,7 +42,7 @@ DOMAINS = {
         ("id",),
         words("id character_id item_id stack_count"),
         words(
-            "id character_id slot_key tab slot_index item_serial item_serial_hi item_id item_row_id grade durability stack_count equipped enhance_level created_at bind_type option_choice"
+            "id character_id slot_key tab slot_index item_serial item_serial_hi item_id item_row_id grade durability stack_count equipped enhance_level created_at bind_type option_choice expire_time"
         ),
     ),
     "character_equipment": Domain(

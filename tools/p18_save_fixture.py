@@ -8,8 +8,8 @@ import sqlite3
 
 def owned_ddl(root):
     base = Path(root) / "server-source/src/main/java/org/jfzr"
-    equipment = (base / "data/EquipmentMigration.java").read_text()
-    bank = (base / "economy/BankService.java").read_text()
+    equipment = (base / "data/EquipmentMigration.java").read_text(encoding="utf-8")
+    bank = (base / "economy/BankLedgerRows.java").read_text(encoding="utf-8")
     out = []
     for name in ("character_inventory", "character_equipment"):
         m = re.search(
@@ -89,11 +89,13 @@ def seed(path, root, size):
         )
     )
     db.executemany(
-        "INSERT INTO character_inventory VALUES("
+        "INSERT INTO character_inventory(id,character_id,slot_key,slot_index,item_serial,item_serial_hi,"
+        "item_id,item_row_id,grade,durability,stack_count,equipped,enhance_level,created_at) VALUES("
         + ",".join("?" for _ in range(14))
         + ")",
         rows,
     )
+    db.execute("UPDATE character_inventory SET expire_time='2001-02-03 04:05:06' WHERE id=7")
     db.execute(
         "INSERT INTO character_equipment(character_id,slot,equip_id,instance_id) VALUES(101,'practice',1,1)"
     )

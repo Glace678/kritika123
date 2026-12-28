@@ -1,4 +1,7 @@
-"""【职责】独立 SQL 核对单角色、跨角色/共享仓隔离，模拟本机实写中断与30点保留，不读取真实用户库。"""
+"""【模块职责】验证自有存档库的事务、留存与中断恢复，只构造合成玩家记录。
+【上下游入口与输出】读取自有静态 DDL 和独立夹具，输出压缩、回滚和逐份回读证据。
+【线程模型与不变量】子进程在未提交事务中主动退出；父进程确认结果一致且不改原件。
+【安全修改指南】仅传新建的本地测试库；禁止复用线上玩家档案或把夹具结果当原版实测。"""
 
 import argparse
 from contextlib import closing
@@ -28,7 +31,7 @@ def independent(db, owner):
         "select gold,dia from game_character where id=?", (owner,)
     ).fetchone()
     bag = db.execute(
-        "select id,item_id,stack_count,durability from character_inventory where character_id=? order by id",
+        "select id,item_id,stack_count,durability,expire_time from character_inventory where character_id=? order by id",
         (owner,),
     ).fetchall()
     equip = db.execute(
@@ -115,11 +118,12 @@ def archive_case(base, server, rows):
         except ValueError as e:
             assert "changed" in str(e)
         assert independent(db, 101) == current
-    proc = multiprocessing.get_context("fork").Process(
+    method = "spawn" if os.name == "nt" else "fork"
+    proc = multiprocessing.get_context(method).Process(
         target=crash_side, args=(game, path, first["snapshot"], second["sha256"])
     )
     proc.start()
-    proc.join(3)
+    proc.join(10)
     assert proc.exitcode == 41
     with closing(connect(game, True)) as db, closing(prepare(path)) as v:
         assert independent(db, 101) == current and other_owners(db) == other
@@ -221,6 +225,84 @@ def retention(base):
         )
 
 
+def vault_rows(db):
+    return tuple(
+        db.execute("SELECT * FROM " + table + " ORDER BY 1,2").fetchall()
+        for table in ("snapshot", "chunk", "part")
+    )
+
+
+def roll_fault(base, mode):
+    db = sqlite3.connect(":memory:", isolation_level=None)
+    db.execute("CREATE TABLE game_character(id INTEGER PRIMARY KEY,gold INTEGER)")
+    db.execute("INSERT INTO game_character VALUES(9,1)")
+    with closing(db), closing(prepare(base / (mode + ".db"))) as vault:
+        for gold in range(30 if mode in ("rotation", "orphan") else 1):
+            db.execute("UPDATE game_character SET gold=?", (gold,))
+            take(db, vault, 9)
+        before = vault_rows(vault)
+        trigger = {
+            "part": "INSERT ON part",
+            "rotation": "DELETE ON snapshot",
+            "orphan": "DELETE ON chunk",
+            "empty": "",
+        }[mode]
+        if trigger:
+            vault.execute("CREATE TRIGGER stop_save BEFORE " + trigger + " BEGIN SELECT RAISE(IGNORE); END")
+        db.execute("UPDATE game_character SET gold=99")
+        try:
+            if mode == "empty":
+                pack(vault, 9, [])
+            else:
+                take(db, vault, 9)
+            raise AssertionError("invalid private save reported success: " + mode)
+        except (ValueError, sqlite3.IntegrityError) as failure:
+            assert str(failure) in (
+                "save size outside the supported range",
+                "save snapshot part was not stored",
+                "save vault rotation exceeded 30 retained snapshots",
+                "save vault retained an orphan chunk",
+            )
+        assert vault_rows(vault) == before, "failed save changed the private vault"
+        if trigger:
+            vault.execute("DROP TRIGGER stop_save")
+        receipt = take(db, vault, 9)
+        raw, digest = unpack(vault, 9, receipt["snapshot"])
+        assert digest == receipt["sha256"] and json.loads(raw.splitlines()[1])[1][1] == 99
+        retained = vault.execute("SELECT count(*) FROM snapshot").fetchone()[0]
+        assert retained == (30 if mode in ("rotation", "orphan") else 2)
+        assert vault.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        return {"rollback": True, "retained": retained, "readback": digest}
+
+
+def failed_prepare(base):
+    from unittest.mock import patch
+
+    path = base / "failed-vault.db"
+    original = sqlite3.connect
+
+    def refuse(*args, **kwargs):
+        conn = original(*args, **kwargs)
+        def authorize(action, name, *unused):
+            if action == sqlite3.SQLITE_CREATE_INDEX and name == "recent":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        conn.set_authorizer(authorize)
+        return conn
+
+    with patch.object(sqlite3, "connect", refuse):
+        try:
+            prepare(path)
+        except sqlite3.DatabaseError as failure:
+            assert failure.sqlite_errorcode == sqlite3.SQLITE_AUTH
+        else:
+            raise AssertionError("failed vault schema was reported as initialized")
+    assert not path.exists(), "failed initialization retained an incomplete vault"
+    with closing(prepare(path)) as repaired:
+        assert vault_rows(repaired) == ([], [], [])
+    return {"removed_only_failed_new_vault": True, "normal_retry": True}
+
+
 def main(a):
     a.out.mkdir(parents=True, exist_ok=True)
     t = perf_counter()
@@ -228,6 +310,8 @@ def main(a):
         "core": archive_case(a.out, a.server, 600),
         "upstream": older_fixture(a.out, a.existing),
         "retention": retention(a.out),
+        "actual_write_faults": {mode: roll_fault(a.out, mode) for mode in ("part", "rotation", "orphan", "empty")},
+        "initialization_fault": failed_prepare(a.out),
     }
     proof["core_elapsed_s"] = round(perf_counter() - t, 5)
     (a.out / "proof.json").write_text(
