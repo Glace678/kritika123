@@ -17,6 +17,7 @@ def open_atlas(path):
         sqlite3.connect(Path(path).resolve(strict=True).as_uri() + "?mode=ro", uri=True)
     ) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         if db.execute("select value from info where key='format'").fetchone()[
             0
         ] != json.dumps(FMT):
@@ -25,20 +26,33 @@ def open_atlas(path):
 
 
 def inventory(db):
-    terms = {
-        "registry_entries": "select count(*) from registry",
-        "registry_village_refs": "select count(*) from registry where lower(resource) like '/database/village/%'",
-        "registry_stage_refs": "select count(*) from registry where lower(resource) like '/database/stage/%'",
-        "definitions": "select count(*) from stage",
-        "distinct_stage_ids": "select count(distinct label) from stage",
-        "registered_definitions": "select sum(registered) from stage",
-        "sectors": "select count(*) from sector",
-        "original_points": "select sum(json_array_length(pts)) from sector",
-        "source_positioned_gates": "select sum(json_array_length(doors)) from sector",
-        "declared_link_groups": "select count(*) from (select distinct stage,groupno from endpoint)",
-        "distinct_map_references": "select count(distinct mapref) from sector where mapref!=''",
-    }
-    result = {k: db.execute(q).fetchone()[0] for k, q in terms.items()}
+    sql = """
+        select registry.*, definitions.*, areas.sectors, areas.original_points,
+               areas.source_positioned_gates, links.declared_link_groups,
+               areas.distinct_map_references
+        from (
+            select count(*) registry_entries,
+                   count(case when lower(resource) like '/database/village/%' then 1 end) registry_village_refs,
+                   count(case when lower(resource) like '/database/stage/%' then 1 end) registry_stage_refs
+            from registry
+        ) registry
+        cross join (
+            select count(*) definitions, count(distinct label) distinct_stage_ids,
+                   sum(registered) registered_definitions
+            from stage
+        ) definitions
+        cross join (
+            select count(*) sectors, sum(json_array_length(pts)) original_points,
+                   sum(json_array_length(doors)) source_positioned_gates,
+                   count(distinct case when mapref!='' then mapref end) distinct_map_references
+            from sector
+        ) areas
+        cross join (
+            select count(*) declared_link_groups from (select distinct stage,groupno from endpoint)
+        ) links
+    """
+    query = db.execute(sql)
+    result = dict(zip((column[0] for column in query.description), query.fetchone(), strict=True))
     return {**result, "map_bodies": 0, "movement_changes": False}
 
 

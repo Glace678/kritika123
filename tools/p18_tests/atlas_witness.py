@@ -110,6 +110,36 @@ def db_proof(a):
         }
 
 
+def summary_snapshot(path):
+    import sqlite3
+    from contextlib import closing
+    from tools.common.p18_atlas_bake import SQL, FMT
+
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("pragma journal_mode=WAL")
+        writer.executescript(SQL)
+        writer.execute("insert into info values('format',?)", (json.dumps(FMT),))
+        writer.execute("insert into registry values(1,'/Database/Stage/First.xml')")
+        writer.execute("insert into stage values(1,'stage1',0,'First',1)")
+        writer.commit()
+        with open_atlas(path) as reader:
+            first = inventory(reader)
+            writer.execute("insert into registry values(2,'/Database/Village/Second.xml')")
+            writer.execute("insert into stage values(2,'stage2',0,'Second',1)")
+            writer.commit()
+            queries = []
+            reader.set_trace_callback(queries.append)
+            second = inventory(reader)
+            assert first == second, "one open atlas read mixed different database generations"
+            assert len(queries) == 1, "summary is not one SQLite statement"
+        with open_atlas(path) as fresh:
+            current = inventory(fresh)
+            assert current["definitions"] == 2 and current["registry_entries"] == 2
+            assert current["registry_village_refs"] == 1 and current["registry_stage_refs"] == 1
+            assert current["sectors"] == 0 and current["original_points"] is None
+    return {"frozen": first, "next": current, "summary_queries": len(queries)}
+
+
 def picture_hash(page, where):
     from io import BytesIO
 
@@ -202,9 +232,19 @@ def browser(a, proof):
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--summary-snapshot", type=Path)
+    p.add_argument("--original-db-proof", action="store_true")
     for k in ("atlas", "source", "almanac", "chromium", "out"):
-        p.add_argument("--" + k, required=True, type=Path)
+        p.add_argument("--" + k, type=Path)
     a = p.parse_args()
+    if a.summary_snapshot is not None:
+        print(json.dumps(summary_snapshot(a.summary_snapshot), ensure_ascii=False))
+        return
+    if a.original_db_proof:
+        print(json.dumps(db_proof(a), ensure_ascii=False))
+        return
+    if not all((a.atlas, a.source, a.almanac, a.chromium, a.out)):
+        p.error("full witness requires atlas, source, almanac, chromium and out")
     start = time.perf_counter()
     proof = db_proof(a)
     screen = browser(a, proof)
