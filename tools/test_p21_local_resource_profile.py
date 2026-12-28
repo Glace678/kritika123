@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 import json
+import hashlib
+import zipfile
 import os
 import shutil
 import subprocess
@@ -13,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from common import p18_files
+from common import p18_files, p18_language
 import xml.etree.ElementTree as ET
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "kritika_test/start-local-game.ps1"
@@ -165,6 +167,27 @@ class LocalResourceProfileTest(unittest.TestCase):
         self.assertEqual((self.root / "systemconfig.xml").read_bytes(), SOURCE)
 
 
+class CorruptedLanguageSink:
+    def __init__(self, stream, path, opener):
+        self.stream = stream
+        self.path = path
+        self.opener = opener
+
+    def __enter__(self):
+        return self.stream
+
+    def __exit__(self, *failure):
+        self.close()
+
+    def write(self, data):
+        return self.stream.write(data)
+
+    def close(self):
+        self.stream.close()
+        with self.opener(self.path, "wb") as target:
+            target.write(b"wrong actual extracted bytes")
+
+
 class ResourceInstallTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -198,6 +221,49 @@ class ResourceInstallTest(unittest.TestCase):
         self.assertEqual(p18_files.rollback(self.root, receipt["backup"])["mode"], "preview")
         p18_files.rollback(self.root, receipt["backup"], apply=True)
         self.verify(b"original", b"original", "restored")
+
+    def test_wrong_staged_bytes_never_replace_selection(self):
+        original_copy = p18_files.copy_planned
+
+        def corrupt_selected(source, output, expected):
+            original_copy(source, output, expected)
+            if source == self.sources[self.names[1]]:
+                output.seek(0)
+                output.write(b"wrong actual staged bytes")
+                output.truncate()
+                output.flush()
+                os.fsync(output.fileno())
+
+        with patch.object(p18_files, "copy_planned", corrupt_selected):
+            with self.assertRaises(OSError):
+                self.install()
+        self.verify(b"original", b"original", "restored")
+
+    def test_language_member_checks_written_bytes(self):
+        content = b"synthetic approved font bytes"
+        member = "FontConfig_en-US.txt"
+        archive_path = self.work / "synthetic-language.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr(member, content)
+        expected = {"name": member, "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        good = self.work / "approved.txt"
+        with zipfile.ZipFile(archive_path) as archive:
+            self.assertEqual(p18_language.pack_entry(archive, expected, good), content)
+        self.assertEqual(good.read_bytes(), content)
+
+        target = self.work / "corrupt.txt"
+        opener = Path.open
+
+        def selected_open(path, *args, **kwargs):
+            output = opener(path, *args, **kwargs)
+            if path == target and args == ("xb",):
+                return CorruptedLanguageSink(output, path, opener)
+            return output
+
+        with patch.object(Path, "open", selected_open), zipfile.ZipFile(archive_path) as archive:
+            with self.assertRaisesRegex(ValueError, "staged language member checksum mismatch"):
+                p18_language.pack_entry(archive, expected, target)
+        self.assertEqual(target.read_bytes(), b"wrong actual extracted bytes")
 
     def change_after_plan(self, file):
         create_backup = p18_files.new_backup

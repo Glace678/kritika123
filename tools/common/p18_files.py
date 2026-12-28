@@ -86,6 +86,8 @@ def put(src, dst, planned, original):
         with stage.open("wb") as out:
             copy_planned(src, out, planned)
         shutil.copystat(src, stage)
+        if regular(stage) != planned:
+            raise OSError("staged resource verification failed: " + dst.name)
         if regular(dst) != original:
             raise ValueError("destination changed before commit: " + dst.name)
         if original is not None:
