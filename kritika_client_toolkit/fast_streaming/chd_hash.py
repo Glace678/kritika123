@@ -90,8 +90,27 @@ def crc_remainder(value):
 REMAINDERS = tuple(crc_remainder(byte) for byte in range(256))
 
 
+def next_remainders(table):
+    return tuple((value >> 8) ^ REMAINDERS[value & 255] for value in table)
+
+
+CRC2 = next_remainders(REMAINDERS)
+CRC3 = next_remainders(CRC2)
+CRC4 = next_remainders(CRC3)
+
+
 def crc32c_python(data):
     value = 0xffffffff
+    # The little-endian word path is the same Castagnoli recurrence applied four times.
+    # Keep the original iterable-byte fallback and the final zero to three bytes.
+    if type(data) is bytes and len(data) >= 4:
+        end = len(data) & ~3
+        view = memoryview(data)
+        for (word,) in struct.iter_unpack("<I", view[:end]):
+            value ^= word
+            value = (CRC4[value & 255] ^ CRC3[(value >> 8) & 255]
+                     ^ CRC2[(value >> 16) & 255] ^ REMAINDERS[value >> 24])
+        data = view[end:]
     for byte in data:
         value = (value >> 8) ^ REMAINDERS[(value ^ byte) & 255]
     return value ^ 0xffffffff

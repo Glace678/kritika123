@@ -10,8 +10,31 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kritika_client_toolkit.fast_streaming.chd_catalog import catalog
+from kritika_client_toolkit.fast_streaming.chd_hash import crc32c_python
 from kritika_client_toolkit.fast_streaming.chd_perfect_hash import BLOCKED, Index
 from kritika_client_toolkit.fast_streaming.chd_witness import native_scope, private_snapshot, trace
+
+
+def crc_reference(data):
+    value = 0xffffffff
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = (value >> 1) ^ (0x82f63b78 if value & 1 else 0)
+    return value ^ 0xffffffff
+
+
+class CrcFallback(unittest.TestCase):
+    def test_exact_castagnoli_word_and_tail(self):
+        self.assertEqual(crc32c_python(b""), 0)
+        self.assertEqual(crc32c_python(b"123456789"), 0xe3069283)
+        for length in list(range(0, 40)) + [127, 128, 129, 255, 256, 257, 4093]:
+            data = bytes((i * 71 + length * 19) & 255 for i in range(length))
+            expected = crc_reference(data)
+            self.assertEqual(crc32c_python(data), expected)
+            self.assertEqual(crc32c_python(bytearray(data)), expected)
+            self.assertEqual(crc32c_python(memoryview(data)), expected)
+            self.assertEqual(crc32c_python(list(data)), expected)
 
 
 class Domain(unittest.TestCase):
