@@ -90,7 +90,7 @@ async function checkLiveAndFrozen(createPane) {
   }
 }
 
-async function checkUnconsumedErrorBody(createPane, nativeFetch) {
+async function checkUnconsumedErrorBody(createPane, nativeFetch, report = false) {
   const pane = createPane(), previousFetch = globalThis.fetch;
   let finishResponse, reportClosed, deadline;
   const closed = new Promise(resolve => {
@@ -107,14 +107,23 @@ async function checkUnconsumedErrorBody(createPane, nativeFetch) {
   globalThis.fetch = (url, options) => nativeFetch(new URL(url, base), options);
   try {
     pane.set(1);
-    await pane.probe();
-    assert.equal(pane.m.net.data().http_failure_fraction, 1);
+    if (report) {
+      await pane.report();
+      assert.equal(pane.frozen.authoritative_owner, null);
+    } else {
+      await pane.probe();
+      assert.equal(pane.m.net.data().http_failure_fraction, 1);
+    }
     assert.equal(typeof finishResponse, "function", "the server actually sent the 503 header");
     const fallback = new Promise(resolve => {
-      deadline = setTimeout(() => resolve(false), 1500);
+      deadline = setTimeout(() => resolve(false), report ? 450 : 1500);
     });
-    assert.equal(await Promise.race([closed, fallback]), true, "unread HTTP error body was not released");
-    assert.equal(pane.m.net.data().probe_samples, 1, "one rejected status is one attempt");
+    const kind = report ? "owner-report" : "probe";
+    assert.equal(await Promise.race([closed, fallback]), true,
+      "unread " + kind + " HTTP error body was not released");
+    if (!report) {
+      assert.equal(pane.m.net.data().probe_samples, 1, "one rejected status is one attempt");
+    }
   } finally {
     clearTimeout(deadline);
     finishResponse?.();
@@ -157,6 +166,7 @@ function checkVisibleReplacements(createPane) {
 export async function checkReportCases(createPane, nativeFetch) {
   checkVisibleReplacements(createPane);
   await checkUnconsumedErrorBody(createPane, nativeFetch);
+  await checkUnconsumedErrorBody(createPane, nativeFetch, true);
   await checkReportLessonOwnership(createPane);
   await checkLiveAndFrozen(createPane);
 }
