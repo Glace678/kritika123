@@ -21,11 +21,6 @@ struct ContactFrame
         return {first, unit(cross(normal, first))};
     }
 
-    std::array<double, 3> components(V normal, V world) const
-    {
-        return {dot(normal, world), dot(across, world), dot(alongPlane, world)};
-    }
-
     // velocity [m/s]；compression 和 shear 是累计接触冲量 [N·s]，返回实际增量 [N·s]。
     V update(V normal, V velocity, double stepMass, float &compression, V &shear) const
     {
