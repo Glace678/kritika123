@@ -2,8 +2,8 @@
 // 【上游入口与下游输出】由同源工坊入口或相邻 ES 模块调用，不改游戏协议。
 // 【线程模型与不变量】同页主线程持有会话；异步请求必须遵守当前选择的代次。
 // 【安全修改指南】保留现有固定路由、资源所有权、取消旧请求语义和观测顺序。
+import {compileProgram} from '/zenith-optics.js';
 import {waterParticle} from '/zenith-stream-effects.js';
-import {shader} from '/zenith-stream-mesh.js';
 import {splashCanvas, splashSwitch, streamSession, view} from '/zenith-stream-session.js';
 
 function startSplashGpu() {
@@ -11,7 +11,6 @@ function startSplashGpu() {
     if (!gl) {
         return null;
     }
-    const program = gl.createProgram();
     const vertex = `#version 300 es
 layout(location=0) in vec3 point;
 out float opacity;
@@ -21,10 +20,10 @@ precision mediump float;
 in float opacity;
 out vec4 color;
 void main(){if(length(gl_PointCoord-.5)>.5)discard;color=vec4(.17,.87,1.,opacity);}`;
-    gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, vertex));
-    gl.attachShader(program, shader(gl, gl.FRAGMENT_SHADER, fragment));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    let program;
+    try {
+        program = compileProgram(gl, vertex, fragment);
+    } catch {
         return null;
     }
     const buffer = gl.createBuffer();

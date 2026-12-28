@@ -2,6 +2,7 @@
 // 【上游入口与下游输出】按钮传入运动状态，解析弹簧更新 WebGL 可见顶点。
 // 【线程模型与不变量】只在浏览器本地绘制；不访问或改写任何游戏文件。
 // 【安全修改指南】未知骨或挂点必须拒绝，不把原创模型当作原版接线。
+import {compileProgram} from '/zenith-optics.js';
 
 export function spring(time, speed, rate, damping, initial = 0) {
   const decay = rate * damping;
@@ -55,16 +56,6 @@ function renderer(canvas) {
   if (!gl) {
     throw new Error('此浏览器未启用 WebGL 2');
   }
-  const program = gl.createProgram();
-  const attach = (type, source) => {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(gl.getShaderInfoLog(shader));
-    }
-    gl.attachShader(program, shader);
-  };
   const vertex = `#version 300 es
 layout(location = 0) in vec2 point;
 layout(location = 1) in vec3 color;
@@ -80,12 +71,7 @@ out vec4 color;
 void main() {
   color = vec4(shaded, 1);
 }`;
-  attach(gl.VERTEX_SHADER, vertex);
-  attach(gl.FRAGMENT_SHADER, fragment);
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(gl.getProgramInfoLog(program));
-  }
+  const program = compileProgram(gl, vertex, fragment);
   gl.useProgram(program);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.enableVertexAttribArray(0);

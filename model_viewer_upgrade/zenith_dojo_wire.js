@@ -129,12 +129,15 @@ function projected(frame, radius, bounds, camera, strikes) {
   return new Float32Array(vertices);
 }
 
+const WARNING_CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+
 class WarningGround {
   constructor(gl) {
     this.gl = gl;
     this.program = compileProgram(gl, FLOOR_VS, FLOOR_FS);
     this.vbo = gl.createBuffer();
     this.vao = gl.createVertexArray();
+    this.vertexData = new Float32Array(20);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     for (const [name, size, start] of [['clipPoint', 3, 0], ['corner', 2, 12]]) {
@@ -147,12 +150,21 @@ class WarningGround {
   draw(camera, seat) {
     const gl = this.gl;
     const [x, , z] = seat.position;
-    const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
-    const data = corners.flatMap(([u, v]) => [...projectPoint([x + .58 * u, .004, z + .58 * v], camera), u, v]);
+    const data = this.vertexData;
+    for (let i = 0; i < WARNING_CORNERS.length; ++i) {
+      const [u, v] = WARNING_CORNERS[i];
+      const [cx, cy, cz] = projectPoint([x + .58 * u, .004, z + .58 * v], camera);
+      const offset = i * 5;
+      data[offset] = cx;
+      data[offset + 1] = cy;
+      data[offset + 2] = cz;
+      data[offset + 3] = u;
+      data[offset + 4] = v;
+    }
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STREAM_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -171,6 +183,13 @@ export class DojoWire {
     this.program = compileProgram(gl, VS, FS);
     this.vbo = gl.createBuffer();
     this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    for (const [name, offset] of [['point', 0], ['tint', 12]]) {
+      const location = gl.getAttribLocation(this.program, name);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 24, offset);
+    }
   }
 
   draw(frame, radius, bounds, warning = false, strikes = []) {
@@ -187,11 +206,6 @@ export class DojoWire {
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     gl.bufferData(gl.ARRAY_BUFFER, raw, gl.STREAM_DRAW);
-    ['point', 'tint'].forEach((kind, index) => {
-      const location = gl.getAttribLocation(this.program, kind);
-      gl.enableVertexAttribArray(location);
-      gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 24, 12 * index);
-    });
     gl.enable(gl.DEPTH_TEST);
     gl.drawArrays(gl.LINES, 0, raw.length / 6);
     if (warning) {
