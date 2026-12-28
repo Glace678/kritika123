@@ -20,7 +20,7 @@ from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 from p18_dojo_input_cases import (
     button_keyboard, held_delivery_recovery, input_sources, movement_ownership, numeric,
-    room_after_ticks, shortcut_ownership,
+    room_after_ticks, shortcut_ownership, stalled_held_delivery,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -316,6 +316,8 @@ def drive(browser, args, origin):
     assert all(key_buttons.values()), key_buttons
     recovered = held_delivery_recovery(page, origin)
     assert all(recovered.values()), recovered
+    stalled = stalled_held_delivery(page, origin)
+    assert all(stalled.values()), stalled
     shortcuts = shortcut_ownership(page, origin)
     assert all(shortcuts.values()), shortcuts
     withdrawal = withdrawn_room(page, origin, owner_empty)
@@ -327,6 +329,7 @@ def drive(browser, args, origin):
         "scope": "real loopback Chromium and Java; no physical audio or game",
         **first,
         "input_sources": inputs, "dropped_held_control": recovered,
+        "stalled_held_control": stalled,
         "movement_ownership": moves,
         "keyboard_buttons": key_buttons, "browser_shortcuts": shortcuts,
         "rapid_lesson_switch": switched,
