@@ -48,6 +48,11 @@ function configureOpticsForViewport(renderer) {
     [name, gl.getUniformLocation(renderer.lightProgram, name)]));
 }
 
+function supportsStaticOpticsMesh(renderer) {
+  return Boolean(renderer.renderedMesh?.sourceSha256 && !renderer.renderedMesh.skinnedSource &&
+    !state.motion && !byId('outline').checked);
+}
+
 function renderOpticsForViewport(renderer, profile) {
   renderer.configureOptics();
   const gl = renderer.gl;
@@ -75,8 +80,7 @@ function renderOpticsForViewport(renderer, profile) {
   }
   const history = renderer.historyKey(profile, width, height, spatial && (!plan || !plan.sparks));
   const horizon = !renderer.detached && byId('optic-horizon').checked &&
-    renderer.renderedMesh?.sourceSha256 && !renderer.renderedMesh.skinnedSource && !state.motion &&
-    !byId('outline').checked && !(plan && plan.sparks);
+    supportsStaticOpticsMesh(renderer) && !(plan && plan.sparks);
   renderer.canvas.dataset.temporalHistory = renderer.optics.display(
     width, height, spatial, lighting, history, horizon);
   byId('dof').disabled = true;
@@ -87,9 +91,8 @@ function renderOpticsForViewport(renderer, profile) {
 }
 
 function previewShiftForViewport(renderer) {
-  if (renderer.detached || !byId('optic-shift-mode').checked || !renderer.renderedMesh?.sourceSha256 ||
-      renderer.renderedMesh.skinnedSource || state.motion || byId('outline').checked || state.dyeSlots ||
-      byId('frame-mpc').checked && !renderer.sharedHistory()) {
+  if (renderer.detached || !byId('optic-shift-mode').checked || !supportsStaticOpticsMesh(renderer) ||
+      state.dyeSlots || byId('frame-mpc').checked && !renderer.sharedHistory()) {
     return 0;
   }
   return Math.fround(Number(byId('optic-shift').value));
@@ -104,8 +107,8 @@ function historyKeyForViewport(renderer, profile, width, height, stable) {
       byId('frame-mpc').checked && !renderer.sharedHistory()) {
     return null;
   }
-  if (byId('frame-mpc').checked && (!renderer.renderedMesh?.sourceSha256 || renderer.renderedMesh.skinnedSource ||
-      state.motion || byId('outline').checked)) {
+  const staticOptics = supportsStaticOpticsMesh(renderer);
+  if (byId('frame-mpc').checked && !staticOptics) {
     return null;
   }
   const angles = ['rotation', 'tilt', 'roll'];
@@ -131,8 +134,7 @@ function historyKeyForViewport(renderer, profile, width, height, stable) {
   if (!orbit) {
     return signature;
   }
-  if (!renderer.renderedMesh?.sourceSha256 || renderer.renderedMesh.skinnedSource || state.motion ||
-      byId('outline').checked) {
+  if (!staticOptics) {
     return null;
   }
   return {signature, translation, shift: renderer.previewShift(), rotation: renderer.rotationAngles(),
