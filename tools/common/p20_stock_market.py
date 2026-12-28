@@ -15,10 +15,15 @@ from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
 from .p20_trade_coverage import (
-    book_coverage, coverage, observe_book, verify_ledger_evidence, write_books, write_prices)
+    book_coverage, coverage, observe_book, verify_ledger_evidence,
+    verify_persisted_ledger, write_books, write_prices)
 
 FLOWS = ("quest", "clear", "resale", "purchase", "repair", "enhance", "salvage")
 ACTOR_HEADER = ("day", "actor", "opening", *FLOWS, "net_market", "closing", "material_units")
+DAILY_HEADER = (
+    "day", "opening", *FLOWS, "closing", "cpi", "trades", "carry",
+    "volume_1", "volume_2", "volume_3", "material_units",
+)
 
 
 @dataclass
@@ -271,21 +276,7 @@ def write_rows(directory, cfg, days, actors):
         rows = run_market(cfg, days, output, observed, actors, record)
     with (directory / "daily.csv").open("x", newline="", encoding="utf-8") as writer:
         daily = csv.writer(writer)
-        daily.writerow(
-            (
-                "day",
-                "opening",
-                *FLOWS,
-                "closing",
-                "cpi",
-                "trades",
-                "carry",
-                "volume_1",
-                "volume_2",
-                "volume_3",
-                "material_units",
-            )
-        )
+        daily.writerow(DAILY_HEADER)
         daily.writerows(rows)
     write_prices(directory / "prices.csv", observed)
     write_books(directory / "order_books.csv", books)
@@ -334,6 +325,8 @@ def command_run(args):
         rows, observed, books = write_rows(staged, cfg, args.days, actors)
         anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
         result = ledger_report(raw, rows, observed, actors, books, anchors, args.days)
+        starting = [INITIAL + 1000 * (actor % 4) for actor in range(actors)]
+        verify_persisted_ledger(staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER)
         publish_ledger(staged, args.output)
     return result
 

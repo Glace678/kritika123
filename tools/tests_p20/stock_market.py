@@ -165,6 +165,62 @@ def refuse_incomplete_summary(root, inputs):
     assert not output.exists(), "a rejected summary still published a ledger"
 
 
+def corrupt_persisted_table(directory, issue):
+    table, action = issue.split(":")
+    path = directory / (table + ".csv")
+    with path.open("r", newline="", encoding="utf-8") as source:
+        rows = list(csv.reader(source))
+    mutate_table_rows(rows, action)
+    with path.open("w", newline="", encoding="utf-8") as output:
+        csv.writer(output).writerows(rows)
+
+
+def mutate_table_rows(rows, action):
+    if action == "missing":
+        rows.pop(25)
+        return
+    if action == "repeat":
+        rows.insert(2, rows[1])
+        return
+    if action == "balance":
+        rows[1][11] = str(int(rows[1][11]) + 1)
+        return
+    if action == "balanced":
+        for row_index, column in ((1, 3), (1, 11), (25, 2)):
+            row = rows[row_index]
+            row[column] = str(int(row[column]) + 1)
+        return
+    if action == "header":
+        rows[0][1] = "wrong"
+        return
+    if action == "value":
+        rows[1][1] = "9999999"
+        return
+    raise AssertionError("unknown persisted table fault")
+
+
+PERSISTED_FAULTS = (
+    "actors:missing", "actors:repeat", "actors:balance", "actors:balanced",
+    "daily:header", "prices:value", "order_books:missing",
+)
+
+
+def reject_persisted_table_fault(root, inputs, issue):
+    inputs.write_text(json.dumps(fixture()))
+    output = root / issue.replace(":", "-")
+    def broken(directory, cfg, days, actors):
+        evidence = write_rows(directory, cfg, days, actors)
+        corrupt_persisted_table(directory, issue)
+        return evidence
+    with patch("common.p20_stock_market.write_rows", broken):
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
+        except ValueError:
+            assert not output.exists()
+            return
+    raise AssertionError(f"published inconsistent persisted CSV: {issue}")
+
+
 def verify_order_books():
     # day 2, first good: seats 0 and 2 can buy. An expensive seller's cash isn't buyer demand.
     money = [11, 1000, 9, 800]
@@ -323,6 +379,8 @@ def main():
         for issue in ("missing-actor", "incorrect-actor-salvage"):
             refuse_inconsistent_actor_report(root, inputs, issue)
         refuse_partial_publication(root, inputs)
+        for issue in PERSISTED_FAULTS:
+            reject_persisted_table_fault(root, inputs, issue)
         for issue in ("missing-book", "duplicate-book", "wrong-volume", "wrong-cpi",
                       "carried-price", "wrong-book-outcome", "truncated-year"):
             refuse_inconsistent_market_evidence(root, inputs, issue)
@@ -340,5 +398,14 @@ def main():
     print("Stock-ledger 17,520 synthetic actor-days, replay prefix and untraded good: PASS")
 
 
+def persisted_fault_command(issue):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        reject_persisted_table_fault(root, root / "inputs.json", issue)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--persisted-table-fault":
+        persisted_fault_command(sys.argv[2])
+        raise SystemExit(0)
     main()

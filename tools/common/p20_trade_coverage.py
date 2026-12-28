@@ -9,10 +9,13 @@ from math import isfinite
 from typing import NamedTuple
 
 
+PRICE_HEADER = ("day", "price_1", "price_2", "price_3", "volume_1", "volume_2", "volume_3")
+
+
 def write_prices(path, observations):
     with path.open("x", newline="", encoding="utf-8") as output:
         table = csv.writer(output)
-        table.writerow(("day", "price_1", "price_2", "price_3", "volume_1", "volume_2", "volume_3"))
+        table.writerow(PRICE_HEADER)
         table.writerows(observations)
 
 
@@ -142,3 +145,67 @@ def book_coverage(books):
             days_any_wallet_could_meet_ask=sum(row.buyers_affording_lowest_ask > 0 for row in rows),
         ))
     return result
+
+def csv_cells(values):
+    return ["" if value is None else str(value) for value in values]
+
+
+def verify_written_rows(path, header, expected):
+    with path.open("r", newline="", encoding="utf-8") as stream:
+        reader = csv.reader(stream)
+        if next(reader, None) != list(header):
+            raise ValueError(f"实际 {path.name} 列名错误")
+        for row, wanted in zip(reader, expected, strict=True):
+            if row != csv_cells(wanted):
+                raise ValueError(f"实际 {path.name} 与已核对的日账本不一致")
+
+
+def actor_values(reader, day, actor, previous, material):
+    row = next(reader, None)
+    if row is None or len(row) != 13:
+        raise ValueError("实际角色 CSV 记录遗漏或字段数量错误")
+    values = tuple(map(int, row))
+    if csv_cells(values) != row or values[:2] != (day, actor):
+        raise ValueError("实际角色 CSV 日期、角色或整数格式错误")
+    _, _, opening, quest, clear, resale, buy, repair, enhance, salvage, net, closing, units = values
+    if min(opening, quest, clear, resale, buy, repair, enhance, salvage, closing, units) < 0:
+        raise ValueError("实际角色 CSV 余额、金额或材料为负")
+    if opening != previous or units < material:
+        raise ValueError("实际角色 CSV 昨日余额或累计材料未衔接")
+    if opening + quest + clear + resale - buy - repair - enhance - salvage + net != closing:
+        raise ValueError("实际角色 CSV 不满足收支恒等式")
+    return values
+
+
+def verify_written_actors(path, header, daily_rows, starting_wallets):
+    wallets = list(starting_wallets)
+    materials = [0] * len(wallets)
+    with path.open("r", newline="", encoding="utf-8") as stream:
+        reader = csv.reader(stream)
+        if next(reader, None) != list(header):
+            raise ValueError("实际角色 CSV 列名错误")
+        for daily in daily_rows:
+            verify_actor_day(reader, daily, wallets, materials)
+        if next(reader, None) is not None:
+            raise ValueError("实际角色 CSV 含额外记录")
+
+
+def verify_actor_day(reader, daily, wallets, materials):
+    sums = [0] * 9
+    net_market = 0
+    for actor, opening in enumerate(wallets):
+        value = actor_values(reader, daily[0], actor, opening, materials[actor])
+        net_market += value[10]
+        wallets[actor], materials[actor] = value[11:]
+        for index, amount in enumerate((*value[2:10], value[11])):
+            sums[index] += amount
+    if net_market != 0 or tuple(sums) != tuple(daily[1:10]) or sum(materials) != daily[-1]:
+        raise ValueError("实际角色 CSV 的每日汇总与已核对日账本不一致")
+
+
+def verify_persisted_ledger(directory, daily_rows, observations, books, starting_wallets,
+                            actor_header, daily_header):
+    verify_written_rows(directory / "daily.csv", daily_header, daily_rows)
+    verify_written_rows(directory / "prices.csv", PRICE_HEADER, observations)
+    verify_written_rows(directory / "order_books.csv", Book._fields, books)
+    verify_written_actors(directory / "actors.csv", actor_header, daily_rows, starting_wallets)
