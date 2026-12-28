@@ -33,17 +33,16 @@ def normalized(name):
 
 
 def append_sb4_string(raw, pos, end, fields):
-    import struct
-
     if pos + 4 > end:
         return
     size = struct.unpack_from("<I", raw, pos)[0]
     if not 8 <= size <= 2048 or size % 2 or pos + size + 4 > end:
         return
     try:
-        fields.append(raw[pos + 4 : pos + 4 + size].decode("utf-16le").rstrip("\0"))
+        field = raw[pos + 4 : pos + 4 + size].decode("utf-16le").rstrip("\0")
     except UnicodeDecodeError:
-        pass
+        return
+    fields.append(field)
 
 
 def resource_links(source, fields):
@@ -93,8 +92,11 @@ def polygon_dependencies(root, raw, end, source):
 def dependencies(raw, source=None):
     """Follow text properties and length-prefixed strings only; never infer suffixes or filenames."""
     fields = []
-    if raw.lstrip().startswith(b"<") or raw.startswith((b"\xff\xfe", b"\xef\xbb\xbf")):
-        root = ET.fromstring(raw)
+    if not raw.startswith(struct.pack("<I", 0xFE126)):
+        try:
+            root = ET.fromstring(raw)
+        except LookupError as error:
+            raise UnicodeError("unknown descriptor encoding") from error
         if source and is_resource_document(root, source):
             values = [n.get("value", "") for n in root.iter() if n.get("type") == "resource"]
             return resource_links(source, values)
@@ -120,11 +122,14 @@ def dependencies(raw, source=None):
     for name in fields:
         if len(name) > 512 or any(ord(c) < 32 for c in name):
             continue
-        if PurePosixPath(name).suffix.lower() in TYPES:
-            try:
-                links.add(normalized(name))
-            except ValueError:
-                pass
+        if PurePosixPath(name).suffix.lower() not in TYPES:
+            continue
+        # Legacy descriptors contain arbitrary strings as well as resource names.
+        try:
+            link = normalized(name)
+        except ValueError:
+            continue
+        links.add(link)
     return links
 
 
@@ -308,6 +313,12 @@ def build(root, out, scanner=None, stream=None, plan=False):
         warmupFiles=len(paths),
     )
     out.mkdir(exist_ok=True, parents=True)
+    # Reject every occupied output path before writing the first report or starting the cache.
+    names_to_publish = ("p9_map_load_index.json", "p9_shared_assets.json", "p9_warmup_paths.txt")
+    for name in names_to_publish:
+        path = out / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("invalid map report output: " + name)
     if stream:
         if errors:
             raise ValueError("refusing to cache invalid map dependencies")
@@ -317,10 +328,7 @@ def build(root, out, scanner=None, stream=None, plan=False):
         ("p9_shared_assets.json", js(hot)),
         ("p9_warmup_paths.txt", ("".join(p + "\n" for p in paths)).encode("utf-8")),
     ]:
-        path = out / name
-        if path.is_symlink():
-            raise ValueError("indirect output")
-        path.write_bytes(data)
+        (out / name).write_bytes(data)
     return report
 
 
