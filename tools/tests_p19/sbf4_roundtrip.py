@@ -278,7 +278,36 @@ def check_native_quiz_example_name():
         raise AssertionError("unsupported QuizInfo path or version accepted")
 
 
+def check_peer_traversal_depth():
+    from xml.etree import ElementTree as XML
+    from sbf4_source_types import elements, restore_declared_peers
+
+    root = XML.Element("allm")
+    parent = root
+    levels = sys.getrecursionlimit() + 8
+    siblings = []
+    for _ in range(levels):
+        siblings.append(XML.SubElement(parent, "ordinary"))
+        parent = XML.SubElement(parent, "Nested", type="Game::Data")
+    leaves = [
+        XML.SubElement(parent, "Count", type="uint32", value="7"),
+        XML.SubElement(parent, "Count", value="4"),
+        XML.SubElement(parent, "Count", type="uint32", value="8"),
+    ]
+    assert restore_declared_peers(root) == 1
+    assert all(leaf.get("type") == "uint32" for leaf in leaves)
+    initial = ((root.tag, "", ""),)
+    records = list(elements(root, initial))
+    assert [node for _, node in records] == list(root.iter())[1:]
+    assert records[-2][0] == initial + (("Nested", "Game::Data", ""),) * levels
+    assert [node for _, node in records if node.tag == "ordinary"] == siblings
+    print("SBF4 deep source peer traversal preserves explicit order and exact named type")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--peer-depth"]:
+        check_peer_traversal_depth()
+        raise SystemExit(0)
     if sys.argv[1:] == ["--quiz-name"]:
         check_native_quiz_example_name()
         raise SystemExit(0)
@@ -291,6 +320,7 @@ if __name__ == "__main__":
             catalog_scoped_action(Path(scratch))
         raise SystemExit(0)
     check_native_quiz_example_name()
+    check_peer_traversal_depth()
     check_corruption()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:

@@ -72,11 +72,17 @@ def declaration(node):
 
 
 def elements(parent, ancestry):
-    for child in parent:
+    stack = [(ancestry, iter(parent))]
+    while stack:
+        ancestry, children = stack[-1]
+        child = next(children, None)
+        if child is None:
+            stack.pop()
+            continue
         yield ancestry, child
         if len(child):
             owner = (child.tag, declaration(child), child.get("version", ""))
-            yield from elements(child, (*ancestry, owner))
+            stack.append(((*ancestry, owner), iter(child)))
 
 
 def restore_declared_peers(root, preserved_labels=()):
