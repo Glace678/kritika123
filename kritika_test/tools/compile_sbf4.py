@@ -24,7 +24,7 @@ from sbf4_decimal import InvalidVectorSpelling
 from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
-    Context, NARROW_STRING_FIELDS, SBF4_MAGIC, field_for, mirror_radius,
+    Context, SBF4_MAGIC, field_for, mirror_radius,
     number_field, parse_xml, plain_document, sbf4_hash, string_encoding, version,
 )
 
@@ -270,11 +270,6 @@ def xml_paths(source: Path) -> list[Path]:
 
 def must_keep_xml(relative: Path) -> bool:
     return relative.as_posix().casefold() in KEEP_XML
-
-
-def batch_inputs(source: Path, destination: Path, complete: bool = False):
-    source, destination = distinct_roots(source, destination)
-    return selected_inputs(source, destination, complete, xml_paths(source))
 
 
 def selected_inputs(source, destination, complete, sources):
