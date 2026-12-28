@@ -66,8 +66,12 @@ def numeric_issue(kind, value, actual):
 def vector_issue(kind, text, actual):
     if not (text.startswith("(") and text.endswith(")")):
         return "implicit_vector_components"
+    count = VECTOR_ARITY[kind]
     parts = [word.strip() for word in text[1:-1].split(",")]
-    if len(parts) != VECTOR_ARITY[kind] or not all(parts):
+    # The SBF4 tuple grammar has one optional final separator after all declared components.
+    if len(parts) == count + 1 and parts[-1] == "":
+        parts.pop()
+    if len(parts) != count or not all(parts):
         return "implicit_or_discarded_vector_components"
     for word, scalar in zip(parts, actual):
         if kind == "int2":

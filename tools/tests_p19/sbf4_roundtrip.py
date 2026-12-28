@@ -174,6 +174,43 @@ def check_declared_pair_numbers(root):
     print("Declared integer pairs: six exact wire values, four symbolic labels and three refused values")
 
 
+def check_complete_vector_terminators(root: Path):
+    from collections import Counter
+
+    fields = [("int2", "-17, 19", "ii", (-17, 19)), ("float2", "1.25,-0", "ff", (1.25, -0.0)),
+              ("float3", "0.1,0.1,0.1", "fff", (0.1, 0.1, 0.1)),
+              ("AllM::float4", "1,2.5,-3,4", "ffff", (1, 2.5, -3, 4))]
+    source = root / "vector.xml"
+    target = root / "vector.bin"
+    for kind, components, fmt, values in fields:
+        def leaf(value):
+            return f'<allm><BoxSize type="{kind}" value="({value})"/></allm>'.encode()
+        canonical = compile_xml_bytes(leaf(components))
+        for suffix in (",", ",   "):
+            raw = leaf(components + suffix)
+            source.write_bytes(raw)
+            report = compile_job((source, target))
+            assert report["status"] == "persisted_readback", (kind, report)
+            binary = target.read_bytes()
+            expected = struct.pack("<" + fmt, *values)
+            assert binary == canonical
+            assert binary[8:8 + len(expected)] == expected
+            review = Counter()
+            verify_bytes(raw, binary, is_action=False, source_review=review)
+            assert not review and source.read_bytes() == raw
+        words = components.split(",")
+        malformed = [",".join(words[:-1]) + ",", components + ",,", "," + components, components + ",16"]
+        if kind == "AllM::float4":
+            # Three completed tokens followed by a separator are NOT a four-component colour.
+            malformed.append("0.32549, 0.294118, 0.352941, ")
+        for value in malformed:
+            raw = leaf(value)
+            source.write_bytes(raw)
+            rejected = compile_job((source, target))
+            assert rejected["status"] == "failed", (kind, value, rejected)
+            assert target.read_bytes() == canonical and source.read_bytes() == raw
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--subtree-scope"]:
         with tempfile.TemporaryDirectory() as scratch:
@@ -190,4 +227,5 @@ if __name__ == "__main__":
         catalog_scoped_action(Path(temporary))
         catalog_action_subtrees(Path(temporary))
         check_declared_pair_numbers(Path(temporary))
+        check_complete_vector_terminators(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")

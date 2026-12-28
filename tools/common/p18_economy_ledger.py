@@ -98,15 +98,24 @@ def reconcile(opening, wallets, postings, transfers):
     return tuple(map(sum, zip(*postings, strict=True)))
 
 
+def basket_cost(prices):
+    # SQLite persists the three prices as REAL. Use that representation before summing mixed carry/trade quotes.
+    return sum(weight * float(price) for weight, price in zip(WEIGHTS, prices, strict=True))
+
+
+def initial_wallets():
+    return [INITIAL + 1000 * (actor % 4) for actor in range(AGENTS)]
+
+
 def simulate(table, quest_gold, payout=1, *, days=365, on_fills=None):
-    """原计价和下单次序不变；逐日独立核对 24 位合成角色再汇总，物价不钳位。"""
+    """原计价和下单次序不变；逐日独立核对每位合成角色再汇总，物价不钳位。"""
     if len(quest_gold) != len(QUEST_DAYS):
         raise ValueError("本情景需要六条已核验的任务金币记录")
     if days not in (365, 730):
         raise ValueError("经济实验天数须为 365 或 730")
     rewards = dict(zip(QUEST_DAYS, quest_gold, strict=True))
     anchor = [max(1, table[(lv, g, 0)]["common"]) for lv, g in BASKET]
-    wallets = [INITIAL + 1000 * (i % 4) for i in range(AGENTS)]
+    wallets = initial_wallets()
     stock = [[3, 3, 3] for _ in wallets]
     rows, previous, base = [], list(anchor), None
     for day in range(1, days + 1):
@@ -115,7 +124,7 @@ def simulate(table, quest_gold, payout=1, *, days=365, on_fills=None):
         transfers = [0] * len(wallets)
         matches = [trade(wallets, stock, day, k, p, transfers) for k, p in enumerate(anchor)]
         prices = [sum(t) / len(t) if t else old for t, old in zip(matches, previous, strict=True)]
-        cost = sum(w * p for w, p in zip(WEIGHTS, prices, strict=True))
+        cost = basket_cost(prices)
         if base is None:
             base = cost
         flows = reconcile(opening, wallets, postings, transfers)

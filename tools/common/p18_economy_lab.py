@@ -15,7 +15,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .p18_economy_ledger import BASKET, WEIGHTS, simulate
+from .p18_economy_ledger import BASKET, WEIGHTS, basket_cost, initial_wallets, simulate
 
 BASE = Path(__file__).resolve().parent
 FILES = (
@@ -122,10 +122,13 @@ def fill(db, values, rewards, sources, days=365):
         f"CREATE TABLE daily({DAILY_SCHEMA});CREATE TABLE source(name TEXT PRIMARY KEY, sha256 TEXT);"
         "CREATE TABLE daily_good(scenario TEXT, day INTEGER, good INTEGER, trades INTEGER, turnover INTEGER,"
         "PRIMARY KEY(scenario,day,good));"
+        "CREATE TABLE initial_wallet(actor INTEGER PRIMARY KEY CHECK(actor>=0), gold INTEGER NOT NULL"
+        " CHECK(typeof(gold)='integer' AND gold>=0));"
         "CREATE TABLE quest_gold(ordinal INTEGER PRIMARY KEY,id TEXT UNIQUE,gold INTEGER);"
         "CREATE TABLE study(id INTEGER PRIMARY KEY CHECK(id=1), horizon_days INTEGER NOT NULL);"
     )
     db.execute("INSERT INTO study VALUES(1,?)", (days,))
+    db.executemany("INSERT INTO initial_wallet(actor,gold) VALUES(?,?)", enumerate(initial_wallets()))
     db.executemany("INSERT INTO source VALUES(?,?)", sources.items())
     db.executemany(
         "INSERT INTO quest_gold VALUES(?,?,?)",
@@ -217,10 +220,6 @@ def recorded_prices(row):
     return prices
 
 
-def basket_cost(prices):
-    return sum(weight * price for weight, price in zip(WEIGHTS, prices, strict=True))
-
-
 def check_price_carry(row, prices, previous):
     # The book records a count, not product IDs. Unchanged prices may also have traded.
     traded_goods = len(prices) - row["carry"]
@@ -249,6 +248,21 @@ def check_daily_book(row, yesterday, basket, basis):
         raise ValueError(f"第 {day} 日无成交状态与成交金额不符")
     if row["cpi"] != basket / basis * 100:
         raise ValueError(f"第 {day} 日存储 CPI 与固定权重篮值不一致")
+
+
+def opening_cash_record(db, first):
+    """Verify the synthetic source wallets once; legacy files have neither an amount nor a participant count."""
+    exists = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='initial_wallet'").fetchone()
+    if not exists:
+        return {"actors": None, "registered": None, "first_day": first, "basis": "旧库未登记初始钱包，只验证账内衔接"}
+    actors, start, end, valid, total = db.execute(
+        "SELECT count(*),min(actor),max(actor),min(typeof(gold)='integer' AND gold>=0),sum(gold) FROM initial_wallet"
+    ).fetchone()
+    if not actors or start != 0 or end != actors - 1 or valid != 1:
+        raise ValueError("登记的合成钱包序号或期初数额无效")
+    if first != total:
+        raise ValueError("第 1 日现金与登记的合成钱包期初总额不符")
+    return {"actors": actors, "registered": total, "first_day": first, "basis": "逐个合成初始钱包，不是真实玩家余额"}
 
 
 def opening_prices(db):
@@ -344,6 +358,7 @@ def read_study(db, a):
     result = {
         "native": dict(row),
         "day_count_basis": horizon_basis,
+        "opening_cash": opening_cash_record(db, days[0]["opening"]),
         "observed_price_coverage": checked_coverage(days, opening),
         "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days, opening),
         "scenario": a.scenario,
