@@ -68,9 +68,8 @@ int split_axis(const std::vector<Pose> &poses, const std::vector<int> &order,
 struct P18Mm {
   Vec inv;
   std::vector<Pose> poses;
-  std::vector<int> order;
   std::vector<Node> nodes;
-  int build(int lo, int hi) {
+  int build(int lo, int hi, std::vector<int> &order) {
     if (lo == hi) {
       return -1;
     }
@@ -86,7 +85,7 @@ struct P18Mm {
                      order.begin() + hi, by_axis);
     const int slot = static_cast<int>(nodes.size());
     nodes.push_back({order[mid], -1, -1, axis});
-    const int left = build(lo, mid), right = build(mid + 1, hi);
+    const int left = build(lo, mid, order), right = build(mid + 1, hi, order);
     nodes[slot].left = left;
     nodes[slot].right = right;
     return slot;
@@ -125,9 +124,9 @@ bool populate(P18Mm &idx, const P18PoseRow *rows, uint32_t count,
     idx.inv[d] = 1.0 / divisors[d];
   }
   idx.poses.resize(count);
-  idx.order.resize(count);
+  std::vector<int> order(count);
   idx.nodes.reserve(count);
-  std::iota(idx.order.begin(), idx.order.end(), 0);
+  std::iota(order.begin(), order.end(), 0);
   for (uint32_t i = 0; i < count; i++) {
     auto &p = idx.poses[i];
     p.clip = rows[i].clip;
@@ -142,7 +141,7 @@ bool populate(P18Mm &idx, const P18PoseRow *rows, uint32_t count,
       return false;
     }
   }
-  idx.build(0, static_cast<int>(count));
+  idx.build(0, static_cast<int>(count), order);
   return true;
 }
 } // namespace
