@@ -324,12 +324,22 @@ class ArenaView:
             self.line(start, end)
 
     def paint(self, snapshot, frame):
-        colors = ((78, 204, 236), (251, 121, 104))
         actors = snapshot["actors"]
         hp = tuple(actor["fields"]["hp"] for actor in actors)
-        # Native local Arena maxHp is 10000; never invent a second damage calculation.
         scores = snapshot["counts"]["scores"]
         self.clear()
+        self.draw_scene(snapshot, frame)
+        self.draw_actors(actors, hp, frame)
+        self.damage_labels(frame)
+        for row in snapshot.get("strikeProbe", ()):
+            paint_strike(self, snapshot, frame, row)
+        self.update_caption(hp, scores, frame, self.data_caption(frame))
+        warned = self.draw_bot_warning(snapshot, frame)
+        self.api.SDL_RenderPresent(self.renderer)
+        if warned:
+            self.bot.mark_visible(snapshot["tick"])
+
+    def draw_scene(self, snapshot, frame):
         if frame is None:
             self.floor()
             self.draw_ghost_guide(snapshot["tick"])
@@ -338,6 +348,9 @@ class ArenaView:
             self.color((82, 105, 130))
             for start, end in frame["sceneWire"]:
                 self.line(start, end)
+
+    def draw_actors(self, actors, hp, frame):
+        colors = ((78, 204, 236), (251, 121, 104))
         for seat, actor in enumerate(actors):
             color = colors[seat]
             point = self.locate(actor, seat, frame)
@@ -347,38 +360,41 @@ class ArenaView:
                 self.figure(actor, color, point)
             x = (32, 488)[seat]
             self.box(x, 24, 280, 12, (40, 51, 64))
+            # Native local Arena maxHp is 10000; use the original health bar division.
             self.box(x, 24, max(0, min(280, hp[seat] * 280 // 10000)), 12, color)
-        self.damage_labels(frame)
-        for row in snapshot.get("strikeProbe", ()):
-            paint_strike(self, snapshot, frame, row)
-        data_label = self.strike_caption
+
+    def data_caption(self, frame):
+        label = self.strike_caption
         if self.ghost_guide:
-            data_label += " | Purple: recorded seat 1 (guide only)"
+            label += " | Purple: recorded seat 1 (guide only)"
         if frame is not None and frame.get("hudSafeCrowded"):
-            data_label += " | Damage labels temporarily hidden: frame crowded"
+            label += " | Damage labels temporarily hidden: frame crowded"
         if self.frame_data is not None:
             self.frame_data.draw(self)
-            data_label += self.frame_data.caption()
+            label += self.frame_data.caption()
         course = getattr(self.bot, "caption", None)
         if course is not None:
-            data_label += course()
-        status = (hp, scores, self.window.focused(), self.style, data_label)
-        if status != self.label:
-            self.label = status
-            note = "" if status[2] else " | Focus to play"
-            if self.ground_cue:
-                note += " | Authored floor: warning time only"
-            if frame is not None and "sceneWire" in frame:
-                note += " | Authored x-ray wire"
-            style = " | ".join(grade + (": " + cue if cue else "") for grade, cue in self.style)
-            if style:
-                style = " | Style " + style
-            title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{data_label}{note}"
-            self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
-        warned = self.draw_bot_warning(snapshot, frame)
-        self.api.SDL_RenderPresent(self.renderer)
-        if warned:
-            self.bot.mark_visible(snapshot["tick"])
+            label += course()
+        return label
+
+    def update_caption(self, hp, scores, frame, data_label):
+        focused = self.window.focused()
+        wire = frame is not None and "sceneWire" in frame
+        ground = bool(self.ground_cue)
+        status = (hp, scores, focused, self.style, data_label, ground, wire)
+        if status == self.label:
+            return
+        self.label = status
+        note = "" if focused else " | Focus to play"
+        if ground:
+            note += " | Authored floor: warning time only"
+        if wire:
+            note += " | Authored x-ray wire"
+        style = " | ".join(grade + (": " + cue if cue else "") for grade, cue in self.style)
+        if style:
+            style = " | Style " + style
+        title = f"Local arena | HP {hp[0]} : {hp[1]} | Hits {scores}{style}{data_label}{note}"
+        self.api.SDL_SetWindowTitle(self.window.handle, title.encode("utf-8"))
 
 
 @contextmanager

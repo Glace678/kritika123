@@ -45,8 +45,7 @@ def arena_arguments(parser):
                         help="local window size (640–1920 x 360–1200), fixed 800x450 logical arena")
 
 
-def add_pad_command(subparsers, run):
-    parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
+def input_arguments(parser):
     parser.add_argument("--profile", required=True, type=Path)
     parser.add_argument("--catalog", type=Path, help="optional static practice catalog")
     parser.add_argument("--catalog-sha256", help="pinned lowercase SHA-256 of --catalog")
@@ -60,13 +59,9 @@ def add_pad_command(subparsers, run):
     source.add_argument("--device", type=int)
     parser.add_argument("--opponent-device", type=int, help="second local SDL2 controller index")
     parser.add_argument("--opponent-bindings", type=Path, help="second seat JSON array of sixteen local skill IDs")
-    audio_arguments(parser)
-    parser.add_argument("--ticks", type=int)
-    parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
-    parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")
-    parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
-    arena_arguments(parser)
-    camera_arguments(parser)
+
+
+def drill_arguments(parser):
     parser.add_argument("--restart-on-start", action="store_true",
                         help="restart local dual-controller, defense course or ordinary ghost round")
     parser.add_argument("--live-style", action="store_true", help="show local confirmed-action style in the arena")
@@ -100,4 +95,17 @@ def add_pad_command(subparsers, run):
                         help="show verified seat-1 reference in the ordinary local ghost arena")
     parser.add_argument("--adaptive-bot", action="store_true",
                         help="opt in to delayed Fisher movement of practice bot")
+
+
+def add_pad_command(subparsers, run):
+    parser = subparsers.add_parser("pad", help="local controller practice, no global keyboard events")
+    input_arguments(parser)
+    audio_arguments(parser)
+    parser.add_argument("--ticks", type=int)
+    parser.add_argument("--save-tape", type=Path, help="new .zdl for one uninterrupted 90-second local practice")
+    parser.add_argument("--judge-jar", type=Path, help="trusted local JAR for the existing Java practice judge")
+    parser.add_argument("--rumble", action="store_true", help="opt in to local SDL2 controller feedback")
+    arena_arguments(parser)
+    camera_arguments(parser)
+    drill_arguments(parser)
     parser.set_defaults(handler=run, watch_tape=None, prior_tape=(), style_director=False)

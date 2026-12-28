@@ -186,5 +186,48 @@ class DeviceEdges(TestCase):
             translate(struct.pack("=IIiBB6x", UP, 3, 1, 0, 1), 1)
 
 
+class ArenaCaptionCases(TestCase):
+    def test_scene_note_changes_without_health_or_score_change(self):
+        from types import SimpleNamespace
+        from zenith_pad_window import ArenaView
+
+        titles = []
+        view = ArenaView.__new__(ArenaView)
+        view.window = SimpleNamespace(handle=1, focused=lambda: True)
+        view.api = SimpleNamespace(
+            SDL_SetWindowTitle=lambda handle, title: titles.append(title.decode("utf-8")),
+            SDL_RenderPresent=lambda renderer: None,
+        )
+        view.renderer = 2
+        view.label = None
+        view.style = ()
+        view.ground_cue = False
+        view.ghost_guide = ()
+        view.frame_data = None
+        view.bot = None
+        view.strike_caption = ""
+        for method in ("clear", "floor", "draw_ghost_guide", "color", "line", "box", "damage_labels"):
+            setattr(view, method, lambda *args: None)
+        view.locate = lambda *args: None
+        view.draw_bot_warning = lambda *args: False
+        snapshot = {"actors": [{"fields": {"hp": 8000}}, {"fields": {"hp": 9000}}],
+                    "counts": {"scores": (1, 2)}, "tick": 1}
+        view.paint(snapshot, None)
+        first = titles[-1]
+        view.paint(snapshot, None)
+        self.assertEqual(len(titles), 1)
+        view.paint(snapshot, {"sceneWire": []})
+        self.assertEqual(len(titles), 2, "stale arena title after wire visibility changed")
+        self.assertEqual(titles[-1], first + " | Authored x-ray wire")
+        view.ground_cue = True
+        view.paint(snapshot, {})
+        self.assertEqual(titles[-1], first + " | Authored floor: warning time only")
+        view.ground_cue = False
+        view.paint(snapshot, None)
+        self.assertEqual(titles[-1], first)
+        view.paint(snapshot, None)
+        self.assertEqual(len(titles), 4)
+
+
 if __name__ == "__main__":
     main()
