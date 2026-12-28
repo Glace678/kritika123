@@ -81,14 +81,11 @@ struct CapFrame {
     }
   }
 };
-inline void capface(const KpuSliceView &a, const KpuSurfaceFace &f,
-                    const CapFrame &frame, KzsSurfaceDetails &r) {
-  const double *pa = a.vertices[f.v[0]].xyz;
-  const double *pb = a.vertices[f.v[1]].xyz;
-  const double *pc = a.vertices[f.v[2]].xyz;
-  r.cap_area += static_cast<double>(
-                    dot(axis(a.cap_normal), cross(rel(pb, pa), rel(pc, pa)))) /
-                2;
+inline void capface(const double *pa, const double *pb, const double *pc,
+                    const V &capNormal, const CapFrame &frame,
+                    KzsSurfaceDetails &r) {
+  r.cap_area +=
+      static_cast<double>(dot(capNormal, cross(rel(pb, pa), rel(pc, pa)))) / 2;
   frame.grow(pa, r);
   frame.grow(pb, r);
   frame.grow(pc, r);
@@ -96,6 +93,7 @@ inline void capface(const KpuSliceView &a, const KpuSurfaceFace &f,
 inline bool details(const KpuSliceView &a, KzsSurfaceDetails &r) {
   const double *origin = a.vertices[0].xyz;
   const CapFrame frame(a);
+  const V capNormal = axis(a.cap_normal);
   Integral sums;
   for (int i = 0; i < 2; i++) {
     r.uv_min[i] = std::numeric_limits<double>::infinity();
@@ -103,11 +101,12 @@ inline bool details(const KpuSliceView &a, KzsSurfaceDetails &r) {
   }
   for (uint32_t i = 0; i < a.triangle_count; i++) {
     const auto &f = a.triangles[i];
-    sums.add(rel(a.vertices[f.v[0]].xyz, origin),
-             rel(a.vertices[f.v[1]].xyz, origin),
-             rel(a.vertices[f.v[2]].xyz, origin));
+    const double *pa = a.vertices[f.v[0]].xyz;
+    const double *pb = a.vertices[f.v[1]].xyz;
+    const double *pc = a.vertices[f.v[2]].xyz;
+    sums.add(rel(pa, origin), rel(pb, origin), rel(pc, origin));
     if (i >= a.cap_begin) {
-      capface(a, f, frame, r);
+      capface(pa, pb, pc, capNormal, frame, r);
     }
   }
   return sums.finish(origin, r) && r.cap_area > 0;
