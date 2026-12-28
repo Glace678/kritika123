@@ -221,8 +221,11 @@ class DuelCamera:
         if not self.scene:
             raise ValueError("duel camera geometry rejected")
 
+    def _offset(self, point):
+        return [v + offset for offset, v in zip(self.origin, point)]
+
     def locate(self, actor):
-        return [v + offset for offset, v in zip(self.origin, world_xyz(actor["position"]))]
+        return self._offset(world_xyz(actor["position"]))
 
     def submit(self, tick, snapshot, *, orbit=None):
         prior = self.history[(tick - 1) % len(self.history)]
@@ -233,9 +236,11 @@ class DuelCamera:
         pose = Pose.from_buffer_copy(prior[1])
         image = Frame()
         a, b = snapshot["actors"]
-        first = self.locate(a)
-        second = self.locate(b)
-        height = max(world_xyz(a["position"])[1], world_xyz(b["position"])[1])
+        first_world = world_xyz(a["position"])
+        second_world = world_xyz(b["position"])
+        first = self._offset(first_world)
+        second = self._offset(second_world)
+        height = max(first_world[1], second_world[1])
         delayed = None
         if self.presenter:
             points = [first, second]
