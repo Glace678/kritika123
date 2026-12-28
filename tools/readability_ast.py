@@ -337,13 +337,14 @@ def inspect_python(source, items):
         py_tree(tree, items)
         limits(source, active, items)
         lines = source.splitlines()
-        statements = {node.lineno for node in ast.walk(tree) if isinstance(node, ast.stmt)}
+        nodes = tuple(ast.walk(tree))
+        statements = {node.lineno for node in nodes if isinstance(node, ast.stmt)}
         for line in statements:
             text = lines[line - 1]
             if re.match(r"^\s*(?:else|finally)\s*:\s*[^\s#]", text):
                 packed.add(line)
-        check_python_operators(ast.walk(tree), source.splitlines(), items)
+        check_python_operators(nodes, lines, items)
         items["packed_lines"].extend(sorted(packed))
-        check_width(source.splitlines(), active, items)
+        check_width(lines, active, items)
     except (SyntaxError, tokenize.TokenError) as error:
         record(items, "syntax", getattr(error, "lineno", 1) or 1)
