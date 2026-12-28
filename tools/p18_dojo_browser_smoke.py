@@ -341,6 +341,7 @@ def held_release_cases(page, origin):
 
 
 def drive(browser, args, origin):
+    from p18_dojo_sparring_smoke import superseded_owner_report
     page = browser.new_page(viewport={"width": 874, "height": 1160})
     page.set_default_timeout(3700)
     errors = []
@@ -365,6 +366,8 @@ def drive(browser, args, origin):
     key_buttons = button_keyboard(page, origin)
     assert all(key_buttons.values()), key_buttons
     recovered, stalled, switched_after_stall, state_after_stall = held_release_cases(page, origin)
+    report_switch = superseded_owner_report(page, origin)
+    assert all(report_switch.values()), report_switch
     shortcuts = shortcut_ownership(page, origin)
     assert all(shortcuts.values()), shortcuts
     withdrawal = withdrawn_room(page, origin, owner_empty)
@@ -379,6 +382,7 @@ def drive(browser, args, origin):
         "stalled_held_control": stalled,
         "superseded_stalled_control": switched_after_stall,
         "superseded_stalled_state": state_after_stall,
+        "superseded_owner_report": report_switch,
         "movement_ownership": moves,
         "keyboard_buttons": key_buttons, "browser_shortcuts": shortcuts,
         "rapid_lesson_switch": switched,

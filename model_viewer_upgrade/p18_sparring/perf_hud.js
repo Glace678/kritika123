@@ -171,6 +171,7 @@ class PerformanceHud {
     this.lastProbe = -Infinity;
     this.frozen = null;
     this.pendingReport = null;
+    this.activeReport = null;
     this.reportLesson = 0;
     this.observe = this.observe.bind(this);
     this.canvasFrame = this.canvasFrame.bind(this);
@@ -179,6 +180,8 @@ class PerformanceHud {
   newLesson() {
     this.reportLesson++;
     clearOwnerNotice();
+    this.activeReport?.abort();
+    this.activeReport = null;
     this.pendingReport = null;
     this.observationEpoch++;
     this.stopProbe();
@@ -342,6 +345,7 @@ class PerformanceHud {
     const ownerAtRequest = this.m.owner;
     let owner = null, unavailable = false;
     const request = new AbortController();
+    this.activeReport = request;
     const timer = setTimeout(() => request.abort(), 750);
     try {
       const response = await fetch("owner-perf", {
@@ -357,6 +361,9 @@ class PerformanceHud {
       unavailable = true;
     } finally {
       clearTimeout(timer);
+      if (this.activeReport === request) {
+        this.activeReport = null;
+      }
     }
     if (lesson !== this.reportLesson) {
       return;
