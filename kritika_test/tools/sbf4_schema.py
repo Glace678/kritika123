@@ -349,6 +349,10 @@ def declared_leaf_kind(label: str, declared: str, value: str, scope: Context) ->
         return "wstring"
     if key in NARROW_STRING_FIELDS:
         return "string"
+    # Original NpcList stores signed DeltaLevel immediately before Rank/RaceId, also for uint32 declarations.
+    if (key == ("Apple::Sdb::Npc", "DeltaLevel") and declared == "uint32" and value.lstrip().startswith("-")
+            and scope.parent_tag == "item" and scope.ancestor_tag == "Npc"):
+        return "int32"
     if key in STRUCT_TAG_TYPE_FIX:
         return STRUCT_TAG_TYPE_FIX[key]
     if scope.action and label in ACTION_TAG_TYPE_FIX:

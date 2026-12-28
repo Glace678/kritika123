@@ -211,6 +211,42 @@ def check_complete_vector_terminators(root: Path):
             assert target.read_bytes() == canonical and source.read_bytes() == raw
 
 
+def check_native_signed_npc_displacement(root):
+    from collections import Counter
+
+    source, target = root / "npc-delta.xml", root / "npc-delta.bin"
+
+    def document(value, owner="Apple::Sdb::Npc", family="Npc"):
+        return (
+            f'<allm><{family} type="array"><item type="{owner}">'
+            f'<DeltaLevel type="uint32" value="{value}"/></item></{family}></allm>'
+        ).encode()
+
+    for value, signed in (("-100", -100), ("-2147483648", -2147483648), ("-1.0", -1), ("0", 0)):
+        raw = document(value)
+        source.write_bytes(raw)
+        report = compile_job((source, target))
+        assert report["status"] == "persisted_readback", (value, report)
+        binary = target.read_bytes()
+        assert binary[32:36] == struct.pack("<i", signed)
+        review = Counter()
+        verify_bytes(raw, binary, is_action=False, source_review=review)
+        assert not review and source.read_bytes() == raw
+
+    unchanged = target.read_bytes()
+    malformed = (
+        document("-100", owner="Apple::Sdb::Other"),
+        document("-100", family="Other"),
+        document("-2147483649"),
+        document("-0.1"),
+        document("0.1"),
+    )
+    for raw in malformed:
+        source.write_bytes(raw)
+        assert compile_job((source, target))["status"] == "failed"
+        assert target.read_bytes() == unchanged and source.read_bytes() == raw
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--subtree-scope"]:
         with tempfile.TemporaryDirectory() as scratch:
@@ -228,4 +264,5 @@ if __name__ == "__main__":
         catalog_action_subtrees(Path(temporary))
         check_declared_pair_numbers(Path(temporary))
         check_complete_vector_terminators(Path(temporary))
+        check_native_signed_npc_displacement(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")
