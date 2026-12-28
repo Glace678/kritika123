@@ -252,6 +252,9 @@ def mismatched_market_evidence(rows, observed, books, issue):
             rows[2] = tuple(changed)
         case "carried-price":
             change_carried_price(rows, observed)
+        case "truncated-year":
+            assert len(rows) == len(observed) == 730 and len(books) == 2190
+            return rows[:365], observed[:365], books[:1095]
         case "wrong-book-outcome":
             assert observed[0][-1] == 0
             books[2] = books[2]._replace(outcome="crossed")
@@ -281,12 +284,12 @@ def refuse_inconsistent_market_evidence(root, inputs, issue):
         return mismatched_market_evidence(*write_rows(*args), issue)
 
     with patch("common.p20_stock_market.write_rows", incomplete):
-        reject_market_evidence(inputs, target, issue)
+        reject_market_evidence(inputs, target, issue, 730 if issue == "truncated-year" else 365)
 
 
-def reject_market_evidence(inputs, target, issue):
+def reject_market_evidence(inputs, target, issue, days):
     try:
-        command_run(SimpleNamespace(inputs=inputs, output=target, days=365))
+        command_run(SimpleNamespace(inputs=inputs, output=target, days=days))
     except ValueError as error:
         assert str(error) and not target.exists()
         return
@@ -321,7 +324,7 @@ def main():
             refuse_inconsistent_actor_report(root, inputs, issue)
         refuse_partial_publication(root, inputs)
         for issue in ("missing-book", "duplicate-book", "wrong-volume", "wrong-cpi",
-                      "carried-price", "wrong-book-outcome"):
+                      "carried-price", "wrong-book-outcome", "truncated-year"):
             refuse_inconsistent_market_evidence(root, inputs, issue)
         refuse_short_market(root, inputs)
         for days in (365, 730):

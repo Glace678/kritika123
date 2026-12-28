@@ -74,10 +74,10 @@ def observe_book(day, good, catalog, sells, buys, wallets):
                 min(buyers, default=0), max(buyers, default=0), affordable, ask, bid, state)
 
 
-def verify_ledger_evidence(rows, observed, books, weights, anchors):
+def verify_ledger_evidence(rows, observed, books, weights, anchors, expected_days):
     """Before publication, the three observed tables must describe the same complete ledger."""
     days, width = len(rows), len(weights)
-    if days not in (365, 730) or len(observed) != days or len(books) != days * width:
+    if days != expected_days or len(observed) != days or len(books) != days * width:
         raise ValueError("经济账本缺少完整的日线、价格或订单簿")
     previous, base = anchors, None
     for day, (daily, obs) in enumerate(zip(rows, observed, strict=True), 1):

@@ -308,8 +308,8 @@ def publish_ledger(staged, target):
         raise
 
 
-def ledger_report(raw, rows, observed, actors, books, anchors):
-    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors)
+def ledger_report(raw, rows, observed, actors, books, anchors, expected_days):
+    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors, expected_days)
     first_books = [row for row in books if row.day <= 365]
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
@@ -333,7 +333,7 @@ def command_run(args):
         staged.mkdir()
         rows, observed, books = write_rows(staged, cfg, args.days, actors)
         anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
-        result = ledger_report(raw, rows, observed, actors, books, anchors)
+        result = ledger_report(raw, rows, observed, actors, books, anchors, args.days)
         publish_ledger(staged, args.output)
     return result
 
