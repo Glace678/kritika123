@@ -140,7 +140,9 @@ def write_lock(root):
         yield  # Closing the handle also releases the OS lock after a process crash.
 
 
-def prepare(root, sources, expected=None):
+def prepare(root, sources, expected=None, expected_sources=None):
+    if expected_sources is not None and set(expected_sources) != set(sources):
+        raise ValueError("approved source set differs from the requested resources")
     rows = []
     for name, source in sorted(sources.items(), key=lambda item: (item[0].endswith("/PatchConfig.ini"), item[0])):
         path = destination(root, name)
@@ -150,6 +152,8 @@ def prepare(root, sources, expected=None):
         after = regular(source)
         if after is None:
             raise ValueError("missing candidate: " + name)
+        if expected_sources is not None and after != expected_sources[name]:
+            raise ValueError("approved resource bytes changed: " + name)
         rows.append({"path": name, "before": before, "after": after})
     return rows
 
@@ -263,12 +267,12 @@ def rollback(game_root, backup, apply=False):
     return {"mode": "restored", "files": len(state["files"])}
 
 
-def install(game_root, backups, sources, apply=False, expected=None):
+def install(game_root, backups, sources, apply=False, expected=None, expected_sources=None):
     root = root_check(game_root)
     if not apply:
-        return {"mode": "preview", "files": prepare(root, sources, expected)}
+        return {"mode": "preview", "files": prepare(root, sources, expected, expected_sources)}
     with write_lock(root):
-        rows = prepare(root, sources, expected)
+        rows = prepare(root, sources, expected, expected_sources)
         folder = new_backup(root, backups, rows)
         state = {"version": 1, "status": "prepared", "root": str(root), "files": rows}
         state["new_dirs"] = sorted(p for p in allowed_parents(rows) if not (root / p).exists())

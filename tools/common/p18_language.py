@@ -119,10 +119,16 @@ def switch(game_root, zip_path, locale, backups, apply=False):
         proof = validate(zip_path, locale, folder)
         current = patch.read_bytes()
         proposed = folder / "PatchConfig.ini"
-        proposed.write_bytes(set_language(current, locale))
-        sources = {FONT_DIR + row["font"]["name"]: folder / row["font"]["name"],
-                   "kritika_test/" + row["items"]["name"]: folder / row["items"]["name"],
-                   PATCH: proposed}
-        result = p18_files.install(root, backups, sources, apply, expected={PATCH: hashlib.sha256(current).hexdigest()})
+        selection = set_language(current, locale)
+        proposed.write_bytes(selection)
+        font = FONT_DIR + row["font"]["name"]
+        items = "kritika_test/" + row["items"]["name"]
+        sources = {font: folder / row["font"]["name"],
+                   items: folder / row["items"]["name"], PATCH: proposed}
+        approved = {font: row["font"]["sha256"], items: row["items"]["sha256"],
+                    PATCH: hashlib.sha256(selection).hexdigest()}
+        result = p18_files.install(root, backups, sources, apply,
+                                   expected={PATCH: hashlib.sha256(current).hexdigest()},
+                                   expected_sources=approved)
     result.update(proof)
     return result

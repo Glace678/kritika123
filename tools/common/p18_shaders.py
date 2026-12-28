@@ -5,6 +5,7 @@
 """
 from contextlib import contextmanager
 import json
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -99,17 +100,21 @@ def bake(output, dxc=None, spirv_val=None, spirv_cross=None):
 def install_package(game_root, package, expected, backups, apply=False):
     package = package.resolve(strict=True)
     manifest = package / INDEX
-    if p18_files.regular(manifest) != expected:
-        raise ValueError("provide the independently confirmed Phase 18 manifest SHA-256")
+    if p18_files.linklike(manifest) or not manifest.is_file():
+        raise ValueError("provide an ordinary Phase 18 asset manifest")
     if manifest.stat().st_size > 256 * 1024:
         raise ValueError("asset manifest is too large")
-    meta = json.loads(manifest.read_text(encoding="utf-8"))
+    raw = manifest.read_bytes()
+    if len(raw) > 256 * 1024 or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("provide the independently confirmed Phase 18 manifest SHA-256")
+    meta = json.loads(raw.decode("utf-8"))
     if meta["format"] != "KRITIKA-P18-ASSETS-1":
         raise ValueError("not a Phase 18 asset package")
     if not 0 < len(meta["files"]) <= 96:
         raise ValueError("unexpected package size")
     sources = validated_assets(package, meta)
-    result = p18_files.install(game_root, backups, sources, apply)
+    approved = {"kritika_test/p18_assets/" + row["path"]: row["sha256"] for row in meta["files"]}
+    result = p18_files.install(game_root, backups, sources, apply, expected_sources=approved)
     return dict(result, kind=meta["kind"], game_process_launched=False)
 
 
