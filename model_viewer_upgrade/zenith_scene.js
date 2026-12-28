@@ -114,6 +114,14 @@ const fragment = '#version 300 es\nprecision highp float;\nin vec3 rgb;out vec4 
   'void main(){color=vec4(rgb,1.); }';
 const program = gl && compileProgram(gl, vertex, fragment);
 const buffer = gl && gl.createBuffer();
+if (gl) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  for (const [name, offset] of [['point', 0], ['tint', 12]]) {
+    const slot = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, offset);
+  }
+}
 
 function draw(vertices, mode, center, zoom) {
   if (!vertices.length) {
@@ -128,11 +136,6 @@ function draw(vertices, mode, center, zoom) {
   gl.useProgram(program);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(packed), gl.STREAM_DRAW);
-  for (const [name, offset] of [['point', 0], ['tint', 12]]) {
-    const slot = gl.getAttribLocation(program, name);
-    gl.enableVertexAttribArray(slot);
-    gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, offset);
-  }
   gl.drawArrays(mode, 0, vertices.length);
 }
 

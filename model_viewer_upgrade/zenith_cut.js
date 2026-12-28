@@ -90,7 +90,16 @@ function renderer(label) {
     return null;
   }
   const program = compileProgram(gl, VS, FS);
-  return {canvas, gl, program, vbo: gl.createBuffer(), vao: gl.createVertexArray()};
+  const vbo = gl.createBuffer();
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  for (const [name, offset] of [['point', 0], ['tint', 12]]) {
+    const slot = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, offset);
+  }
+  return {canvas, gl, program, vbo, vao};
 }
 
 const views = [renderer('lower'), renderer('upper')];
@@ -136,11 +145,6 @@ function draw(view, shape, transform, axes) {
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STREAM_DRAW);
-  ['point', 'tint'].forEach((name, index) => {
-    const slot = gl.getAttribLocation(program, name);
-    gl.enableVertexAttribArray(slot);
-    gl.vertexAttribPointer(slot, 3, gl.FLOAT, false, 24, 12 * index);
-  });
   gl.enable(gl.DEPTH_TEST);
   gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 6);
 }

@@ -2,6 +2,7 @@
 // 【上游入口与下游输出】由同源工坊入口或相邻 ES 模块调用，不改游戏协议。
 // 【线程模型与不变量】同页主线程持有会话；异步请求必须遵守当前选择的代次。
 // 【安全修改指南】保留现有固定路由、资源所有权、取消旧请求语义和观测顺序。
+import {compileProgram} from '/zenith-optics.js';
 import {bindClimate} from '/zenith-stream-climate.js';
 import {bindMud, reflectWetGround} from '/zenith-stream-ground.js';
 import {
@@ -12,16 +13,6 @@ import {
   canvas, ddsStatus, item, meshCanvas, meshColors, meshSwitch, reflectionSwitch, streamSession,
   textureBudget, textureBudgetStatus, view, warningSwitch
 } from '/zenith-stream-session.js';
-
-function shader(gl, kind, source) {
-    const item = gl.createShader(kind);
-    gl.shaderSource(item, source);
-    gl.compileShader(item);
-    if (!gl.getShaderParameter(item, gl.COMPILE_STATUS)) {
-        throw new Error("author mesh shader unavailable");
-    }
-    return item;
-}
 
 const STREAM_VERTEX_SHADER = `#version 300 es
 layout(location=0) in vec3 p;
@@ -100,12 +91,11 @@ function meshSetup() {
     if (!gl) {
         throw new Error("local WebGL2 unavailable");
     }
-    const program = gl.createProgram();
-    gl.attachShader(program, shader(gl, gl.VERTEX_SHADER, STREAM_VERTEX_SHADER));
-    gl.attachShader(program, shader(gl, gl.FRAGMENT_SHADER, STREAM_FRAGMENT_SHADER));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        throw new Error("author mesh WebGL unavailable");
+    let program;
+    try {
+        program = compileProgram(gl, STREAM_VERTEX_SHADER, STREAM_FRAGMENT_SHADER);
+    } catch (error) {
+        throw new Error("author mesh WebGL unavailable", {cause: error});
     }
     const buffer = gl.createBuffer();
     gl.useProgram(program);
@@ -205,4 +195,4 @@ function drawMeshes(meshes, project, marksMeshIndex, atmosphere, eye) {
     meshCanvas.hidden = false;
 }
 
-export {clearMeshes, drawMeshes, meshSetup, meshTriangles, shader};
+export {clearMeshes, drawMeshes, meshSetup, meshTriangles};

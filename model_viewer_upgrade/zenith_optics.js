@@ -213,20 +213,28 @@ void main() {
 
 export function compileProgram(gl, vertex, fragment) {
   const program = gl.createProgram();
-  for (const [kind, input] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
-    const shader = gl.createShader(kind);
-    gl.shaderSource(shader, input);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw Error(gl.getShaderInfoLog(shader));
+  const shaders = [];
+  try {
+    for (const [kind, input] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(kind);
+      shaders.push(shader);
+      gl.shaderSource(shader, input);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw Error(gl.getShaderInfoLog(shader));
+      }
+      gl.attachShader(program, shader);
     }
-    gl.attachShader(program, shader);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw Error(gl.getProgramInfoLog(program));
+    }
+    return program;
+  } finally {
+    for (const shader of shaders) {
+      gl.deleteShader(shader);
+    }
   }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw Error(gl.getProgramInfoLog(program));
-  }
-  return program;
 }
 
 export function linearColor(hex) {
