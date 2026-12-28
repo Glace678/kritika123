@@ -42,3 +42,28 @@ export class HeldDelivery {
     this.latest.clear();
   }
 }
+
+// A local room operation normally finishes within the Java owner's three-second wait.
+export async function reply(url, init) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const data = await response.json().catch((error) => {
+      throw Object.assign(error, { status: response.ok ? undefined : response.status });
+    });
+    if (!response.ok) {
+      const error = Error(data.error || "本机道场暂不可用");
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw Error("本机道场响应超时");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
