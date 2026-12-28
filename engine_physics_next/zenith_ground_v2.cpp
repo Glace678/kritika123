@@ -92,9 +92,9 @@ void solve(const Source &s, double dy, KzgSolved &o) {
     o.reached = 1;
     return;
   }
-  const V direction = unit(s.target - hip);
-  const double requested = (s.target - hip).norm();
-  const V d = direction.norm() > 0 ? direction : V{0, -1, 0};
+  const V delta = s.target - hip;
+  const double requested = delta.norm();
+  const V d = requested > 1e-12 ? delta * (1 / requested) : V{0, -1, 0};
   const double length =
       std::clamp(requested, std::max(1e-9, std::abs(s.upper - s.lower)),
                  s.upper + s.lower);
