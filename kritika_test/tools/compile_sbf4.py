@@ -308,7 +308,7 @@ def compile_job(paths, *, catalog=None):
     except ET.ParseError as error:
         return {**identity, "status": "failed", "reason": str(error),
                 "xml_parser_location": parser_location(error)}
-    except (OSError, ValueError, OverflowError, struct.error) as error:
+    except (OSError, ValueError, OverflowError, struct.error, RecursionError) as error:
         return {**identity, "status": "failed", "reason": str(error)}
 
 
@@ -430,7 +430,7 @@ def main() -> int:
         if args.source is None:
             parser.error("supply source and destination XML paths")
         size, compiled = compile_file(args.source, args.destination)
-    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
+    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError, RecursionError) as error:
         print(error, file=sys.stderr)
         return 1
     print(f"Compiled {args.source.name}: {size:,} -> {compiled:,} bytes")

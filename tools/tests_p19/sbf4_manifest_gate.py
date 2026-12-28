@@ -155,6 +155,24 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual(sum(row["status"] == "failed" for row in actual["entries"]), len(bad))
         self.assertFalse(self.output.exists())
 
+    def test_deep_document_reports_failure_without_aborting_sibling_receipts(self):
+        from compile_sbf4 import run_batch
+
+        depth = sys.getrecursionlimit() + 50
+        raw = b"<root>" + b'<r type="array">' * depth + b"</r>" * depth + b"</root>"
+        (self.source / "deep.xml").write_bytes(raw)
+        (self.source / "ordinary.xml").write_bytes(b"<r><v type='int' value='7'/></r>")
+        (self.source / "DBList.xml").write_bytes(b"<manifest/>")
+        proof = self.root / "depth.json"
+        self.assertEqual(run_batch(self.source, self.output, 2, True, proof), 1)
+        record = json.loads(proof.read_bytes())
+        self.assertEqual(record["counts"], {"keep_plain_xml": 1, "failed": 1, "persisted_readback": 1})
+        rows = {row["path"]: row for row in record["entries"]}
+        self.assertEqual(rows["deep.xml"]["source_sha256"], sha256(raw).hexdigest())
+        self.assertIn("recursion", rows["deep.xml"]["reason"].lower())
+        self.assertFalse(record["published_complete_overlay"])
+        self.assertFalse(self.output.exists())
+
     def test_unreadable_source_has_no_full_tree_fingerprint(self):
         import compile_sbf4 as compiler
 
