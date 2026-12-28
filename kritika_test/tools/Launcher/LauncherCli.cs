@@ -110,19 +110,7 @@ internal sealed class LaunchOptions
             throw new ArgumentException("服务器地址格式无效。");
         }
 
-        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temp, host.Trim() + "\r\n", new UTF8Encoding(false));
-            NativeMethods.SafeReplaceFile(temp, target);
-        }
-        finally
-        {
-            if (File.Exists(temp))
-            {
-                File.Delete(temp);
-            }
-        }
+        WriteAtomicUtf8Line(target, host.Trim());
     }
 
     public static LaunchOptions Parse(string[] args, string root)
@@ -326,10 +314,15 @@ internal sealed class LaunchOptions
         }
 
         string target = Path.Combine(root, "launcher-profile.txt");
+        WriteAtomicUtf8Line(target, profile);
+    }
+
+    private static void WriteAtomicUtf8Line(string target, string line)
+    {
         string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temp, profile + "\r\n", new UTF8Encoding(false));
+            File.WriteAllText(temp, line + "\r\n", new UTF8Encoding(false));
             NativeMethods.SafeReplaceFile(temp, target);
         }
         finally
