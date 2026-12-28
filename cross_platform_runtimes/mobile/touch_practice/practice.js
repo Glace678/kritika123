@@ -188,10 +188,18 @@
     schedule();
   }
   function reset() {
+    const held = c ? [...c.active.keys(), ...touches.keys()] : [];
     if (c) {
       c.reset(now());
     }
     touches.clear();
+    if (window.PointerEvent) {
+      for (const id of held) {
+        if (svg.hasPointerCapture(id)) {
+          svg.releasePointerCapture(id);
+        }
+      }
+    }
     clearTimeout(timer);
     if (c) {
       schedule();

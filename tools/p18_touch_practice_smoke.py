@@ -162,25 +162,34 @@ def viewport_ownership(touch):
       const [width, height] = [pad.clientWidth, pad.clientHeight];
       Object.assign(pad.style, {width:width+"px", height:height+"px", flex:"none"});
       window.__practiceWindowResizeCount = 0;
+      window.__practiceCapturedPointerId = null;
+      pad.addEventListener("pointerdown", e => window.__practiceCapturedPointerId = e.pointerId);
       window.addEventListener("resize", () => window.__practiceWindowResizeCount++);
       return [width,height];
     }""")
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     touch.packet("touchStart", [(41, touch.point("guard"))])
     assert touch.event()["kind"] == "guard-on"
+    capture = page.evaluate("window.__practiceCapturedPointerId")
+    assert isinstance(capture, int) and page.locator("#pad").evaluate(
+        "(p,id) => p.hasPointerCapture(id)", capture)
     page.set_viewport_size({"width": viewport["width"] - 12, "height": viewport["height"]})
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     assert page.evaluate("() => window.__practiceWindowResizeCount") > 0
     measured = page.locator("#pad").evaluate("p => [p.clientWidth,p.clientHeight]")
     assert measured == geometry, (geometry, measured)
     assert touch.event()["kind"] == "guard-on", "unchanged screen pad released the held guard"
+    assert page.locator("#pad").evaluate("(p,id) => p.hasPointerCapture(id)", capture)
     page.locator("#pad").evaluate("(p,w) => p.style.width = (w-28)+'px'", geometry[0])
     expect(page.locator("#feed")).to_have_attribute("data-last", "guard-off")
+    assert not page.locator("#pad").evaluate("(p,id) => p.hasPointerCapture(id)", capture), (
+        "real geometry reset left an inactive finger captured")
     touch.packet("touchEnd")
     page.locator("#pad").evaluate("p => p.removeAttribute('style')")
     page.set_viewport_size(viewport)
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-    return {"unchanged_pad": measured, "window_resize_held": True, "real_pad_resize_released": True}
+    return {"unchanged_pad": measured, "window_resize_held": True, "real_pad_resize_released": True,
+            "real_pointer_capture_released": True}
 
 
 def single_edit_owner(touch):
