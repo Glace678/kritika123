@@ -7,7 +7,7 @@ from decimal import Decimal
 import re
 
 from sbf4_decimal import unsigned_decimal_text
-from sbf4_schema import BOOL_TYPES, FLOAT_TYPES, INTEGER_FORMATS, VECTOR_ARITY
+from sbf4_schema import BOOL_TYPES, INTEGER_FORMATS, VECTOR_ARITY
 
 DEC = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 BASE = re.compile(r"[+-]?0(?:[xX][0-9a-fA-F]+|[bB][01]+|[oO][0-7]+)")
@@ -50,16 +50,22 @@ def numeric_issue(kind, value, actual):
     text = value.strip()
     if not text:
         return "implicit_empty_number"
-    if kind in BOOL_TYPES:
-        return None if text.casefold() in ("true", "false", "0", "1") else "implicit_boolean"
     if kind in VECTOR_ARITY:
         return vector_issue(kind, text, actual)
+    if not actual:
+        return "scalar_readback_component_count"
+    if len(actual) != 1:
+        return "scalar_with_multiple_components"
+    if kind in BOOL_TYPES:
+        token = text.casefold()
+        if token not in ("true", "false", "0", "1"):
+            return "implicit_boolean"
+        expected = token in ("true", "1")
+        return None if actual[0] == expected else "boolean_readback_value"
     if kind in INTEGER_FORMATS:
         if INTEGER_FORMATS[kind][1] is not None:
             text = unsigned_decimal_text(text)
         return integer_issue(text, actual[0])
-    if kind in FLOAT_TYPES and len(actual) != 1:
-        return "scalar_with_multiple_components"
     return float_issue(text, actual[0])
 
 

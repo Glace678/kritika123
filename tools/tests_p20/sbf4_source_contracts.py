@@ -57,6 +57,18 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_independent_scalar_check_uses_whole_actual_value(self):
+        from sbf4_numeric_source import numeric_issue
+
+        for kind, value, actual in (("uint32", "9", 9), ("float", "9", 9.0),
+                                    ("double", "9", 9.0), ("bool", "true", 1)):
+            self.assertIsNone(numeric_issue(kind, value, (actual,)))
+            self.assertEqual(numeric_issue(kind, value, ()), "scalar_readback_component_count")
+            self.assertEqual(numeric_issue(kind, value, (actual, 0)), "scalar_with_multiple_components")
+        self.assertEqual(numeric_issue("bool", "true", (0,)), "boolean_readback_value")
+        self.assertEqual(numeric_issue("bool", "false", (1,)), "boolean_readback_value")
+        self.assertEqual(numeric_issue("bool", "yes", (1,)), "implicit_boolean")
+
     def test_review_path_does_not_depend_on_python_recursion_limit(self):
         from sbf4_numeric_source import SourceReview
 
