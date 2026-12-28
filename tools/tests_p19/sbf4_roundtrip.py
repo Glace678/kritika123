@@ -247,7 +247,41 @@ def check_native_signed_npc_displacement(root):
         assert target.read_bytes() == unchanged and source.read_bytes() == raw
 
 
+def check_native_quiz_example_name():
+    from sbf4_numeric_source import SourceReview
+
+    sample = (b'<allm><QuizInfo type="array"><item type="Apple::Sdb::QuizInfo">'
+              b'<ExampleInfos type="array"><item type="Apple::Sdb::QuizInfo::QuizExampleInfo">'
+              b'<ExampleId type="wstring" value="Example01"/>'
+              b'<ExampleName type="float" value="Quiz.QuizInfo.Quiz01.Example01"/>'
+              b'</item></ExampleInfos></item></QuizInfo></allm>')
+    marker = b'ExampleName type="float"'
+    binary = compile_xml_bytes(sample)
+    for alias in (b'wstring', b'locale'):
+        authored = sample.replace(marker, b'ExampleName type="' + alias + b'"')
+        assert binary == compile_xml_bytes(authored)
+    review = SourceReview()
+    verify_bytes(sample, binary, is_action=False, source_review=review)
+    assert not review and review.type_normalizations == {"native_quiz_example_name_utf16": 1}
+    changed_class = b'Apple::Sdb::QuizInfo::QuizExampleInfo"'
+    alternatives = (
+        sample.replace(b'QuizInfo type="array"', b'Other type="array"').replace(b'</QuizInfo>', b'</Other>'),
+        sample.replace(changed_class, changed_class + b' version="(2,0)"'),
+        sample.replace(marker, marker + b' version="(2,0)"'),
+        sample.replace(b'Quiz.QuizInfo.Quiz01.Example01', b'other-text'),
+    )
+    for changed in alternatives:
+        try:
+            compile_xml_bytes(changed)
+        except ValueError:
+            continue
+        raise AssertionError("unsupported QuizInfo path or version accepted")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--quiz-name"]:
+        check_native_quiz_example_name()
+        raise SystemExit(0)
     if sys.argv[1:] == ["--subtree-scope"]:
         with tempfile.TemporaryDirectory() as scratch:
             catalog_action_subtrees(Path(scratch))
@@ -256,6 +290,7 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as scratch:
             catalog_scoped_action(Path(scratch))
         raise SystemExit(0)
+    check_native_quiz_example_name()
     check_corruption()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:

@@ -136,6 +136,19 @@ PALETTE_PATH = {
 }
 
 
+# 105 original QuizInfo native rows contain all 372 count-prefixed UTF-16 ExampleName
+# fields in the full adjacent ExampleId/ExampleName array sequence. The original locale-key
+# tokens are preserved. This contract is only the versionless QuizInfo example path.
+QUIZ_EXAMPLE = 4
+QUIZ_PATH = {
+    (0, "allm", "QuizInfo", "array"): 1,
+    (1, "QuizInfo", "item", "Apple::Sdb::QuizInfo"): 2,
+    (2, "item", "ExampleInfos", "array"): 3,
+    (3, "ExampleInfos", "item", "Apple::Sdb::QuizInfo::QuizExampleInfo"): QUIZ_EXAMPLE,
+}
+QUIZ_LOCALE_KEY = re.compile(r"Quiz\.QuizInfo\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+")
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     parent_tag: str
@@ -144,15 +157,19 @@ class Context:
     action: bool = False
     parameters: bool = False
     palette_state: int = 0
+    quiz_state: int = 0
 
-    def inside(self, tag: str, kind: str) -> Context:
+    def inside(self, tag: str, kind: str, version: str = "") -> Context:
         new_params = tag == "Params" and self.parent_type in (
             "Apple::StaticDatabase::Action::State", "Apple::Sdb::Buff"
         )
         palette = -1
         if self.palette_state >= 0:
             palette = PALETTE_PATH.get((self.palette_state, self.parent_tag, tag, kind), -1)
-        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params, palette)
+        quiz = -1
+        if self.quiz_state >= 0 and not version:
+            quiz = QUIZ_PATH.get((self.quiz_state, self.parent_tag, tag, kind), -1)
+        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params, palette, quiz)
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +313,12 @@ def version(text: str | None) -> tuple[int, int]:
     return major, minor
 
 
+def native_quiz_example_name(child, scope):
+    return (scope.quiz_state == QUIZ_EXAMPLE and child.tag == "ExampleName"
+            and child.get("type") == "float" and not child.get("version") and not len(child)
+            and QUIZ_LOCALE_KEY.fullmatch(child.get("value", "")) is not None)
+
+
 def field_for(child: ET.Element, scope: Context) -> Field:
     value = child.get("value")
     label = child.tag
@@ -310,6 +333,8 @@ def field_for(child: ET.Element, scope: Context) -> Field:
                 and scope.parent_type == "Apple::Sdb::ItemDropRuleInfo::GoldDropInfo"):
             if scalar := GOLD_DECIMAL.fullmatch(value.strip()):
                 value = scalar[1]
+        if native_quiz_example_name(child, scope):
+            return Field("wstring", value)
         return Field(leaf_kind(label, kind, value, scope), value)
     return Field(container_kind(label, kind, scope.parent_tag), None)
 

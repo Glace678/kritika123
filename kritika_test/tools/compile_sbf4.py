@@ -104,7 +104,7 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
                 node.children.append(nested)
                 major, minor = version(child.get("version"))
                 data.extend(struct.pack("<III", sbf4_hash(field.kind), major, minor))
-                serialize(child, nested, data, scope.inside(child.tag, field.kind))
+                serialize(child, nested, data, scope.inside(child.tag, field.kind, child.get("version", "")))
     except InvalidSourceField as error:
         error.at(scope.parent_tag, child.tag, ordinal)
         raise
@@ -246,6 +246,8 @@ def compile_input(raw, dst, is_action, identity):
     }
     if review.normalizations:
         result["numeric_normalizations"] = dict(review.normalizations)
+    if review.type_normalizations:
+        result["source_type_normalizations"] = dict(review.type_normalizations)
     return result
 
 

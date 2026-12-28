@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 
 from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
 from sbf4_numeric_source import SourceReview, numeric_issue, opaque_class_palette_rgb
+from sbf4_schema import native_quiz_example_name
 from sbf4_schema import (
     CLASS_PALETTE, Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
     parse_xml, plain_document, string_encoding, version,
@@ -142,6 +143,8 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
         if field.is_leaf():
             palette = (scope.palette_state == CLASS_PALETTE and child.tag == "item"
                        and child.get("type") == "float3" and field.kind == "float3")
+            if isinstance(review, SourceReview) and native_quiz_example_name(child, scope):
+                review.type_normalizations["native_quiz_example_name_utf16"] += 1
             issue = check_leaf(payload, field.kind, field.value, review, opaque_palette=palette)
             if issue and isinstance(review, SourceReview):
                 review.locate(issue, scope, child, field.kind, ordinal)
@@ -185,7 +188,8 @@ def check_child(
     expected = (hash_name(kind), *version(element.get("version")))
     if payload.read(FIELD) != expected:
         raise InvalidSbf4(f"wrong container header for {element.tag}")
-    check_tree(element, scope.inside(element.tag, kind), index.children[pointer], payload, review)
+    next_scope = scope.inside(element.tag, kind, element.get("version", ""))
+    check_tree(element, next_scope, index.children[pointer], payload, review)
 
 
 @lru_cache(maxsize=32)
@@ -263,6 +267,8 @@ def proof(source: Path, binary: Path, *, catalog=None) -> dict:
     }
     if issues.normalizations:
         result["numeric_normalizations"] = dict(issues.normalizations)
+    if issues.type_normalizations:
+        result["source_type_normalizations"] = dict(issues.type_normalizations)
     return result
 
 

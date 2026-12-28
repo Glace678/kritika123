@@ -45,6 +45,8 @@ def inspect_one(request):
         record.update(status=status, binary_bytes=len(binary), binary_sha256=sha256(binary).hexdigest())
         if review.normalizations:
             record["numeric_normalizations"] = dict(review.normalizations)
+        if review.type_normalizations:
+            record["source_type_normalizations"] = dict(review.type_normalizations)
         if review:
             record["source_review"] = dict(sorted(review.items()))
             record["source_field_examples"] = review.examples

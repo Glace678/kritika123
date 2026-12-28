@@ -108,6 +108,7 @@ class SourceReview(Counter):
         super().__init__()
         self.examples = []
         self.normalizations = Counter()
+        self.type_normalizations = Counter()
         self.seen = set()
         self.pending_nodes = {}
 
