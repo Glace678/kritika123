@@ -1,17 +1,15 @@
 """Unchanged read-only UI timeline summary. Does not execute input or start media."""
 
+import collections
+
+from as2_graph import FunctionRef, Graph, Symbol, literal
 from swf_ui_records import (
-    BadMovie,
     CANON,
-    Cursor,
-    FunctionRef,
-    Graph,
     MAX_ACTIONS,
     MAX_DEPTH,
-    Symbol,
     UNKNOWN,
-    collections,
-    literal,
+    BadMovie,
+    Cursor,
 )
 
 
@@ -131,7 +129,7 @@ class Analysis:
         match op:
             case 0x83:
                 url = c.cstr()
-                target = c.cstr()
+                c.cstr()
                 if url.casefold().startswith("fscommand:"):
                     self.ref("fscommand", "GetURL command", va, scope, frame)
                     self.graph.call(scope, frame, va, None, url[10:], 1, (), "host.geturl_fscommand")
@@ -176,13 +174,13 @@ class Analysis:
             case 0x87:
                 registers[c.u8()] = stack[-1] if stack else UNKNOWN
             case 0x22:
-                prop, target = pop(), pop()
+                prop, _ = pop(), pop()
                 if prop == 7:
                     self.ref("_visible", "GetProperty index 7", va, scope, frame)
                 stack.append(UNKNOWN)
             case 0x23:
                 pop()
-                prop, target = pop(), pop()
+                prop, _ = pop(), pop()
                 if prop == 7:
                     self.ref("_visible", "SetProperty index 7", va, scope, frame)
             case _:

@@ -4,22 +4,17 @@ Read-only: no AVM execution, decompilation output, Flash player, or imports from
 Offsets are in the expanded SWF (including its 8-byte header), NOT offsets in a CWS file.
 """
 
-from swf_ui_records import (
-    BadMovie,
-    LIMIT,
-    Path,
-    argparse,
-    compact,
-    expand,
-    hashlib,
-    json,
-    struct,
-    sys,
-    zlib,
-)
-from swf_ui_timeline import (
-    Analysis,
-)
+import argparse
+import hashlib
+import json
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+from as2_graph import compact
+from swf_ui_records import LIMIT, BadMovie, expand
+from swf_ui_timeline import Analysis
 
 
 def analyse(raw):
