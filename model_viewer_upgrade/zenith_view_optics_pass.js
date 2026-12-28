@@ -9,6 +9,7 @@ import {slotsMatchMesh} from '/zenith-view-dyes.js';
 import {frameControls} from '/zenith-view-feedback.js';
 import {byId, state} from '/zenith-view-session.js';
 import {GLSL_VERTEX, PREVIEW_UNIFORMS} from '/zenith-view-shaders.js';
+import {drawToBufferForViewport, rotationAnglesForViewport} from '/zenith-view-surface-pass.js';
 
 function reclaimIdleOpticsForViewport(renderer) {
   if (renderer.detached || !byId('optic-idle-reclaim').checked) {
@@ -28,7 +29,7 @@ function reclaimIdleOpticsForViewport(renderer) {
 
 function drawOpticsForViewport(renderer, profile) {
   try {
-    renderer.renderOptics(profile);
+    renderOpticsForViewport(renderer, profile);
   } catch (error) {
     byId('optic-profile').value = 'legacy';
     renderer.draw();
@@ -49,31 +50,31 @@ function configureOpticsForViewport(renderer) {
 }
 
 function renderOpticsForViewport(renderer, profile) {
-  renderer.configureOptics();
+  configureOpticsForViewport(renderer);
   const gl = renderer.gl;
   const width = renderer.canvas.width;
   const height = renderer.canvas.height;
   const lighting = profile === 'cel' || profile === 'combined';
   const spatial = profile === 'spatial' || profile === 'combined';
   let scale = spatial ? Number(byId('optic-scale').value) : 1;
-  const plan = renderer.adaptivePlan(spatial);
+  const plan = adaptivePlanForViewport(renderer, spatial);
   if (plan) {
     scale = Math.min(scale, plan.scale);
   }
   const limit = renderer.detached ? 0 : Number(byId('optic-target-budget').value) * 1048576;
   const dimensions = renderer.optics.begin(width, height, scale, limit);
   scale = Math.min(scale, dimensions[0] / width, dimensions[1] / height);
-  renderer.drawToBuffer(lighting, width / height);
+  drawToBufferForViewport(renderer, lighting, width / height);
   renderer.frameParticles = null;
   if (plan) {
     if (plan.sparks) {
-      renderer.frameParticles = renderer.drawSparks(plan, scale);
+      renderer.frameParticles = drawSparksForViewport(renderer, plan, scale);
     } else {
       renderer.frameParticles = {near: 0, far: 0};
     }
     renderer.frameParticles.actualScale = scale;
   }
-  const history = renderer.historyKey(profile, width, height, spatial && (!plan || !plan.sparks));
+  const history = historyKeyForViewport(renderer, profile, width, height, spatial && (!plan || !plan.sparks));
   const horizon = !renderer.detached && byId('optic-horizon').checked &&
     renderer.renderedMesh?.sourceSha256 && !renderer.renderedMesh.skinnedSource && !state.motion &&
     !byId('outline').checked && !(plan && plan.sparks);
@@ -89,7 +90,7 @@ function renderOpticsForViewport(renderer, profile) {
 function previewShiftForViewport(renderer) {
   if (renderer.detached || !byId('optic-shift-mode').checked || !renderer.renderedMesh?.sourceSha256 ||
       renderer.renderedMesh.skinnedSource || state.motion || byId('outline').checked || state.dyeSlots ||
-      byId('frame-mpc').checked && !renderer.sharedHistory()) {
+      byId('frame-mpc').checked && !sharedHistoryForViewport(renderer)) {
     return 0;
   }
   return Math.fround(Number(byId('optic-shift').value));
@@ -101,7 +102,7 @@ function sharedHistoryForViewport(renderer) {
 
 function historyKeyForViewport(renderer, profile, width, height, stable) {
   if (renderer.detached || !stable || state.motion || !byId('optic-temporal').checked ||
-      byId('frame-mpc').checked && !renderer.sharedHistory()) {
+      byId('frame-mpc').checked && !sharedHistoryForViewport(renderer)) {
     return null;
   }
   if (byId('frame-mpc').checked && (!renderer.renderedMesh?.sourceSha256 || renderer.renderedMesh.skinnedSource ||
@@ -135,8 +136,8 @@ function historyKeyForViewport(renderer, profile, width, height, stable) {
       byId('outline').checked) {
     return null;
   }
-  return {signature, translation, shift: renderer.previewShift(), rotation: renderer.rotationAngles(),
-    aspect: width / height};
+  return {signature, translation, shift: previewShiftForViewport(renderer),
+    rotation: rotationAnglesForViewport(renderer), aspect: width / height};
 }
 
 function adaptivePlanForViewport(renderer, spatial) {

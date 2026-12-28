@@ -6,20 +6,11 @@ import {daylight} from '/zenith-daylight.js';
 import {linearColor, previewPalette} from '/zenith-optics.js';
 import {studioCamera} from '/zenith-view-camera.js';
 import {slotsMatchMesh} from '/zenith-view-dyes.js';
+import {previewShiftForViewport} from '/zenith-view-optics-pass.js';
 import {byId, state} from '/zenith-view-session.js';
 
-function drawToBufferForViewport(renderer, lighting, aspect) {
+function drawOutlineAndBodyForViewport(renderer, uniform) {
   const gl = renderer.gl;
-  const uniform = lighting ? renderer.lightUniform : renderer.uniform;
-  gl.disableVertexAttribArray(4);
-  gl.useProgram(lighting ? renderer.lightProgram : renderer.program);
-  renderer.applyDye(uniform);
-  renderer.applyDaylight(uniform);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.uniform1f(uniform.aspect, aspect);
-  renderer.applyRotation(uniform);
-  gl.uniform1f(uniform.meshShift, renderer.previewShift());
-  renderer.applyStudio(uniform, false);
   if (byId('outline').checked) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, renderer.buffers[4]);
     gl.enable(gl.CULL_FACE);
@@ -29,7 +20,22 @@ function drawToBufferForViewport(renderer, lighting, aspect) {
     gl.disable(gl.CULL_FACE);
   }
   gl.uniform1f(uniform.shell, 0);
-  renderer.drawBody(uniform);
+  drawBodyForViewport(renderer, uniform);
+}
+
+function drawToBufferForViewport(renderer, lighting, aspect) {
+  const gl = renderer.gl;
+  const uniform = lighting ? renderer.lightUniform : renderer.uniform;
+  gl.disableVertexAttribArray(4);
+  gl.useProgram(lighting ? renderer.lightProgram : renderer.program);
+  applyDyeForViewport(renderer, uniform);
+  applyDaylightForViewport(renderer, uniform);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniform1f(uniform.aspect, aspect);
+  applyRotationForViewport(renderer, uniform);
+  gl.uniform1f(uniform.meshShift, previewShiftForViewport(renderer));
+  applyStudioForViewport(renderer, uniform, false);
+  drawOutlineAndBodyForViewport(renderer, uniform);
 }
 
 function drawBodyForViewport(renderer, uniform) {
@@ -37,7 +43,7 @@ function drawBodyForViewport(renderer, uniform) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, renderer.buffers[4]);
   let count = renderer.count;
   renderer.canvas.dataset.meshletSkipped = '0';
-  if (renderer.drawLodDye(uniform) || renderer.drawSlotDye(uniform)) {
+  if (drawLodDyeForViewport(renderer, uniform) || drawSlotDyeForViewport(renderer, uniform)) {
     return;
   }
   const culling = renderer.meshlets && !byId('studio-camera').checked;
@@ -123,7 +129,7 @@ function drawSlotDyeForViewport(renderer, uniform) {
 }
 
 function applyRotationForViewport(renderer, uniform) {
-  renderer.gl.uniform3fv(uniform.rotation, renderer.rotationAngles());
+  renderer.gl.uniform3fv(uniform.rotation, rotationAnglesForViewport(renderer));
 }
 
 function applyDaylightForViewport(renderer, uniform) {
@@ -168,6 +174,7 @@ function applyDyeForViewport(renderer, uniform) {
 
 export {
   applyDaylightForViewport, applyDyeForViewport, applyRotationForViewport,
-  applyStudioForViewport, drawBodyForViewport, drawLodDyeForViewport, drawSlotDyeForViewport,
-  drawToBufferForViewport, rotationAnglesForViewport
+  applyStudioForViewport, drawBodyForViewport, drawLodDyeForViewport,
+  drawOutlineAndBodyForViewport, drawSlotDyeForViewport, drawToBufferForViewport,
+  rotationAnglesForViewport
 };
