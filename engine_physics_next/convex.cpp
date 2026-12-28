@@ -22,12 +22,15 @@ struct Hull
     V extreme(V d) const
     {
         V best = point(0);
+        float bestDot = dot(best, d);
         for (int i = 1; i < count; ++i)
         {
             V p = point(i);
-            if (dot(p, d) > dot(best, d))
+            const float pd = dot(p, d);
+            if (pd > bestDot)
             {
                 best = p;
+                bestDot = pd;
             }
         }
         return best;
