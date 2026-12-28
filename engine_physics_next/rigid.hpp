@@ -178,7 +178,7 @@ struct Rigid
     {
         Contact c{a, b, n, depth};
         c.frame = ultra::SurfaceFrame::from(n);
-        auto cached = cache[slot(a, b)];
+        const auto &cached = cache[slot(a, b)];
         if (cached.a == a && cached.b == b && dot(cached.n, n) > .99f)
         {
             c.impulse = cached.impulse * .9;
@@ -188,14 +188,16 @@ struct Rigid
     }
     void pair(int a, int b, const XYZ &prev)
     {
-        V d = p.get(a) - p.get(b), before = prev.get(a) - prev.get(b), n{};
+        const V pa = p.get(a), pb = p.get(b);
+        const V d = pa - pb, before = prev.get(a) - prev.get(b), travel = d - before;
+        V n{};
         V h = radius * 2.f;
         float t;
-        if (sweep(before, d - before, h, t, n))
+        if (sweep(before, travel, h, t, n))
         {
-            float overshoot = dot((d - before) * (1 - t), n) * .5f;
-            p.set(a, p.get(a) - n * overshoot);
-            p.set(b, p.get(b) + n * overshoot);
+            float overshoot = dot(travel * (1 - t), n) * .5f;
+            p.set(a, pa - n * overshoot);
+            p.set(b, pb + n * overshoot);
             add(a, b, n, 0);
             return;
         }
