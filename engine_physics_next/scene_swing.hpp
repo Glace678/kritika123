@@ -17,11 +17,6 @@ constexpr uint32_t propContact = 1;
 constexpr uint32_t bodyContact = 2;
 constexpr uint32_t uncertainContact = 3;
 
-inline Site site(V v)
-{
-    return {v.x, v.y, v.z};
-}
-
 inline bool scenePoint(const double point[3])
 {
     return point && std::all_of(point, point + 3, [](double value) {
@@ -120,7 +115,7 @@ struct SwingScene
     {
         using namespace zenith::geometry;
         const auto corners = boxVertices(box.half);
-        const Travel fixed{corners, site(pillar), {}, {}, {}, corners.front().norm()};
+        const Travel fixed{corners, widen(pillar), {}, {}, {}, corners.front().norm()};
         hit.consider(sweep(motion, fixed, swingSkin), propContact, 0, 0);
     }
 
@@ -130,8 +125,8 @@ struct SwingScene
         using namespace zenith::geometry;
         for (uint32_t joint = 1; joint < J; ++joint)
         {
-            const Site origin = site(rig.bone[Mannequin::parent[joint]].p);
-            const Site line[] = {{}, site(rig.bone[joint].p) - origin};
+            const Site origin = widen(rig.bone[Mannequin::parent[joint]].p);
+            const Site line[] = {{}, widen(rig.bone[joint].p) - origin};
             const Travel limb{line, origin, {}, {}, {}, line[1].norm()};
             hit.consider(sweep(motion, limb, swingSkin + boneRadius), bodyContact, index, joint);
         }
@@ -146,7 +141,7 @@ struct SwingScene
         }
         pending = false;
         const Site zero{};
-        const zenith::geometry::Travel motion{{&zero, 1}, site(from), site(to - from), {}, {}, 0};
+        const zenith::geometry::Travel motion{{&zero, 1}, widen(from), widen(to - from), {}, {}, 0};
         SwingHit hit;
         if (!blocks.block.broken)
         {

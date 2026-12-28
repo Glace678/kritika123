@@ -117,8 +117,6 @@ struct Solid
     using Rotations = std::array<zenith::physics::Rotation, bodies>;
     using Local = std::array<Site, 64>;
 
-    static Site precise(V v);
-    static V narrow(Site v);
     zenith::geometry::Travel moving(int i, V old, zenith::physics::Rotation start, Local &out) const;
     void moveTo(int i, const zenith::geometry::Convex &pose);
     // 两个包围球的相对中心线离得过远时直接排除；其余高速邻近对须考虑两端姿态。

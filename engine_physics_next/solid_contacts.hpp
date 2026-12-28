@@ -125,16 +125,6 @@ inline void Solid::floor(int i)
     }
 }
 
-inline Site Solid::precise(V v)
-{
-    return {v.x, v.y, v.z};
-}
-
-inline V Solid::narrow(Site v)
-{
-    return {float(v.x), float(v.y), float(v.z)};
-}
-
 inline zenith::geometry::Travel Solid::moving(int i, V old, zenith::physics::Rotation start, Local &out) const
 {
     using namespace zenith::geometry;
@@ -150,22 +140,22 @@ inline zenith::geometry::Travel Solid::moving(int i, V old, zenith::physics::Rot
         size = piece.n;
         for (int j = 0; j < size; ++j)
         {
-            out[j] = precise(piece.verts[j]);
+            out[j] = widen(piece.verts[j]);
         }
     }
     const auto turn = logTurn(orientation[i] * start.inverse());
-    const auto shift = precise(p[i]) - precise(old);
+    const auto shift = widen(p[i]) - widen(old);
     double radius = rad[i];
     for (int j = 0; j < size; ++j)
     {
         radius = std::max(radius, out[j].norm());
     }
-    return {{out.data(), static_cast<unsigned>(size)}, precise(old), shift, start, turn, radius};
+    return {{out.data(), static_cast<unsigned>(size)}, widen(old), shift, start, turn, radius};
 }
 
 inline void Solid::moveTo(int i, const zenith::geometry::Convex &pose)
 {
-    p.set(i, narrow(pose.center));
+    p.set(i, renderValue(pose.center));
     orientation[i] = pose.attitude;
     q[i] = Q::render(pose.attitude);
 }
@@ -211,8 +201,8 @@ inline bool Solid::continuous(int a, int b, const XYZ<bodies> &old, const Rotati
     }
     moveTo(a, left.at(found.fraction));
     moveTo(b, right.at(found.fraction));
-    const V axis = found.fraction == 0 ? unit(initial) : unit(narrow(found.normal));
-    add(a, b, narrow(found.point), axis, 0, 65);
+    const V axis = found.fraction == 0 ? unit(initial) : unit(renderValue(found.normal));
+    add(a, b, renderValue(found.point), axis, 0, 65);
     return true;
 }
 

@@ -185,7 +185,7 @@ struct Scene
             out[i].triangles = piece.t;
             for (int j = 0; j < piece.n; ++j)
             {
-                const Site local = site(piece.rest) + site(piece.verts[j]);
+                const Site local = widen(piece.rest) + widen(piece.verts[j]);
                 store(out[i].xyz[j], center + attitude.apply(local));
             }
             for (int j = 0; j < piece.t; ++j)
