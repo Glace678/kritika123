@@ -4,51 +4,13 @@
 【修改指南】分别检查选中帧、实际画布像素和浏览器自身的设备状态事件。"""
 
 import argparse
-from contextlib import contextmanager
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import signal
-import subprocess
-import sys
 import time
 from playwright.sync_api import sync_playwright
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@contextmanager
-def workshop(inputs):
-    app = ROOT / "model_viewer_upgrade/p9_workshop.py"
-    paths = [str(ROOT), str(app.parent), os.environ.get("PYTHONPATH", "")]
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, paths)), PYTHONUTF8="1")
-    proc = subprocess.Popen(
-        [sys.executable, "-u", str(app), "--port", "0", "--p18-motion", *inputs],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True, encoding="utf8",
-    )
-    try:
-        for line in proc.stdout:
-            m = re.search(r"Open (http://127[.]0[.]0[.]1:[0-9]+)", line)
-            if m:
-                yield m[1]
-                return
-        raise RuntimeError("motion workshop did not start")
-    finally:
-        if proc.poll() is None:
-            if os.name == "nt":
-                proc.terminate()
-            else:
-                proc.send_signal(signal.SIGINT)
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+from common.p18_workshop_browser import open_workshop
 
 
 def interact(page, url, screenshot):
@@ -233,7 +195,10 @@ def view_witnesses(page, url, args):
 
 
 def main(a):
-    with workshop(a.sources) as url, sync_playwright() as p:
+    with (
+        open_workshop(["--p18-motion", *a.sources], label="motion workshop") as url,
+        sync_playwright() as p,
+    ):
         b = p.chromium.launch(
             executable_path=str(a.chromium),
             chromium_sandbox=True,
