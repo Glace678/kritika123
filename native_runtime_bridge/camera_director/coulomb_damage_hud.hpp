@@ -225,7 +225,8 @@ struct Layout
             return false;
         }
         Slots slots;
-        bool grid = dense() && slots.setup(viewport, maximum, count);
+        const bool crowded = dense();
+        const bool grid = crowded && slots.setup(viewport, maximum, count);
         if (!grid) {
             const double radius = std::max(maximum.x, maximum.y) * 2.5;
             const double size = maximum.y * maximum.y;
@@ -240,7 +241,7 @@ struct Layout
         }
         if (overlaps())
         {
-            if (slots.setup(viewport, maximum, count))
+            if (!crowded && slots.setup(viewport, maximum, count))
             {
                 project(slots);
                 return true;
