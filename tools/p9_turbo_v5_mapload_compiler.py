@@ -6,6 +6,7 @@
 """Read-only SB4 map dependency pre-index. Only verified, local loose assets enter the warmup list."""
 
 import argparse, collections, json, os, re, time, struct
+import sys
 from pathlib import Path, PurePosixPath
 import xml.etree.ElementTree as ET
 from p9_map_water_unlocker import Map
@@ -13,6 +14,13 @@ from p9_sb4 import chunk_name_hash, parse_structured, parse_sb4_node
 from p6_assets import digest, js, key
 from zenith_effect_map import effect_coverage
 from zenith_effect_dependencies import attest_candidates
+
+# The map and ordinary SBF4 compiler must apply the same physical XML declaration rules.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kritika_test" / "tools"))
+try:
+    from sbf4_xml_physical import plain_document
+finally:
+    sys.path.pop(0)
 
 TYPES = {".exportedmap", ".modelinfo", ".mesh", ".dds", ".materialinfo", ".material"}
 
@@ -94,7 +102,7 @@ def dependencies(raw, source=None):
     fields = []
     if not raw.startswith(struct.pack("<I", 0xFE126)):
         try:
-            root = ET.fromstring(raw)
+            root = plain_document(raw)
         except LookupError as error:
             raise UnicodeError("unknown descriptor encoding") from error
         if source and is_resource_document(root, source):
@@ -232,8 +240,6 @@ def resolve_transitive_assets(maps, graph, index, seen):
 
 
 def cache_maps(out, index, paths, graph, mode):
-    import sys
-
     if not mode:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

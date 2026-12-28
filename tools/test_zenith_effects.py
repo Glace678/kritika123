@@ -99,6 +99,10 @@ class EnvironmentCase(unittest.TestCase):
             ("utf-16be", b"\xfe\xff", "UTF-16BE"),
             ("utf-16le", b"", "UTF-16LE"),
             ("utf-16be", b"", "UTF-16BE"),
+            ("utf-32le", b"\xff\xfe\x00\x00", "UTF-32LE"),
+            ("utf-32be", b"\x00\x00\xfe\xff", "UTF-32BE"),
+            ("utf-32le", b"", "UTF-32LE"),
+            ("utf-32be", b"", "UTF-32BE"),
         ]
         for encoding, bom, declared in encodings:
             with self.subTest(encoding=encoding, bom=bom):
@@ -107,6 +111,11 @@ class EnvironmentCase(unittest.TestCase):
         unknown = b'<?xml version="1.0" encoding="no-such-descriptor-codec"?><allm/>'
         with self.assertRaises(UnicodeError):
             dependencies(unknown, "fx/start.effectinfo")
+        wrong = ('<?xml version="1.0" encoding="UTF-32BE"?>' + text).encode("utf-32le")
+        with self.assertRaisesRegex(ValueError, "matching byte order"):
+            dependencies(wrong, "fx/start.effectinfo")
+        with self.assertRaisesRegex(ValueError, "matching byte order"):
+            dependencies(text.encode("utf-32be"), "fx/start.effectinfo")
 
     def test_preflight_all_report_destinations(self):
         with TemporaryDirectory() as work:
