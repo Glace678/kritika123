@@ -57,6 +57,25 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_review_path_does_not_depend_on_python_recursion_limit(self):
+        from sbf4_numeric_source import SourceReview
+
+        root = ET.Element("allm")
+        parent = root
+        for _ in range(sys.getrecursionlimit() + 8):
+            ET.SubElement(parent, "ordinary-sibling")
+            parent = ET.SubElement(parent, "nested")
+        leaf = ET.SubElement(parent, "unresolved-scalar")
+        review = SourceReview()
+        sample = {"issue": "unresolved"}
+        review.pending_nodes[leaf] = sample
+        review.trace_refused_leaves(root)
+        path = sample["source_path"]
+        self.assertEqual(path["root"], "allm")
+        expected = [{"element": "nested", "child_index": 2}] * (sys.getrecursionlimit() + 8)
+        self.assertEqual(path["steps"], expected + [{"element": "unresolved-scalar", "child_index": 1}])
+        self.assertFalse(review.pending_nodes)
+
     def test_readback_vector_count_must_match_declared_arity(self):
         from sbf4_numeric_source import numeric_issue
 

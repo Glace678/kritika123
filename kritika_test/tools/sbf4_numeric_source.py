@@ -123,23 +123,26 @@ class SourceReview(Counter):
         if not self.pending_nodes:
             return
         trail = []
-
-        def visit(parent):
-            for ordinal, child in enumerate(parent, 1):
-                trail.append((child.tag, ordinal))
-                sample = self.pending_nodes.pop(child, None)
-                if sample is not None:
-                    sample["source_path"] = {
-                        "root": root.tag,
-                        "steps": [{"element": label, "child_index": index} for label, index in trail],
-                    }
-                elif len(child):
-                    visit(child)
-                trail.pop()
-                if not self.pending_nodes:
-                    return
-
-        visit(root)
+        remaining = [iter(enumerate(root, 1))]
+        while remaining and self.pending_nodes:
+            entry = next(remaining[-1], None)
+            if entry is None:
+                remaining.pop()
+                if trail:
+                    trail.pop()
+                continue
+            ordinal, child = entry
+            trail.append((child.tag, ordinal))
+            sample = self.pending_nodes.pop(child, None)
+            if sample is not None:
+                sample["source_path"] = {
+                    "root": root.tag,
+                    "steps": [{"element": label, "child_index": index} for label, index in trail],
+                }
+            elif len(child):
+                remaining.append(iter(enumerate(child, 1)))
+                continue
+            trail.pop()
 
 
 class UnresolvedSourceContract(ValueError):
