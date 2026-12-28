@@ -57,6 +57,15 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_readback_vector_count_must_match_declared_arity(self):
+        from sbf4_numeric_source import numeric_issue
+
+        for kind, value, components in (("float3", "(1,2,3)", (1, 2, 3)),
+                                        ("int2", "(7,9)", (7, 9))):
+            self.assertIsNone(numeric_issue(kind, value, components))
+            for actual in ((), components[:-1], components + (0,)):
+                self.assertEqual(numeric_issue(kind, value, actual), "vector_readback_component_count")
+
     def test_declared_utf16_without_bom_matches_canonical_unicode(self):
         from compile_sbf4 import compile_job
 

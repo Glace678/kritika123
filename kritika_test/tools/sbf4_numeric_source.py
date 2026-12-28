@@ -78,6 +78,8 @@ def vector_issue(kind, text, actual):
     if not (text.startswith("(") and text.endswith(")")):
         return "implicit_vector_components"
     count = VECTOR_ARITY[kind]
+    if len(actual) != count:
+        return "vector_readback_component_count"
     parts = [word.strip() for word in text[1:-1].split(",")]
     # The SBF4 tuple grammar has one optional final separator after all declared components.
     if len(parts) == count + 1 and parts[-1] == "":
