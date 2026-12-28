@@ -77,7 +77,7 @@ struct SwingScene
 
     bool place(V center, Site dimensions)
     {
-        if (!finite(center) || !fitHalf(dimensions) || !sceneMargins(center, dimensions))
+        if (!fitHalf(dimensions) || !sceneMargins(center, dimensions))
         {
             return false;
         }
@@ -102,10 +102,9 @@ struct SwingScene
 
     bool enqueue(V a, V b, float impulse)
     {
-        constexpr float maxTravel = 4.f, maxImpulse = 24.f;
+        constexpr float maxTravel = 4.f;
         const float scale = mag2(b - a);
-        if (pending || !finite(a) || !finite(b) || !(scale > 0 && scale <= maxTravel * maxTravel) ||
-            !(impulse > 0 && impulse <= maxImpulse))
+        if (pending || !(scale > 0 && scale <= maxTravel * maxTravel) || !(impulse > 0))
         {
             return false;
         }
