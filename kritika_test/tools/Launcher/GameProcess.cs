@@ -52,9 +52,7 @@ internal static partial class Program
 
             if (!flags.NoFlipOpt && flags.Profile != LaunchOptions.Baseline)
             {
-                bool preferPowerSavingGpu =
-                    onBattery || flags.Profile.IndexOf("-cool-", StringComparison.Ordinal) >= 0 ||
-                    flags.Profile == "potato-512mb-720p-30fps" || flags.Profile == "handheld-60hz-eco";
+                bool preferPowerSavingGpu = P9Adapter.PreferPowerSaving(flags.Profile, onBattery);
                 if (NativeMethods.EnsureWin11FlipPreference(gameExe, preferPowerSavingGpu))
                 {
                     trace.Mark("win11_flip_opt_ready", preferPowerSavingGpu ? 1 : 2);

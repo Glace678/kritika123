@@ -219,8 +219,7 @@ internal static partial class Program
                         int.TryParse(dimensions.Groups[2].Value, out oldHeight) && oldWidth >= 640 &&
                         oldHeight >= 480 && oldWidth <= maxW && oldHeight <= maxH &&
                         IsEnumeratedDisplayMode(oldWidth, oldHeight);
-        if (flags.Profile == "ultrabook-intel-cool-45fps" || flags.Profile == "ultrabook-igpu-cool-45fps" ||
-            flags.Profile == "potato-512mb-720p-30fps")
+        if (P9Adapter.IsCoolProfile(flags.Profile) || P9Adapter.IsPotatoProfile(flags.Profile))
         {
             int[,] sizes = { { 1280, 720 }, { 1366, 768 }, { 1280, 768 } };
             for (int candidateIndex = 0; candidateIndex < sizes.GetLength(0); ++candidateIndex)
