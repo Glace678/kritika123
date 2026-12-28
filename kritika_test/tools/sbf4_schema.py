@@ -12,7 +12,8 @@ import re
 import xml.etree.ElementTree as ET
 from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
 from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
-from sbf4_source_types import restore_declared_peers
+from sbf4_source_types import native_text_normalization, native_text_step, restore_declared_peers
+from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
 
 SBF4_MAGIC = 0x000FE126
 
@@ -120,6 +121,21 @@ INTEGER_FORMATS = {
     **dict.fromkeys(USHORT_TYPES, ("H", 0xFFFF)),
 }
 
+# The original 32 ClassList records contain count-prefixed RGB arrays at all three exact paths.
+# No other float3 field has the same fixed opaque fourth-token contract.
+CLASS_PALETTE = 6
+PALETTE_PATH = {
+    (0, "allm", "Class", "array"): 1,
+    (1, "Class", "item", "Apple::Sdb::ClassInfo"): 2,
+    (2, "item", "Customizing", "Apple::Sdb::ClassInfo::CustomizingInfo"): 3,
+    (3, "Customizing", "CustomizingPartInfos", "array"): 4,
+    (4, "CustomizingPartInfos", "item", "CustomizingPartInfo"): 5,
+    (5, "item", "SelectablePart1Colors", "array"): CLASS_PALETTE,
+    (5, "item", "SelectablePart2Colors", "array"): CLASS_PALETTE,
+    (3, "Customizing", "SelectableSkinColors", "array"): CLASS_PALETTE,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     parent_tag: str
@@ -127,12 +143,18 @@ class Context:
     ancestor_tag: str = ""
     action: bool = False
     parameters: bool = False
+    palette_state: int = 0
+    native_text_state: int = 0
 
-    def inside(self, tag: str, kind: str) -> Context:
+    def inside(self, tag: str, kind: str, version: str = "") -> Context:
         new_params = tag == "Params" and self.parent_type in (
             "Apple::StaticDatabase::Action::State", "Apple::Sdb::Buff"
         )
-        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params)
+        palette = -1
+        if self.palette_state >= 0:
+            palette = PALETTE_PATH.get((self.palette_state, self.parent_tag, tag, kind), -1)
+        text_state = native_text_step(self.native_text_state, self.parent_tag, tag, kind, version)
+        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params, palette, text_state)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,36 +230,6 @@ def normalize_legacy_markup(text, counts):
         text = text[:start] + text[decl.end():]
         counts["declaration_after_comments"] += 1
     return TOKEN.sub(lambda m: adapt_markup(m[0], counts), text)
-
-
-FOUR_BYTE_XML = {
-    b"\xff\xfe\x00\x00": ("utf-32-le", 4),
-    b"\x00\x00\xfe\xff": ("utf-32-be", 4),
-    b"<\x00\x00\x00": ("utf-32-le", 0),
-    b"\x00\x00\x00<": ("utf-32-be", 0),
-}
-XML_PROLOG = re.compile(r"^<\?xml\s+[^?]*\?>")
-XML_ENCODING = re.compile(r"""\bencoding\s*=\s*(["'])([A-Za-z][A-Za-z0-9_.-]*)\1""")
-
-
-def parse_four_byte_xml(raw, codec, bom_size):
-    # XML parsers that lack a four-byte byte stream can still check the exact Unicode document.
-    text = raw[bom_size:].decode(codec)
-    prolog = XML_PROLOG.match(text)
-    encoding = XML_ENCODING.search(prolog[0]) if prolog else None
-    declared = encoding[2].lower() if encoding else None
-    endian = codec.replace("32-", "32")
-    if declared != endian and not (bom_size and declared in (None, "utf-32")):
-        raise ValueError("UTF-32 XML needs a matching byte order or a matching BOM")
-    return ET.fromstring(text)
-
-
-def plain_document(raw: bytes) -> ET.Element:
-    """A retained manifest is read unchanged: never repair its XML or infer field types."""
-    four_byte = FOUR_BYTE_XML.get(raw[:4])
-    if four_byte:
-        return parse_four_byte_xml(raw, *four_byte)
-    return ET.fromstring(raw)
 
 
 def source_document(raw: bytes, normalized=None) -> ET.Element:
@@ -320,6 +312,8 @@ def field_for(child: ET.Element, scope: Context) -> Field:
                 and scope.parent_type == "Apple::Sdb::ItemDropRuleInfo::GoldDropInfo"):
             if scalar := GOLD_DECIMAL.fullmatch(value.strip()):
                 value = scalar[1]
+        if native_text_normalization(child, scope):
+            return Field("wstring", value)
         return Field(leaf_kind(label, kind, value, scope), value)
     return Field(container_kind(label, kind, scope.parent_tag), None)
 
@@ -349,6 +343,10 @@ def declared_leaf_kind(label: str, declared: str, value: str, scope: Context) ->
         return "wstring"
     if key in NARROW_STRING_FIELDS:
         return "string"
+    # Original NpcList stores signed DeltaLevel immediately before Rank/RaceId, also for uint32 declarations.
+    if (key == ("Apple::Sdb::Npc", "DeltaLevel") and declared == "uint32" and value.lstrip().startswith("-")
+            and scope.parent_tag == "item" and scope.ancestor_tag == "Npc"):
+        return "int32"
     if key in STRUCT_TAG_TYPE_FIX:
         return STRUCT_TAG_TYPE_FIX[key]
     if scope.action and label in ACTION_TAG_TYPE_FIX:

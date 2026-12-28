@@ -66,6 +66,13 @@ def check_economy_grid():
     measurements = "\t".join(map(str, range(len(FIELDS))))
     lines = [f"{level}\t{grade}\t{step}\t{measurements}" for level, grade, step in grid]
     assert len(read_stock_grid("\n".join(lines))) == 4500
+    for malformed in ("", "1", "1\tLOW", lines[1] + "\t2"):
+        try:
+            read_stock_grid("\n".join([lines[0], malformed, *lines[2:]]))
+        except ValueError as refused:
+            assert "第 2 行列数不符" in str(refused), str(refused)
+            continue
+        raise AssertionError("truncated or extra native row was accepted")
     try:
         read_stock_grid("\n".join([*lines, lines[-1]]))
     except ValueError as refused:
@@ -231,6 +238,39 @@ def check_carried_price_by_product(days):
         raise AssertionError(f"published an untraded price change at day {days}: {wrong['last']['cpi']}")
 
 
+def check_opening_cash(days):
+    from types import SimpleNamespace
+    from common.p18_economy_lab import view
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "study.sqlite"
+        output = Path(tmp) / "chart.html"
+        product_carry_fixture(path, days)
+        args = SimpleNamespace(database=path, level=70, grade="LEGENDARY", step=7,
+                               scenario="reference", rule_group=None, html=output)
+        clean = view(args)["opening_cash"]
+        assert clean["actors"] == 24 and clean["registered"] == clean["first_day"] == 3_876_000
+        assert "24 个合成人物" in output.read_text("utf8")
+        output.unlink()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE daily SET opening=opening+53,closing=closing+53 WHERE scenario='reference'")
+        try:
+            view(args)
+        except ValueError as refused:
+            assert "期初总额" in str(refused) and not output.exists()
+        else:
+            raise AssertionError("a balanced but uniformly offset book was presented as reconciled")
+        args.scenario = "drop_stress"
+        assert view(args)["opening_cash"] == clean
+        output.unlink()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE initial_wallet")
+        args.scenario = "reference"
+        legacy = view(args)["opening_cash"]
+        assert legacy["actors"] is None and legacy["registered"] is None and legacy["first_day"] == 3_876_053
+        assert "人数未登记" in output.read_text("utf8")
+
+
 def check_opening_product_price(days, damage=True):
     from types import SimpleNamespace
     from common.p18_economy_lab import view
@@ -300,6 +340,10 @@ def verify_single_study_revision():
 
 
 def main():
+    if sys.argv[1:] == ["--grid"]:
+        check_economy_grid()
+        print("STOCK_GRID legal 4500, four malformed rows rejected and duplicate refused")
+        return
     if len(sys.argv) == 3 and sys.argv[1] in ("--opening-carry", "--opening-fill"):
         check_opening_product_price(int(sys.argv[2]), sys.argv[1] == "--opening-carry")
         return
@@ -307,8 +351,12 @@ def main():
         for days in (365, 730):
             check_carried_price_by_product(days)
         return
+    from common.p18_economy_ledger import basket_cost
+    prices = (113.112, 21_791.412, 2_000_000)
+    assert basket_cost(prices) == basket_cost(tuple(map(float, prices)))
     verify_single_study_revision()
     for days in (365, 730):
+        check_opening_cash(days)
         check_opening_product_price(days)
         check_opening_product_price(days, False)
         check_carried_price_by_product(days)

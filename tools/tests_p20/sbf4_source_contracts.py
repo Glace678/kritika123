@@ -57,6 +57,46 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 
 
 class CatalogEvidence(unittest.TestCase):
+    def test_independent_scalar_check_uses_whole_actual_value(self):
+        from sbf4_numeric_source import numeric_issue
+
+        for kind, value, actual in (("uint32", "9", 9), ("float", "9", 9.0),
+                                    ("double", "9", 9.0), ("bool", "true", 1)):
+            self.assertIsNone(numeric_issue(kind, value, (actual,)))
+            self.assertEqual(numeric_issue(kind, value, ()), "scalar_readback_component_count")
+            self.assertEqual(numeric_issue(kind, value, (actual, 0)), "scalar_with_multiple_components")
+        self.assertEqual(numeric_issue("bool", "true", (0,)), "boolean_readback_value")
+        self.assertEqual(numeric_issue("bool", "false", (1,)), "boolean_readback_value")
+        self.assertEqual(numeric_issue("bool", "yes", (1,)), "implicit_boolean")
+
+    def test_review_path_does_not_depend_on_python_recursion_limit(self):
+        from sbf4_numeric_source import SourceReview
+
+        root = ET.Element("allm")
+        parent = root
+        for _ in range(sys.getrecursionlimit() + 8):
+            ET.SubElement(parent, "ordinary-sibling")
+            parent = ET.SubElement(parent, "nested")
+        leaf = ET.SubElement(parent, "unresolved-scalar")
+        review = SourceReview()
+        sample = {"issue": "unresolved"}
+        review.pending_nodes[leaf] = sample
+        review.trace_refused_leaves(root)
+        path = sample["source_path"]
+        self.assertEqual(path["root"], "allm")
+        expected = [{"element": "nested", "child_index": 2}] * (sys.getrecursionlimit() + 8)
+        self.assertEqual(path["steps"], expected + [{"element": "unresolved-scalar", "child_index": 1}])
+        self.assertFalse(review.pending_nodes)
+
+    def test_readback_vector_count_must_match_declared_arity(self):
+        from sbf4_numeric_source import numeric_issue
+
+        for kind, value, components in (("float3", "(1,2,3)", (1, 2, 3)),
+                                        ("int2", "(7,9)", (7, 9))):
+            self.assertIsNone(numeric_issue(kind, value, components))
+            for actual in ((), components[:-1], components + (0,)):
+                self.assertEqual(numeric_issue(kind, value, actual), "vector_readback_component_count")
+
     def test_declared_utf16_without_bom_matches_canonical_unicode(self):
         from compile_sbf4 import compile_job
 

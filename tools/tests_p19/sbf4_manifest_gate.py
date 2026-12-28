@@ -155,6 +155,67 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual(sum(row["status"] == "failed" for row in actual["entries"]), len(bad))
         self.assertFalse(self.output.exists())
 
+    def test_native_class_rgb_allows_only_the_exact_opaque_fourth_token(self):
+        from compile_sbf4 import compile_job
+        from sbf4_roundtrip_verify import proof
+        from sbf4_audit import inspect_one
+
+        def palette(value):
+            item = f'<item type="float3" value="{value}"/>'
+            return (f'<allm><Class type="array"><item type="Apple::Sdb::ClassInfo">'
+                    f'<Customizing type="Apple::Sdb::ClassInfo::CustomizingInfo">'
+                    f'<CustomizingPartInfos type="array"><item type="CustomizingPartInfo">'
+                    f'<SelectablePart1Colors type="array">{item}</SelectablePart1Colors>'
+                    f'<SelectablePart2Colors type="array">{item}</SelectablePart2Colors>'
+                    f'</item></CustomizingPartInfos>'
+                    f'<SelectableSkinColors type="array">{item}</SelectableSkinColors>'
+                    f'</Customizing></item></Class></allm>').encode()
+
+        source = self.source / "class.xml"
+        rgb, opaque = self.root / "rgb.bin", self.root / "opaque.bin"
+        source.write_bytes(palette("(0.1, -0, 0.75)"))
+        self.assertEqual(compile_job((source, rgb))["status"], "persisted_readback")
+        source.write_bytes(palette("(0.1, -0, 0.75, 1)"))
+        expected = {"native_opaque_class_palette_alpha": 3}
+        self.assertEqual(compile_job((source, opaque))["numeric_normalizations"], expected)
+        self.assertEqual(proof(source, opaque)["numeric_normalizations"], expected)
+        self.assertEqual(inspect_one((self.source, Path(source.name)))["numeric_normalizations"], expected)
+        self.assertEqual(rgb.read_bytes(), opaque.read_bytes())
+        previous = opaque.read_bytes()
+        bad = [palette("(0.1,0,0.75,0)"), palette("(0.1,0,0.75,1.0)"),
+               palette("(0.1,0,0.75,1.00000000000000001)"), palette("(0.1,0,0.75,1,1)"),
+               palette("(0.1,0,0.75,1)").replace(b"Apple::Sdb::ClassInfo", b"OtherClass"),
+               palette("(0.1,0,0.75,1)").replace(b"SelectableSkinColors", b"OtherColors"),
+               b'<root><Vector type="float3" value="(0.1,0,0.75,1)"/></root>']
+        for raw in bad:
+            source.write_bytes(raw)
+            with self.subTest(raw=raw[:65]):
+                self.assertEqual(compile_job((source, opaque))["status"], "failed")
+                self.assertEqual(opaque.read_bytes(), previous)
+
+    def test_deep_document_reports_failure_without_aborting_sibling_receipts(self):
+        from compile_sbf4 import run_batch
+        from sbf4_audit import inspect_one
+
+        depth = sys.getrecursionlimit() + 50
+        raw = b"<root>" + b'<r type="array">' * depth + b"</r>" * depth + b"</root>"
+        (self.source / "deep.xml").write_bytes(raw)
+        (self.source / "ordinary.xml").write_bytes(b"<r><v type='int' value='7'/></r>")
+        (self.source / "DBList.xml").write_bytes(b"<manifest/>")
+        proof = self.root / "depth.json"
+        self.assertEqual(run_batch(self.source, self.output, 2, True, proof), 1)
+        record = json.loads(proof.read_bytes())
+        self.assertEqual(record["counts"], {"keep_plain_xml": 1, "failed": 1, "persisted_readback": 1})
+        rows = {row["path"]: row for row in record["entries"]}
+        self.assertEqual(rows["deep.xml"]["source_sha256"], sha256(raw).hexdigest())
+        self.assertIn("recursion", rows["deep.xml"]["reason"].lower())
+        audited = inspect_one((self.source, Path("deep.xml")))
+        self.assertEqual(audited["status"], "not_compiled")
+        self.assertEqual(audited["source_sha256"], sha256(raw).hexdigest())
+        self.assertIn("recursion", audited["reason"].lower())
+        self.assertFalse(record["published_complete_overlay"])
+        self.assertFalse(self.output.exists())
+
     def test_unreadable_source_has_no_full_tree_fingerprint(self):
         import compile_sbf4 as compiler
 

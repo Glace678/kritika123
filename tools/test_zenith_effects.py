@@ -90,6 +90,49 @@ class EnvironmentCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             dependencies(raw.replace(b"/FX/f.DDS", b"../../file.dds"), "fx/start.effectinfo")
 
+    def test_physical_xml_encodings(self):
+        text = '<allm><a type="wstring" value="ignore.dds"/><r type="resource" value="d.DDS"/></allm>'
+        encodings = [
+            ("utf-8", b"", "UTF-8"),
+            ("utf-8", b"\xef\xbb\xbf", "UTF-8"),
+            ("utf-16le", b"\xff\xfe", "UTF-16LE"),
+            ("utf-16be", b"\xfe\xff", "UTF-16BE"),
+            ("utf-16le", b"", "UTF-16LE"),
+            ("utf-16be", b"", "UTF-16BE"),
+            ("utf-32le", b"\xff\xfe\x00\x00", "UTF-32LE"),
+            ("utf-32be", b"\x00\x00\xfe\xff", "UTF-32BE"),
+            ("utf-32le", b"", "UTF-32LE"),
+            ("utf-32be", b"", "UTF-32BE"),
+        ]
+        for encoding, bom, declared in encodings:
+            with self.subTest(encoding=encoding, bom=bom):
+                raw = bom + ('<?xml version="1.0" encoding="' + declared + '"?>' + text).encode(encoding)
+                self.assertEqual(dependencies(raw, "fx/start.effectinfo"), {"fx/d.dds"})
+        unknown = b'<?xml version="1.0" encoding="no-such-descriptor-codec"?><allm/>'
+        with self.assertRaises(UnicodeError):
+            dependencies(unknown, "fx/start.effectinfo")
+        wrong = ('<?xml version="1.0" encoding="UTF-32BE"?>' + text).encode("utf-32le")
+        with self.assertRaisesRegex(ValueError, "matching byte order"):
+            dependencies(wrong, "fx/start.effectinfo")
+        with self.assertRaisesRegex(ValueError, "matching byte order"):
+            dependencies(text.encode("utf-32be"), "fx/start.effectinfo")
+
+    def test_preflight_all_report_destinations(self):
+        with TemporaryDirectory() as work:
+            root = Path(work) / "input"
+            root.mkdir()
+            (root / "map.exportedmap").write_bytes(fixture([]))
+            output = Path(work) / "output"
+            output.mkdir()
+            old = output / "p9_map_load_index.json"
+            old.write_bytes(b"previous evidence")
+            blocked = output / "p9_shared_assets.json"
+            blocked.mkdir()
+            with self.assertRaisesRegex(ValueError, "invalid map report output"):
+                build(root, output)
+            self.assertEqual(old.read_bytes(), b"previous evidence")
+            self.assertFalse((output / "p9_warmup_paths.txt").exists())
+
     def test_polygon_fields(self):
         body = bytearray(pack("<II", 0xFE126, 0) + marker("Polygon"))
         entries = []

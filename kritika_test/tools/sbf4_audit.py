@@ -43,6 +43,10 @@ def inspect_one(request):
         verify_bytes(raw, binary, is_action=is_action, source_review=review)
         status = "needs_source_contract" if review else "verified"
         record.update(status=status, binary_bytes=len(binary), binary_sha256=sha256(binary).hexdigest())
+        if review.normalizations:
+            record["numeric_normalizations"] = dict(review.normalizations)
+        if review.type_normalizations:
+            record["source_type_normalizations"] = dict(review.type_normalizations)
         if review:
             record["source_review"] = dict(sorted(review.items()))
             record["source_field_examples"] = review.examples
@@ -54,7 +58,7 @@ def inspect_one(request):
         record.update(status="not_compiled", reason=str(error), source_field_location=error.location())
     except InvalidSbf4 as error:
         record.update(status="invalid_readback", reason=str(error))
-    except (OSError, ValueError, OverflowError, StructError) as error:
+    except (OSError, ValueError, OverflowError, StructError, RecursionError) as error:
         record.update(status="not_compiled", reason=str(error))
     return record
 

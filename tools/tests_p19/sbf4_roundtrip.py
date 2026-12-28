@@ -174,7 +174,175 @@ def check_declared_pair_numbers(root):
     print("Declared integer pairs: six exact wire values, four symbolic labels and three refused values")
 
 
+def check_complete_vector_terminators(root: Path):
+    from collections import Counter
+
+    fields = [("int2", "-17, 19", "ii", (-17, 19)), ("float2", "1.25,-0", "ff", (1.25, -0.0)),
+              ("float3", "0.1,0.1,0.1", "fff", (0.1, 0.1, 0.1)),
+              ("AllM::float4", "1,2.5,-3,4", "ffff", (1, 2.5, -3, 4))]
+    source = root / "vector.xml"
+    target = root / "vector.bin"
+    for kind, components, fmt, values in fields:
+        def leaf(value):
+            return f'<allm><BoxSize type="{kind}" value="({value})"/></allm>'.encode()
+        canonical = compile_xml_bytes(leaf(components))
+        for suffix in (",", ",   "):
+            raw = leaf(components + suffix)
+            source.write_bytes(raw)
+            report = compile_job((source, target))
+            assert report["status"] == "persisted_readback", (kind, report)
+            binary = target.read_bytes()
+            expected = struct.pack("<" + fmt, *values)
+            assert binary == canonical
+            assert binary[8:8 + len(expected)] == expected
+            review = Counter()
+            verify_bytes(raw, binary, is_action=False, source_review=review)
+            assert not review and source.read_bytes() == raw
+        words = components.split(",")
+        malformed = [",".join(words[:-1]) + ",", components + ",,", "," + components, components + ",16"]
+        if kind == "AllM::float4":
+            # Three completed tokens followed by a separator are NOT a four-component colour.
+            malformed.append("0.32549, 0.294118, 0.352941, ")
+        for value in malformed:
+            raw = leaf(value)
+            source.write_bytes(raw)
+            rejected = compile_job((source, target))
+            assert rejected["status"] == "failed", (kind, value, rejected)
+            assert target.read_bytes() == canonical and source.read_bytes() == raw
+
+
+def check_native_signed_npc_displacement(root):
+    from collections import Counter
+
+    source, target = root / "npc-delta.xml", root / "npc-delta.bin"
+
+    def document(value, owner="Apple::Sdb::Npc", family="Npc"):
+        return (
+            f'<allm><{family} type="array"><item type="{owner}">'
+            f'<DeltaLevel type="uint32" value="{value}"/></item></{family}></allm>'
+        ).encode()
+
+    for value, signed in (("-100", -100), ("-2147483648", -2147483648), ("-1.0", -1), ("0", 0)):
+        raw = document(value)
+        source.write_bytes(raw)
+        report = compile_job((source, target))
+        assert report["status"] == "persisted_readback", (value, report)
+        binary = target.read_bytes()
+        assert binary[32:36] == struct.pack("<i", signed)
+        review = Counter()
+        verify_bytes(raw, binary, is_action=False, source_review=review)
+        assert not review and source.read_bytes() == raw
+
+    unchanged = target.read_bytes()
+    malformed = (
+        document("-100", owner="Apple::Sdb::Other"),
+        document("-100", family="Other"),
+        document("-2147483649"),
+        document("-0.1"),
+        document("0.1"),
+    )
+    for raw in malformed:
+        source.write_bytes(raw)
+        assert compile_job((source, target))["status"] == "failed"
+        assert target.read_bytes() == unchanged and source.read_bytes() == raw
+
+
+def check_native_quiz_example_name():
+    from sbf4_numeric_source import SourceReview
+
+    sample = (b'<allm><QuizInfo type="array"><item type="Apple::Sdb::QuizInfo">'
+              b'<ExampleInfos type="array"><item type="Apple::Sdb::QuizInfo::QuizExampleInfo">'
+              b'<ExampleId type="wstring" value="Example01"/>'
+              b'<ExampleName type="float" value="Quiz.QuizInfo.Quiz01.Example01"/>'
+              b'</item></ExampleInfos></item></QuizInfo></allm>')
+    marker = b'ExampleName type="float"'
+    binary = compile_xml_bytes(sample)
+    for alias in (b'wstring', b'locale'):
+        authored = sample.replace(marker, b'ExampleName type="' + alias + b'"')
+        assert binary == compile_xml_bytes(authored)
+    review = SourceReview()
+    verify_bytes(sample, binary, is_action=False, source_review=review)
+    assert not review and review.type_normalizations == {"native_quiz_example_name_utf16": 1}
+    changed_class = b'Apple::Sdb::QuizInfo::QuizExampleInfo"'
+    alternatives = (
+        sample.replace(b'QuizInfo type="array"', b'Other type="array"').replace(b'</QuizInfo>', b'</Other>'),
+        sample.replace(changed_class, changed_class + b' version="(2,0)"'),
+        sample.replace(marker, marker + b' version="(2,0)"'),
+        sample.replace(b'Quiz.QuizInfo.Quiz01.Example01', b'other-text'),
+    )
+    for changed in alternatives:
+        try:
+            compile_xml_bytes(changed)
+        except ValueError:
+            continue
+        raise AssertionError("unsupported QuizInfo path or version accepted")
+
+
+def check_peer_traversal_depth():
+    from xml.etree import ElementTree as XML
+    from sbf4_source_types import elements, restore_declared_peers
+
+    root = XML.Element("allm")
+    parent = root
+    levels = sys.getrecursionlimit() + 8
+    siblings = []
+    for _ in range(levels):
+        siblings.append(XML.SubElement(parent, "ordinary"))
+        parent = XML.SubElement(parent, "Nested", type="Game::Data")
+    leaves = [
+        XML.SubElement(parent, "Count", type="uint32", value="7"),
+        XML.SubElement(parent, "Count", value="4"),
+        XML.SubElement(parent, "Count", type="uint32", value="8"),
+    ]
+    assert restore_declared_peers(root) == 1
+    assert all(leaf.get("type") == "uint32" for leaf in leaves)
+    initial = ((root.tag, "", ""),)
+    records = list(elements(root, initial))
+    assert [node for _, node in records] == list(root.iter())[1:]
+    assert records[-2][0] == initial + (("Nested", "Game::Data", ""),) * levels
+    assert [node for _, node in records if node.tag == "ordinary"] == siblings
+    print("SBF4 deep source peer traversal preserves explicit order and exact named type")
+
+
+def check_native_submission_skill():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (b'<allm><SubMissionInfo type="array"><item type="Apple::Sdb::SubMissionInfo">'
+           b'<CompleteCondition type="Apple::Sdb::SubMissionInfo::Condition">'
+           b'<SkillCondition type="Apple::Sdb::SubMission::Condition::SkillConditionInfo">'
+           b'<SkillId type="int" value="BurstCharge"/><UseSkillCount type="int" value="20"/>'
+           b'</SkillCondition></CompleteCondition></item></SubMissionInfo></allm>')
+    observed = compile_xml_bytes(raw)
+    declared = raw.replace(b'SkillId type="int"', b'SkillId type="wstring"')
+    assert observed == compile_xml_bytes(declared)
+    review = SourceReview()
+    verify_bytes(raw, observed, is_action=False, source_review=review)
+    assert not review and review.type_normalizations == {"native_submission_skill_id_utf16": 1}
+    bad = (
+        raw.replace(b'BurstCharge', b'BurstChargeUnknown'),
+        raw.replace(b'SkillId type="int"', b'SkillId type="int" version="(2,0)"'),
+        raw.replace(b'SkillConditionInfo"', b'SkillConditionInfo" version="(2,0)"'),
+        raw.replace(b'SubMissionInfo type="array"', b'Other type="array"')
+           .replace(b'</SubMissionInfo>', b'</Other>'),
+    )
+    for changed in bad:
+        try:
+            compile_xml_bytes(changed)
+        except ValueError:
+            continue
+        raise AssertionError("unsupported SubMission field context accepted")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--submission-skill"]:
+        check_native_submission_skill()
+        raise SystemExit(0)
+    if sys.argv[1:] == ["--peer-depth"]:
+        check_peer_traversal_depth()
+        raise SystemExit(0)
+    if sys.argv[1:] == ["--quiz-name"]:
+        check_native_quiz_example_name()
+        raise SystemExit(0)
     if sys.argv[1:] == ["--subtree-scope"]:
         with tempfile.TemporaryDirectory() as scratch:
             catalog_action_subtrees(Path(scratch))
@@ -183,6 +351,9 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as scratch:
             catalog_scoped_action(Path(scratch))
         raise SystemExit(0)
+    check_native_quiz_example_name()
+    check_peer_traversal_depth()
+    check_native_submission_skill()
     check_corruption()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:
@@ -190,4 +361,6 @@ if __name__ == "__main__":
         catalog_scoped_action(Path(temporary))
         catalog_action_subtrees(Path(temporary))
         check_declared_pair_numbers(Path(temporary))
+        check_complete_vector_terminators(Path(temporary))
+        check_native_signed_npc_displacement(Path(temporary))
     print("SBF4 independent readback: offsets, strings, values and atomic full overlay pass")

@@ -32,6 +32,19 @@ constexpr auto table() {
 }
 inline constexpr auto bytes = table();
 
+// Each of at most four unit rotations stays bounded; even accumulated rounding is far below two.
+constexpr bool boundedTable() {
+  for (const auto &row : bytes) {
+    for (const auto &r : row) {
+      if (r.x * r.x + r.y * r.y > 1.000001) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+static_assert(boundedTable());
+
 inline Rotation direction(std::uint32_t serial) {
   Rotation r = bytes[0][serial & 255u];
   for (unsigned byte = 1; (serial >>= 8) != 0; ++byte) {

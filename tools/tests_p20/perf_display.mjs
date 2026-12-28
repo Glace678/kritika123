@@ -75,6 +75,10 @@ const meter = new Meter(), graph = new FrameGraph(pen), ring = new Ring(120);
 const view = { net: {} };
 
 function checkTrace(points, values) {
+  if (values.length < 2) {
+    assert.deepEqual(points, [], "a single sample has no segment");
+    return;
+  }
   let p = 0;
   for (let x = 0; x < values.length; ++x) {
     while (p + 1 < points.length && points[p + 1][0] <= x) {

@@ -6,6 +6,7 @@
 """Read-only SB4 map dependency pre-index. Only verified, local loose assets enter the warmup list."""
 
 import argparse, collections, json, os, re, time, struct
+import sys
 from pathlib import Path, PurePosixPath
 import xml.etree.ElementTree as ET
 from p9_map_water_unlocker import Map
@@ -13,6 +14,13 @@ from p9_sb4 import chunk_name_hash, parse_structured, parse_sb4_node
 from p6_assets import digest, js, key
 from zenith_effect_map import effect_coverage
 from zenith_effect_dependencies import attest_candidates
+
+# The map and ordinary SBF4 compiler must apply the same physical XML declaration rules.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kritika_test" / "tools"))
+try:
+    from sbf4_xml_physical import plain_document
+finally:
+    sys.path.pop(0)
 
 TYPES = {".exportedmap", ".modelinfo", ".mesh", ".dds", ".materialinfo", ".material"}
 
@@ -39,9 +47,10 @@ def append_sb4_string(raw, pos, end, fields):
     if not 8 <= size <= 2048 or size % 2 or pos + size + 4 > end:
         return
     try:
-        fields.append(raw[pos + 4 : pos + 4 + size].decode("utf-16le").rstrip("\0"))
+        field = raw[pos + 4 : pos + 4 + size].decode("utf-16le").rstrip("\0")
     except UnicodeDecodeError:
-        pass
+        return
+    fields.append(field)
 
 
 def resource_links(source, fields):
@@ -91,8 +100,11 @@ def polygon_dependencies(root, raw, end, source):
 def dependencies(raw, source=None):
     """Follow text properties and length-prefixed strings only; never infer suffixes or filenames."""
     fields = []
-    if raw.lstrip().startswith(b"<") or raw.startswith((b"\xff\xfe", b"\xef\xbb\xbf")):
-        root = ET.fromstring(raw)
+    if not raw.startswith(struct.pack("<I", 0xFE126)):
+        try:
+            root = plain_document(raw)
+        except LookupError as error:
+            raise UnicodeError("unknown descriptor encoding") from error
         if source and is_resource_document(root, source):
             values = [n.get("value", "") for n in root.iter() if n.get("type") == "resource"]
             return resource_links(source, values)
@@ -118,11 +130,14 @@ def dependencies(raw, source=None):
     for name in fields:
         if len(name) > 512 or any(ord(c) < 32 for c in name):
             continue
-        if PurePosixPath(name).suffix.lower() in TYPES:
-            try:
-                links.add(normalized(name))
-            except ValueError:
-                pass
+        if PurePosixPath(name).suffix.lower() not in TYPES:
+            continue
+        # Legacy descriptors contain arbitrary strings as well as resource names.
+        try:
+            link = normalized(name)
+        except ValueError:
+            continue
+        links.add(link)
     return links
 
 
@@ -225,8 +240,6 @@ def resolve_transitive_assets(maps, graph, index, seen):
 
 
 def cache_maps(out, index, paths, graph, mode):
-    import sys
-
     if not mode:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -306,6 +319,12 @@ def build(root, out, scanner=None, stream=None, plan=False):
         warmupFiles=len(paths),
     )
     out.mkdir(exist_ok=True, parents=True)
+    # Reject every occupied output path before writing the first report or starting the cache.
+    names_to_publish = ("p9_map_load_index.json", "p9_shared_assets.json", "p9_warmup_paths.txt")
+    for name in names_to_publish:
+        path = out / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("invalid map report output: " + name)
     if stream:
         if errors:
             raise ValueError("refusing to cache invalid map dependencies")
@@ -315,10 +334,7 @@ def build(root, out, scanner=None, stream=None, plan=False):
         ("p9_shared_assets.json", js(hot)),
         ("p9_warmup_paths.txt", ("".join(p + "\n" for p in paths)).encode("utf-8")),
     ]:
-        path = out / name
-        if path.is_symlink():
-            raise ValueError("indirect output")
-        path.write_bytes(data)
+        (out / name).write_bytes(data)
     return report
 
 

@@ -16,6 +16,7 @@ from .p18_replay_director import analyse, shot
 from .p18_replay_reader import Replay, UNKNOWN, digest
 
 COLORS = ("57E2C4", "FF9272", "8CB6FF", "FFCF65", "C9A1FF", "87D59B")
+HEXAGON = tuple((cos(k * pi / 3), sin(k * pi / 3)) for k in range(6))
 HEADER = """[Script Info]
 ScriptType: v4.00+
 PlayResX: {w}
@@ -99,14 +100,19 @@ def base(w, h, source, frames):
     return out
 
 
-def project(a, center, u, w, h, scale):
+def camera_basis(u):
     yaw = -0.28 + 0.56 * u
+    return cos(yaw), sin(yaw)
+
+
+def project(a, center, basis, w, h, scale):
+    right, forward = basis
     x = (a[0] - center[0]) / 1000
     z = (a[2] - center[2]) / 1000
     # Elevation is relative to the observed focus, not the map origin. Unknown relief stays flat.
     height = 0 if UNKNOWN in (a[1], center[1]) else (a[1] - center[1]) / 1000
-    dx = x * cos(yaw) - z * sin(yaw)
-    dz = x * sin(yaw) + z * cos(yaw)
+    dx = x * right - z * forward
+    dz = x * forward + z * right
     return w * 0.5 + dx * scale, h * 0.53 + dz * scale * 0.58 - height * scale * 0.24
 
 
@@ -114,7 +120,7 @@ def track(i, row, xy, start, end, w, h, focus):
     x, y = xy
     radius = h * (0.025 if i == focus else 0.018)
     col = COLORS[i % len(COLORS)]
-    pts = [(x + radius * cos(k * pi / 3), y + radius * sin(k * pi / 3)) for k in range(6)]
+    pts = [(x + radius * side, y + radius * rise) for side, rise in HEXAGON]
     forms = [polygon(pts, col), label(x + radius * 1.4, y - radius, h * 0.018, "EBF6F5", str(i + 1))]
     if row[8] > 0:
         forms.append(label(x + radius, y - 3 * radius, h * 0.023, "FF775E", "-" + str(row[8])))
@@ -147,6 +153,7 @@ def scene_commands(recording, start, focus_mark, seconds, width, height):
         begin, end = stamp(frame * 100 // 60), stamp((frame + 1) * 100 // 60)
         time = (frame + 0.5) / total
         blend = time**3 * (10 - 15 * time + 6 * time * time)
+        basis = camera_basis(blend)
         tick = min(recording.frames - 1, (first + frame * step) // denominator)
         samples = recording.frame(tick)
         if focus is None:
@@ -154,7 +161,7 @@ def scene_commands(recording, start, focus_mark, seconds, width, height):
         for actor, sample in enumerate(samples):
             if sample[0] == UNKNOWN or sample[2] == UNKNOWN:
                 continue
-            point = project(sample, focus, blend, width, height, height * 0.105)
+            point = project(sample, focus, basis, width, height, height * 0.105)
             yield from track(actor, sample, point, begin, end, width, height, focused)
         progress = box(width * 0.05, height * 0.86, width * 0.90 * (frame + 1) / total, height * 0.005, "57E2C4")
         yield event(begin, end, 4, progress)

@@ -104,7 +104,7 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
                 node.children.append(nested)
                 major, minor = version(child.get("version"))
                 data.extend(struct.pack("<III", sbf4_hash(field.kind), major, minor))
-                serialize(child, nested, data, scope.inside(child.tag, field.kind))
+                serialize(child, nested, data, scope.inside(child.tag, field.kind, child.get("version", "")))
     except InvalidSourceField as error:
         error.at(scope.parent_tag, child.tag, ordinal)
         raise
@@ -232,17 +232,23 @@ def compile_input(raw, dst, is_action, identity):
     normalized = Counter()
     binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
 
+    review = SourceReview()
+
     def verify(actual):
-        review = SourceReview()
         verify_bytes(raw, actual, is_action=is_action, source_review=review)
         if review:
             raise UnresolvedSourceContract(review)
 
     checksum = write_and_verify(dst, binary, verify)
-    return {
+    result = {
         **identity, "status": "persisted_readback", "binary_bytes": len(binary), "binary_sha256": checksum,
         "markup_normalizations": dict(normalized),
     }
+    if review.normalizations:
+        result["numeric_normalizations"] = dict(review.normalizations)
+    if review.type_normalizations:
+        result["source_type_normalizations"] = dict(review.type_normalizations)
+    return result
 
 
 def compile_proof(src: Path, dst: Path) -> dict:
@@ -303,7 +309,7 @@ def compile_job(paths, *, catalog=None):
     except ET.ParseError as error:
         return {**identity, "status": "failed", "reason": str(error),
                 "xml_parser_location": parser_location(error)}
-    except (OSError, ValueError, OverflowError, struct.error) as error:
+    except (OSError, ValueError, OverflowError, struct.error, RecursionError) as error:
         return {**identity, "status": "failed", "reason": str(error)}
 
 
@@ -425,7 +431,7 @@ def main() -> int:
         if args.source is None:
             parser.error("supply source and destination XML paths")
         size, compiled = compile_file(args.source, args.destination)
-    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as error:
+    except (OSError, ValueError, OverflowError, struct.error, ET.ParseError, RecursionError) as error:
         print(error, file=sys.stderr)
         return 1
     print(f"Compiled {args.source.name}: {size:,} -> {compiled:,} bytes")

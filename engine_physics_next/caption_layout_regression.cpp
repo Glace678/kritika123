@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -255,7 +256,42 @@ static bool exactLastPixelColumn() {
       && glyphs[0].rect[2] == glyphs[1].rect[0] && glyphs[1].rect[2] == glyphs[2].rect[0];
 }
 
-int main() {
+// This separately measures the public sprite-emission call, not the G19 relax timer.
+static int measureBatch() {
+  auto labels = crowded();
+  if (kpu_hud_relax(labels.data(), labels.size(), 640., 360.) != 1) {
+    return 1;
+  }
+  std::array<std::uint64_t, 64> values{};
+  std::array<KpuHudSprite, 64 * 21> sprites{};
+  for (unsigned frame = 0; frame < 288; ++frame) {
+    int expected = 0;
+    for (unsigned i = 0; i < values.size(); ++i) {
+      values[i] = frame % 2 == 0 ? i + 1 : (frame + 1) * (i + 1) * 13;
+      auto value = values[i];
+      do {
+        expected++;
+        value /= 10;
+      } while (value);
+      expected += (labels[i].style & 8) != 0;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    int count = kpu_hud_batch(labels.data(), values.data(), labels.size(), sprites.data(), sprites.size());
+    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    if (count != expected || sprites[0].serial != labels[0].serial
+        || sprites[count - 1].serial != labels.back().serial) {
+      return 2;
+    }
+    std::printf("BATCH_NS %lld %d\n", static_cast<long long>(elapsed), count);
+  }
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && std::strcmp(argv[1], "--batch-timing") == 0) {
+    return measureBatch();
+  }
   if (!tightSeatBoundaries()) {
     return 12;
   }
