@@ -17,7 +17,7 @@ from time import perf_counter
 from types import SimpleNamespace
 import re
 from common.p18_replay_director import analyse
-from common.p18_replay_film import project, scene_commands
+from common.p18_replay_film import camera_basis, project, scene_commands
 from common.p18_replay_reader import Replay, digest, UNKNOWN
 from common import p18_replay_library as lib
 
@@ -203,11 +203,11 @@ def translated_elevations():
         assert render(floor) == center, "the same combat moved off screen on an elevated floor"
     # Keep genuine relative height when both observations exist; don't invent a floor when either is unknown.
     origin = (2000, 187000, -1000)
-    upper = project((2000, 188000, -1000), origin, 0, 320, 180, 20)
-    level = project(origin, origin, 0, 320, 180, 20)
+    upper = project((2000, 188000, -1000), origin, camera_basis(0), 320, 180, 20)
+    level = project(origin, origin, camera_basis(0), 320, 180, 20)
     assert upper[0] == level[0] and abs(level[1] - upper[1] - 4.8) < 1e-8
-    assert project((2000, UNKNOWN, -1000), origin, 0, 320, 180, 20) == level
-    assert project(origin, (2000, UNKNOWN, -1000), 0, 320, 180, 20) == level
+    assert project((2000, UNKNOWN, -1000), origin, camera_basis(0), 320, 180, 20) == level
+    assert project(origin, (2000, UNKNOWN, -1000), camera_basis(0), 320, 180, 20) == level
     return {"checked_floor_offsets_milli": [-78000, 0, 187000], "tracks": 4, "pictures": 60}
 
 
