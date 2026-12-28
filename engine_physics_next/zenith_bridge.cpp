@@ -72,6 +72,22 @@ extern "C" int kpu_rotation_step(double *state, const double *principal, double 
     return 1;
 }
 
+namespace
+{
+struct Buffer
+{
+    const void *address;
+    size_t length;
+
+    bool touches(Buffer other) const
+    {
+        const auto a = reinterpret_cast<uintptr_t>(address);
+        const auto b = reinterpret_cast<uintptr_t>(other.address);
+        return a < b ? b - a < length : a - b < other.length;
+    }
+};
+} // namespace
+
 // 两块存储区均由调用者管理。在工作区求解，全部子步成功后才覆盖原网格。
 static bool waterInputs(KpuWaterCell *grid, uint32_t width, uint32_t height, KpuWaterCell *scratch,
                         uint32_t capacity, const uint8_t *present)
@@ -84,23 +100,20 @@ static bool waterInputs(KpuWaterCell *grid, uint32_t width, uint32_t height, Kpu
     {
         return false;
     }
-    const auto first = reinterpret_cast<uintptr_t>(grid);
-    const auto second = reinterpret_cast<uintptr_t>(scratch);
-    const auto separation = first > second ? first - second : second - first;
-    if (separation < sizeof(KpuWaterCell) * width * height)
+    const size_t cells = width * height;
+    const size_t extent = sizeof(KpuWaterCell) * cells;
+    const Buffer gridBuf{grid, extent};
+    const Buffer scratchBuf{scratch, extent};
+    if (gridBuf.touches(scratchBuf))
     {
         return false;
     }
     if (present)
     {
-        const auto start = reinterpret_cast<uintptr_t>(present);
-        const auto extent = sizeof(KpuWaterCell) * width * height;
-        for (auto origin : {first, second})
+        const Buffer presentBuf{present, cells};
+        if (presentBuf.touches(gridBuf) || presentBuf.touches(scratchBuf))
         {
-            if (start < origin ? origin - start < width * height : start - origin < extent)
-            {
-                return false;
-            }
+            return false;
         }
         // 字节或为 1 当且仅当所有项都是 0/1 且至少有一个 1；保留对非法高位的拒绝。
         uint8_t used = 0;
@@ -162,22 +175,6 @@ extern "C" uint32_t kpu_water_lanes(void)
 {
     return zenith::water::denseLanes();
 }
-
-namespace
-{
-struct Buffer
-{
-    const void *address;
-    size_t length;
-
-    bool touches(Buffer other) const
-    {
-        const auto a = reinterpret_cast<uintptr_t>(address);
-        const auto b = reinterpret_cast<uintptr_t>(other.address);
-        return a < b ? b - a < length : a - b < other.length;
-    }
-};
-} // namespace
 
 extern "C" int kpu_water_stride(KpuWaterCell *grid, uint32_t width, uint32_t height,
                                 double spacing, double seconds, KpuWaterCell *scratch, uint32_t capacity,
