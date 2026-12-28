@@ -3,7 +3,6 @@
 import argparse
 import json
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
 from p6_assets import key, digest, checked, exclusive, atomic_write, js
 

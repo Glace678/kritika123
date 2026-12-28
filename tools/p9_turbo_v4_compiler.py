@@ -13,7 +13,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
-from p9_bundle import checked, stage, digest, js, transfer
+from p9_bundle import checked, stage, digest, js
 from p9_audio_mix import compile_mix
 from p9_water_fx import compile_fx
 from p9_combat_impact_compiler import build as impact
