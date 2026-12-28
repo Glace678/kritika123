@@ -43,12 +43,13 @@ struct World {
   }
   KpuFabricPose dress(double time) const {
     KpuFabricPose p{};
-    const auto current = water.sample(water.x, water.z);
+    const auto &cell = water.at(water.x, water.z);
+    const auto current = Basin::sampleCell(cell);
     const double pace = std::min(1., std::hypot(water.vx, water.vz));
     const double wave = std::sin(time * 8.) * pace;
     for (int j = 0; j < 20; ++j) {
       p.landmarks[j][0] = rest[j][0] + water.x;
-      p.landmarks[j][1] = water.at(water.x, water.z).bed + rest[j][1];
+      p.landmarks[j][1] = cell.bed + rest[j][1];
       p.landmarks[j][2] = rest[j][2] + water.z;
     }
     p.landmarks[16][2] += .08 * wave;

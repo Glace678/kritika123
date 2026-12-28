@@ -31,15 +31,17 @@ struct Basin {
   const auto &at(double a, double b) const {
     return cells[cell(b) * n + cell(a)];
   }
-  std::array<double, 3> sample(double a, double b) const {
-    auto &c = at(a, b);
+  static std::array<double, 3> sampleCell(const KpuWaterCell &c) {
     const double inv = c.h > 1e-8 ? 1. / c.h : 0.;
     return {c.bed + c.h, c.hu * inv, c.hv * inv};
+  }
+  std::array<double, 3> sample(double a, double b) const {
+    return sampleCell(at(a, b));
   }
   void micro(double wishx, double wishz) {
     constexpr double dt = 1. / 240.;
     auto &c = at(x, z);
-    const auto w = sample(x, z);
+    const auto w = sampleCell(c);
     const double fx = 1.65 * c.h * (w[1] - vx), fz = 1.65 * c.h * (w[2] - vz);
     vx += (4.5 * (wishx * 2.1 - vx) + fx) * dt;
     vz += (4.5 * (wishz * 2.1 - vz) + fz) * dt;
