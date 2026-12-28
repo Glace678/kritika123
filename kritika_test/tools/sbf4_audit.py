@@ -43,6 +43,8 @@ def inspect_one(request):
         verify_bytes(raw, binary, is_action=is_action, source_review=review)
         status = "needs_source_contract" if review else "verified"
         record.update(status=status, binary_bytes=len(binary), binary_sha256=sha256(binary).hexdigest())
+        if review.normalizations:
+            record["numeric_normalizations"] = dict(review.normalizations)
         if review:
             record["source_review"] = dict(sorted(review.items()))
             record["source_field_examples"] = review.examples

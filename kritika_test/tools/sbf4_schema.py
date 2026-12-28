@@ -121,6 +121,21 @@ INTEGER_FORMATS = {
     **dict.fromkeys(USHORT_TYPES, ("H", 0xFFFF)),
 }
 
+# The original 32 ClassList records contain count-prefixed RGB arrays at all three exact paths.
+# No other float3 field has the same fixed opaque fourth-token contract.
+CLASS_PALETTE = 6
+PALETTE_PATH = {
+    (0, "allm", "Class", "array"): 1,
+    (1, "Class", "item", "Apple::Sdb::ClassInfo"): 2,
+    (2, "item", "Customizing", "Apple::Sdb::ClassInfo::CustomizingInfo"): 3,
+    (3, "Customizing", "CustomizingPartInfos", "array"): 4,
+    (4, "CustomizingPartInfos", "item", "CustomizingPartInfo"): 5,
+    (5, "item", "SelectablePart1Colors", "array"): CLASS_PALETTE,
+    (5, "item", "SelectablePart2Colors", "array"): CLASS_PALETTE,
+    (3, "Customizing", "SelectableSkinColors", "array"): CLASS_PALETTE,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     parent_tag: str
@@ -128,12 +143,16 @@ class Context:
     ancestor_tag: str = ""
     action: bool = False
     parameters: bool = False
+    palette_state: int = 0
 
     def inside(self, tag: str, kind: str) -> Context:
         new_params = tag == "Params" and self.parent_type in (
             "Apple::StaticDatabase::Action::State", "Apple::Sdb::Buff"
         )
-        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params)
+        palette = -1
+        if self.palette_state >= 0:
+            palette = PALETTE_PATH.get((self.palette_state, self.parent_tag, tag, kind), -1)
+        return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params, palette)
 
 
 @dataclass(frozen=True, slots=True)

@@ -63,6 +63,17 @@ def numeric_issue(kind, value, actual):
     return float_issue(text, actual[0])
 
 
+def opaque_class_palette_rgb(value):
+    # On the exact original ClassInfo palette paths, native float3 is RGB. The only witnessed
+    # fourth source token is literal 1 (opaque); variable values and other spellings stay refused.
+    text = value.strip()
+    if text.startswith("(") and text.endswith(")"):
+        parts = text[1:-1].split(",")
+        if len(parts) == 4 and parts[3].strip() == "1":
+            return "(" + ",".join(parts[:3]) + ")"
+    return None
+
+
 def vector_issue(kind, text, actual):
     if not (text.startswith("(") and text.endswith(")")):
         return "implicit_vector_components"
@@ -88,6 +99,7 @@ class SourceReview(Counter):
     def __init__(self):
         super().__init__()
         self.examples = []
+        self.normalizations = Counter()
         self.seen = set()
         self.pending_nodes = {}
 

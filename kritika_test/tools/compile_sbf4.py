@@ -232,17 +232,21 @@ def compile_input(raw, dst, is_action, identity):
     normalized = Counter()
     binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
 
+    review = SourceReview()
+
     def verify(actual):
-        review = SourceReview()
         verify_bytes(raw, actual, is_action=is_action, source_review=review)
         if review:
             raise UnresolvedSourceContract(review)
 
     checksum = write_and_verify(dst, binary, verify)
-    return {
+    result = {
         **identity, "status": "persisted_readback", "binary_bytes": len(binary), "binary_sha256": checksum,
         "markup_normalizations": dict(normalized),
     }
+    if review.normalizations:
+        result["numeric_normalizations"] = dict(review.normalizations)
+    return result
 
 
 def compile_proof(src: Path, dst: Path) -> dict:
