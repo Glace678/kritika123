@@ -252,7 +252,7 @@ internal static partial class Program
         return forceWrite;
     }
 
-    private static void WriteUtf16LeXml(string path, XmlDocument doc)
+    internal static void WriteUtf16LeXml(string path, XmlDocument doc)
     {
         string tmp =
             Path.Combine(Path.GetDirectoryName(path), ".option-" + Guid.NewGuid().ToString("N") + ".tmp");
