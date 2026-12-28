@@ -116,6 +116,39 @@ def normalize_authored_alias(child, alias, kind):
     return True
 
 
+# Original StatusDeltaInfo version (0,0): all 587 misplaced float declarations have
+# exact counted UTF-16 keys and literal strings in 164 complete native maps. Keys
+# are 1..13 and the value is that same key followed by "_". Other values stay strict.
+STATUS_STRING_KEYS = frozenset(str(i) for i in range(1, 14))
+STATUS_STRING_PAIRS = (
+    ("StatusDeltaInfo", "array"), ("item", "Apple::Sdb::StatusDeltaInfo"),
+    ("StringParams", "associative_array"), ("item", "pair"),
+)
+
+
+def restore_native_status_strings(root, counts):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    total = sum(restore_status_string_pair(pair) for pair in owners_at(root, STATUS_STRING_PAIRS))
+    if total and counts is not None:
+        counts["native_status_delta_string_param_utf16"] += total
+
+
+def restore_status_string_pair(pair):
+    if len(pair) != 2 or pair.attrib != {"type": "pair"}:
+        return False
+    key, value = pair
+    token = key.get("value", "")
+    if key.tag != "key" or key.attrib != {"type": "wstring", "value": token} or len(key):
+        return False
+    if token not in STATUS_STRING_KEYS:
+        return False
+    if value.tag != "value" or len(value) or value.attrib != {"type": "float", "value": token + "_"}:
+        return False
+    value.set("type", "wstring")
+    return True
+
+
 def restore_authored_type_aliases(root, counts=None):
     if root.tag != "allm" or root.get("type", "") or root.get("version") != "(0,0)":
         return

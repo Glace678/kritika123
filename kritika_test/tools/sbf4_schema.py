@@ -14,6 +14,7 @@ from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_
 from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
 from sbf4_source_types import (
     native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
+    restore_native_status_strings,
 )
 from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
 
@@ -272,6 +273,7 @@ def parse_xml(raw: bytes, normalized=None, type_normalizations=None) -> ET.Eleme
     root = source_document(raw, normalized)
     restore_declared_peers(root, UNTYPED_LEAF_MAP)
     restore_authored_type_aliases(root, type_normalizations)
+    restore_native_status_strings(root, type_normalizations)
     return root
 
 

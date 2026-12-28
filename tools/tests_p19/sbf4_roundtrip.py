@@ -364,11 +364,45 @@ def check_authored_type_aliases():
     print("Explicit scoped type spelling equals canonical field; ambiguous contexts refused")
 
 
+def check_native_status_string_map():
+    from sbf4_numeric_source import SourceReview
+
+    pair = (b'<item type="pair"><key type="wstring" value="1"/>'
+            b'<value type="float" value="1_"/></item>')
+    body = (b'<StatusDeltaInfo type="array"><item type="Apple::Sdb::StatusDeltaInfo">'
+            b'<Id type="wstring" value="FixtureOwner"/><StringParams type="associative_array">'
+            + pair + b'</StringParams></item></StatusDeltaInfo>')
+    raw = b'<allm version="(0,0)">' + body + b'</allm>'
+    marker = b'<value type="float"'
+    actual = compile_xml_bytes(raw)
+    assert actual == compile_xml_bytes(raw.replace(marker, b'<value type="wstring"'))
+    review = SourceReview()
+    verify_bytes(raw, actual, is_action=False, source_review=review)
+    assert not review and review.type_normalizations == {"native_status_delta_string_param_utf16": 1}
+    alternatives = (
+        raw.replace(b'(0,0)', b'(1,0)'),
+        raw.replace(b'::StatusDeltaInfo"', b'::Other"'),
+        raw.replace(b'StringParams', b'NumberParams'),
+        raw.replace(b'value="1_"', b'value="2_"'),
+        raw.replace(b'value="1_"', b'value="0.37.5"'),
+        raw.replace(b'key type="wstring"', b'key type="string"'),
+        raw.replace(b'value="1"', b'value="14"').replace(b'value="1_"', b'value="14_"'),
+        raw.replace(marker, marker + b' version="(1,0)"'),
+    )
+    for changed in alternatives:
+        review = SourceReview()
+        verify_bytes(changed, compile_xml_bytes(changed), is_action=False, source_review=review)
+        assert review == {"numeric_text_not_fully_consumed": 1} and not review.type_normalizations
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--authored-type-alias"]:
         check_authored_type_aliases()
         raise SystemExit(0)
     check_authored_type_aliases()
+    check_native_status_string_map()
+    if sys.argv[1:] == ["--native-status-strings"]:
+        raise SystemExit(0)
     if sys.argv[1:] == ["--submission-skill"]:
         check_native_submission_skill()
         raise SystemExit(0)
