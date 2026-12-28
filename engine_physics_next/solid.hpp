@@ -82,12 +82,7 @@ struct Solid
             inertia[i] = 1.5f / (half * half);
         }
     }
-    void impact(V pos, V change, Random &r)
-    {
-        impact(pos, change, r, FractureBox{});
-    }
-
-    void impact(V pos, V change, Random &r, const FractureBox &bounds)
+    void impact(V pos, V change, Random &r, const FractureBox &bounds = FractureBox{})
     {
         if (block.broken || mag2(change) < 25.f)
         {

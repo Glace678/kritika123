@@ -268,12 +268,7 @@ struct Fracture
         }
     }
 
-    void split(Random &random)
-    {
-        split(random, FractureBox{});
-    }
-
-    void split(Random &random, const FractureBox &bounds)
+    void split(Random &random, const FractureBox &bounds = FractureBox{})
     {
         if (broken)
         {
