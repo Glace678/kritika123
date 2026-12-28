@@ -252,8 +252,11 @@ class ArenaView:
         for start, end in segments:
             self.line(start, end)
 
+    def display_focused(self):
+        return self.window.focused() and not self.window.focus_lost
+
     def draw_bot_warning(self, snapshot, frame):
-        if self.bot is None or self.bot.pending is None or not self.window.focused():
+        if self.bot is None or self.bot.pending is None or not self.display_focused():
             return False
         if self.warning_bounds is not None:
             self.draw_relative_volume(snapshot, frame)
@@ -274,7 +277,7 @@ class ArenaView:
                 self.msdf_captions.draw(item, SEAT_DIGITS[item["serial"] % 2], Rect)
 
     def observe_display_state(self, snapshot):
-        focused = self.window.focused()
+        focused = self.display_focused()
         if self.mount is not None and self.mount.active:
             self.mount.observe(snapshot, focused)
         if self.frame_data is not None:
@@ -309,13 +312,13 @@ class ArenaView:
         self.paint(snapshot, frame)
 
     def flush(self):
-        if self.pending_present is not None and not self.window.closed:
-            snapshot, frame = self.pending_present
-            self.pending_present = None
-            self.paint(snapshot, frame)
+        pending = self.pending_present
+        self.pending_present = None
+        if pending is not None and not self.window.closed:
+            self.paint(*pending)
 
     def draw_ghost_guide(self, tick):
-        if not 1 <= tick <= len(self.ghost_guide) or not self.window.focused() or self.window.focus_lost:
+        if not 1 <= tick <= len(self.ghost_guide) or not self.display_focused():
             return
         x, y = self.project_iso(self.ghost_guide[tick - 1])
         self.color((181, 148, 255))
@@ -378,7 +381,7 @@ class ArenaView:
         return label
 
     def update_caption(self, hp, scores, frame, data_label):
-        focused = self.window.focused()
+        focused = self.display_focused()
         wire = frame is not None and "sceneWire" in frame
         ground = bool(self.ground_cue)
         status = (hp, scores, focused, self.style, data_label, ground, wire)
