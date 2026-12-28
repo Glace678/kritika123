@@ -66,6 +66,13 @@ def check_economy_grid():
     measurements = "\t".join(map(str, range(len(FIELDS))))
     lines = [f"{level}\t{grade}\t{step}\t{measurements}" for level, grade, step in grid]
     assert len(read_stock_grid("\n".join(lines))) == 4500
+    for malformed in ("", "1", "1\tLOW", lines[1] + "\t2"):
+        try:
+            read_stock_grid("\n".join([lines[0], malformed, *lines[2:]]))
+        except ValueError as refused:
+            assert "第 2 行列数不符" in str(refused), str(refused)
+            continue
+        raise AssertionError("truncated or extra native row was accepted")
     try:
         read_stock_grid("\n".join([*lines, lines[-1]]))
     except ValueError as refused:
@@ -333,6 +340,10 @@ def verify_single_study_revision():
 
 
 def main():
+    if sys.argv[1:] == ["--grid"]:
+        check_economy_grid()
+        print("STOCK_GRID legal 4500, four malformed rows rejected and duplicate refused")
+        return
     if len(sys.argv) == 3 and sys.argv[1] in ("--opening-carry", "--opening-fill"):
         check_opening_product_price(int(sys.argv[2]), sys.argv[1] == "--opening-carry")
         return

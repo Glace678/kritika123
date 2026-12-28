@@ -87,7 +87,9 @@ def stock_values(root, lua):
 
 def read_stock_grid(text):
     values = {}
-    for row in csv.reader(io.StringIO(text), delimiter="\t"):
+    for ordinal, row in enumerate(csv.reader(io.StringIO(text), delimiter="\t"), 1):
+        if len(row) != 3 + len(FIELDS):
+            raise ValueError(f"原版采样第 {ordinal} 行列数不符")
         level, grade, step = int(row[0]), row[1], int(row[2])
         numeric = tuple(map(float, row[3:]))
         if not all(map(math.isfinite, numeric)) or len(numeric) != len(FIELDS):
