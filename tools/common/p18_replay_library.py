@@ -90,6 +90,9 @@ def pin(path, key, flag=True):
         )
         if row.rowcount != 1:
             raise ValueError("unknown local match")
+        stored = db.execute("SELECT pinned FROM p18_match_replays WHERE match_id=?", (key,)).fetchone()
+        if stored is None or stored[0] != int(flag):
+            raise sqlite3.IntegrityError("replay pin was not stored")
         if not flag:
             trim_history(db)
         return {"match_id": key, "pinned": bool(flag)}
@@ -135,9 +138,13 @@ def store_in(db, key, replay, info, expected, finished_ms):
 
 def trim_history(db):
     """The unpinned window changes on import and on unpin, in the same transaction."""
-    return db.execute("""DELETE FROM p18_match_replays WHERE rowid IN(
+    removed = db.execute("""DELETE FROM p18_match_replays WHERE rowid IN(
         SELECT rowid FROM p18_match_replays WHERE pinned=0
         ORDER BY finished_ms DESC,match_id DESC LIMIT -1 OFFSET 50)""").rowcount
+    extra = db.execute("SELECT 1 FROM p18_match_replays WHERE pinned=0 LIMIT 1 OFFSET 50").fetchone()
+    if extra is not None:
+        raise sqlite3.IntegrityError("replay rotation did not retain exactly the newest window")
+    return removed
 
 
 def insert_row(db, k, o, stamp):

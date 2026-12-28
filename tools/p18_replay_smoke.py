@@ -266,6 +266,67 @@ def selected_file_metadata(folder):
     return {"verified_bytes": before["bytes"], "later_path_bytes": chosen.stat().st_size}
 
 
+def expect_rotation_failure(action, database, before):
+    try:
+        action()
+    except sqlite3.IntegrityError as failure:
+        assert str(failure) in (
+            "replay pin was not stored",
+            "replay rotation did not retain exactly the newest window",
+        )
+    else:
+        raise AssertionError("incomplete replay rotation reported success")
+    assert lib.catalogue(database) == before, "partial private archive was committed"
+
+
+def rotation_fault(folder, mode):
+    from contextlib import closing
+
+    database = folder / (mode + "-rotation.sqlite")
+    small = folder / "eight.kd2"
+    expected = digest(small)
+    lib.init(database)
+    for i in range(50):
+        lib.add(database, f"t{i:02}", small, expected, i)
+    if mode == "unpin":
+        lib.pin(database, "t00")
+        lib.add(database, "t50", small, expected, 50)
+    before = lib.catalogue(database)
+    with closing(sqlite3.connect(database)) as writer, writer:
+        if mode == "pin-rewrite":
+            writer.execute("""
+                CREATE TRIGGER stop_rotation AFTER UPDATE OF pinned ON p18_match_replays
+                WHEN NEW.match_id='t00' AND NEW.pinned=1
+                BEGIN UPDATE p18_match_replays SET pinned=0 WHERE match_id='t00'; END
+                """)
+        else:
+            writer.execute("""
+                CREATE TRIGGER stop_rotation BEFORE DELETE ON p18_match_replays WHEN OLD.match_id='t00'
+                BEGIN SELECT RAISE(IGNORE); END
+                """)
+    if mode == "import":
+        def action():
+            return lib.add(database, "t50", small, expected, 50)
+    else:
+        def action():
+            return lib.pin(database, "t00", mode == "pin-rewrite")
+    expect_rotation_failure(action, database, before)
+    with closing(sqlite3.connect(database)) as writer, writer:
+        writer.execute("DROP TRIGGER stop_rotation")
+    action()
+    after = lib.catalogue(database)
+    if mode == "pin-rewrite":
+        assert {r["match_id"] for r in after} == {f"t{i:02}" for i in range(50)}
+        assert next(r for r in after if r["match_id"] == "t00")["pinned"] == 1
+    else:
+        assert {r["match_id"] for r in after} == {f"t{i:02}" for i in range(1, 51)}
+        assert not any(r["pinned"] for r in after)
+    output = folder / (mode + "-rotation-export.kd2")
+    lib.extract(database, "t49", output)
+    assert digest(output) == expected == digest(small)
+    return {"rollback": True, "retry_rows": len(after), "replay_sha256": expected}
+
+
 def history(folder):
     d = folder / "history.sqlite"
     lib.init(d)
@@ -311,6 +372,7 @@ if __name__ == "__main__":
         "controlled_four_track": fixture(a.folder),
         "actual_dojo_owner": dojo(a.folder),
         "private_history": history(a.folder),
+        "rotation_faults": {mode: rotation_fault(a.folder, mode) for mode in ("import", "unpin", "pin-rewrite")},
         "opened_selection": selected_file_metadata(a.folder),
         "partial_damage": partial_damage(),
         "unknown_focus": partial_camera(),
