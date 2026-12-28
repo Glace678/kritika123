@@ -251,6 +251,52 @@ function describeClock(clock) {
   clock.setAttribute('aria-valuetext', hours + ':' + minutes);
 }
 
+function nightControls() {
+  const fields = ['focus-distance', 'aperture', 'exposure'].map(id => document.getElementById(id));
+  const street = document.querySelector('#street-mode');
+  const clock = document.querySelector('#night-clock');
+  const lighting = document.querySelector('#night-lighting');
+  const panes = document.querySelector('#street-panes');
+  const pan = document.querySelector('#night-pan');
+  const live = document.querySelector('#street-live');
+  const rain = document.querySelector('#street-rain');
+  const weather = document.querySelector('#street-weather');
+  const weatherReport = document.querySelector('#street-weather-report');
+  return {fields, street, clock, lighting, panes, pan, live, rain, weather, weatherReport};
+}
+
+function nightDrawer(gl, lens, report, controls) {
+  const {fields, street, clock, lighting, panes, pan, live, rain, weather, weatherReport} = controls;
+  return elapsed => {
+    const [focus, aperture, exposure] = fields.map(element => Number(element.value));
+    const enabled = street.checked;
+    clock.disabled = !enabled;
+    pan.disabled = !enabled;
+    panes.disabled = !enabled;
+    live.disabled = !enabled;
+    const automatic = enabled && weather.checked;
+    weather.disabled = !enabled;
+    rain.disabled = !enabled || automatic;
+    const manual = Number(rain.value) / 100;
+    let cloud = {rain: manual, mist: manual, wetness: manual};
+    if (automatic) {
+      cloud = authoredWeather(elapsed);
+    }
+    weatherReport.value = '';
+    if (automatic) {
+      weatherReport.value = '降雨 ' + percent(cloud.rain) + ' · 墙雾 ' + percent(cloud.mist)
+        + ' · 路面湿度 ' + percent(cloud.wetness);
+    }
+    const minute = Number(clock.value);
+    const scene = enabled
+      ? {minute, pan: Number(pan.value), panes: panes.checked, ...cloud, elapsed}
+      : null;
+    nightScene(lens, gl, focus, aperture, exposure / 100, scene);
+    report.value = 'RGBA16F · f/' + aperture + ' · 对焦 ' + focus + ' mm';
+    displayPhotometry(lighting, minute, scene?.panes === true);
+  };
+}
+
 function start() {
   const canvas = document.querySelector('#night');
   const report = document.querySelector('#night-report');
@@ -262,45 +308,10 @@ function start() {
     if (!gl) {
       throw Error('需要 WebGL2');
     }
-    const fields = ['focus-distance', 'aperture', 'exposure'].map(id => document.getElementById(id));
-    const street = document.querySelector('#street-mode');
-    const clock = document.querySelector('#night-clock');
-    const lighting = document.querySelector('#night-lighting');
-    const panes = document.querySelector('#street-panes');
-    const pan = document.querySelector('#night-pan');
-    const live = document.querySelector('#street-live');
-    const rain = document.querySelector('#street-rain');
-    const weather = document.querySelector('#street-weather');
-    const weatherReport = document.querySelector('#street-weather-report');
+    const controls = nightControls();
+    const {fields, street, clock, panes, pan, live, rain, weather} = controls;
     const lens = new ThinLens(gl, canvas.width, canvas.height, {hdr: true});
-    const draw = elapsed => {
-      const [focus, aperture, exposure] = fields.map(element => Number(element.value));
-      const enabled = street.checked;
-      clock.disabled = !enabled;
-      pan.disabled = !enabled;
-      panes.disabled = !enabled;
-      live.disabled = !enabled;
-      const automatic = enabled && weather.checked;
-      weather.disabled = !enabled;
-      rain.disabled = !enabled || automatic;
-      const manual = Number(rain.value) / 100;
-      let cloud = {rain: manual, mist: manual, wetness: manual};
-      if (automatic) {
-        cloud = authoredWeather(elapsed);
-      }
-      weatherReport.value = '';
-      if (automatic) {
-        weatherReport.value = '降雨 ' + percent(cloud.rain) + ' · 墙雾 ' + percent(cloud.mist)
-          + ' · 路面湿度 ' + percent(cloud.wetness);
-      }
-      const minute = Number(clock.value);
-      const scene = enabled
-        ? {minute, pan: Number(pan.value), panes: panes.checked, ...cloud, elapsed}
-        : null;
-      nightScene(lens, gl, focus, aperture, exposure / 100, scene);
-      report.value = 'RGBA16F · f/' + aperture + ' · 对焦 ' + focus + ' mm';
-      displayPhotometry(lighting, minute, scene?.panes === true);
-    };
+    const draw = nightDrawer(gl, lens, report, controls);
     const sync = liveStreetControls({street, clock, live, rain, weather}, draw);
     [street, clock, panes, pan, live, rain, weather, ...fields]
       .forEach(field => field.addEventListener('input', sync));

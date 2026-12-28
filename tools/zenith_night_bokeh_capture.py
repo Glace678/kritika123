@@ -10,7 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
-import select
+from queue import Empty, Queue
+from threading import Thread
 import subprocess
 import sys
 import time
@@ -78,9 +79,14 @@ def workshop(project, stderr):
     script = project / "model_viewer_upgrade/p9_workshop.py"
     with stderr.open("xb") as log:
         with subprocess.Popen([sys.executable, "-B", script], stdout=subprocess.PIPE, stderr=log) as app:
+            messages = Queue(maxsize=1)
+            reader = Thread(target=lambda: messages.put(app.stdout.readline()), daemon=True)
+            reader.start()
             try:
-                require(select.select([app.stdout], [], [], 20)[0], "Workshop startup timeout")
-                link = app.stdout.readline().decode("ascii").strip()
+                try:
+                    link = messages.get(timeout=20).decode("ascii").strip()
+                except Empty as failure:
+                    raise TimeoutError("Workshop startup timeout") from failure
                 port = re.fullmatch(r"Open (http://127\.0\.0\.1:[1-9]\d{0,4})/", link)
                 require(port, "Workshop did not declare local endpoint")
                 yield port[1], app.pid
@@ -88,6 +94,7 @@ def workshop(project, stderr):
                 if app.poll() is None:
                     app.terminate()
                 app.wait(timeout=8)
+                reader.join(timeout=2)
 
 
 def local(render, base, square):
