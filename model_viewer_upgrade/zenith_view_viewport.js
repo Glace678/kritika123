@@ -7,16 +7,13 @@ import {DemoMeshlets} from '/zenith-meshlet.js';
 import {ThinLens, compileProgram} from '/zenith-optics.js';
 import {selectedFaceStyle, updateFaceControls} from '/zenith-view-faces.js';
 import {
-  adaptivePlanForViewport, configureOpticsForViewport, drawOpticsForViewport,
-  drawSparksForViewport, historyKeyForViewport, previewShiftForViewport,
-  reclaimIdleOpticsForViewport, renderOpticsForViewport, sharedHistoryForViewport
+  drawOpticsForViewport, reclaimIdleOpticsForViewport, sharedHistoryForViewport
 } from '/zenith-view-optics-pass.js';
 import {byId, state, status, viewSession} from '/zenith-view-session.js';
 import {GLSL_FRAGMENT, GLSL_VERTEX, PREVIEW_UNIFORMS} from '/zenith-view-shaders.js';
 import {
   applyDaylightForViewport, applyDyeForViewport, applyRotationForViewport,
-  applyStudioForViewport, drawBodyForViewport, drawLodDyeForViewport, drawSlotDyeForViewport,
-  drawToBufferForViewport, rotationAnglesForViewport
+  applyStudioForViewport, drawOutlineAndBodyForViewport, rotationAnglesForViewport
 } from '/zenith-view-surface-pass.js';
 
 class AuthorGpuDqs {
@@ -28,6 +25,10 @@ class AuthorGpuDqs {
     this.uniform = Object.fromEntries(names.map(name => [name, gl.getUniformLocation(this.program, name)]));
     this.buffers = Array.from({length: 4}, () => gl.createBuffer());
     this.mesh = null;
+    this.realSource = null;
+    this.dualSource = null;
+    this.realArray = null;
+    this.dualArray = null;
   }
 
   use(mesh) {
@@ -36,10 +37,20 @@ class AuthorGpuDqs {
     if (this.mesh !== mesh) {
       this.upload(skin);
       this.mesh = mesh;
+      this.realSource = null;
+      this.dualSource = null;
+    }
+    if (this.realSource !== skin.real) {
+      this.realSource = skin.real;
+      this.realArray = new Float32Array(skin.real);
+    }
+    if (this.dualSource !== skin.dual) {
+      this.dualSource = skin.dual;
+      this.dualArray = new Float32Array(skin.dual);
     }
     gl.useProgram(this.program);
-    gl.uniform4fv(this.uniform['dqReal[0]'], new Float32Array(skin.real));
-    gl.uniform4fv(this.uniform['dqDual[0]'], new Float32Array(skin.dual));
+    gl.uniform4fv(this.uniform['dqReal[0]'], this.realArray);
+    gl.uniform4fv(this.uniform['dqDual[0]'], this.dualArray);
     return this.uniform;
   }
 
@@ -237,7 +248,7 @@ class GeometryViewport {
     if (!gpuSkin && !this.authorTexture && !studio && profile.value !== 'legacy' && this.opticSources) {
       this.authorGpuUniform();
       this.canvas.dataset.faceLayer = 'off';
-      this.drawOptics(profile.value);
+      drawOpticsForViewport(this, profile.value);
       return;
     }
     if (!this.detached) {
@@ -264,95 +275,26 @@ class GeometryViewport {
     this.lens.use(depthOn);
     const uniform = this.legacyProgram(studio);
     this.applyAuthorTexture(uniform);
-    this.applyDye(uniform);
-    this.applyDaylight(uniform);
+    applyDyeForViewport(this, uniform);
+    applyDaylightForViewport(this, uniform);
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uniform.aspect, width / height);
-    this.applyRotation(uniform);
+    applyRotationForViewport(this, uniform);
     gl.uniform1f(uniform.meshShift, 0);
-    this.applyStudio(uniform, studio);
-    if (byId('outline').checked) {
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers[4]);
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.FRONT);
-      gl.uniform1f(uniform.shell, .0055);
-      gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
-      gl.disable(gl.CULL_FACE);
-    }
-    gl.uniform1f(uniform.shell, 0);
-    this.drawBody(uniform);
+    applyStudioForViewport(this, uniform, studio);
+    drawOutlineAndBodyForViewport(this, uniform);
     if (depthOn) {
       this.lens.render(Number(byId('focus').value));
     }
-  }
-
-  drawOptics(profile) {
-    return drawOpticsForViewport(this, profile);
-  }
-
-  configureOptics() {
-    return configureOpticsForViewport(this);
-  }
-
-  renderOptics(profile) {
-    return renderOpticsForViewport(this, profile);
-  }
-
-  previewShift() {
-    return previewShiftForViewport(this);
   }
 
   sharedHistory() {
     return sharedHistoryForViewport(this);
   }
 
-  historyKey(profile, width, height, stable) {
-    return historyKeyForViewport(this, profile, width, height, stable);
-  }
-
-  adaptivePlan(spatial) {
-    return adaptivePlanForViewport(this, spatial);
-  }
-
-  drawSparks(plan, scale) {
-    return drawSparksForViewport(this, plan, scale);
-  }
-
-  drawToBuffer(lighting, aspect) {
-    return drawToBufferForViewport(this, lighting, aspect);
-  }
-
-  drawBody(uniform) {
-    return drawBodyForViewport(this, uniform);
-  }
-
-  applyStudio(uniform, enabled) {
-    return applyStudioForViewport(this, uniform, enabled);
-  }
-
   rotationAngles() {
     return rotationAnglesForViewport(this);
-  }
-
-  drawLodDye(uniform) {
-    return drawLodDyeForViewport(this, uniform);
-  }
-
-  drawSlotDye(uniform) {
-    return drawSlotDyeForViewport(this, uniform);
-  }
-
-  applyRotation(uniform) {
-    return applyRotationForViewport(this, uniform);
-  }
-
-  applyDaylight(uniform) {
-    return applyDaylightForViewport(this, uniform);
-  }
-
-  applyDye(uniform = this.uniform) {
-    return applyDyeForViewport(this, uniform);
   }
 }
 
