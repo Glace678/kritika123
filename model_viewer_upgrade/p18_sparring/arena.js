@@ -18,7 +18,7 @@ let room = null,
   epoch = 0,
   lastWalkX = 0, lastWalkZ = 0,
   lastCue = "",
-  pending = Promise.resolve();
+  pending = Promise.resolve(), activeControl = null;
 const perf = performanceHud(canvas, draw);
 const heldDelivery = new HeldDelivery();
 const arrows = {
@@ -48,10 +48,17 @@ function send(data) {
     if (lesson !== epoch) {
       return { accepted: false };
     }
+    const request = new AbortController();
+    activeControl = request;
     return reply("control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
+      body: JSON.stringify(data),
+      signal: request.signal
+    }).finally(() => {
+      if (activeControl === request) {
+        activeControl = null;
+      }
     });
   };
   // Each caller reports its own error only if its lesson is still current.
@@ -244,6 +251,8 @@ function release() {
 }
 function resetRoom() {
   epoch++;
+  // A superseded request must not hold the new lesson behind its old network deadline.
+  activeControl?.abort();
   perf.newLesson();
   heldDelivery.clear();
   buttonOwners.clear();
