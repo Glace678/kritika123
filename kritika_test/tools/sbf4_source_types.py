@@ -3,6 +3,7 @@
 # 【不变量】不跨文档、不依值猜类型；缺证据、异型容器和版本差异保留原失败。
 # 【修改指南】须同时跑同路、异路、异型、单例、容器混型和源 SHA 不变的夹具。
 from collections import defaultdict
+import re
 
 SCALARS = frozenset("""
     bool boolean string wstring resource locale float float2 float3 float4 floatquat double int int2 int16
@@ -18,6 +19,43 @@ CATALOG_FIELDS = {
     ("Apple::Sdb::Projectile", "", "TimeToLive"): "uint32",
     ("Apple::IncreaseStatus", "", "Value"): "float",
 }
+
+
+# Original native SQLite evidence: 105 QuizInfo owners, 372 counted UTF-16 names.
+# SubMissionInfo: 12 unique owners contain the one exact BurstCharge SkillId string,
+# at byte 254; UseSkillCount is present eight bytes after the counted string.
+QUIZ_EXAMPLE, SUBMISSION_SKILL = 4, 8
+NATIVE_TEXT_PATH = {
+    (0, "allm", "QuizInfo", "array"): 1,
+    (1, "QuizInfo", "item", "Apple::Sdb::QuizInfo"): 2,
+    (2, "item", "ExampleInfos", "array"): 3,
+    (3, "ExampleInfos", "item", "Apple::Sdb::QuizInfo::QuizExampleInfo"): QUIZ_EXAMPLE,
+    (0, "allm", "SubMissionInfo", "array"): 5,
+    (5, "SubMissionInfo", "item", "Apple::Sdb::SubMissionInfo"): 6,
+    (6, "item", "CompleteCondition", "Apple::Sdb::SubMissionInfo::Condition"): 7,
+    (7, "CompleteCondition", "SkillCondition",
+     "Apple::Sdb::SubMission::Condition::SkillConditionInfo"): SUBMISSION_SKILL,
+}
+QUIZ_LOCALE_KEY = re.compile(r"Quiz\.QuizInfo\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+")
+
+
+def native_text_step(state, parent, tag, kind, version):
+    if state < 0 or version:
+        return -1
+    return NATIVE_TEXT_PATH.get((state, parent, tag, kind), -1)
+
+
+def native_text_normalization(child, scope):
+    if child.get("version") or len(child):
+        return None
+    state, value = scope.native_text_state, child.get("value", "")
+    if (state == QUIZ_EXAMPLE and child.tag == "ExampleName" and child.get("type") == "float"
+            and QUIZ_LOCALE_KEY.fullmatch(value) is not None):
+        return "native_quiz_example_name_utf16"
+    if (state == SUBMISSION_SKILL and child.tag == "SkillId"
+            and child.get("type") == "int" and value == "BurstCharge"):
+        return "native_submission_skill_id_utf16"
+    return None
 
 
 def enclosing_catalog(folder):

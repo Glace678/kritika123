@@ -304,7 +304,39 @@ def check_peer_traversal_depth():
     print("SBF4 deep source peer traversal preserves explicit order and exact named type")
 
 
+def check_native_submission_skill():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (b'<allm><SubMissionInfo type="array"><item type="Apple::Sdb::SubMissionInfo">'
+           b'<CompleteCondition type="Apple::Sdb::SubMissionInfo::Condition">'
+           b'<SkillCondition type="Apple::Sdb::SubMission::Condition::SkillConditionInfo">'
+           b'<SkillId type="int" value="BurstCharge"/><UseSkillCount type="int" value="20"/>'
+           b'</SkillCondition></CompleteCondition></item></SubMissionInfo></allm>')
+    observed = compile_xml_bytes(raw)
+    declared = raw.replace(b'SkillId type="int"', b'SkillId type="wstring"')
+    assert observed == compile_xml_bytes(declared)
+    review = SourceReview()
+    verify_bytes(raw, observed, is_action=False, source_review=review)
+    assert not review and review.type_normalizations == {"native_submission_skill_id_utf16": 1}
+    bad = (
+        raw.replace(b'BurstCharge', b'BurstChargeUnknown'),
+        raw.replace(b'SkillId type="int"', b'SkillId type="int" version="(2,0)"'),
+        raw.replace(b'SkillConditionInfo"', b'SkillConditionInfo" version="(2,0)"'),
+        raw.replace(b'SubMissionInfo type="array"', b'Other type="array"')
+           .replace(b'</SubMissionInfo>', b'</Other>'),
+    )
+    for changed in bad:
+        try:
+            compile_xml_bytes(changed)
+        except ValueError:
+            continue
+        raise AssertionError("unsupported SubMission field context accepted")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--submission-skill"]:
+        check_native_submission_skill()
+        raise SystemExit(0)
     if sys.argv[1:] == ["--peer-depth"]:
         check_peer_traversal_depth()
         raise SystemExit(0)
@@ -321,6 +353,7 @@ if __name__ == "__main__":
         raise SystemExit(0)
     check_native_quiz_example_name()
     check_peer_traversal_depth()
+    check_native_submission_skill()
     check_corruption()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:
