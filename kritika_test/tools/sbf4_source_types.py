@@ -58,6 +58,77 @@ def native_text_normalization(child, scope):
     return None
 
 
+# These original versionless owning paths contain an explicit type token under a misspelled
+# XML attribute. The 6 + 2 repeated int declarations and the two stated types are not
+# inferred from values, and must never seed the separate omitted-type peer inference.
+AUTHORED_TYPE_ALIASES = (
+    (
+        (("AutoHuntingInfo", "Apple::Sdb::AutoHuntingInfo"), ("StepInfos", "array"),
+         ("item", "Apple::Sdb::AutoHuntingInfo::StepInfo")),
+        "Level", "Type", "int", "authored_type_case",
+    ),
+    (
+        (("ChannelPropertyInfo", "Apple::Sdb::ChannelPropertyInfo"), ("Properties", "array"),
+         ("item", "Apple::Sdb::ChannelPropertyInfo::ChannelProperty")),
+        "EnterLevel", "Type", "int", "authored_type_case",
+    ),
+    (
+        (("EventInfos", "array"), ("item", "Apple::Sdb::EventInfo"), ("Effects", "array"),
+         ("item", ""), ("EventIntrusionInfos", ""),
+         ("item", "Apple::Sdb::EventEffectInfo::EventIntrusionInfo")),
+        "EventIntrusionGroupProbability", "tpye", "double", "authored_type_spelling",
+    ),
+    (
+        (("MileageInfo", "Apple::Sdb::MileageInfo"),),
+        "EnableMileageSystemForReturnee", "tyepe", "bool", "authored_type_spelling",
+    ),
+)
+
+
+def owners_at(root, path):
+    owners = [root]
+    for tag, kind in path:
+        matches = []
+        for parent in owners:
+            matches.extend(
+                child for child in parent
+                if child.tag == tag and child.get("type", "") == kind and not child.get("version")
+            )
+        owners = matches
+        if not owners:
+            break
+    return owners
+
+
+def normalize_authored_alias(child, alias, kind):
+    authored = child.get(alias)
+    if authored is None or len(child) or child.get("value") is None:
+        return False
+    declared = child.get("type")
+    if declared is not None and declared != authored:
+        raise ValueError("Conflicting explicitly authored source type " + child.tag)
+    if authored != kind:
+        return False
+    allowed = {alias, "value"} if declared is None else {alias, "type", "value"}
+    if set(child.attrib) != allowed:
+        return False
+    child.set("type", child.attrib.pop(alias))
+    return True
+
+
+def restore_authored_type_aliases(root, counts=None):
+    if root.tag != "allm" or root.get("type", "") or root.get("version") != "(0,0)":
+        return
+    for path, field, alias, kind, receipt in AUTHORED_TYPE_ALIASES:
+        count = sum(normalize_owner_aliases(owner, field, alias, kind) for owner in owners_at(root, path))
+        if count and counts is not None:
+            counts[receipt] += count
+
+
+def normalize_owner_aliases(owner, field, alias, kind):
+    return sum(1 for child in owner if child.tag == field and normalize_authored_alias(child, alias, kind))
+
+
 def enclosing_catalog(folder):
     for boundary in (folder, *folder.parents):
         if boundary.name.casefold() == "database" and boundary.parent.name.casefold() == "common":

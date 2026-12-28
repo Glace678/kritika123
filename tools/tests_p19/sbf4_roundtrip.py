@@ -333,7 +333,42 @@ def check_native_submission_skill():
         raise AssertionError("unsupported SubMission field context accepted")
 
 
+def check_authored_type_aliases():
+    from sbf4_numeric_source import SourceReview
+    from sbf4_schema import parse_xml
+
+    body = (b'<AutoHuntingInfo type="Apple::Sdb::AutoHuntingInfo"><StepInfos type="array">'
+            b'<item type="Apple::Sdb::AutoHuntingInfo::StepInfo"><Level Type="int" value="4"/>'
+            b'</item></StepInfos></AutoHuntingInfo>')
+    raw = b'<allm version="(0,0)">' + body + b'</allm>'
+    good = raw.replace(b'Type="int"', b'type="int"')
+    actual = compile_xml_bytes(raw)
+    assert actual == compile_xml_bytes(good)
+    review = SourceReview()
+    verify_bytes(raw, actual, is_action=False, source_review=review)
+    assert not review and review.type_normalizations == {"authored_type_case": 1}
+    for bad in (
+        raw.replace(b'::StepInfo"', b'::OtherInfo"'),
+        raw.replace(b'version="(0,0)"', b'version="(1,0)"'),
+        raw.replace(b'Type="int"', b'Type="float"'),
+        raw.replace(b'Type="int"', b'type="float" Type="int"'),
+    ):
+        try:
+            compile_xml_bytes(bad)
+        except ValueError as failure:
+            assert "Untyped leaf" in str(failure) or "Conflicting explicitly" in str(failure)
+        else:
+            raise AssertionError("unexpected authored type spelling compatibility")
+    tree = parse_xml(raw.replace(b'Type="int"', b'Type="int" note="unproven"'))
+    assert tree.find(".//Level").get("type") is None
+    print("Explicit scoped type spelling equals canonical field; ambiguous contexts refused")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--authored-type-alias"]:
+        check_authored_type_aliases()
+        raise SystemExit(0)
+    check_authored_type_aliases()
     if sys.argv[1:] == ["--submission-skill"]:
         check_native_submission_skill()
         raise SystemExit(0)
