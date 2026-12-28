@@ -46,6 +46,16 @@ internal static class PlayerVideoChoices
 {
     internal const string ShortcutKey = "ForegroundSettingsHotkey";
 
+    internal static bool IsOptionFormatError(Exception error)
+    {
+        return error is FormatException || error is XmlException;
+    }
+
+    internal static bool IsOptionAccessError(Exception error)
+    {
+        return error is IOException || error is UnauthorizedAccessException || IsOptionFormatError(error);
+    }
+
     internal static bool ShortcutEnabled(IDictionary<string, string> choices)
     {
         string value;

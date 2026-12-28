@@ -136,20 +136,12 @@ internal sealed class PlayerSettingsWindow : Form
             }
             status.Text = "已选择“" + preset.Label + "”，保存后下次启动生效。";
         }
-        catch (IOException error)
+        catch (Exception error)
         {
-            status.Text = error.Message;
-        }
-        catch (UnauthorizedAccessException error)
-        {
-            status.Text = error.Message;
-        }
-        catch (FormatException error)
-        {
-            status.Text = error.Message;
-        }
-        catch (XmlException error)
-        {
+            if (!PlayerVideoChoices.IsOptionAccessError(error))
+            {
+                throw;
+            }
             status.Text = error.Message;
         }
     }
@@ -245,17 +237,16 @@ internal sealed class PlayerSettingsWindow : Form
             DialogResult = DialogResult.OK;
             Close();
         }
-        catch (IOException error) {
-            MessageBox.Show(this, error.Message, "保存失败");
-        }
-        catch (UnauthorizedAccessException error) {
-            MessageBox.Show(this, error.Message, "保存失败");
-        }
-        catch (FormatException error) {
-            MessageBox.Show(this, error.Message, "保存失败：未覆盖原文件");
-        }
-        catch (XmlException error) {
-            MessageBox.Show(this, error.Message, "保存失败：未覆盖原文件");
+        catch (Exception error)
+        {
+            if (!PlayerVideoChoices.IsOptionAccessError(error))
+            {
+                throw;
+            }
+            string title = PlayerVideoChoices.IsOptionFormatError(error)
+                ? "保存失败：未覆盖原文件"
+                : "保存失败";
+            MessageBox.Show(this, error.Message, title);
         }
     }
 }
