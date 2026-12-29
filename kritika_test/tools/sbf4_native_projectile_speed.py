@@ -14,16 +14,18 @@ PROVEN_SPEED_ZERO = {
 def restore_native_projectile_values(root, raw, counts):
     if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
         return
+    projectiles = root.find("Projectile")
+    if projectiles is None:
+        return
     source_hash = sha256(raw).hexdigest()
     if source_hash == PROVEN_INTERVAL_SOURCE:
-        restore_native_projectile_interval(root, counts)
+        restore_native_projectile_interval(projectiles, counts)
         return
     proven = PROVEN_SPEED_ZERO.get(source_hash)
     if proven is None:
         return
     name, expected = proven
-    projectiles = root.find("Projectile")
-    if projectiles is None or projectiles.get("type") != "array":
+    if projectiles.get("type") != "array":
         raise ValueError("Native projectile source shape changed: " + name)
     targets = []
     for owner in projectiles.findall("item"):
@@ -48,9 +50,9 @@ PROVEN_INTERVAL_SOURCE = "6dd80947bb5500aa028a6488a4fa8318976c4c5b0378609639a775
 PROVEN_INTERVAL_OWNER = "ParliamentElite_Bc_Atk03"
 
 
-def restore_native_projectile_interval(root, counts):
+def restore_native_projectile_interval(projectiles, counts):
     owners = [
-        owner for owner in root.findall("Projectile/item")
+        owner for owner in projectiles.findall("item")
         if owner.get("type") == "Apple::Sdb::Projectile"
         and owner.find("Id") is not None
         and owner.find("Id").get("value") == PROVEN_INTERVAL_OWNER
