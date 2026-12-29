@@ -326,6 +326,10 @@ class CatalogEvidence(unittest.TestCase):
                 self.assertEqual(tree[0].get("value"), "a<br />b")
                 self.assertEqual(counts, {reason: 1})
                 self.assertEqual(compile_xml_bytes(source), compile_xml_bytes(expected))
+        # A superficially similar malformed comment without the witnessed source is not repaired.
+        other = expected.replace(b"<root>", b"<root><<!-- note -->")
+        with self.assertRaises(XML.ParseError):
+            parse_xml(other, Counter())
 
     def test_catalog_contract_is_scoped_by_field_class_version_and_local_evidence(self):
         value = b'<TimeToLive value="40"/>'

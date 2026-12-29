@@ -2,6 +2,7 @@
 # 【上游入口与下游输出】SBF4 清单与地图描述符共用只读 XML 入口。
 # 【线程模型与不变量】纯只读解析；四字节序必须与声明一致，未标记序不能猜测。
 # 【安全修改指南】改变编码时同步运行 SBF4 与地图描述符原有声明反例。
+from hashlib import sha256
 import re
 import xml.etree.ElementTree as ET
 
@@ -34,3 +35,15 @@ def plain_document(raw: bytes) -> ET.Element:
     if four_byte:
         return parse_four_byte_xml(raw, *four_byte)
     return ET.fromstring(raw)
+
+
+# Only the witnessed source has a redundant '<' immediately before a legal comment.
+# Its physical byte difference is one UTF-16 code unit; all XML field values are retained.
+RETURNING_COMMENT_SOURCE = "d519d66947ce1ca19c3a9523f25ecf91cf205cec0ec7f6e74a927f87b5e755b2"
+
+
+def normalize_known_comment(text, raw, counts):
+    if "<<!--" in text and sha256(raw).hexdigest() == RETURNING_COMMENT_SOURCE:
+        counts["duplicate_comment_opener"] += 1
+        return text.replace("<<!--", "<!--", 1)
+    return text

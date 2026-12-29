@@ -15,7 +15,7 @@ from sbf4_source_types import (
     native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
     restore_native_string_maps, restore_native_event_values, restore_native_exact_catalog_types,
 )
-from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
+from sbf4_xml_physical import FOUR_BYTE_XML, normalize_known_comment, parse_four_byte_xml, plain_document
 from sbf4_native_action_values import restore_native_action_values
 from sbf4_native_skill_values import restore_native_skill_distance
 from sbf4_native_projectile_speed import restore_native_projectile_values
@@ -262,7 +262,7 @@ def source_document(raw: bytes, normalized=None) -> ET.Element:
         root = ET.fromstring(text)
     except ET.ParseError:
         counts = Counter()
-        fixed = normalize_legacy_markup(text, counts)
+        fixed = normalize_legacy_markup(normalize_known_comment(text, raw, counts), counts)
         if not counts:
             raise
         root = ET.fromstring(fixed)
