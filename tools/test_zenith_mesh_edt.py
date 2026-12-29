@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from zenith.mesh.edt import axis_pass, signed, squared
+from zenith.mesh.edt import axis_pass, phase_sample, signed, squared
 from zenith.mesh.face import bake
 from zenith_mesh_oracle import brute_squared
 
@@ -45,6 +45,15 @@ class ExactDistance(unittest.TestCase):
     def test_axis_uses_row_sized_conversion(self):
         seed = np.asarray([[-1, 0, -1, -1], [-1, -1, -1, -1]], dtype=np.int32).view(RowOnlyArray)
         np.testing.assert_array_equal(axis_pass(seed), [[1, 0, 1, 4], [-1, -1, -1, -1]])
+
+    def test_phase_sample_tiny_negative_rounds_at_cycle_boundary(self):
+        for count in range(16, 33):
+            frames = np.arange(count * 6, dtype=np.float64).reshape(count, 2, 3)
+            for tiny in (-1e-18, -np.spacing(360.0) / 4, np.nextafter(0., -1.)):
+                with self.subTest(count=count, tiny=tiny):
+                    np.testing.assert_array_equal(phase_sample(frames, tiny), frames[0])
+            np.testing.assert_array_equal(phase_sample(frames, 90), phase_sample(frames, 450))
+            np.testing.assert_array_equal(phase_sample(frames, -1), phase_sample(frames, 359))
 
     def test_empty_classes_reject_without_finite_sentinel(self):
         for mask in (np.zeros((5, 7), dtype=bool), np.ones((5, 7), dtype=bool)):

@@ -91,6 +91,8 @@ def phase_sample(frames, degrees):
     if len(frames) < 2 or not np.isfinite(float(degrees)):
         raise ValueError("Invalid directional field")
     angle = (float(degrees) % 360.0) * len(frames) / 360.0
-    index = int(angle)
-    factor = angle - index
+    base = int(angle)
+    factor = angle - base
+    # A tiny negative angle can round to one full turn in floating-point modulo.
+    index = base % len(frames)
     return (1.0 - factor) * frames[index] + factor * frames[(index + 1) % len(frames)]
