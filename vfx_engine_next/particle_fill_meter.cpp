@@ -185,9 +185,9 @@ try
         throw std::runtime_error("shape");
     }
 
-    auto bg = backdrop();
+    auto bg = video ? backdrop() : std::vector<Color>{};
     std::vector<Point> cloud(n);
-    std::vector<float> field(W * H);
+    std::vector<float> field(video ? W * H : 0);
     std::array<Meter, 3> measurements{};
     for (unsigned f = 0; f < frames; f++)
     {
