@@ -3,7 +3,7 @@
  * 【不变量】输入丢焦要松开，浏览器不决定伤害或推进战斗；默认不发声。
  * 【修改指南】手势改变前检查组合按键和指针取消，不往界面插入原始 HTML。 */
 import { draw, Cues } from "./paint.js";
-import { HeldDelivery } from "./held_delivery.js";
+import { HeldDelivery, reply } from "./held_delivery.js";
 import { performanceHud } from "./perf_hud.js";
 const el = (id) => document.getElementById(id);
 const canvas = el("arena"),
@@ -18,7 +18,7 @@ let room = null,
   epoch = 0,
   lastWalkX = 0, lastWalkZ = 0,
   lastCue = "",
-  pending = Promise.resolve();
+  pending = Promise.resolve(), activeControl = null, activeState = null;
 const perf = performanceHud(canvas, draw);
 const heldDelivery = new HeldDelivery();
 const arrows = {
@@ -42,28 +42,23 @@ const reasons = {
   authored_guard_break: "打断成功",
   down: "本轮教学结束"
 };
-async function reply(url, init) {
-  const response = await fetch(url, init);
-  const data = await response.json().catch((error) => {
-    throw Object.assign(error, { status: response.ok ? undefined : response.status });
-  });
-  if (!response.ok) {
-    const error = Error(data.error || "本机道场暂不可用");
-    error.status = response.status;
-    throw error;
-  }
-  return data;
-}
 function send(data) {
   const lesson = epoch;
   const job = () => {
     if (lesson !== epoch) {
       return { accepted: false };
     }
+    const request = new AbortController();
+    activeControl = request;
     return reply("control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
+      body: JSON.stringify(data),
+      signal: request.signal
+    }).finally(() => {
+      if (activeControl === request) {
+        activeControl = null;
+      }
     });
   };
   // Each caller reports its own error only if its lesson is still current.
@@ -167,8 +162,10 @@ async function poll() {
     return;
   }
   const version = epoch, stateRequestedAt = performance.now();
+  const request = new AbortController();
+  activeState = request;
   try {
-    const d = await reply("state");
+    const d = await reply("state", { signal: request.signal });
     if (version !== epoch) {
       return;
     }
@@ -196,6 +193,10 @@ async function poll() {
     }
   } catch (error) {
     reportCurrent(version, error);
+  } finally {
+    if (activeState === request) {
+      activeState = null;
+    }
   }
 }
 async function loop() {
@@ -256,6 +257,9 @@ function release() {
 }
 function resetRoom() {
   epoch++;
+  // A superseded request must not hold the new lesson behind its old network deadline.
+  activeControl?.abort();
+  activeState?.abort();
   perf.newLesson();
   heldDelivery.clear();
   buttonOwners.clear();

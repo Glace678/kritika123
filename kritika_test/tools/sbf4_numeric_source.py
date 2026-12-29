@@ -156,4 +156,5 @@ class UnresolvedSourceContract(ValueError):
     def __init__(self, review):
         self.issues = dict(sorted(review.items()))
         self.examples = review.examples
+        self.type_normalizations = dict(review.type_normalizations)
         super().__init__(f"numeric source needs native evidence: {self.issues}")

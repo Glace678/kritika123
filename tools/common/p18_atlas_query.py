@@ -17,6 +17,7 @@ def open_atlas(path):
         sqlite3.connect(Path(path).resolve(strict=True).as_uri() + "?mode=ro", uri=True)
     ) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         if db.execute("select value from info where key='format'").fetchone()[
             0
         ] != json.dumps(FMT):
@@ -25,20 +26,33 @@ def open_atlas(path):
 
 
 def inventory(db):
-    terms = {
-        "registry_entries": "select count(*) from registry",
-        "registry_village_refs": "select count(*) from registry where lower(resource) like '/database/village/%'",
-        "registry_stage_refs": "select count(*) from registry where lower(resource) like '/database/stage/%'",
-        "definitions": "select count(*) from stage",
-        "distinct_stage_ids": "select count(distinct label) from stage",
-        "registered_definitions": "select sum(registered) from stage",
-        "sectors": "select count(*) from sector",
-        "original_points": "select sum(json_array_length(pts)) from sector",
-        "source_positioned_gates": "select sum(json_array_length(doors)) from sector",
-        "declared_link_groups": "select count(*) from (select distinct stage,groupno from endpoint)",
-        "distinct_map_references": "select count(distinct mapref) from sector where mapref!=''",
-    }
-    result = {k: db.execute(q).fetchone()[0] for k, q in terms.items()}
+    sql = """
+        select registry.*, definitions.*, areas.sectors, areas.original_points,
+               areas.source_positioned_gates, links.declared_link_groups,
+               areas.distinct_map_references
+        from (
+            select count(*) registry_entries,
+                   count(case when lower(resource) like '/database/village/%' then 1 end) registry_village_refs,
+                   count(case when lower(resource) like '/database/stage/%' then 1 end) registry_stage_refs
+            from registry
+        ) registry
+        cross join (
+            select count(*) definitions, count(distinct label) distinct_stage_ids,
+                   sum(registered) registered_definitions
+            from stage
+        ) definitions
+        cross join (
+            select count(*) sectors, sum(json_array_length(pts)) original_points,
+                   sum(json_array_length(doors)) source_positioned_gates,
+                   count(distinct case when mapref!='' then mapref end) distinct_map_references
+            from sector
+        ) areas
+        cross join (
+            select count(*) declared_link_groups from (select distinct stage,groupno from endpoint)
+        ) links
+    """
+    query = db.execute(sql)
+    result = dict(zip((column[0] for column in query.description), query.fetchone(), strict=True))
     return {**result, "map_bodies": 0, "movement_changes": False}
 
 
@@ -57,14 +71,22 @@ def stage(db, sid):
     return {**dict(r), "sectors": [dict(x) for x in items]}
 
 
-def destinations(db, sec, door):
-    q = """select distinct e2.stagelabel,e2.sectorlabel,e2.doorlabel
+def destinations(db, sec, doors):
+    labels = {door[0] for door in doors}
+    if not labels:
+        return {}
+    q = """select distinct a.doorlabel,e2.stagelabel,e2.sectorlabel,e2.doorlabel
     from endpoint a join endpoint e2 on e2.stage=a.stage and e2.groupno=a.groupno
-    where a.stage=? and a.stagelabel=? and a.sectorlabel=? and a.doorlabel=?
+    where a.stage=? and a.stagelabel=? and a.sectorlabel=?
     and (e2.stagelabel != a.stagelabel or e2.sectorlabel != a.sectorlabel or e2.doorlabel != a.doorlabel)
-    order by e2.stagelabel,e2.sectorlabel,e2.doorlabel"""
-    rows = db.execute(q, (sec["stage"], sec["stage_label"], sec["label"], door))
-    return [target(db, sec, *r) for r in rows]
+    order by a.doorlabel,e2.stagelabel,e2.sectorlabel,e2.doorlabel"""
+    groups = {}
+    for door, stage_label, sector_label, gate in db.execute(
+        q, (sec["stage"], sec["stage_label"], sec["label"])
+    ):
+        if door in labels:
+            groups.setdefault(door, []).append(target(db, sec, stage_label, sector_label, gate))
+    return groups
 
 
 def target(db, src, sl, tl, dl):
@@ -90,12 +112,13 @@ def sector(db, sid):
     sec = dict(r)
     pts = json.loads(sec.pop("pts"))
     doors = json.loads(sec.pop("doors"))
+    links = destinations(db, sec, doors)
     return {
         **sec,
         "points": pts,
         "closed_in_source": bool(pts and pts[0] == pts[-1]),
         "gates": [
-            {"label": d, "point": [x, z], "destinations": destinations(db, sec, d)}
+            {"label": d, "point": [x, z], "destinations": links.get(d, [])}
             for d, x, z in doors
         ],
         "map_bodies": 0,

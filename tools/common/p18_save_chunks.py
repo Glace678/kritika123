@@ -36,33 +36,42 @@ def prepare(path):
     if path.is_symlink() or not path.parent.is_dir() or path.parent.is_symlink():
         raise ValueError("select an existing private directory and regular vault file")
     fresh = False
+    created = None
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        created = os.fstat(fd)
         os.close(fd)
         fresh = True
     except FileExistsError:
         if not path.is_file():
             raise ValueError("not an ordinary owner vault")
-    db = sqlite3.connect(path, timeout=3, isolation_level=None)
-    db.execute("PRAGMA trusted_schema=OFF")
-    db.execute("PRAGMA foreign_keys=ON")
-    db.execute("PRAGMA synchronous=FULL")
-    if fresh:
-        db.executescript(f"""BEGIN IMMEDIATE; PRAGMA application_id={APP}; PRAGMA user_version=1;
-          CREATE TABLE chunk(h TEXT PRIMARY KEY,raw_size INTEGER NOT NULL,packed BLOB NOT NULL) WITHOUT ROWID;
-          CREATE TABLE snapshot(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,utc TEXT NOT NULL,
-                sha256 TEXT NOT NULL,raw_size INTEGER NOT NULL);
-          CREATE INDEX recent ON snapshot(owner,id DESC);
-          CREATE TABLE part(snap INTEGER REFERENCES snapshot(id) ON DELETE CASCADE,pos INTEGER NOT NULL,
-             h TEXT NOT NULL REFERENCES chunk(h),PRIMARY KEY(snap,pos)) WITHOUT ROWID;
-          CREATE INDEX used ON part(h); COMMIT;""")
-    if (
-        db.execute("PRAGMA application_id").fetchone()[0] != APP
-        or db.execute("PRAGMA user_version").fetchone()[0] != 1
-    ):
-        db.close()
-        raise ValueError("selected file is not a Phase 18 private save vault")
-    return db
+    db = None
+    try:
+        db = sqlite3.connect(path, timeout=3, isolation_level=None)
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
+        if fresh:
+            db.executescript(f"""BEGIN IMMEDIATE; PRAGMA application_id={APP}; PRAGMA user_version=1;
+              CREATE TABLE chunk(h TEXT PRIMARY KEY,raw_size INTEGER NOT NULL,packed BLOB NOT NULL) WITHOUT ROWID;
+              CREATE TABLE snapshot(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,utc TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,raw_size INTEGER NOT NULL);
+              CREATE INDEX recent ON snapshot(owner,id DESC);
+              CREATE TABLE part(snap INTEGER REFERENCES snapshot(id) ON DELETE CASCADE,pos INTEGER NOT NULL,
+                 h TEXT NOT NULL REFERENCES chunk(h),PRIMARY KEY(snap,pos)) WITHOUT ROWID;
+              CREATE INDEX used ON part(h); COMMIT;""")
+        if (
+            db.execute("PRAGMA application_id").fetchone()[0] != APP
+            or db.execute("PRAGMA user_version").fetchone()[0] != 1
+        ):
+            raise ValueError("selected file is not a Phase 18 private save vault")
+        return db
+    except BaseException:
+        if db is not None:
+            db.close()
+        if fresh and path.exists() and os.path.samestat(created, path.stat(follow_symlinks=False)):
+            path.unlink()
+        raise
 
 
 @contextmanager
@@ -70,8 +79,11 @@ def transaction(db, write=False):
     db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     try:
         yield
-    except BaseException:
-        db.rollback()
+    except BaseException as failure:
+        try:
+            db.rollback()
+        except sqlite3.Error as rollback_failure:
+            failure.add_note(f"Save transaction rollback failed: {rollback_failure}")
         raise
     else:
         db.commit()
@@ -110,35 +122,29 @@ def pack(db, owner, lines):
     b3, zstd = libraries()
     codec = zstd.ZstdCompressor(level=6, threads=0, write_content_size=True)
     raw_size = sum(map(len, lines))
+    if not 0 < raw_size <= LIMIT:
+        raise ValueError("save size outside the supported range")
     sha = digest(lines)
     added = written = used = 0
     with transaction(db, True):
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        snap = db.execute(
+        cursor = db.execute(
             "INSERT INTO snapshot(owner,utc,sha256,raw_size) VALUES(?,?,?,?)",
             (owner, now, sha, raw_size),
-        ).lastrowid
+        )
+        if cursor.rowcount != 1:
+            raise sqlite3.IntegrityError("save snapshot was not stored")
+        snap = cursor.lastrowid
         for i, raw in enumerate(chunks(lines)):
             key = b3(raw).hexdigest()
-            prev = db.execute(
-                "SELECT raw_size,packed FROM chunk WHERE h=?", (key,)
-            ).fetchone()
-            if prev is None:
-                blob = codec.compress(raw)
-                db.execute("INSERT INTO chunk VALUES(?,?,?)", (key, len(raw), blob))
-                written += len(blob)
-                added += 1
-            elif not equal_chunk(prev, raw, zstd):
-                raise ValueError("existing immutable save chunk differs")
-            db.execute("INSERT INTO part VALUES(?,?,?)", (snap, i, key))
+            size = store_chunk(db, raw, key, codec, zstd)
+            written += size
+            added += bool(size)
+            insert = db.execute("INSERT INTO part VALUES(?,?,?)", (snap, i, key))
+            if insert.rowcount != 1:
+                raise sqlite3.IntegrityError("save snapshot part was not stored")
             used += 1
-        db.execute(
-            "DELETE FROM snapshot WHERE owner=? AND id NOT IN (SELECT id FROM snapshot WHERE owner=? ORDER BY id DESC LIMIT 30)",
-            (owner, owner),
-        )
-        db.execute(
-            "DELETE FROM chunk WHERE NOT EXISTS(SELECT 1 FROM part WHERE part.h=chunk.h)"
-        )
+        rotate_snapshots(db, owner)
     return dict(
         snapshot=snap,
         owner=owner,
@@ -149,6 +155,36 @@ def pack(db, owner, lines):
         chunks=used,
         scope="private character gameplay only; no cloud upload",
     )
+
+
+def store_chunk(db, raw, key, codec, zstd):
+    previous = db.execute("SELECT raw_size,packed FROM chunk WHERE h=?", (key,)).fetchone()
+    if previous is not None:
+        if not equal_chunk(previous, raw, zstd):
+            raise ValueError("existing immutable save chunk differs")
+        return 0
+    blob = codec.compress(raw)
+    insert = db.execute("INSERT INTO chunk VALUES(?,?,?)", (key, len(raw), blob))
+    if insert.rowcount != 1:
+        raise sqlite3.IntegrityError("immutable save chunk was not stored")
+    return len(blob)
+
+
+def rotate_snapshots(db, owner):
+    db.execute(
+        "DELETE FROM snapshot WHERE owner=? AND id NOT IN "
+        "(SELECT id FROM snapshot WHERE owner=? ORDER BY id DESC LIMIT 30)",
+        (owner, owner),
+    )
+    excess = db.execute(
+        "SELECT 1 FROM snapshot WHERE owner=? LIMIT 1 OFFSET 30", (owner,)
+    ).fetchone()
+    if excess is not None:
+        raise sqlite3.IntegrityError("save vault rotation exceeded 30 retained snapshots")
+    orphan = "NOT EXISTS(SELECT 1 FROM part WHERE part.h=chunk.h)"
+    db.execute("DELETE FROM chunk WHERE " + orphan)
+    if db.execute("SELECT 1 FROM chunk WHERE " + orphan + " LIMIT 1").fetchone():
+        raise sqlite3.IntegrityError("save vault retained an orphan chunk")
 
 
 def unpack(db, owner, snap):

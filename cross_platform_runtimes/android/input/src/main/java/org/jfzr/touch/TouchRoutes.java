@@ -22,22 +22,26 @@ public final class TouchRoutes {
     }
     this.windowMillis = windowMillis;
     for (int slot = 0; slot < actions.length; ++slot) {
-      int[] path = approvedPaths[slot];
-      if (path == null || path.length < 1 || path.length > 3) {
-        throw new IllegalArgumentException("path must contain one to three actions");
+      actions[slot] = validatedPath(approvedPaths[slot]);
+    }
+  }
+
+  private static int[] validatedPath(int[] source) {
+    if (source == null || source.length < 1 || source.length > 3) {
+      throw new IllegalArgumentException("path must contain one to three actions");
+    }
+    int[] path = source.clone();
+    for (int index = 0; index < path.length; index++) {
+      if (path[index] < 1) {
+        throw new IllegalArgumentException("expected a positive action id");
       }
-      actions[slot] = path.clone();
-      for (int i = 0; i < path.length; ++i) {
-        if (path[i] < 1) {
-          throw new IllegalArgumentException("expected a positive action id");
-        }
-        for (int j = 0; j < i; ++j) {
-          if (path[i] == path[j]) {
-            throw new IllegalArgumentException("cyclic action path");
-          }
+      for (int prior = 0; prior < index; prior++) {
+        if (path[index] == path[prior]) {
+          throw new IllegalArgumentException("cyclic action path");
         }
       }
     }
+    return path;
   }
 
   TouchRoutes fresh() {
@@ -62,7 +66,11 @@ public final class TouchRoutes {
     if (slot < 0 || slot >= actions.length || serial <= 0 || sequence[slot] != serial) {
       return false;
     }
-    if (time < issued[slot] || time - issued[slot] > windowMillis || time > Long.MAX_VALUE - windowMillis) {
+    if (time < issued[slot]) {
+      return false;
+    }
+    if (time - issued[slot] > windowMillis || time > Long.MAX_VALUE - windowMillis) {
+      sequence[slot] = 0;
       return false;
     }
     sequence[slot] = 0;

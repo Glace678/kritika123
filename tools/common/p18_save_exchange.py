@@ -26,17 +26,31 @@ def folder(p):
     return p
 
 
-def atomic(path, data):
+def match_existing(path, data, conflict):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(conflict)
+    if path.stat().st_size != len(data) or path.read_bytes() != data:
+        raise ValueError(conflict)
+    return False
+
+
+def publish_immutable(path, data, conflict):
+    if path.is_symlink() or path.exists():
+        return match_existing(path, data, conflict)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".p18-save-", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(name, path)
+        try:
+            # Atomic create, not replace. A concurrent equal object is not a new write by us.
+            os.link(name, path)
+        except FileExistsError:
+            return match_existing(path, data, conflict)
+        return True
     finally:
-        if os.path.exists(name):
-            os.unlink(name)
+        Path(name).unlink(missing_ok=True)
 
 
 def export(vault, owner, snap, target):
@@ -54,15 +68,7 @@ def export(vault, owner, snap, target):
         q = "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h WHERE p.snap=? ORDER BY p.pos"
         for pos, key, n, data in vault.execute(q, (snap,)):
             full = base / (key + ".zst")
-            if full.is_symlink():
-                raise ValueError("unexpected link in chunk directory")
-            if full.exists():
-                if full.stat().st_size != len(data) or full.read_bytes() != data:
-                    raise ValueError(
-                        "refusing to overwrite a different immutable object"
-                    )
-            else:
-                atomic(full, data)
+            if publish_immutable(full, data, "refusing to overwrite a different immutable object"):
                 written += len(data)
                 new_files.append(full.name)
             parts.append([key, n, hashlib.sha256(data).hexdigest(), len(data)])
@@ -77,10 +83,7 @@ def export(vault, owner, snap, target):
     data = canonical(manifest) + b"\n"
     name = "snapshot-" + str(snap) + "-" + sha[:16] + ".json"
     path = base / name
-    if path.is_symlink() or (path.exists() and path.read_bytes() != data):
-        raise ValueError("different existing generation manifest")
-    if not path.exists():
-        atomic(path, data)
+    publish_immutable(path, data, "different existing generation manifest")
     return dict(
         manifest=name,
         manifest_sha256=hashlib.sha256(data).hexdigest(),
@@ -112,33 +115,34 @@ def restore_exchange(vault, owner, path, expected):
     ):
         raise ValueError("unrecognized owner generation")
     b3, zstd = libraries()
+    decoder = zstd.ZstdDecompressor()
     raw = bytearray()
-    for key, n, sha, size in m["parts"]:
-        if (
-            not HEX.fullmatch(key)
-            or not HEX.fullmatch(sha)
-            or not 0 < n <= EXTRA_MAX
-            or not 0 < size <= EXTRA_MAX
-        ):
-            raise ValueError("invalid generation part metadata")
-        obj = path.parent / (key + ".zst")
-        if obj.is_symlink() or not obj.is_file() or obj.stat().st_size != size:
-            raise ValueError("missing immutable chunk")
-        data = obj.read_bytes()
-        if (
-            hashlib.sha256(data).hexdigest() != sha
-            or zstd.frame_content_size(data) != n
-        ):
-            raise ValueError("transported chunk SHA-256 or declared length differs")
-        out = zstd.ZstdDecompressor().decompress(
-            data, max_output_size=n, allow_extra_data=False
-        )
-        if len(out) != n or len(raw) + n > m["bytes"] or b3(out).hexdigest() != key:
-            raise ValueError("decompressed transport object mismatch")
-        raw.extend(out)
+    for part in m["parts"]:
+        raw.extend(read_part(path.parent, part, len(raw), m["bytes"], b3, zstd, decoder))
     if len(raw) != m["bytes"] or hashlib.sha256(raw).hexdigest() != m["sha256"]:
         raise ValueError("transported owner save does not match its manifest")
     doc = decode(bytes(raw).splitlines(keepends=True))
     if doc["owner"] != owner:
         raise ValueError("role in save body differs")
     return pack(vault, owner, encode(doc))
+
+
+def read_part(base, part, prior_size, total, b3, zstd, decoder):
+    key, n, sha, size = part
+    if (
+        not HEX.fullmatch(key)
+        or not HEX.fullmatch(sha)
+        or not 0 < n <= EXTRA_MAX
+        or not 0 < size <= EXTRA_MAX
+    ):
+        raise ValueError("invalid generation part metadata")
+    obj = base / (key + ".zst")
+    if obj.is_symlink() or not obj.is_file() or obj.stat().st_size != size:
+        raise ValueError("missing immutable chunk")
+    data = obj.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha or zstd.frame_content_size(data) != n:
+        raise ValueError("transported chunk SHA-256 or declared length differs")
+    out = decoder.decompress(data, max_output_size=n, allow_extra_data=False)
+    if len(out) != n or prior_size + n > total or b3(out).hexdigest() != key:
+        raise ValueError("decompressed transport object mismatch")
+    return out

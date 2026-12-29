@@ -96,14 +96,45 @@ def graph(meta):
     return routes, points, refs, files
 
 
+def source_gate(meta, current):
+    positions = set()
+    destinations = set()
+    stage, sector, gate = current
+    for _, row in stage_entries(meta):
+        if row["id"] == stage:
+            positions.update(
+                (x, z) for sec, label, x, z in row["gates"] if sec == sector and label == gate
+            )
+        for ends in row["links"]:
+            group = list(map(tuple, ends))
+            if current in group:
+                destinations.update(end for end in group if end != current)
+    return positions, destinations
+
+
+def destination_refs(meta, destinations):
+    ids = {stage for stage, _, _ in destinations}
+    sectors = {(stage, sector) for stage, sector, _ in destinations}
+    files, refs = {}, {}
+    for key, row in stage_entries(meta):
+        stage = row["id"]
+        if stage not in ids:
+            continue
+        files.setdefault(stage, set()).add(key)
+        for sector, path in row["sectors"]:
+            pair = stage, sector
+            if pair in sectors:
+                refs.setdefault(pair, set()).add(path)
+    return refs, files
+
+
 def reach(meta, stage, sector, gate):
-    routes, points, refs, files = graph(meta)
-    current = (stage, sector, gate)
-    loc = points.get(current, set())
+    loc, targets = source_gate(meta, (stage, sector, gate))
     if len(loc) != 1:
         raise ValueError("该门位置不存在或不唯一")
+    refs, files = destination_refs(meta, targets)
     result = []
-    for sid, sec, tid in sorted(routes.get(current, set())):
+    for sid, sec, tid in sorted(targets):
         paths = sorted(files.get(sid, set()))
         maps = sorted(refs.get((sid, sec), set()))
         result.append(

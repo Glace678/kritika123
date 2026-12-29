@@ -128,8 +128,40 @@ def rejected_bytes_do_not_change_after_worker_returns(root):
     assert "source_sha256" not in absent and "source_bytes" not in absent
 
 
+def native_change_hp_string_types(root):
+    source, target = root / "change-hp.xml", root / "change-hp.sbf"
+    entry = (b'<item type="pair"><key type="wstring" value="buffId"/>'
+             b'<value type="float" value="Fixture_Buff"/></item>')
+    header = (b'<allm version="(0,0)"><ChangeHpInfo type="array">'
+              b'<item type="Apple::Sdb::ChangeHpInfo"><StringParams type="associative_array">')
+    footer = b'</StringParams></item></ChangeHpInfo></allm>'
+    authored = header + entry + footer
+    source.write_bytes(authored)
+    cli(source, target)
+    expected = target.read_bytes()
+    source.write_bytes(authored.replace(b'<value type="float"', b'<value type="wstring"'))
+    cli(source, target)
+    assert target.read_bytes() == expected
+    for alternative in (
+        authored.replace(b'buffId', b'elementalAttributeType'),
+        authored.replace(b'StringParams', b'NumberParams'),
+        authored.replace(b'::ChangeHpInfo"', b'::Other"'),
+        authored.replace(b'(0,0)', b'(2,0)'),
+        header + entry.removeprefix(b'<item type="pair">').removesuffix(b'</item>') + footer,
+        authored.replace(b'Fixture_Buff', b'5.5.5'),
+    ):
+        source.write_bytes(alternative)
+        cli(source, target, success=False)
+        assert target.read_bytes() == expected and source.read_bytes() == alternative
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--native-change-hp"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            native_change_hp_string_types(Path(tmp))
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory() as tmp:
+        native_change_hp_string_types(Path(tmp))
         exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))

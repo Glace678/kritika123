@@ -48,6 +48,84 @@ def verify_cases():
         assert review == (Counter({expected: 1}) if expected else Counter()), (kind, text, review)
 
 
+def event_target(name, count, token, version="(0,0)"):
+    return (f'<allm version="{version}"><EventOptionInfo type="array">'
+            f'<item type="Apple::Sdb::EventOptionInfo"><Id type="wstring" value="{name}"/>'
+            '<Condition type="Apple::Sdb::EventOptionInfo::ConditionInfo">'
+            '<TargetCondition type="Apple::Sdb::EventOptionInfo::ConditionInfo::TargetConditionInfo">'
+            '<TargetType type="TargetType" value="ENEMY"/>'
+            f'<TargetCount type="int" value="{count}"/>'
+            '<DistanceCondition type="SortType" value="ASCENDING"/>'
+            f'<OnlyHitTarget type="bool" value="{token}"/>'
+            '</TargetCondition></Condition></item></EventOptionInfo></allm>').encode()
+
+
+def verify_native_event_target_values():
+    from sbf4_numeric_source import SourceReview
+    for owner, count, token in (("GoingWild", 100, "HIT"), ("EO_LG_FG_Lower_01", 1, "ture")):
+        raw = event_target(owner, count, token)
+        binary = compile_xml_bytes(raw)
+        assert binary == compile_xml_bytes(event_target(owner, count, "true"))
+        review = SourceReview()
+        verify_bytes(raw, binary, is_action=False, source_review=review)
+        assert not review and review.normalizations == {"native_event_option_only_hit_target_true": 1}
+    negative = (
+        event_target("EO_MYTH_FG_Lower_02", 1, "ture"),
+        event_target("GoingWild", 1, "HIT"),
+        event_target("GoingWild", 100, "ture"),
+        event_target("GoingWild", 100, "HIT", "(1,0)"),
+        event_target("GoingWild", 100, "HIT").replace(b'value="ASCENDING"', b'value="DESCENDING"'),
+        event_target("GoingWild", 100, "HIT").replace(b'<OnlyHitTarget', b'<OtherFlag'),
+        event_target("GoingWild", 100, "HIT").replace(b'<OnlyHitTarget', b'<OnlyHitTarget version="(0,0)"'),
+    )
+    for raw in negative:
+        review = SourceReview()
+        binary = compile_xml_bytes(raw)
+        verify_bytes(raw, binary, is_action=False, source_review=review)
+        assert review == {"implicit_boolean": 1} and not review.normalizations
+
+
+def event_duration(owner, value="", version="(0,0)"):
+    return (f'<allm version="{version}"><EventOptionInfo type="array">'
+            f'<item type="Apple::Sdb::EventOptionInfo"><Id type="wstring" value="{owner}"/>'
+            '<Condition type="Apple::Sdb::EventOptionInfo::ConditionInfo">'
+            '<InvokeCondition type="InvokeConditionType" value="USE_SKILL"/>'
+            '<AdditionalInvokeMatchingIds type="array">'
+            '<item type="wstring" value="JOJARYONG"/></AdditionalInvokeMatchingIds>'
+            f'<Duration type="float" value="{value}"/><OnceAvailableOnSector type="bool" value="false"/>'
+            '<Probability type="float" value="1"/>'
+            '<TargetCondition type="Apple::Sdb::EventOptionInfo::ConditionInfo::TargetConditionInfo">'
+            '<TargetType type="TargetType" value="SELF"/><TargetCount type="int" value="1"/>'
+            '<DistanceCondition type="SortType" value="ASCENDING"/><OnlyHitTarget type="bool" value="true"/>'
+            '</TargetCondition><Conditions type="array"/></Condition></item></EventOptionInfo></allm>').encode()
+
+
+def verify_native_event_duration_values():
+    from sbf4_numeric_source import SourceReview
+    raw = event_duration("AL_CO_HI_01")
+    binary = compile_xml_bytes(raw)
+    assert binary == compile_xml_bytes(event_duration("AL_CO_HI_01", "0"))
+    proof = SourceReview()
+    verify_bytes(raw, binary, is_action=False, source_review=proof)
+    assert not proof and proof.normalizations == {"native_event_option_duration_zero": 1}
+    negative = (
+        event_duration("AL_CO_HI_05"),
+        event_duration("AL_CO_HI_01", version="(1,0)"),
+        raw.replace(b"JOJARYONG", b"OtherSkill"),
+        raw.replace(b'value="USE_SKILL"', b'value="HIT"'),
+        raw.replace(b'value="SELF"', b'value="ENEMY"'),
+        raw.replace(
+            b'<OnceAvailableOnSector type="bool" value="false"',
+            b'<OnceAvailableOnSector type="bool" value="true"',
+        ),
+        raw.replace(b'<Probability type="float" value="1"', b'<Probability type="float" value="0.5"'),
+    )
+    for sample in negative:
+        proof = SourceReview()
+        verify_bytes(sample, compile_xml_bytes(sample), is_action=False, source_review=proof)
+        assert proof == {"implicit_empty_number": 1} and not proof.normalizations
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -97,6 +175,8 @@ def verify_atomic():
 
 if __name__ == "__main__":
     verify_cases()
+    verify_native_event_target_values()
+    verify_native_event_duration_values()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")

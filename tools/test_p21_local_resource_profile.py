@@ -6,6 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 import json
+import hashlib
+import zipfile
+import sqlite3
 import os
 import shutil
 import subprocess
@@ -13,7 +16,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from common import p18_files
+from common import p18_files, p18_language, p18_shaders
 import xml.etree.ElementTree as ET
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "kritika_test/start-local-game.ps1"
@@ -165,6 +168,27 @@ class LocalResourceProfileTest(unittest.TestCase):
         self.assertEqual((self.root / "systemconfig.xml").read_bytes(), SOURCE)
 
 
+class CorruptedLanguageSink:
+    def __init__(self, stream, path, opener):
+        self.stream = stream
+        self.path = path
+        self.opener = opener
+
+    def __enter__(self):
+        return self.stream
+
+    def __exit__(self, *failure):
+        self.close()
+
+    def write(self, data):
+        return self.stream.write(data)
+
+    def close(self):
+        self.stream.close()
+        with self.opener(self.path, "wb") as target:
+            target.write(b"wrong actual extracted bytes")
+
+
 class ResourceInstallTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -198,6 +222,124 @@ class ResourceInstallTest(unittest.TestCase):
         self.assertEqual(p18_files.rollback(self.root, receipt["backup"])["mode"], "preview")
         p18_files.rollback(self.root, receipt["backup"], apply=True)
         self.verify(b"original", b"original", "restored")
+
+    def test_wrong_staged_bytes_never_replace_selection(self):
+        original_copy = p18_files.copy_planned
+
+        def corrupt_selected(source, output, expected):
+            original_copy(source, output, expected)
+            if source == self.sources[self.names[1]]:
+                output.seek(0)
+                output.write(b"wrong actual staged bytes")
+                output.truncate()
+                output.flush()
+                os.fsync(output.fileno())
+
+        with patch.object(p18_files, "copy_planned", corrupt_selected):
+            with self.assertRaises(OSError):
+                self.install()
+        self.verify(b"original", b"original", "restored")
+
+    def test_language_member_checks_written_bytes(self):
+        content = b"synthetic approved font bytes"
+        member = "FontConfig_en-US.txt"
+        archive_path = self.work / "synthetic-language.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr(member, content)
+        expected = {"name": member, "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        good = self.work / "approved.txt"
+        with zipfile.ZipFile(archive_path) as archive:
+            self.assertEqual(p18_language.pack_entry(archive, expected, good), content)
+        self.assertEqual(good.read_bytes(), content)
+
+        target = self.work / "corrupt.txt"
+        opener = Path.open
+
+        def selected_open(path, *args, **kwargs):
+            output = opener(path, *args, **kwargs)
+            if path == target and args == ("xb",):
+                return CorruptedLanguageSink(output, path, opener)
+            return output
+
+        with patch.object(Path, "open", selected_open), zipfile.ZipFile(archive_path) as archive:
+            with self.assertRaisesRegex(ValueError, "staged language member checksum mismatch"):
+                p18_language.pack_entry(archive, expected, target)
+        self.assertEqual(target.read_bytes(), b"wrong actual extracted bytes")
+
+    def test_approved_package_bytes_remain_bound(self):
+        package = self.work / "shader-package"
+        asset = package / "shaders/cel.dxil"
+        asset.parent.mkdir(parents=True)
+        asset.write_bytes(b"synthetic approved asset")
+        row = {"path": "shaders/cel.dxil", "bytes": asset.stat().st_size,
+               "sha256": p18_files.digest(asset)}
+        manifest = package / p18_shaders.INDEX
+        manifest.write_text(json.dumps({"format": "KRITIKA-P18-ASSETS-1",
+                                        "kind": "authored-shader-outputs", "files": [row]}), "utf-8")
+        expected = p18_files.digest(manifest)
+        target = self.root / "kritika_test/p18_assets/shaders/cel.dxil"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"previous local asset")
+        original = p18_shaders.validated_assets
+
+        def changed(package, metadata):
+            valid = original(package, metadata)
+            asset.write_bytes(b"wrong package bytes")
+            return valid
+
+        with patch.object(p18_shaders, "validated_assets", changed):
+            with self.assertRaisesRegex(ValueError, "approved resource bytes changed"):
+                p18_shaders.install_package(self.root, package, expected, self.backups, True)
+        self.assertEqual(target.read_bytes(), b"previous local asset")
+        asset.write_bytes(b"synthetic approved asset")
+        result = p18_shaders.install_package(self.root, package, expected, self.backups, True)
+        self.assertEqual(target.read_bytes(), b"synthetic approved asset")
+        p18_files.rollback(self.root, result["backup"], True)
+        self.assertEqual(target.read_bytes(), b"previous local asset")
+
+    def language_package(self):
+        locale = "en-us"
+        workspace = self.work / "language-fixture"
+        workspace.mkdir()
+        font = workspace / "FontConfig_en-us.txt"
+        font.write_bytes(b'[FontConfig "en-us"]\ntr "fixture" = "approved"\n')
+        items = workspace / "ItemName_en-us"
+        with sqlite3.connect(items) as db:
+            db.execute("CREATE TABLE names(id TEXT, name TEXT)")
+        db.close()
+        package = self.work / "language.zip"
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.write(font, font.name)
+            archive.write(items, items.name)
+        entry = lambda path: {"name": path.name, "bytes": path.stat().st_size,
+                              "sha256": p18_files.digest(path)}
+        return package, {locale: {"archive": entry(package), "font": entry(font), "items": entry(items)}}
+
+    def test_approved_language_bytes_remain_bound(self):
+        package, catalog = self.language_package()
+        selection = self.root / "kritika_test/PatchConfig.ini"
+        selection.write_bytes(b"[Language]\nCurrent=zh-hans\n")
+        before = selection.read_bytes()
+        item_target = self.root / "kritika_test/ItemName_en-us"
+        item_before = item_target.read_bytes()
+        original = p18_language.validate
+
+        def changed(package, locale, folder):
+            valid = original(package, locale, folder)
+            (folder / catalog[locale]["font"]["name"]).write_bytes(b"wrong extracted font")
+            return valid
+
+        with patch.object(p18_language, "manifest", return_value=catalog):
+            with patch.object(p18_language, "validate", changed):
+                with self.assertRaisesRegex(ValueError, "approved resource bytes changed"):
+                    p18_language.switch(self.root, package, "en-us", self.backups, True)
+            self.assertEqual(selection.read_bytes(), before)
+            self.assertEqual(item_target.read_bytes(), item_before)
+            result = p18_language.switch(self.root, package, "en-us", self.backups, True)
+        self.assertIn(b"Current=en-us", selection.read_bytes())
+        p18_files.rollback(self.root, result["backup"], True)
+        self.assertEqual(selection.read_bytes(), before)
+        self.assertEqual(item_target.read_bytes(), item_before)
 
     def change_after_plan(self, file):
         create_backup = p18_files.new_backup

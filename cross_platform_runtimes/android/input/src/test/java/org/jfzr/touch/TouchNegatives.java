@@ -137,11 +137,61 @@ final class TouchNegatives {
     }
   }
 
+  private void expiredAcknowledgement() {
+    TouchRoutes paths = TouchOracle.paths();
+    paths.request(0, 101, 1000);
+    check(!paths.accept(0, 101, 1501), "expired receipt accepted");
+    check(!paths.accept(0, 101, 1200), "expired receipt revived by older timestamp");
+    check(paths.phase(0, 1200) == 0, "expired receipt advanced chain");
+    paths.request(0, 102, 1600);
+    check(paths.accept(0, 102, 1601) && paths.action(0, 1601) == 11, "fresh receipt not accepted");
+    check(!paths.accept(0, 102, 1602), "duplicate receipt advanced chain");
+    checks += 5;
+  }
+
+  private void backwardFreshGesture() {
+    control.cancel();
+    input.length = 0;
+    input.time = 1000;
+    input.down(26, layout.x(CORE), layout.y(CORE));
+    check(control.dispatch(input) && control.poll(out), "ordinary first press");
+    input.time = 1020;
+    input.lift(26);
+    check(control.dispatch(input), "ordinary release");
+    input.finish();
+    input.time = 1019;
+    input.down(26, layout.x(CORE), layout.y(CORE));
+    reject();
+    input.length = 0;
+    input.time = 1030;
+    input.down(26, layout.x(CORE), layout.y(CORE));
+    check(control.dispatch(input) && control.poll(out), "fresh gesture after clear");
+    control.cancel();
+    input.length = 0;
+    checks += 3;
+  }
+
+  public static void main(String[] args) {
+    TouchProjection field = new TouchProjection(
+        TouchProjection.grid(2, 2, 1., new float[4]), 0., 0., 1.);
+    TouchNegatives fixture = new TouchNegatives(field);
+    if (args.length == 1 && args[0].equals("expiry")) {
+      fixture.expiredAcknowledgement();
+    } else if (args.length == 1 && args[0].equals("backward")) {
+      fixture.backwardFreshGesture();
+    } else {
+      fixture.run();
+    }
+    System.out.println("Owned touch chronology checks: " + fixture.checks);
+  }
+
   int run() {
     malformed();
     collision();
     capacity();
     borders();
+    expiredAcknowledgement();
+    backwardFreshGesture();
     return checks;
   }
 }

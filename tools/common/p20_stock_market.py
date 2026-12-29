@@ -9,15 +9,21 @@ import json
 import os
 from collections import Counter
 from dataclasses import dataclass
-from math import ceil, isfinite
+from math import ceil, fsum, isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
-from .p20_trade_coverage import book_coverage, coverage, observe_book, write_books, write_prices
+from .p20_trade_coverage import (
+    book_coverage, coverage, observe_book, verify_ledger_evidence,
+    verify_persisted_ledger, write_books, write_prices)
 
 FLOWS = ("quest", "clear", "resale", "purchase", "repair", "enhance", "salvage")
 ACTOR_HEADER = ("day", "actor", "opening", *FLOWS, "net_market", "closing", "material_units")
+DAILY_HEADER = (
+    "day", "opening", *FLOWS, "closing", "cpi", "trades", "carry",
+    "volume_1", "volume_2", "volume_3", "material_units",
+)
 
 
 @dataclass
@@ -167,13 +173,17 @@ def check_weapon(weapon):
     for name in ("equip_price", "repair_rate", "upgrade_fee"):
         check_amount(weapon[name], name)
     check_units(weapon["salvage_fee"], "salvage_fee", 0)
+    chances = []
     for recipe in weapon["recipes"]:
         chance = recipe["probability"]
         check_amount(chance, "probability")
         if chance > 1:
             raise ValueError("probability 不能大于 1")
+        chances.append(chance)
         for _, low, high in recipe["outputs"]:
             check_range(low, high, "material_units")
+    if fsum(chances) != 1.0:
+        raise ValueError("probability 必须构成完整的原配方概率质量")
 
 
 def check_market_inputs(cfg):
@@ -189,6 +199,8 @@ def check_market_inputs(cfg):
 
 def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None):
     check_market_inputs(cfg)
+    if days not in (365, 730):
+        raise ValueError("市场账本期限须为 365 或 730 天")
     if actors not in (AGENTS, 500):
         raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
     wallets = [INITIAL + 1000 * (i % 4) for i in range(actors)]
@@ -264,21 +276,7 @@ def write_rows(directory, cfg, days, actors):
         rows = run_market(cfg, days, output, observed, actors, record)
     with (directory / "daily.csv").open("x", newline="", encoding="utf-8") as writer:
         daily = csv.writer(writer)
-        daily.writerow(
-            (
-                "day",
-                "opening",
-                *FLOWS,
-                "closing",
-                "cpi",
-                "trades",
-                "carry",
-                "volume_1",
-                "volume_2",
-                "volume_3",
-                "material_units",
-            )
-        )
+        daily.writerow(DAILY_HEADER)
         daily.writerows(rows)
     write_prices(directory / "prices.csv", observed)
     write_books(directory / "order_books.csv", books)
@@ -301,7 +299,8 @@ def publish_ledger(staged, target):
         raise
 
 
-def ledger_report(raw, rows, observed, actors, books):
+def ledger_report(raw, rows, observed, actors, books, anchors, expected_days):
+    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors, expected_days)
     first_books = [row for row in books if row.day <= 365]
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
@@ -324,7 +323,10 @@ def command_run(args):
         staged = Path(tmp) / "ledger"
         staged.mkdir()
         rows, observed, books = write_rows(staged, cfg, args.days, actors)
-        result = ledger_report(raw, rows, observed, actors, books)
+        anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
+        result = ledger_report(raw, rows, observed, actors, books, anchors, args.days)
+        starting = [INITIAL + 1000 * (actor % 4) for actor in range(actors)]
+        verify_persisted_ledger(staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER)
         publish_ledger(staged, args.output)
     return result
 

@@ -7,13 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from hashlib import sha256
 import sqlite3
 import tempfile
 
 from zenith_portal_provenance import check_audit, describe_mesh, find_records, index_records
-from zenith_portal_provenance import path_boundary, xml_index
+from zenith_portal_provenance import path_boundary, xml_index, pending, direction_reports
 from zenith_preload_schedule import token
 from zenith_preload_sdb import stage_hash
 
@@ -62,6 +63,34 @@ class DiagnosticTests(unittest.TestCase):
         for markup in ("", '<DefaultMesh type="array">unknown</DefaultMesh>',
                        '<DefaultMesh type="array"><item type="resource" value="x.meshinfo"/></DefaultMesh>'):
             self.assertEqual(describe_mesh(document(markup)), "unproven_default_mesh")
+
+    def test_pending_routes_preserve_order_and_single_mesh_snapshot(self):
+        model = self.root / "model.xml"
+        original = (b'<allm><ModelInfo><SkeletonFilename type="resource" value="X.bone"/>'
+                    b'<DefaultMesh type="array"/></ModelInfo></allm>')
+        modified = original.replace(
+            b'<DefaultMesh type="array"/>', b'<DefaultMesh type="array">unknown</DefaultMesh>'
+        )
+        model.write_bytes(original)
+        door = SimpleNamespace(target="B", gate="Gate", arrival="Spawn")
+        book = SimpleNamespace(routes={"Map": {"A": [door], "B": []}},
+                               requirements={("Map", "B"): SimpleNamespace(unbound=1, causes=(("mesh", 1),))},
+                               unbound_models={("Map", "B"): ["model"]})
+        graph = {"Map": {"sectors": {"B": {"absent_initial": {}}}}}
+        tally, rows, places, tokens = pending(book, graph)
+        self.assertEqual((dict(tally), rows, dict(places), tokens),
+                         ({"mesh": 1}, [("Map", "A", door, (("mesh", 1),))], {}, set()))
+        actors = SimpleNamespace(files={"model": model})
+        def mutate(raw):
+            answer = describe_mesh(raw)
+            model.write_bytes(modified)
+            return answer
+        with patch("zenith_portal_provenance.describe_mesh", side_effect=mutate):
+            report = direction_reports(book, rows, actors, graph, ())
+        self.assertEqual(report[0]["evidence"], [{
+            "source": "declared_empty_default_mesh", "model": "model", "sha256": sha256(original).hexdigest()
+        }])
+        self.assertEqual(model.read_bytes(), modified)
 
     def test_nearby_names_and_unparsed_xml_never_grant_exact_definition(self):
         path = self.root / "fixture.xml"

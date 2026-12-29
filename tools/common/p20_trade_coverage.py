@@ -5,13 +5,17 @@
 
 import csv
 from collections import Counter
+from math import isfinite
 from typing import NamedTuple
+
+
+PRICE_HEADER = ("day", "price_1", "price_2", "price_3", "volume_1", "volume_2", "volume_3")
 
 
 def write_prices(path, observations):
     with path.open("x", newline="", encoding="utf-8") as output:
         table = csv.writer(output)
-        table.writerow(("day", "price_1", "price_2", "price_3", "volume_1", "volume_2", "volume_3"))
+        table.writerow(PRICE_HEADER)
         table.writerows(observations)
 
 
@@ -73,6 +77,52 @@ def observe_book(day, good, catalog, sells, buys, wallets):
                 min(buyers, default=0), max(buyers, default=0), affordable, ask, bid, state)
 
 
+def verify_ledger_evidence(rows, observed, books, weights, anchors, expected_days):
+    """Before publication, the three observed tables must describe the same complete ledger."""
+    days, width = len(rows), len(weights)
+    if days != expected_days or len(observed) != days or len(books) != days * width:
+        raise ValueError("经济账本缺少完整的日线、价格或订单簿")
+    previous, base = anchors, None
+    for day, (daily, obs) in enumerate(zip(rows, observed, strict=True), 1):
+        prices = obs[1:1 + width]
+        volumes = obs[1 + width:]
+        check_daily_evidence(day, daily, obs, prices, volumes, width, previous)
+        cost = sum(w * p for w, p in zip(weights, prices, strict=True))
+        if base is None:
+            base = cost
+        if daily[10] != 100 * cost / base:
+            raise ValueError("经济账本 CPI 与同日实际价格不一致")
+        start = (day - 1) * width
+        check_book_evidence(day, books[start:start + width], volumes, anchors)
+        previous = prices
+
+
+def check_daily_evidence(day, daily, obs, prices, volumes, width, previous):
+    if daily[0] != day or obs[0] != day or len(prices) != width or len(volumes) != width:
+        raise ValueError("经济账本日线顺序或品类数不一致")
+    if any(not isfinite(price) or price <= 0 for price in prices):
+        raise ValueError("经济账本出现无效成交价格")
+    if any(type(volume) is not int or volume < 0 for volume in volumes):
+        raise ValueError("经济账本出现无效成交量")
+    if tuple(daily[13:13 + width]) != tuple(volumes):
+        raise ValueError("经济账本同日分品类成交量不一致")
+    if daily[11] != sum(volumes) or daily[12] != sum(not n for n in volumes):
+        raise ValueError("经济账本成交总数或沿用价数量不一致")
+    for price, volume, prior in zip(prices, volumes, previous, strict=True):
+        if not volume and price != prior:
+            raise ValueError("无成交品类不得改变上一次参考价格")
+
+
+def check_book_evidence(day, books, volumes, anchors):
+    for commodity, (book, volume, anchor) in enumerate(zip(books, volumes, anchors, strict=True), 1):
+        if book.day != day or book.commodity != commodity or book.catalog_unit_gold != anchor:
+            raise ValueError("经济账本订单簿的日期、品类或原报价不一致")
+        if (book.outcome == "crossed") != bool(volume):
+            raise ValueError("订单簿双边成交状态与实际成交量不一致")
+        if volume > min(book.sellers, book.positive_bids):
+            raise ValueError("实际成交量超过订单簿可用订单数")
+
+
 def write_books(path, books):
     with path.open("x", newline="", encoding="utf-8") as output:
         writer = csv.writer(output)
@@ -95,3 +145,67 @@ def book_coverage(books):
             days_any_wallet_could_meet_ask=sum(row.buyers_affording_lowest_ask > 0 for row in rows),
         ))
     return result
+
+def csv_cells(values):
+    return ["" if value is None else str(value) for value in values]
+
+
+def verify_written_rows(path, header, expected):
+    with path.open("r", newline="", encoding="utf-8") as stream:
+        reader = csv.reader(stream)
+        if next(reader, None) != list(header):
+            raise ValueError(f"实际 {path.name} 列名错误")
+        for row, wanted in zip(reader, expected, strict=True):
+            if row != csv_cells(wanted):
+                raise ValueError(f"实际 {path.name} 与已核对的日账本不一致")
+
+
+def actor_values(reader, day, actor, previous, material):
+    row = next(reader, None)
+    if row is None or len(row) != 13:
+        raise ValueError("实际角色 CSV 记录遗漏或字段数量错误")
+    values = tuple(map(int, row))
+    if csv_cells(values) != row or values[:2] != (day, actor):
+        raise ValueError("实际角色 CSV 日期、角色或整数格式错误")
+    _, _, opening, quest, clear, resale, buy, repair, enhance, salvage, net, closing, units = values
+    if min(opening, quest, clear, resale, buy, repair, enhance, salvage, closing, units) < 0:
+        raise ValueError("实际角色 CSV 余额、金额或材料为负")
+    if opening != previous or units < material:
+        raise ValueError("实际角色 CSV 昨日余额或累计材料未衔接")
+    if opening + quest + clear + resale - buy - repair - enhance - salvage + net != closing:
+        raise ValueError("实际角色 CSV 不满足收支恒等式")
+    return values
+
+
+def verify_written_actors(path, header, daily_rows, starting_wallets):
+    wallets = list(starting_wallets)
+    materials = [0] * len(wallets)
+    with path.open("r", newline="", encoding="utf-8") as stream:
+        reader = csv.reader(stream)
+        if next(reader, None) != list(header):
+            raise ValueError("实际角色 CSV 列名错误")
+        for daily in daily_rows:
+            verify_actor_day(reader, daily, wallets, materials)
+        if next(reader, None) is not None:
+            raise ValueError("实际角色 CSV 含额外记录")
+
+
+def verify_actor_day(reader, daily, wallets, materials):
+    sums = [0] * 9
+    net_market = 0
+    for actor, opening in enumerate(wallets):
+        value = actor_values(reader, daily[0], actor, opening, materials[actor])
+        net_market += value[10]
+        wallets[actor], materials[actor] = value[11:]
+        for index, amount in enumerate((*value[2:10], value[11])):
+            sums[index] += amount
+    if net_market != 0 or tuple(sums) != tuple(daily[1:10]) or sum(materials) != daily[-1]:
+        raise ValueError("实际角色 CSV 的每日汇总与已核对日账本不一致")
+
+
+def verify_persisted_ledger(directory, daily_rows, observations, books, starting_wallets,
+                            actor_header, daily_header):
+    verify_written_rows(directory / "daily.csv", daily_header, daily_rows)
+    verify_written_rows(directory / "prices.csv", PRICE_HEADER, observations)
+    verify_written_rows(directory / "order_books.csv", Book._fields, books)
+    verify_written_actors(directory / "actors.csv", actor_header, daily_rows, starting_wallets)

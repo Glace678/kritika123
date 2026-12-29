@@ -3,6 +3,7 @@
 【线程模型与不变量】流式校验并暂存单个语言；先备份，最后改语言选择；不改 World、登录或保护设置。
 【安全修改指南】只读列明的两个明文 ZIP 成员，保留 BOM 与换行，不在此执行包内脚本。
 """
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -71,21 +72,19 @@ def pack_entry(archive, expected, target=None):
 def read_member(archive, item, expected, target):
     digest = hashlib.sha256()
     first, length = b"", 0
-    output = target.open("xb") if target is not None else None
-    try:
-        with archive.open(item) as source:
-            while block := source.read(262144):
-                if not first:
-                    first = block[:128]
-                digest.update(block)
-                length += len(block)
-                if output:
-                    output.write(block)
-    finally:
-        if output:
-            output.close()
+    sink = target.open("xb") if target is not None else nullcontext()
+    with sink as output, archive.open(item) as source:
+        while block := source.read(262144):
+            if not first:
+                first = block[:128]
+            digest.update(block)
+            length += len(block)
+            if output:
+                output.write(block)
     if length != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
         raise ValueError("language member checksum mismatch: " + expected["name"])
+    if target is not None and p18_files.regular(target) != expected["sha256"]:
+        raise ValueError("staged language member checksum mismatch: " + expected["name"])
     return first
 
 
@@ -120,10 +119,16 @@ def switch(game_root, zip_path, locale, backups, apply=False):
         proof = validate(zip_path, locale, folder)
         current = patch.read_bytes()
         proposed = folder / "PatchConfig.ini"
-        proposed.write_bytes(set_language(current, locale))
-        sources = {FONT_DIR + row["font"]["name"]: folder / row["font"]["name"],
-                   "kritika_test/" + row["items"]["name"]: folder / row["items"]["name"],
-                   PATCH: proposed}
-        result = p18_files.install(root, backups, sources, apply, expected={PATCH: hashlib.sha256(current).hexdigest()})
+        selection = set_language(current, locale)
+        proposed.write_bytes(selection)
+        font = FONT_DIR + row["font"]["name"]
+        items = "kritika_test/" + row["items"]["name"]
+        sources = {font: folder / row["font"]["name"],
+                   items: folder / row["items"]["name"], PATCH: proposed}
+        approved = {font: row["font"]["sha256"], items: row["items"]["sha256"],
+                    PATCH: hashlib.sha256(selection).hexdigest()}
+        result = p18_files.install(root, backups, sources, apply,
+                                   expected={PATCH: hashlib.sha256(current).hexdigest()},
+                                   expected_sources=approved)
     result.update(proof)
     return result

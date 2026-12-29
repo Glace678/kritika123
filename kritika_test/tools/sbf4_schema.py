@@ -12,7 +12,10 @@ import re
 import xml.etree.ElementTree as ET
 from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
 from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
-from sbf4_source_types import native_text_normalization, native_text_step, restore_declared_peers
+from sbf4_source_types import (
+    native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
+    restore_native_string_maps, restore_native_event_values,
+)
 from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
 
 SBF4_MAGIC = 0x000FE126
@@ -266,9 +269,12 @@ def source_document(raw: bytes, normalized=None) -> ET.Element:
     return root
 
 
-def parse_xml(raw: bytes, normalized=None) -> ET.Element:
+def parse_xml(raw: bytes, normalized=None, type_normalizations=None, numeric_normalizations=None) -> ET.Element:
     root = source_document(raw, normalized)
     restore_declared_peers(root, UNTYPED_LEAF_MAP)
+    restore_authored_type_aliases(root, type_normalizations)
+    restore_native_string_maps(root, type_normalizations)
+    restore_native_event_values(root, numeric_normalizations)
     return root
 
 

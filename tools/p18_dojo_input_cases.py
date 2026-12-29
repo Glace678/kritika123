@@ -304,6 +304,99 @@ def held_delivery_recovery(page, origin):
         page.unroute(endpoint, lose_once)
 
 
+def stalled_held_delivery(page, origin):
+    """Keep one actual release in-flight until the browser's request budget expires."""
+    endpoint = origin + "/zenith/sparring/control"
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator("#arena").focus()
+    room_after_ticks(page, origin)
+    stalled, attempts = [], []
+
+    def hold_once(route):
+        kind = held_test_action(route.request.post_data_json)
+        if kind == "guard_off":
+            attempts.append(monotonic())
+            if not stalled:
+                stalled.append(route)
+                return
+        route.continue_()
+
+    page.route(endpoint, hold_once)
+    try:
+        page.keyboard.down("g")
+        page.locator('#arena[data-player-guard="true"]').wait_for()
+        page.keyboard.up("g")
+        deadline = monotonic() + 6.5
+        while monotonic() < deadline:
+            page.wait_for_timeout(60)
+            state = page.request.get(origin + "/zenith/sparring/state")
+            assert state.ok
+            if len(attempts) == 2 and not state.json()["room"]["player_guard"]:
+                break
+        recovered = len(attempts) == 2 and not state.json()["room"]["player_guard"]
+        canceled = bool(stalled and stalled[0].request.failure)
+        ordinary_interval = len(attempts) == 2 and 3.9 <= attempts[1] - attempts[0] <= 6.5
+        return dict(stalled_release_recovered=recovered, stalled_request_canceled=canceled,
+                    stalled_request_budget_observed=ordinary_interval)
+    finally:
+        if stalled and not stalled[0].request.failure:
+            stalled[0].abort("failed")
+        page.unroute(endpoint, hold_once)
+
+
+def superseded_stalled_control(page, origin):
+    """A held release from the old lesson must not queue a new lesson until its deadline."""
+    endpoint = origin + "/zenith/sparring/control"
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator('#arena[data-level="10"]').wait_for()
+    page.locator("#arena").focus()
+    stalled, attempts = [], []
+
+    def hold_old_release(route):
+        kind = held_test_action(route.request.post_data_json)
+        if kind == "guard_off":
+            attempts.append(monotonic())
+            if not stalled:
+                stalled.append(route)
+                return
+        route.continue_()
+
+    page.route(endpoint, hold_old_release)
+    try:
+        page.keyboard.down("g")
+        page.locator('#arena[data-player-guard="true"]').wait_for()
+        page.keyboard.up("g")
+        limit = monotonic() + 1.5
+        while not stalled and monotonic() < limit:
+            page.wait_for_timeout(35)
+        assert stalled, "old release was not in flight"
+        page.locator("#level").select_option("40")
+        start = monotonic()
+        page.locator("#begin").click()
+        state = wait_for_fresh_lesson(page, origin, start)
+        ready = state["level"] == 40
+        return dict(superseded_request_canceled=bool(stalled[0].request.failure),
+                    fresh_lesson_prompt=ready, old_release_not_replayed=len(attempts) == 1,
+                    fresh_lesson_idle=ready and not state["player_guard"])
+    finally:
+        if stalled and not stalled[0].request.failure:
+            stalled[0].abort("failed")
+        page.unroute(endpoint, hold_old_release)
+
+
+def wait_for_fresh_lesson(page, origin, start):
+    while True:
+        page.wait_for_timeout(35)
+        response = page.request.get(origin + "/zenith/sparring/state")
+        assert response.ok
+        state = response.json()["room"]
+        if state["level"] == 40 or monotonic() - start >= 2.5:
+            return state
+
+
 def newer_guard_after_lost_release(page, origin, rejected, attempts):
     before = attempts["guard_off"]
     rejected.discard("guard_off")

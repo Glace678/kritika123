@@ -186,5 +186,84 @@ class DeviceEdges(TestCase):
             translate(struct.pack("=IIiBB6x", UP, 3, 1, 0, 1), 1)
 
 
+class ArenaCaptionCases(TestCase):
+    def test_scene_note_changes_without_health_or_score_change(self):
+        from types import SimpleNamespace
+        from zenith_pad_window import ArenaView
+
+        titles = []
+        view = ArenaView.__new__(ArenaView)
+        view.window = SimpleNamespace(handle=1, focused=lambda: True, focus_lost=False)
+        view.api = SimpleNamespace(
+            SDL_SetWindowTitle=lambda handle, title: titles.append(title.decode("utf-8")),
+            SDL_RenderPresent=lambda renderer: None,
+        )
+        view.renderer = 2
+        view.label = None
+        view.style = ()
+        view.ground_cue = False
+        view.ghost_guide = ()
+        view.frame_data = None
+        view.bot = None
+        view.strike_caption = ""
+        for method in ("clear", "floor", "draw_ghost_guide", "color", "line", "box", "damage_labels"):
+            setattr(view, method, lambda *args: None)
+        view.locate = lambda *args: None
+        view.draw_bot_warning = lambda *args: False
+        snapshot = {"actors": [{"fields": {"hp": 8000}}, {"fields": {"hp": 9000}}],
+                    "counts": {"scores": (1, 2)}, "tick": 1}
+        view.paint(snapshot, None)
+        first = titles[-1]
+        view.paint(snapshot, None)
+        self.assertEqual(len(titles), 1)
+        view.paint(snapshot, {"sceneWire": []})
+        self.assertEqual(len(titles), 2, "stale arena title after wire visibility changed")
+        self.assertEqual(titles[-1], first + " | Authored x-ray wire")
+        view.ground_cue = True
+        view.paint(snapshot, {})
+        self.assertEqual(titles[-1], first + " | Authored floor: warning time only")
+        view.ground_cue = False
+        view.paint(snapshot, None)
+        self.assertEqual(titles[-1], first)
+        view.paint(snapshot, None)
+        self.assertEqual(len(titles), 4)
+
+
+    def test_visual_focus_loss_precedes_delayed_window_flags(self):
+        from types import SimpleNamespace
+        from zenith_pad_window import ArenaView
+
+        view = ArenaView.__new__(ArenaView)
+        view.window = SimpleNamespace(handle=1, focused=lambda: True, focus_lost=True, closed=False)
+        observations, warnings, titles = [], [], []
+        view.mount = None
+        view.frame_data = SimpleNamespace(take=lambda snapshot, focused: observations.append(focused))
+        view.bot = SimpleNamespace(pending=object())
+        view.warning_bounds = None
+        view.ground_cue = False
+        view.box = lambda *args: warnings.append(args)
+        view.strike_caption = ""
+        view.style = ()
+        view.label = None
+        view.api = SimpleNamespace(SDL_SetWindowTitle=lambda handle, title: titles.append(title.decode("utf-8")))
+        snapshot = {"tick": 2}
+        self.assertFalse(view.observe_display_state(snapshot), "reported lost focus as visible display")
+        self.assertFalse(view.draw_bot_warning(snapshot, None))
+        self.assertEqual((observations, warnings), ([False], []))
+        view.update_caption((100, 200), (0, 0), None, "")
+        self.assertTrue(titles[-1].endswith(" | Focus to play"))
+        view.window.focus_lost = False
+        self.assertTrue(view.observe_display_state(snapshot))
+        self.assertTrue(view.draw_bot_warning(snapshot, None))
+        self.assertEqual((observations, len(warnings)), ([False, True], 3))
+        view.update_caption((100, 200), (0, 0), None, "")
+        self.assertFalse(titles[-1].endswith(" | Focus to play"))
+        view.pending_present = (snapshot, None)
+        view.window.closed = True
+        view.paint = lambda *args: self.fail("closed window painted queued frame")
+        view.flush()
+        self.assertIsNone(view.pending_present)
+
+
 if __name__ == "__main__":
     main()

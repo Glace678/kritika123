@@ -232,5 +232,67 @@ def main():
     print(json.dumps(out))
 
 
+def superseded_owner_report(page, origin):
+    endpoint = origin + "/zenith/sparring/owner-perf"
+    page.locator("#level").select_option("10")
+    page.locator("#mode").select_option("stock-observe")
+    page.locator("#begin").click()
+    page.locator('#arena[data-level="10"]').wait_for()
+    command = page.locator("#perf-command")
+    command.fill("/perf report")
+    def submit():
+        page.locator("#perf-form").evaluate("(form) => form.requestSubmit()")
+    with page.expect_response(endpoint) as first:
+        submit()
+    assert first.value.ok
+    page.wait_for_function("document.querySelector('#perf-json').textContent.length > 0")
+    prior = page.locator("#perf-json").text_content()
+    page.locator("#level").select_option("40")
+    page.evaluate("""() => {
+      const native = window.fetch;
+      window.ownerReports = { requests: [], restore: () => { window.fetch = native; } };
+      window.fetch = (url, options) => {
+        if (String(url) === 'owner-perf') ownerReports.requests.push({signal: options.signal, at: performance.now()});
+        return native(url, options);
+      };
+    }""")
+    held = []
+    def hold(route):
+        if not held:
+            held.append(route)
+        else:
+            route.continue_()
+    page.route(endpoint, hold)
+    try:
+        submit()
+        limit = monotonic() + 0.4
+        while not held and monotonic() < limit:
+            page.wait_for_timeout(10)
+        assert held, "old owner report did not reach the ordinary local request"
+        witness = page.evaluate("""() => {
+          const old = ownerReports.requests[0], valid = performance.now() - old.at < 500;
+          document.querySelector('#begin').click();
+          return { valid, canceled: old.signal.aborted };
+        }""")
+        assert witness["valid"], "owner report timeout reached before ordinary switch witness"
+        page.locator('#arena[data-level="40"]').wait_for()
+        frozen = page.locator("#perf-json").text_content() == prior
+        with page.expect_response(endpoint) as current:
+            submit()
+        assert current.value.ok
+        expected = current.value.json()
+        page.wait_for_function("""expected => {
+          const content = document.querySelector('#perf-json').textContent;
+          return JSON.stringify(JSON.parse(content).authoritative_owner) === JSON.stringify(expected);
+        }""", arg=expected)
+        return dict(old_owner_report_canceled=witness["canceled"], previous_export_preserved=frozen,
+                    fresh_owner_report_matches=True)
+    finally:
+        if held and not held[0].request.failure:
+            held[0].abort("failed")
+        page.unroute(endpoint, hold)
+        page.evaluate("ownerReports.restore(); delete window.ownerReports")
+
+
 if __name__ == "__main__":
     main()

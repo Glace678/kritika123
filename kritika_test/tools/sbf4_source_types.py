@@ -58,6 +58,245 @@ def native_text_normalization(child, scope):
     return None
 
 
+# These original versionless owning paths contain an explicit type token under a misspelled
+# XML attribute. The 6 + 2 repeated int declarations and the two stated types are not
+# inferred from values, and must never seed the separate omitted-type peer inference.
+AUTHORED_TYPE_ALIASES = (
+    (
+        (("AutoHuntingInfo", "Apple::Sdb::AutoHuntingInfo"), ("StepInfos", "array"),
+         ("item", "Apple::Sdb::AutoHuntingInfo::StepInfo")),
+        "Level", "Type", "int", "authored_type_case",
+    ),
+    (
+        (("ChannelPropertyInfo", "Apple::Sdb::ChannelPropertyInfo"), ("Properties", "array"),
+         ("item", "Apple::Sdb::ChannelPropertyInfo::ChannelProperty")),
+        "EnterLevel", "Type", "int", "authored_type_case",
+    ),
+    (
+        (("EventInfos", "array"), ("item", "Apple::Sdb::EventInfo"), ("Effects", "array"),
+         ("item", ""), ("EventIntrusionInfos", ""),
+         ("item", "Apple::Sdb::EventEffectInfo::EventIntrusionInfo")),
+        "EventIntrusionGroupProbability", "tpye", "double", "authored_type_spelling",
+    ),
+    (
+        (("MileageInfo", "Apple::Sdb::MileageInfo"),),
+        "EnableMileageSystemForReturnee", "tyepe", "bool", "authored_type_spelling",
+    ),
+)
+
+
+def owners_at(root, path):
+    owners = [root]
+    for tag, kind in path:
+        matches = []
+        for parent in owners:
+            matches.extend(
+                child for child in parent
+                if child.tag == tag and child.get("type", "") == kind and not child.get("version")
+            )
+        owners = matches
+        if not owners:
+            break
+    return owners
+
+
+def normalize_authored_alias(child, alias, kind):
+    authored = child.get(alias)
+    if authored is None or len(child) or child.get("value") is None:
+        return False
+    declared = child.get("type")
+    if declared is not None and declared != authored:
+        raise ValueError("Conflicting explicitly authored source type " + child.tag)
+    if authored != kind:
+        return False
+    allowed = {alias, "value"} if declared is None else {alias, "type", "value"}
+    if set(child.attrib) != allowed:
+        return False
+    child.set("type", child.attrib.pop(alias))
+    return True
+
+
+# Original StatusDeltaInfo version (0,0): all 587 misplaced float declarations have
+# exact counted UTF-16 keys and literal strings in 164 complete native maps. Keys
+# are 1..13 and the value is that same key followed by "_". Other values stay strict.
+STATUS_STRING_KEYS = frozenset(str(i) for i in range(1, 14))
+STATUS_STRING_PAIRS = (
+    ("StatusDeltaInfo", "array"), ("item", "Apple::Sdb::StatusDeltaInfo"),
+    ("StringParams", "associative_array"), ("item", "pair"),
+)
+
+
+# 81 original ChangeHpInfo maps contain exact counted UTF-16 buffId/npcId values.
+# The two owners whose native map is empty (and the flattened pair) are not evidence
+# for more fields or different hierarchy. Never infer a general float-to-string rule.
+CHANGE_HP_STRING_PAIRS = (
+    ("ChangeHpInfo", "array"), ("item", "Apple::Sdb::ChangeHpInfo"),
+    ("StringParams", "associative_array"), ("item", "pair"),
+)
+CHANGE_HP_STRING_KEYS = frozenset(("buffId", "npcId"))
+CHANGE_HP_SYMBOL = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def restore_native_string_maps(root, counts):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    rules = (
+        (STATUS_STRING_PAIRS, restore_status_string_pair, "native_status_delta_string_param_utf16"),
+        (CHANGE_HP_STRING_PAIRS, restore_change_hp_string_pair, "native_change_hp_string_param_utf16"),
+    )
+    for path, restore, receipt in rules:
+        total = sum(restore(pair) for pair in owners_at(root, path))
+        if total and counts is not None:
+            counts[receipt] += total
+
+
+def misdeclared_string_pair(pair):
+    if len(pair) != 2 or pair.attrib != {"type": "pair"}:
+        return None
+    key, value = pair
+    token, literal = key.get("value", ""), value.get("value", "")
+    if key.tag != "key" or key.attrib != {"type": "wstring", "value": token} or len(key):
+        return None
+    if value.tag != "value" or len(value) or value.attrib != {"type": "float", "value": literal}:
+        return None
+    return key, value
+
+
+def restore_status_string_pair(pair):
+    fields = misdeclared_string_pair(pair)
+    if fields is None:
+        return False
+    key, value = fields
+    token = key.get("value")
+    if token not in STATUS_STRING_KEYS or value.get("value") != token + "_":
+        return False
+    value.set("type", "wstring")
+    return True
+
+
+def restore_change_hp_string_pair(pair):
+    fields = misdeclared_string_pair(pair)
+    if fields is None:
+        return False
+    key, value = fields
+    if key.get("value") not in CHANGE_HP_STRING_KEYS or not CHANGE_HP_SYMBOL.fullmatch(value.get("value")):
+        return False
+    value.set("type", "wstring")
+    return True
+
+
+# Direct original EventOptionInfoList native proof: 12 explicit controls distinguish one
+# bool byte after counted ENEMY / integer count / counted ASCENDING, followed by UNDEFINED.
+# These two exact owners both store 1. No general rule for typos, HIT, or absent booleans.
+NATIVE_EVENT_BOOL = {
+    "GoingWild": ("100", "HIT"),
+    "EO_LG_FG_Lower_01": ("1", "ture"),
+}
+# The native value for precisely these BlueSpring owner conditions is +0. Ten unique
+# native records align counted JOJARYONG, float Duration and original TargetCondition;
+# 31 explicit controls distinguish 15 authored durations including +0.
+NATIVE_EVENT_ZERO_DURATION = frozenset((
+    "AL_CO_HI_01", "AL_CO_HI_02", "AL_CO_HI_03", "AL_CO_HI_04",
+    "AL_CO_RA_01", "AL_CO_RA_02", "AL_CO_RA_03",
+    "AL_CO_LG_01", "AL_CO_LG_02", "AL_CO_MY_01",
+))
+EVENT_OPTION_OWNERS = (("EventOptionInfo", "array"), ("item", "Apple::Sdb::EventOptionInfo"))
+EVENT_OPTION_TARGET = (
+    ("Condition", "Apple::Sdb::EventOptionInfo::ConditionInfo"),
+    ("TargetCondition", "Apple::Sdb::EventOptionInfo::ConditionInfo::TargetConditionInfo"),
+)
+
+
+def exact_event_target(owner, count, token):
+    conditions = owners_at(owner, EVENT_OPTION_TARGET)
+    if len(conditions) != 1:
+        return None
+    target = conditions[0]
+    expected = (
+        ("TargetType", "TargetType", "ENEMY"),
+        ("TargetCount", "int", count),
+        ("DistanceCondition", "SortType", "ASCENDING"),
+        ("OnlyHitTarget", "bool", token),
+    )
+    return target[-1] if exact_event_leaves(target, expected) else None
+
+
+def exact_event_leaves(children, expected):
+    actual = tuple((child.tag, child.get("type"), child.get("value")) for child in children)
+    return actual == expected and all(
+        not len(child) and set(child.attrib) == {"type", "value"} for child in children
+    )
+
+
+def exact_event_zero_duration(owner):
+    conditions = owners_at(owner, EVENT_OPTION_TARGET[:1])
+    if len(conditions) != 1:
+        return None
+    condition = conditions[0]
+    tags = ("InvokeCondition", "AdditionalInvokeMatchingIds", "Duration", "OnceAvailableOnSector",
+            "Probability", "TargetCondition", "Conditions")
+    if tuple(c.tag for c in condition) != tags:
+        return None
+    invoke, matches, duration, once, probability, target, extra = condition
+    leaves = (
+        ("InvokeCondition", "InvokeConditionType", "USE_SKILL"),
+        ("Duration", "float", ""),
+        ("OnceAvailableOnSector", "bool", "false"),
+        ("Probability", "float", "1"),
+    )
+    if not exact_event_leaves((invoke, duration, once, probability), leaves):
+        return None
+    if matches.attrib != {"type": "array"} or not exact_event_leaves(matches, (("item", "wstring", "JOJARYONG"),)):
+        return None
+    expected = (("TargetType", "TargetType", "SELF"), ("TargetCount", "int", "1"),
+                ("DistanceCondition", "SortType", "ASCENDING"), ("OnlyHitTarget", "bool", "true"))
+    if target.attrib != {"type": EVENT_OPTION_TARGET[1][1]} or not exact_event_leaves(target, expected):
+        return None
+    return duration if extra.attrib == {"type": "array"} and not len(extra) else None
+
+
+def restore_native_event_values(root, counts):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    named = defaultdict(list)
+    for owner in owners_at(root, EVENT_OPTION_OWNERS):
+        ids = owner.findall("Id")
+        if len(ids) == 1:
+            name = ids[0].get("value")
+            if name in NATIVE_EVENT_BOOL or name in NATIVE_EVENT_ZERO_DURATION:
+                named[name].append(owner)
+    for name, owners in named.items():
+        if len(owners) != 1:
+            continue
+        owner = owners[0]
+        ident = owner.find("Id")
+        if len(ident) or ident.attrib != {"type": "wstring", "value": name}:
+            continue
+        if name in NATIVE_EVENT_BOOL:
+            node = exact_event_target(owner, *NATIVE_EVENT_BOOL[name])
+            value, receipt = "true", "native_event_option_only_hit_target_true"
+        else:
+            node = exact_event_zero_duration(owner)
+            value, receipt = "0", "native_event_option_duration_zero"
+        if node is not None:
+            node.set("value", value)
+            if counts is not None:
+                counts[receipt] += 1
+
+
+def restore_authored_type_aliases(root, counts=None):
+    if root.tag != "allm" or root.get("type", "") or root.get("version") != "(0,0)":
+        return
+    for path, field, alias, kind, receipt in AUTHORED_TYPE_ALIASES:
+        count = sum(normalize_owner_aliases(owner, field, alias, kind) for owner in owners_at(root, path))
+        if count and counts is not None:
+            counts[receipt] += count
+
+
+def normalize_owner_aliases(owner, field, alias, kind):
+    return sum(1 for child in owner if child.tag == field and normalize_authored_alias(child, alias, kind))
+
+
 def enclosing_catalog(folder):
     for boundary in (folder, *folder.parents):
         if boundary.name.casefold() == "database" and boundary.parent.name.casefold() == "common":

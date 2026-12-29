@@ -302,8 +302,11 @@ def compile_job(paths, *, catalog=None):
     try:
         return compile_input(raw, dst, is_action, identity)
     except UnresolvedSourceContract as error:
-        return {**identity, "status": "failed", "reason": str(error), "source_contract": error.issues,
-                "source_field_examples": error.examples}
+        result = {**identity, "status": "failed", "reason": str(error), "source_contract": error.issues,
+                  "source_field_examples": error.examples}
+        if error.type_normalizations:
+            result["source_type_normalizations"] = error.type_normalizations
+        return result
     except InvalidSourceField as error:
         return {**identity, "status": "failed", "reason": str(error), "source_field_location": error.location()}
     except ET.ParseError as error:

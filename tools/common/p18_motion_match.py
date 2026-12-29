@@ -48,13 +48,18 @@ class Index:
         )
         floor = np.array([0.035] * 6 + [0.08] * 6 + [0.15] * 6, dtype="f4")
         self.scale = np.maximum(self.features.std(axis=0), floor).astype("f4")
+        if self.features.shape != (total, 18):
+            raise ValueError("motion rows must match the source frame count")
+        packed = np.ctypeslib.as_array(rows)
+        packed["values"] = self.features
         self.keys = []
+        start = 0
         for tag, clip in enumerate(clips, 1):
+            stop = start + len(clip.frames)
+            packed["clip"][start:stop] = tag
+            packed["frame"][start:stop] = clip.frames
             self.keys.extend((tag, int(frame)) for frame in clip.frames)
-        for r, v, (c, f) in zip(rows, self.features, self.keys, strict=True):
-            r.values[:] = v
-            r.clip = c
-            r.frame = f
+            start = stop
         self.index = lib.p18_mm_create(rows, total, self.scale.ctypes.data_as(FP))
         if not self.index:
             raise ValueError(
