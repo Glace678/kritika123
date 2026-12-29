@@ -1,15 +1,16 @@
 # 【模块职责】保留已由原始 SkillList 静态记录独立证明的狭义技能索敌距离数值。
-# 【上下游】编译与独立回读的原始瞬时 XML 树；只补已验证的五个原始完整文件。
+# 【上下游】编译与独立回读的原始瞬时 XML 树；只补已验证的六个原始完整文件。
 # 【不变量】完整原始 SHA-256 锁定每个 owner；不可将 (0.0.0) 当作合法一般向量词法。
 # 【修改指南】新增文件必须逐一匹配原生技能/职业、邻接枚举/脚本/角度和同职业两种已声明距离。
 from hashlib import sha256
 
 
-# 157 exact original float2 fields, each native 0000000000000000. The counted
-# CENTER_POINT / DEFAULT markers, original script and angle bytes locate the range;
-# same-owner-class explicit varying distances independently corroborate the layout.
-# Unresolved original files F_Lolita and MagicGunner are deliberately not eligible.
+# 199 exact original float2 fields, each native 0000000000000000. Counted
+# markers, original script and angle locate most fields. Ataraxia uses the
+# exact action/prerequisite prefix and two-flag gap controlled by 294 rows.
+# Same-owner typed distances corroborate both layouts. MagicGunner is unresolved.
 PROVEN_DISTANCE_RANGES = {
+    "7474339a61c400bb3198572423117f715e4b2483016b87c9676bbdfd496cea24": ('F_Lolita', 42),
     "735a8c8b2d55550fed1373e88c4e211556758e3032503297b7c2e475282cd2a0": ('F_SCYTHE', 26),
     "60e24ee6ca12debc9f2b931e1dbdf25d752aa4a3c7799ace621f3292fc711093": ('F_Warrior', 27),
     "58629ebd4283add3f28068f881b8469fda1680071d7c33c4c1c8606f8b14b1cd": ('Monk', 26),
