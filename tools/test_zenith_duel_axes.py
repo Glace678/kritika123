@@ -5,6 +5,7 @@
 
 import ctypes as ct
 import os
+from math import cos, sin, tau
 from pathlib import Path
 import unittest
 
@@ -12,6 +13,7 @@ from zenith_duel_axes import world_xyz
 from zenith_physics_camera import Control, DuelCamera
 from zenith_physics_duel import configure, replay
 from zenith_physics_hud import DuelHud
+from zenith_pad_projection import edges, visible_edges
 from zenith_position_timeline import RemotePresentation
 
 ORIGIN = [5., 2., 9.]
@@ -141,6 +143,31 @@ class DUL1BoundaryTests(unittest.TestCase):
             self.assertEqual(submit(hud, tick, 9990 - tick), submit(clean, tick, 9990 - tick))
         with self.assertRaisesRegex(RuntimeError, "label correction outside saved timeline"):
             submit(hud, 2, 9998)
+
+    def test_relative_warning_rim_keeps_native_frame_order(self):
+        _, _, states, _ = run(self.native, FRAMES, {})
+        camera = DuelCamera(self.native, dict(origin=ORIGIN, aspect=16 / 9), None, 1)
+        self.addCleanup(camera.close)
+        camera.submit(1, states[1])
+        frame = camera.result()["frames"][0]
+        self.assertEqual(frame["status"], 1)
+        center = camera.locate(states[1]["actors"][1])
+        radius, half = .05, .08
+        rings = []
+        for height in (center[1] - half, center[1] + half):
+            ring = [(center[0] + radius * cos(n * tau / 32), height,
+                     center[2] + radius * sin(n * tau / 32)) for n in range(32)]
+            rings.append(ring)
+        expected = []
+        for ring in rings:
+            expected.extend(zip(ring, ring[1:] + ring[:1], strict=True))
+        expected += [(rings[0][i], rings[1][i]) for i in (0, 8, 16, 24)]
+        self.assertEqual(edges(center, (radius, half)), expected)
+        result = visible_edges(camera, frame, states[1], (radius, half), (800, 450))
+        self.assertEqual(len(result), 68)
+        self.assertTrue(all(0 <= x <= 800 and 0 <= y <= 450
+                            for segment in result for x, y in segment))
+        self.assertEqual(visible_edges(camera, frame, states[1], (200., 200.), (800, 450)), ())
 
     def test_interpolation_uses_world_velocity_and_slope(self):
         presentation = RemotePresentation(timing(), GROUND, COUNT)
