@@ -79,7 +79,9 @@ function checkHostPolicy() {
   const nodes = { "tier-select": select, "host-output": output, "policy-label": label };
   const context = { window: host, document: { getElementById: id => nodes[id] }, CustomEvent };
   let frameCap = null;
-  host.addEventListener("p18-frame-cap", e => { frameCap = e.detail; });
+  host.addEventListener("p18-frame-cap", e => {
+    frameCap = e.detail;
+  });
   for (const name of ["tier-data.js", "host.js"]) {
     runInNewContext(readFileSync(new URL(name, base), "utf8"), context);
   }
@@ -107,7 +109,9 @@ function checkHostPolicy() {
     for (const { facts, manual, want } of controls) {
       const got = planned(facts, manual ?? "");
       for (const key of ["id", "backend", "render_cap_hz", "owned_motion_cache_kib"]) {
-        assert.equal(got[key], want[key], `portable/Python policy mismatch: ${key} ${JSON.stringify(facts)} ${manual}`);
+        assert.equal(
+          got[key], want[key], `portable/Python policy mismatch: ${key} ${JSON.stringify(facts)} ${manual}`
+        );
       }
     }
     console.log(`host policy: ${controls.length} same-source Python XML controls match exactly`);

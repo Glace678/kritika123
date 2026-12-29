@@ -420,14 +420,21 @@ def restore_commit_fault(base):
         else:
             raise AssertionError("failed deferred role restore commit was accepted")
         assert not game.in_transaction, "deferred commit left the selected-role restore transaction open"
-        assert game.execute("SELECT id,gold FROM game_character ORDER BY id").fetchall() == [(9,20),(10,20)]
-        assert vault.execute("SELECT sha256 FROM snapshot WHERE owner=9 ORDER BY id DESC LIMIT 1").fetchone() == (current["sha256"],)
+        assert game.execute("SELECT id,gold FROM game_character ORDER BY id").fetchall() == [(9, 20), (10, 20)]
+        assert (
+            vault.execute(
+                "SELECT sha256 FROM snapshot WHERE owner=9 ORDER BY id DESC LIMIT 1"
+            ).fetchone() == (current["sha256"],)
+        )
         game.execute("INSERT INTO owned_gold VALUES(10)")
         receipt = restore(game, vault, 9, first["snapshot"], current["sha256"], True)
         assert receipt["write"] and receipt["snapshot_sha256"] == first["sha256"]
-        assert game.execute("SELECT id,gold FROM game_character ORDER BY id").fetchall() == [(9,10),(10,20)]
+        assert game.execute("SELECT id,gold FROM game_character ORDER BY id").fetchall() == [(9, 10), (10, 20)]
         assert game.execute("PRAGMA foreign_key_check").fetchall() == []
-    print("SAVE_COMMIT_RESTORE: true deferred commit failed, selected role rolled back, safety point and retry valid")
+    print(
+        "SAVE_COMMIT_RESTORE: true deferred commit failed, "
+        "selected role rolled back, safety point and retry valid"
+    )
 
 
 def source_alias_boundary(base, operation):
@@ -471,7 +478,10 @@ def source_alias_boundary(base, operation):
                            "verify", "--snapshot", str(receipt["snapshot"])])
     assert args.run(args)["sha256"] == receipt["sha256"]
     assert hashlib.sha256(game.read_bytes()).hexdigest() == before
-    print(f"SAVE_SOURCE_ALIAS {operation}: no missing database created; existing untouched; distinct normal CLI readback")
+    print(
+        f"SAVE_SOURCE_ALIAS {operation}: no missing database created; "
+        "existing untouched; distinct normal CLI readback"
+    )
 
 
 def main(a):

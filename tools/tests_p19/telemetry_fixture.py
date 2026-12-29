@@ -256,7 +256,10 @@ def static_npc_snapshot(folder):
         result = request.run(request)
         assert result["regular"]["rows"] == result["regular"]["distinct_ids"] == 2
         assert result["registry"] == {"NpcList": 1, "NamedNpcList": 0, "ActionList": 1}
-        print("STATIC_NPC_SNAPSHOT: old checkpoint one row; active committed WAL refused; stopped snapshot two rows")
+        print(
+            "STATIC_NPC_SNAPSHOT: old checkpoint one row; "
+            "active committed WAL refused; stopped snapshot two rows"
+        )
 
 
 def main():

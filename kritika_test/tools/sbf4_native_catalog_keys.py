@@ -95,3 +95,32 @@ def visibility_fields(row):
     if conditions.tag != "ConditionElements" or conditions.attrib != {"value": "array"}:
         raise ValueError("Proven fixed NPC visibility array token changed")
     return show, conditions
+
+
+# The native six counted floor records contain exactly the six authored f32
+# SuccessRate words. Reward IDs differ by region; do not replace them.
+BUILDING_EVENT_SOURCE = "11a02e7483e80aef20d3fb9651ffce614df2d24d40dd29ae23a0214c4b157a63"
+
+
+def restore_native_building_event_rates(root, raw, counts=None):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    owner = root.find("BuildingEventInfo")
+    if owner is None or sha256(raw).hexdigest() != BUILDING_EVENT_SOURCE:
+        return
+    floors = owner.find("FloorInfos")
+    if owner.get("type") != "Apple::Sdb::BuildingEventInfo" or floors is None or len(floors) != 6:
+        raise ValueError("Proven building event floor map changed")
+    values = ("1.0f", "0.9f", "0.8f", "0.7f", "0.6f", "0.5f")
+    for number, (floor, value) in enumerate(zip(floors, values, strict=True), 1):
+        if floor.get("type") != "Apple::Sdb::BuildingEventInfo::FloorInfo":
+            raise ValueError("Proven building event floor class changed")
+        identity = floor.find("Floor")
+        rate = floor.find("SuccessRate")
+        if identity is None or identity.attrib != {"type": "int", "value": str(number)}:
+            raise ValueError("Proven building event floor identity changed")
+        if rate is None or len(rate) or rate.attrib != {"type": "int", "value": value}:
+            raise ValueError("Proven building event source rate changed")
+        rate.set("type", "float")
+    if counts is not None:
+        counts["native_building_event_floor_success_rate_f32"] += len(floors)
