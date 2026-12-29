@@ -208,20 +208,19 @@ def snapshot_assets(root, backup, restore, rows, manifest):
     if backup.exists():
         if checked(backup, "manifest.json").read_bytes() != manifest:
             raise ValueError("different backup")
-    else:
-        if restore:
-            raise ValueError("missing original backup")
-        with tempfile.TemporaryDirectory(dir=backup.parent) as t:
-            stage = Path(t) / "snapshot"
-            stage.mkdir()
-            for r in rows:
-                p = checked(root, r["path"])
-                raw = p.read_bytes()
-                if digest(raw) != r["before"]:
-                    raise ValueError("original drift: " + r["path"])
-                atomic_write(checked(stage, "Resource/" + r["path"]), raw)
-            atomic_write(stage / "manifest.json", manifest)
-            stage.rename(backup)
+        return
+    if restore:
+        raise ValueError("missing original backup")
+    with tempfile.TemporaryDirectory(dir=backup.parent) as folder:
+        stage = Path(folder) / "snapshot"
+        stage.mkdir()
+        for row in rows:
+            raw = checked(root, row["path"]).read_bytes()
+            if digest(raw) != row["before"]:
+                raise ValueError("original drift: " + row["path"])
+            atomic_write(checked(stage, "Resource/" + row["path"]), raw)
+        atomic_write(stage / "manifest.json", manifest)
+        stage.rename(backup)
 
 
 def asset_switch_plan(root, pack, backup, rows, restore):
