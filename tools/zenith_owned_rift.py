@@ -59,12 +59,14 @@ def palette():
         exits = mask.bit_count()
         flat = tuple(port(mask, direction, width, floor) for direction in range(4))
         yield Tile("chamber", flat, max(1, 5 - exits))
-        if exits == 2:
-            for direction in range(4):
-                if flat[direction] is not None and flat[opposite(direction)] is not None:
-                    ramp = list(flat)
-                    ramp[direction] = (width, 1 - floor)
-                    yield Tile("ramp", tuple(ramp), 1)
+        if exits != 2:
+            continue
+        for direction in range(4):
+            if flat[direction] is None or flat[opposite(direction)] is None:
+                continue
+            ramp = list(flat)
+            ramp[direction] = (width, 1 - floor)
+            yield Tile("ramp", tuple(ramp), 1)
 
 
 def extend_path(route, rng):
@@ -192,10 +194,11 @@ def collapse(domains, roles, entry, rng, left):
     for tile in ordered(domains[cell], rng):
         trial = domains.copy()
         trial[cell] = [tile]
-        if propagate(trial, incoming(cell)):
-            found = collapse(trial, roles, entry, rng, left)
-            if found is not None:
-                return found
+        if not propagate(trial, incoming(cell)):
+            continue
+        found = collapse(trial, roles, entry, rng, left)
+        if found is not None:
+            return found
     return None
 
 
