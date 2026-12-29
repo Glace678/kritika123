@@ -117,17 +117,18 @@ class Store:
         data = self.blob(name)
         magic, n, crc, pin = ENVELOPE.unpack_from(data)
         source = self.meta["files"][name]
+        source_sha = source["sha256"]
         if (
             magic != b"P18Z"
             or not 0 < n <= MAX
             or n != source["bytes"]
-            or pin.hex() != source["sha256"]
+            or pin.hex() != source_sha
         ):
             raise ValueError("Stage 信封头部与清单不匹配")
-        wrapped = data[ENVELOPE.size :]
+        wrapped = memoryview(data)[ENVELOPE.size :]
         if zs.frame_content_size(wrapped) != n:
             raise ValueError("压缩帧原长与已登记 XML 不一致")
         out = self.decoder.decompress(wrapped, max_output_size=n)
-        if len(out) != n or sha(out) != pin.hex() or crc32c(out) != crc:
+        if len(out) != n or sha(out) != source_sha or crc32c(out) != crc:
             raise ValueError("Stage 原始 XML 字节校验不一致")
         return out
