@@ -250,22 +250,26 @@ def tab_scope(lines):
                 cells=[], edges=[], removed=[])
 
 
+def append_tab_row(data, fields):
+    kind, *values = fields
+    if kind == "cell":
+        identity, height = pair(values)
+        data["cells"].append(dict(id=int(identity), floorMm=int(height)))
+    elif kind == "edge":
+        source, target = pair(values)
+        data["edges"].append([int(source), int(target)])
+    elif kind == "removed" and len(values) == 1:
+        data["removed"].append(token(values[0]))
+    else:
+        raise ValueError("unknown navigation row")
+
+
 def decode_tabs(raw):
     lines = [line.split("\t") for line in raw.decode("ascii").splitlines()]
     require(len(lines) <= 5 * MAX_SIDE ** 2 + 67, "too many projection lines")
     data = tab_scope(lines)
     for fields in lines[3:]:
-        kind, *values = fields
-        if kind == "cell":
-            identity, height = pair(values)
-            data["cells"].append(dict(id=int(identity), floorMm=int(height)))
-        elif kind == "edge":
-            source, target = pair(values)
-            data["edges"].append([int(source), int(target)])
-        elif kind == "removed" and len(values) == 1:
-            data["removed"].append(token(values[0]))
-        else:
-            raise ValueError("unknown navigation row")
+        append_tab_row(data, fields)
     ids = [cell["id"] for cell in data["cells"]]
     require(ids == sorted(set(ids)) and data["edges"] == sorted(data["edges"]), "unsorted navigation rows")
     names = data["removed"]
@@ -376,28 +380,34 @@ def register(commands):
     options(commands.add_parser("explore-layout", help="compile and use an owned sealed exploration layout"))
 
 
+def compile_projection(args, document):
+    projection = projected(document, args.sha256, args.enable_author_exploration)
+    if args.format == "tsv":
+        encoded = encode_tabs(projection)
+    else:
+        encoded = (json.dumps(projection, separators=(",", ":"), sort_keys=True) + "\n").encode()
+    with args.output.open("xb") as stream:
+        stream.write(encoded)
+    print(json.dumps(dict(sha256=sha256(encoded).hexdigest(), removed=projection["removed"])))
+
+
 def run(args):
     try:
         document = load(args.input, args.sha256, args.mode != "compile", tabs_only=args.mode == "walk")
         if args.mode == "compile":
-            projection = projected(document, args.sha256, args.enable_author_exploration)
-            if args.format == "tsv":
-                encoded = encode_tabs(projection)
-            else:
-                encoded = (json.dumps(projection, separators=(",", ":"), sort_keys=True) + "\n").encode()
-            with args.output.open("xb") as stream:
-                stream.write(encoded)
-            print(json.dumps(dict(sha256=sha256(encoded).hexdigest(), removed=projection["removed"])))
-        elif args.mode == "walk":
+            compile_projection(args, document)
+            return 0
+        if args.mode == "walk":
             walk(document, args, sys.stdin, lambda row: print(json.dumps(row), flush=True))
-        elif args.mode == "topology":
+            return 0
+        if args.mode == "topology":
             from zenith_floor_topology import analyze
 
             report = analyze(document, args.sha256)
             print(json.dumps(report, separators=(",", ":"), sort_keys=True))
-        else:
-            path = route(document, args.stage, args.sector, args.start, args.goal)
-            print(json.dumps(dict(path=path)))
+            return 0
+        path = route(document, args.stage, args.sector, args.start, args.goal)
+        print(json.dumps(dict(path=path)))
         return 0
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"explore-layout: {error}", file=sys.stderr)
