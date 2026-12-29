@@ -141,20 +141,45 @@ struct Layout
     Point viewport;
     int count;
     Point maximum{};
+    bool denseCluster = false;
     Glyph glyphs[limit];
 
     bool prepare(const KpuHudLabel *labels)
     {
         CaptionSerials serials;
+        const bool measureDensity = count >= 12;
+        Point low{}, high{};
+        double area = 0.;
         for (int i = 0; i < count; ++i)
         {
-            if (!glyphs[i].prepare(labels[i]) || !serials.insert(labels[i].serial))
+            auto &g = glyphs[i];
+            if (!g.prepare(labels[i]) || !serials.insert(labels[i].serial))
             {
                 return false;
             }
-            maximum.x = std::max(maximum.x, 2 * glyphs[i].half.x);
-            maximum.y = std::max(maximum.y, 2 * glyphs[i].half.y);
+            maximum.x = std::max(maximum.x, 2 * g.half.x);
+            maximum.y = std::max(maximum.y, 2 * g.half.y);
+            if (measureDensity)
+            {
+                const Point bottom = g.at - g.half;
+                const Point top = g.at + g.half;
+                if (i == 0)
+                {
+                    low = bottom;
+                    high = top;
+                }
+                else
+                {
+                    low.x = std::min(low.x, bottom.x);
+                    low.y = std::min(low.y, bottom.y);
+                    high.x = std::max(high.x, top.x);
+                    high.y = std::max(high.y, top.y);
+                }
+                area += 4. * g.half.x * g.half.y;
+            }
         }
+        // 消除单独的密度遍历；面积仍按原字幕序累加，网格判定不变。
+        denseCluster = measureDensity && area > .55 * (high.x - low.x) * (high.y - low.y);
         return true;
     }
 
@@ -212,27 +237,6 @@ struct Layout
         return false;
     }
 
-    // Dense clusters end up on a collision-free grid. Avoid calculating 2,016 pair forces
-    // just to discard almost all of the candidate positions. Sparse layouts retain the old solver.
-    bool dense() const
-    {
-        if (count < 12) {
-            return false;
-        }
-        Point low = glyphs[0].at - glyphs[0].half;
-        Point high = glyphs[0].at + glyphs[0].half;
-        double area = 0.;
-        for (int i = 0; i < count; ++i) {
-            const auto &g = glyphs[i];
-            low.x = std::min(low.x, g.at.x - g.half.x);
-            low.y = std::min(low.y, g.at.y - g.half.y);
-            high.x = std::max(high.x, g.at.x + g.half.x);
-            high.y = std::max(high.y, g.at.y + g.half.y);
-            area += 4. * g.half.x * g.half.y;
-        }
-        return area > .55 * (high.x - low.x) * (high.y - low.y);
-    }
-
     void project(Slots &slots)
     {
         for (int i = 0; i < count; ++i) {
@@ -247,7 +251,7 @@ struct Layout
             return false;
         }
         Slots slots;
-        bool grid = dense() && slots.setup(viewport, maximum, count);
+        bool grid = denseCluster && slots.setup(viewport, maximum, count);
         if (!grid) {
             const double radius = std::max(maximum.x, maximum.y) * 2.5;
             const double size = maximum.y * maximum.y;
