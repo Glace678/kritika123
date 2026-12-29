@@ -109,6 +109,25 @@ export class Ring {
     return this.order[Math.max(0, Math.ceil(q * this.length) - 1)];
   }
 }
+// The graph projection never replaces a raw interval or quantile.
+export function frameGraphHeight(value) {
+  return 19 - Math.min(18, value / 3);
+}
+
+class FrameIntervals extends Ring {
+  constructor() {
+    super(120);
+    this.graphHeights = new Float64Array(this.values.length);
+  }
+  push(value, at) {
+    const slot = this.next;
+    super.push(value, at);
+    if (this.next !== slot) {
+      this.graphHeights[slot] = frameGraphHeight(value);
+    }
+  }
+}
+
 class Minutes {
   constructor() {
     this.seconds = new Int32Array(60).fill(-1);
@@ -269,7 +288,7 @@ function sourceClock() {
 }
 export class Meter {
   constructor() {
-    this.raf = new Ring(120);
+    this.raf = new FrameIntervals();
     this.draws = new Ring(120);
     this.hud = new Ring(120);
     this.input = new Ring(60);

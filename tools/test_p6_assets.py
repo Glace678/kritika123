@@ -8,6 +8,7 @@
 import json, os, struct, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 from p6_assets import Source, digest, emit, switch
+from test_p6_asset_transfer import P6TransferInterruptions
 from p6_vfx_compiler import compile_at, select
 from p6_skeleton_anim_engine import audit, native_output, write_glb
 

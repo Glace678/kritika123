@@ -2,7 +2,7 @@
  * 【上下游】自有道场真实绘制与 guard 应答→实际时间和可选本机 60 秒诊断下载。
  * 【不变量】队列只合并过时画面，不合并/丢弃操作；JSON 和 CSV 导出同一份冻结报告。
  * 【修改指南】未知值保持“未测”，导出不含名字、键值、坐标或网络地址。 */
-import { Meter } from "./perf_meter.js";
+import { Meter, frameGraphHeight } from "./perf_meter.js";
 const by = (id) => document.getElementById(id);
 const ownerUnavailable = "道场服务端摘要未响应；仍可查看本机观察。";
 function clearOwnerNotice() {
@@ -98,8 +98,9 @@ export class FrameGraph {
     const count = history.length, size = history.values.length;
     let slot = (history.next - count + size) % size;
     let changed = count !== this.drawn;
+    const projected = history.graphHeights;
     for (let x = 0; x < count; ++x) {
-      const y = 19 - Math.min(18, history.values[slot] / 3);
+      const y = projected ? projected[slot] : frameGraphHeight(history.values[slot]);
       changed ||= this.heights[x] !== y;
       this.heights[x] = y;
       if (++slot === size) {
