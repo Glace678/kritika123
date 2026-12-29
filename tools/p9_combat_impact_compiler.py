@@ -1,4 +1,7 @@
-"""Deterministic 32-table presentation-only compiler. No edits to state or command data."""
+"""【模块职责】确定性编译32职业自有视觉表现点，不改原战斗状态或指令。
+【上下游】只读动作XML与已审核VFX样例，输出独立可回滚视觉包及逐动作附件证据。
+【不变量】保留原事件顺序、过滤保护动作、最多4个无歧义标记；绝不把视觉表现当作已确认命中。
+【修改指南】真实原文32表旧新标记与输出逐文件比对，只写独立测试目录。"""
 
 import argparse
 import copy
@@ -40,6 +43,37 @@ def classify(action):
     return next((n for n in ("ex", "break", "heavy") if n in labels), "light"), labels
 
 
+def state_marker(action, state, tier, span):
+    tag = field(state, "Id")
+    if not tag.startswith("CreateProjectile") and tag != "ProjectilesActionChange":
+        return None
+    if re.search("ByBuff|HasBuff|SkillLearn|StatusCondition|TrueFalse|SwitchBy", tag):
+        return None
+    params = {field(entry, "key"): field(entry, "value") for entry in state.findall("Params/item")}
+    source = params.get("ProjectileId", "")
+    if not source and tag == "CreateProjectileByImprinting":
+        # Inline marker, no change to conditional selection between original variants.
+        source = (
+            params.get("ProjectileId_Imprinting", "")
+            if params.get("ProjectileId_NoImprinting")
+            else ""
+        )
+    start = float(field(state, "StartTime", "-1"))
+    if not source or not 0 <= start <= span - 0.04:
+        return None
+    if re.search("boss|warning|redcircle|danger|telegraph", source, re.I):
+        return None
+    level = tier
+    if level == "light" and re.search(
+        "smash|crush|impact|final|punch|kick|blast|pierc|explosion|charge|slam|crash|heavy|burst|thunder|bomb|"
+        "meteor|uppercut|hammer|shatter|super|finish|big|explode|counter|dragon|overrev|power|rampage|full",
+        field(action, "Id") + " " + source,
+        re.I,
+    ):
+        level = "heavy"
+    return round(start, 3), tag, source, level
+
+
 def markers(action, tier, labels):
     """Timed visual cues, not assertions that a server hit was registered."""
     if "grab" in labels or re.search(
@@ -57,35 +91,10 @@ def markers(action, tier, labels):
     if not math.isfinite(span) or not 0 < span <= 60:
         return [], "sentinel or tail"
     candidate = []
-    for s in action.findall("States/item"):
-        tag = field(s, "Id")
-        if not tag.startswith("CreateProjectile") and tag != "ProjectilesActionChange":
-            continue
-        if re.search("ByBuff|HasBuff|SkillLearn|StatusCondition|TrueFalse|SwitchBy", tag):
-            continue
-        params = {field(e, "key"): field(e, "value") for e in s.findall("Params/item")}
-        source = params.get("ProjectileId", "")
-        if not source and tag == "CreateProjectileByImprinting":
-            # Inline marker, no change to conditional selection between original variants.
-            source = (
-                params.get("ProjectileId_Imprinting", "")
-                if params.get("ProjectileId_NoImprinting")
-                else ""
-            )
-        start = float(field(s, "StartTime", "-1"))
-        if not source or not 0 <= start <= span - 0.04:
-            continue
-        if re.search("boss|warning|redcircle|danger|telegraph", source, re.I):
-            continue
-        level = tier
-        if level == "light" and re.search(
-            "smash|crush|impact|final|punch|kick|blast|pierc|explosion|charge|slam|crash|heavy|burst|thunder|bomb|"
-            "meteor|uppercut|hammer|shatter|super|finish|big|explode|counter|dragon|overrev|power|rampage|full",
-            field(action, "Id") + " " + source,
-            re.I,
-        ):
-            level = "heavy"
-        candidate.append((round(start, 3), tag, source, level))
+    for state in action.findall("States/item"):
+        cue = state_marker(action, state, tier, span)
+        if cue is not None:
+            candidate.append(cue)
     markers = []
     for t, tag, source, layer in sorted(candidate):
         if markers and round(t - markers[-1]["at"], 3) < 0.10:
