@@ -71,14 +71,22 @@ def stage(db, sid):
     return {**dict(r), "sectors": [dict(x) for x in items]}
 
 
-def destinations(db, sec, door):
-    q = """select distinct e2.stagelabel,e2.sectorlabel,e2.doorlabel
+def destinations(db, sec, doors):
+    labels = {door[0] for door in doors}
+    if not labels:
+        return {}
+    q = """select distinct a.doorlabel,e2.stagelabel,e2.sectorlabel,e2.doorlabel
     from endpoint a join endpoint e2 on e2.stage=a.stage and e2.groupno=a.groupno
-    where a.stage=? and a.stagelabel=? and a.sectorlabel=? and a.doorlabel=?
+    where a.stage=? and a.stagelabel=? and a.sectorlabel=?
     and (e2.stagelabel != a.stagelabel or e2.sectorlabel != a.sectorlabel or e2.doorlabel != a.doorlabel)
-    order by e2.stagelabel,e2.sectorlabel,e2.doorlabel"""
-    rows = db.execute(q, (sec["stage"], sec["stage_label"], sec["label"], door))
-    return [target(db, sec, *r) for r in rows]
+    order by a.doorlabel,e2.stagelabel,e2.sectorlabel,e2.doorlabel"""
+    groups = {}
+    for door, stage_label, sector_label, gate in db.execute(
+        q, (sec["stage"], sec["stage_label"], sec["label"])
+    ):
+        if door in labels:
+            groups.setdefault(door, []).append(target(db, sec, stage_label, sector_label, gate))
+    return groups
 
 
 def target(db, src, sl, tl, dl):
@@ -104,12 +112,13 @@ def sector(db, sid):
     sec = dict(r)
     pts = json.loads(sec.pop("pts"))
     doors = json.loads(sec.pop("doors"))
+    links = destinations(db, sec, doors)
     return {
         **sec,
         "points": pts,
         "closed_in_source": bool(pts and pts[0] == pts[-1]),
         "gates": [
-            {"label": d, "point": [x, z], "destinations": destinations(db, sec, d)}
+            {"label": d, "point": [x, z], "destinations": links.get(d, [])}
             for d, x, z in doors
         ],
         "map_bodies": 0,
