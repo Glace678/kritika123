@@ -5,19 +5,17 @@
 """
 
 # Blender --python does not always place this file’s directory on sys.path.
+from argparse import ArgumentParser
 from pathlib import Path
+import re
 import sys
+from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from zenith_blender_mesh import (
-    ArgumentParser,
-    Path,
-    SimpleNamespace,
     data_file,
     json,
-    re,
     require,
-    sys,
     write_receipt,
 )
 from zenith_blender_output import export, export_lods, lod_mode

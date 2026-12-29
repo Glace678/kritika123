@@ -3,16 +3,13 @@
 Uses the original documented private arrays. No source conversion rules are changed.
 """
 
-from argparse import ArgumentParser
 from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 import json
-import re
 from pathlib import Path
 import struct
 import sys
-from types import SimpleNamespace
 import zipfile
 
 import bpy
@@ -20,7 +17,6 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "model_viewer_upgrade")]
-from zenith.mesh.partition import audit, batches, MAX_BONES, MAX_VERTICES
 
 
 LIMIT = 16 * 1024 ** 2
