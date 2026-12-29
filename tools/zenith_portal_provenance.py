@@ -4,6 +4,7 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】先跑同名测试；未知、空默认网格及路径候选均不能当作已就绪。
 import argparse
 from collections import Counter, defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -151,24 +152,28 @@ def check_audit(book, audited, rows):
         raise ValueError("audit total unresolved drift")
 
 
+def directed_routes(book):
+    for stage, sectors in sorted(book.routes.items()):
+        for origin, choices in sorted(sectors.items()):
+            yield from ((stage, origin, door) for door in choices)
+
+
 def pending(book, graph):
     tally = Counter()
     places = defaultdict(set)
     tokens = set()
     unresolved = []
-    for stage, sectors in sorted(book.routes.items()):
-        for origin, choices in sorted(sectors.items()):
-            for door in choices:
-                target = stage, door.target
-                need = book.requirements[target]
-                if not need.unbound:
-                    continue
-                tally.update(dict(need.causes))
-                unresolved.append((stage, origin, door, need.causes))
-                absent = graph[stage]["sectors"][door.target]["absent_initial"]
-                tokens.update(absent)
-                if absent:
-                    places[stage].add(target)
+    for stage, origin, door in directed_routes(book):
+        target = stage, door.target
+        need = book.requirements[target]
+        if not need.unbound:
+            continue
+        tally.update(dict(need.causes))
+        unresolved.append((stage, origin, door, need.causes))
+        absent = graph[stage]["sectors"][door.target]["absent_initial"]
+        tokens.update(absent)
+        if absent:
+            places[stage].add(target)
     return tally, unresolved, places, tokens
 
 
@@ -209,10 +214,38 @@ def inventory_fingerprint(root, files):
     return digest((file.relative_to(root).as_posix(), sha(file)) for file in files)
 
 
+def mesh_evidence(model, path):
+    raw = path.read_bytes()
+    return dict(source=describe_mesh(raw), model=model, sha256=sha256(raw).hexdigest())
+
+
+def direction_reports(book, rows, actors, graph, lookup):
+    out = []
+    for stage, origin, door, causes in rows:
+        key = stage, door.target
+        evidence = [mesh_evidence(model, actors.files[model]) for model in book.unbound_models[key]]
+        absent = graph[stage]["sectors"][door.target]["absent_initial"]
+        evidence.extend(reported_actor(key, digest, count, lookup) for digest, count in sorted(absent.items()))
+        out.append(dict(stage=stage, origin=origin, gate=door.gate, target=door.target,
+                        arrival=door.arrival, causes=dict(causes), evidence=evidence))
+    return out
+
+
+def inspected_book(opts, pair, audited):
+    book = Inspector([x["id"] for x in pair])
+    args = SimpleNamespace(preview_out=opts.preview, handoff=opts.handoff, sdb=opts.sdb,
+                           inventory=opts.inventory,
+                           portal_table=opts.table, portal_sha256=audited["table_sha256"])
+    actors = ActorGraph(opts.actors)
+    for stage, _, sizes in build_schedules(args, book=book):
+        book.expand(stage, actors, sizes)
+    return book, actors, sizes
+
+
 def run(opts):
     preview, handoff, sdb = opts.preview, opts.handoff, opts.sdb
     table, audit = opts.table, opts.audit
-    assets, xml = opts.actors, opts.xml
+    xml = opts.xml
     sources = [handoff, audit, table, opts.inventory, sdb / "NpcList.db", preview / "preload-check.json"]
     signature = [sha(path) for path in sources]
     audited = json.loads(audit.read_bytes())
@@ -222,13 +255,7 @@ def run(opts):
         raise ValueError("audit/handoff digest mismatch")
     pair = json.loads((preview / "preload-check.json").read_bytes())["stages"]
     graph = json.loads(handoff.read_bytes())["stages"]
-    book = Inspector([x["id"] for x in pair])
-    args = SimpleNamespace(preview_out=preview, handoff=handoff, sdb=sdb,
-                           inventory=opts.inventory,
-                           portal_table=table, portal_sha256=audited["table_sha256"])
-    actors = ActorGraph(assets)
-    for stage, _, sizes in build_schedules(args, book=book):
-        book.expand(stage, actors, sizes)
+    book, actors, sizes = inspected_book(opts, pair, audited)
     tally, rows, places, tokens = pending(book, graph)
     require(audited.get("binding_sha256") == bindings(book), "audit destination bindings changed")
     check_audit(book, audited, rows)
@@ -241,17 +268,7 @@ def run(opts):
     xnpc, xnpc_bad = xml_index(definitions, "Id", tokens)
     authored = authored_sets(pair, graph, places, preview)
     lookup = npc, authored, sizes, xstage, xnpc, xml
-    out = []
-    for st, src, door, causes in rows:
-        key = (st, door.target)
-        evidence = []
-        for model in book.unbound_models[key]:
-            path = actors.files[model]
-            evidence.append(dict(source=describe_mesh(path.read_bytes()), model=model, sha256=sha(path)))
-        for digest, count in sorted(graph[st]["sectors"][door.target]["absent_initial"].items()):
-            evidence.append(reported_actor(key, digest, count, lookup))
-        out.append(dict(stage=st, origin=src, gate=door.gate, target=door.target,
-                        arrival=door.arrival, causes=dict(causes), evidence=evidence))
+    out = direction_reports(book, rows, actors, graph, lookup)
     require(tree == inventory_fingerprint(xml, stages + definitions), "XML tree changed")
     require(signature == [sha(path) for path in sources], "evidence changed while reading")
     return dict(scope="offline provenance only; no path alias or model substitution",
