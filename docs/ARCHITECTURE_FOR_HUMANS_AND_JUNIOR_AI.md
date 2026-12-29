@@ -169,3 +169,10 @@ python3 -B "$CHECK" audit --server "$SERVER" --client "$CLIENT" --work "${EVIDEN
 - 桌面档位生成入口：`python tools/p9_profile_builder.py docs/ENGINE_CONFIG_CATALOG.json --client <独立测试目录>`。输入是 p6 模板与两套 GPU 登记 XML；两套表都通过验证才发布，逐文件原子替换。显卡别名里的分数是配置策略，不是帧率实测。重新运行应得到相同字节；坏掉的第二套表不得动已有档位。
 - 源码和回归分别在 `tools/p9_profile_builder.py` 与 `tools/test_win22_profile_rates.py`。二者检验的是这 12 个桌面策略，不替代其他硬件档位或手机手势实测。
 - 自有物理库从 `engine_physics_next/Makefile` 的 `all ultra` 构建；`ultra_room.hpp` 将基础态和带版本的状态依次写入同一快照。先比较连续帧的原始字节，再看耗时。JDK 21 的 `NativePhysicsBridge` 有独立的完整 120/1,000 步入口；`--fracture` 只验证断裂输出，不能代替它。
+
+### SBF4 来源证据和不可泛化的数值修复
+
+- `kritika_test/tools/sbf4_schema.py` 在独立原始 XML 解析后应用确切类型和数值规则，编译器与独立回读器使用相同的字段合同。单纯产生二进制不代表源资料通过验收：数值源审查有未消除问题时，正式 CLI 拒绝持久化。
+- `sbf4_native_action_values.py` 是根据本机原始静态记录逐一复核出的有限、源码绑定的恢复表：105 个原始职业/怪物动作目录中 `RotationDown_Z_CW/PlayTime` 的空值及一个 BlackWidow `Counter_Attack/PlayTime` 非法尾部，必须匹配原有类和完整原始文件 SHA-256，才在瞬时解析树中恢复原生实证的 +0 或 0.05。不同文件、不同 owner、改动过的原始字节不继承这项证据。只要一个其他字段仍有未解决问题，整份来源仍被拒收。
+- `tools/tests_p20/numeric_source_gate.py` 与原有 SBF4 CLI/回读合同检验普通空值、非法数字和相似 owner 不被误放行。证实新来源需要独立原始字段位置、明确声明的不同值对照、合法持久化回执及与显式正确值的二进制一致，不能猜写原始 XML。
+- 自有练习房间 `tools/zenith_pad_projection.py` 的普通提示线框复用固定单位圆坐标并每个共享顶点只投影一次；所有原生可见性查询及输出顺序不变。`tools/test_zenith_duel_axes.py` 用实际自有原生相机验证线框与回滚，不等同于原版客户端、G19或G54。
