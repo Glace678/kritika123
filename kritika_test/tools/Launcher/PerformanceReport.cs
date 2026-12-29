@@ -125,32 +125,15 @@ internal static partial class Program
     private static void CollectP9ProfileDiagnostics(string root, out List<string> validP9,
         out List<string> invalidP9)
     {
-        validP9 = new List<string>();
-        invalidP9 = new List<string>();
+        List<string> p9Names = new List<string>();
         foreach (string name in LaunchOptions.Names)
         {
-            if (!LaunchOptions.IsP9Profile(name))
+            if (LaunchOptions.IsP9Profile(name))
             {
-                continue;
-            }
-
-            string profileFile = Path.Combine(root, "profiles", "p9", name + ".xml");
-            if (!File.Exists(profileFile))
-            {
-                continue;
-            }
-
-            if (ProfileIsValid(root, new LaunchOptions { Profile = name }))
-            {
-                validP9.Add(name);
-            }
-
-            else
-            {
-                invalidP9.Add(name);
+                p9Names.Add(name);
             }
         }
-
+        CollectProfileDiagnostics(root, "p9", p9Names, out validP9, out invalidP9);
     }
 
     private static int CountWarmupPaths(string root)
