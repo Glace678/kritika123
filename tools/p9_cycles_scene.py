@@ -7,10 +7,9 @@
 Loaded by the existing Blender --python entry; command arguments and output paths are unchanged.
 """
 
-from pathlib import Path
 import bpy as b
-import json, sys, math, struct, hashlib
-from mathutils import Vector, Quaternion
+import json, math, hashlib
+from mathutils import Vector
 import numpy as np
 
 pi = math.pi

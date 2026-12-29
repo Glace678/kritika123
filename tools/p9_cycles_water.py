@@ -7,8 +7,11 @@
 Uses the shared Cycles scene and the same first-party data as the original job.
 """
 
+import struct
+
+from mathutils import Quaternion
+
 from p9_cycles_scene import (
-    Quaternion,
     Vector,
     b,
     ball,
@@ -25,7 +28,6 @@ from p9_cycles_scene import (
     np,
     pi,
     save,
-    struct,
 )
 
 
