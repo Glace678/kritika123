@@ -126,6 +126,31 @@ def verify_native_event_duration_values():
         assert proof == {"implicit_empty_number": 1} and not proof.normalizations
 
 
+def verify_native_action_zero_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+    from sbf4_native_action_values import NATIVE_PLAYTIME_SOURCES
+
+    assert len(NATIVE_PLAYTIME_SOURCES) >= 105
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="Event_Jumping_Stone"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="RotationDown_Z_CW"/>'
+        '<CanBeCounterAttacked value="false"/><ActionType type="actiontype" value="ALL"/>'
+        '<SpeedDependency type="SpeedDependency" value="NONE"/>'
+        '<AnimationPath type="resource" value=""/><PlayTime type="float" value=""/>'
+        '<NextActionId type="wstring" value="DownEnd"/></item></Actions></allm>'
+    ).encode()
+    explicit = raw.replace(b'<PlayTime type="float" value=""', b'<PlayTime type="float" value="0"')
+    binary = compile_xml_bytes(raw, is_action=True)
+    assert binary == compile_xml_bytes(explicit, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"implicit_empty_number": 1} and not review.normalizations
+    review = SourceReview()
+    verify_bytes(explicit, binary, is_action=True, source_review=review)
+    assert not review
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -177,6 +202,7 @@ if __name__ == "__main__":
     verify_cases()
     verify_native_event_target_values()
     verify_native_event_duration_values()
+    verify_native_action_zero_requires_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")
