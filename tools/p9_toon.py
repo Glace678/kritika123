@@ -1,4 +1,7 @@
-"""Hash-accounted local edits against the owner's shader sources, preserving legacy encodings."""
+"""【模块职责】生成自有两档轮廓、边缘光和后处理差异，不修改原着色器。
+【上下游】普通 loose shader 路径和预设层级；返回原/新字节给既有打包入口。
+【不变量】原片段必须恰好出现一次，保持旧编码、公式、各档配置和生成顺序。
+【复核】对照完整真实自有派生 shader 包；软件环境不等同于独显实际画质。"""
 
 from pathlib import Path
 
@@ -8,29 +11,27 @@ ACES = """float3 positive=max(0.0, ret.rgb);
     return half4(mapped,1.0);"""
 
 
-def compile_toon(root, tier):
-    high = tier == "gpu-max"
-    if tier not in ("gpu-max", "intel-eco"):
-        raise ValueError("unknown tier")
+def edit_shader(root, name, pairs):
+    raw = (Path(root) / name).read_bytes()
+    text = raw.decode("latin1")
+    for before, after in pairs:
+        if text.count(before) != 1:
+            raise ValueError("source contract drift: " + name + " " + before)
+        text = text.replace(before, after)
+    return raw, text.encode("latin1")
+
+
+def mesh_sources(root, high):
     changes = {}
-
-    def change(name, pairs):
-        raw = (Path(root) / name).read_bytes()
-        text = raw.decode("latin1")
-        for a, b in pairs:
-            if text.count(a) != 1:
-                raise ValueError("source contract drift: " + name + " " + a)
-            text = text.replace(a, b)
-        changes[name] = (raw, text.encode("latin1"))
-
     # Use the already-bound projection scaling; do not assume a new resolution uniform exists.
     scale = ".91" if high else ".65"
     outline = """float3 viewP = mul(float4(pos,1), Matrices[0]).xyz;
     float3 shell = GetOutlinePos(viewP,n);
     float edgeGain = saturate(abs(Matrices[2][1][1])*.57);
     float3 p = lerp(viewP,shell,(0.4+0.6*edgeGain)*GAIN*(1-.41*smoothstep(30,110,abs(viewP.z))));"""
-    change(
-        "Mesh/Code/AnimationMeshVertexOutline.ascp",
+    name = "Mesh/Code/AnimationMeshVertexOutline.ascp"
+    changes[name] = edit_shader(
+        root, name,
         [
             (
                 "float3 p = GetOutlinePos( mul( float4( pos, 1 ), Matrices[0] ).xyz, n );",
@@ -44,8 +45,9 @@ def compile_toon(root, tier):
     #endif
     float key = .57 + .43*saturate(dot(normalize(normal),P9_VIEW_LIGHT));
     factor = smoothstep(saturate(1-rimLightColor.a-.08),1.,factor)*key;"""
-    change(
-        "Mesh/Code/CommonRimLight.ascp",
+    name = "Mesh/Code/CommonRimLight.ascp"
+    changes[name] = edit_shader(
+        root, name,
         [
             (
                 "factor = smoothstep( 1.0 - rimLightColor.a, 1.0, factor );",
@@ -65,20 +67,29 @@ def compile_toon(root, tier):
     tint=lerp(tint,warm,smoothstep(.46,.52,nl));
     return half4(rimLightColor.rgb*tint,factor);"""
         changes[key] = (old, source.replace(start, bands))
+    return changes
+
+
+def post_sources(root, high):
+    changes = {}
     copy = [("return half4( ret.rgb, 1.0f );", ACES if high else "return half4(0,0,0,1);")]
     if high:
         copy.append(("compile ps_2_0", "compile ps_3_0"))
-    change("HDR/BloomCopy.fx", copy)
-    change(
-        "HDR/BloomBlend.fx",
+    name = "HDR/BloomCopy.fx"
+    changes[name] = edit_shader(root, name, copy)
+    name = "HDR/BloomBlend.fx"
+    changes[name] = edit_shader(
+        root, name,
         [("color.rgb *= power;", "color.rgb*=min(1.2,power)*.72;" if high else "color.rgb=0;")],
     )
-    change(
-        "Glow/BackGlowRender.fx",
+    name = "Glow/BackGlowRender.fx"
+    changes[name] = edit_shader(
+        root, name,
         [("return ret * color;", "return ret * color * .78;" if high else "return ret * color * .24;")],
     )
-    change(
-        "Include/Fxaa3_11.fx",
+    name = "Include/Fxaa3_11.fx"
+    changes[name] = edit_shader(
+        root, name,
         [
             (
                 "rangeMax * fxaaQualityEdgeThreshold;",
@@ -90,8 +101,9 @@ def compile_toon(root, tier):
             ),
         ],
     )
-    change(
-        "Include/Fog.fx",
+    name = "Include/Fog.fx"
+    changes[name] = edit_shader(
+        root, name,
         [
             (
                 "pow( FogParam[0].rgb, 2.2 )",
@@ -101,4 +113,13 @@ def compile_toon(root, tier):
             )
         ],
     )
+    return changes
+
+
+def compile_toon(root, tier):
+    if tier not in ("gpu-max", "intel-eco"):
+        raise ValueError("unknown tier")
+    high = tier == "gpu-max"
+    changes = mesh_sources(root, high)
+    changes.update(post_sources(root, high))
     return changes
