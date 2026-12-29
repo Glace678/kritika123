@@ -49,7 +49,10 @@ struct Accel
         {
             suffix.resize(end - start);
         }
-        return buildRange(start, end, suffix);
+        // A sorted winning permutation is reused by child calls only after its
+        // parent has consumed it. This fixed scratch adds no heap allocation.
+        std::array<int, B> winningOrder;
+        return buildRange(start, end, suffix, winningOrder);
     }
 
 private:
@@ -62,7 +65,7 @@ private:
         });
     }
 
-    int chooseCut(int start, int end, std::vector<Box> &suffix)
+    int chooseCut(int start, int end, std::vector<Box> &suffix, std::array<int, B> &winningOrder)
     {
         int bestAxis = 0, cut = (start + end) / 2;
         float best = std::numeric_limits<float>::max();
@@ -70,7 +73,8 @@ private:
         {
             sortAxis(start, end, axis);
             Box tail = boxes[order[end - 1]];
-            for (int i = end - 1; i > start; --i)
+            suffix[end - 1 - start] = tail;
+            for (int i = end - 2; i > start; --i)
             {
                 suffix[i - start] = tail = tail.join(boxes[order[i]]);
             }
@@ -78,7 +82,9 @@ private:
             Box head = boxes[order[start]];
             for (int i = start + 1; i < end; ++i)
             {
-                head = head.join(boxes[order[i - 1]]);
+                if (i > start + 1) {
+                    head = head.join(boxes[order[i - 1]]);
+                }
                 float score = (i - start) * head.area() + (end - i) * suffix[i - start].area();
                 if (score < best)
                 {
@@ -87,12 +93,19 @@ private:
                     best = score;
                 }
             }
+            if (bestAxis == axis && axis != 2) {
+                std::copy(order.begin() + start, order.begin() + end, winningOrder.begin() + start);
+            }
         }
-        sortAxis(start, end, bestAxis);
+        // The third axis is already sorted. Earlier winners retain the exact
+        // original total ordering, including equal lower edges and tie IDs.
+        if (bestAxis != 2) {
+            std::copy(winningOrder.begin() + start, winningOrder.begin() + end, order.begin() + start);
+        }
         return cut;
     }
 
-    int buildRange(int start, int end, std::vector<Box> &suffix)
+    int buildRange(int start, int end, std::vector<Box> &suffix, std::array<int, B> &winningOrder)
     {
         int index = static_cast<int>(nodes.size());
         Box whole = boxes[order[start]];
@@ -107,9 +120,9 @@ private:
             return index;
         }
 
-        const int cut = chooseCut(start, end, suffix);
-        const int left = buildRange(start, cut, suffix);
-        const int right = buildRange(cut, end, suffix);
+        const int cut = chooseCut(start, end, suffix, winningOrder);
+        const int left = buildRange(start, cut, suffix, winningOrder);
+        const int right = buildRange(cut, end, suffix, winningOrder);
         nodes[index].left = left;
         nodes[index].right = right;
         return index;
