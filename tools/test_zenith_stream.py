@@ -153,6 +153,27 @@ class WarmupTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "trusted payload"):
                     idx.fetch(key, b"x")
 
+    def test_direct_index_validation_failure_does_not_publish(self):
+        record = Record(0, 1, 1, 0, INDEX_ONLY, 0, 0)
+        with patch.object(Index, "prove", side_effect=ValueError("owned verification refusal")):
+            with self.assertRaisesRegex(ValueError, "owned verification refusal"):
+                build([("ordinary/asset", record)], 1, self.pack)
+        self.assertFalse(self.pack.exists(), "direct index published before independent validation")
+        self.assertEqual(list(self.root.glob(".chd-index-*")), [])
+        receipt = build([("ordinary/asset", record)], 1, self.pack)
+        self.assertEqual(receipt["sha256"], hashlib.sha256(self.pack.read_bytes()).hexdigest())
+        with Index(self.pack) as index:
+            self.assertEqual(index.locate("ordinary/asset"), (0, record))
+
+    def test_direct_index_existing_destination_is_never_replaced(self):
+        record = Record(0, 1, 1, 0, INDEX_ONLY, 0, 0)
+        original = b"already existing owner file"
+        self.pack.write_bytes(original)
+        with self.assertRaises(FileExistsError):
+            build([("ordinary/asset", record)], 1, self.pack)
+        self.assertEqual(self.pack.read_bytes(), original)
+        self.assertEqual(list(self.root.glob(".chd-index-*")), [])
+
     def test_no_partial_output(self):
         self.files[self.keys[-1]].write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "source size"):

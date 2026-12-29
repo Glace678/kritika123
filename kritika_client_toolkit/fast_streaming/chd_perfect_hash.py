@@ -6,8 +6,10 @@ from array import array
 from dataclasses import dataclass
 import hashlib
 import mmap
+import os
 from pathlib import Path
 import struct
+from tempfile import TemporaryDirectory
 
 from .chd_hash import canonical, crc32c, key_hash, xxh64
 from .chd_layout import BLOCK, ESCAPE, address, construct, parts
@@ -91,10 +93,14 @@ def build(entries, archives, output):
     keys = sorted(items)
     raw = serialize(keys, [items[k] for k in keys], archives)
     output = Path(output)
-    with output.open("xb") as stream:
-        stream.write(raw)
-    with Index(output) as index:
-        proof = index.prove(items)
+    # Only an independently verified index may acquire the public output name.
+    with TemporaryDirectory(dir=output.parent, prefix=".chd-index-") as folder:
+        staged = Path(folder) / "verified.idx"
+        with staged.open("xb") as stream:
+            stream.write(raw)
+        with Index(staged) as index:
+            proof = index.prove(items)
+        os.link(staged, output)
     proof.update(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
     return proof
 
