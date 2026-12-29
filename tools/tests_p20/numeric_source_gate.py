@@ -251,6 +251,29 @@ def verify_native_projectile_interval_requires_exact_source():
     assert review == {"integer_truncated_or_wrapped": 1} and not review.normalizations
 
 
+def verify_native_star_engrave_requires_original_exact_source():
+    from collections import Counter
+    from sbf4_schema import parse_xml
+
+    raw = (
+        '<allm version="(0,0)"><StarEngraveInfo>'
+        '<item type="Apple::Sdb::StarEngraveInfo"><Id type="wstring" value="Fixture"/>'
+        '<LevelInfos type="assortive_array">'
+        '<item type="Apple::Sdb::StarEngraveInfo::EngraveLevelInfo">'
+        '<RequiredGold value="100000"/></item>'
+        '</LevelInfos></item></StarEngraveInfo></allm>'
+    ).encode()
+    normalized = Counter()
+    tree = parse_xml(raw, type_normalizations=normalized)
+    assert tree.find(".//RequiredGold").get("type") is None and not normalized
+    try:
+        compile_xml_bytes(raw)
+    except ValueError as error:
+        assert "Untyped leaf" in str(error)
+    else:
+        raise AssertionError("unproven untyped RequiredGold accepted")
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -309,6 +332,7 @@ if __name__ == "__main__":
     verify_native_skill_distance_requires_proven_source()
     verify_native_projectile_speed_requires_exact_source()
     verify_native_projectile_interval_requires_exact_source()
+    verify_native_star_engrave_requires_original_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")
