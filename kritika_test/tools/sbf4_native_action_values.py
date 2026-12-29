@@ -128,6 +128,18 @@ NATIVE_PLAYTIME_OTHER = {
 }
 
 
+# Native state entries also carry two adjacent float32 fields and generated textual
+# StartTime/EndTime params. Same-class controls prove shape and exact native +0.
+NATIVE_STATE_START = {
+    "Rg09_MiniGuardian_C": ("679186987707b4a4a0769b973e0b71118fb6dee4e566eac93d5b6581f587882b",
+        "MiniGuardian_C_Atk03a", ""),
+    "Rg09_MiniGuardian_C_Easy": ("f85fc43227b157b9ebfde4dffb077e5b14d498dfee48484ad51ce7fcaf7488fa",
+        "MiniGuardian_C_Atk03a", ""),
+    "Bg02Boss_BigHughTroll": ("b313b10d8ae43fcfd2e9016b2e761e77f32967177eab8024ab6f1509b172ff35",
+        "Bg02Boss_BigHughTroll_Atk06b", "0,5"),
+}
+
+
 def restore_native_action_values(root, raw, counts):
     if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
         return
@@ -135,6 +147,11 @@ def restore_native_action_values(root, raw, counts):
     if len(ids) != 1:
         return
     name = ids[0].get("value")
+    state = NATIVE_STATE_START.get(name)
+    if state is not None:
+        if sha256(raw).hexdigest() == state[0]:
+            restore_proven_state_start(root, state[1], state[2], counts)
+        return
     if name == "DuelBoss_Yolana":
         if sha256(raw).hexdigest() == "161b1dd5cda2d75ce7d81a206c229e36c39b8ff3f71024edffd2b9c0a77a9783":
             restore_proven_override_probability(root, counts)
@@ -181,3 +198,18 @@ def restore_proven_override_probability(root, counts):
     probability.set("value", "0")
     if counts is not None:
         counts["native_action_override_probability_zero"] += 1
+
+def restore_proven_state_start(root, action, malformed, counts):
+    owners = [item for item in root.findall("Actions/item") if item.find("Id").get("value") == action]
+    if len(owners) != 1:
+        raise ValueError("Proven state action owner no longer matches")
+    states = [item for item in owners[0].findall("States/item")
+              if item.find("Id").get("value") == "MoveToTargetPlayerFollow"]
+    if len(states) != 1:
+        raise ValueError("Proven timed state owner no longer matches")
+    start = states[0].find("StartTime")
+    if start.attrib != {"type": "float", "value": malformed} or len(start):
+        raise ValueError("Proven native State StartTime no longer matches")
+    start.set("value", "0")
+    if counts is not None:
+        counts["native_action_state_start_zero"] += 1
