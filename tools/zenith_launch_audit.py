@@ -56,7 +56,7 @@ def launches(raw, skill):
     require(0 < count <= 128, "state count")
     standard = {}
     conditional = 0
-    for unused in range(count):
+    for _unused in range(count):
         kind, at, until, fields = state(row)
         if kind == "CreateProjectileHasBuff":
             conditional += 1
@@ -129,7 +129,7 @@ def certified(resources):
 def validate(numbers, individual, solo):
     actual = []
     prior = []
-    for name, job, group, variants in SHAPES:
+    for name, _job, _group, _variants in SHAPES:
         plan = individual[name]
         actual.extend(plan["base"] if solo else plan["legacy"])
         prior.extend(plan["legacy"])

@@ -127,7 +127,7 @@ def native_event(db, name):
     require(kind == "blob" and len(raw) == count == 1024, "unexpected native event size")
     row = Cursor(raw)
     require(row.string() == name, "event hash disagrees with full name")
-    for unused in range(3):
+    for _unused in range(3):
         row.string()
     row.take(4)
     # Fixed observations for these two pinned records only. Opaque gaps aren't assigned invented semantics.

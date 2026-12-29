@@ -107,7 +107,7 @@ def active(cursor, key, title):
     require(0 < row[0] <= 1024 and row[17] == 0 and row[18] <= 1024, "level bounds")
     levels = []
     previous = 0
-    for index in range(row[18]):
+    for _index in range(row[18]):
         values = LEVEL.unpack(cursor.take(LEVEL.size))
         require(values[0] == values[1] and values[0] > previous, "level key and order")
         require(math.isfinite(values[3]) and math.isfinite(values[7]), "numeric level")
