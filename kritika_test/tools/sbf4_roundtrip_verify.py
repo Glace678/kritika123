@@ -248,7 +248,8 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
     index_cursor.finish("index")
     payload = Cursor(binary, 8, start)
     alias_receipts = source_review.type_normalizations if isinstance(source_review, SourceReview) else None
-    root = parse_xml(xml, type_normalizations=alias_receipts)
+    numeric_receipts = source_review.normalizations if isinstance(source_review, SourceReview) else None
+    root = parse_xml(xml, type_normalizations=alias_receipts, numeric_normalizations=numeric_receipts)
     check_tree(root, Context(root.tag, action=is_action), index, payload, source_review)
     payload.finish("payload")
     if isinstance(source_review, SourceReview) and source_review:

@@ -185,6 +185,59 @@ def restore_change_hp_string_pair(pair):
     return True
 
 
+# Direct original EventOptionInfoList native proof: 12 explicit controls distinguish one
+# bool byte after counted ENEMY / integer count / counted ASCENDING, followed by UNDEFINED.
+# These two exact owners both store 1. No general rule for typos, HIT, or absent booleans.
+NATIVE_EVENT_BOOL = {
+    "GoingWild": ("100", "HIT"),
+    "EO_LG_FG_Lower_01": ("1", "ture"),
+}
+EVENT_OPTION_OWNERS = (("EventOptionInfo", "array"), ("item", "Apple::Sdb::EventOptionInfo"))
+EVENT_OPTION_TARGET = (
+    ("Condition", "Apple::Sdb::EventOptionInfo::ConditionInfo"),
+    ("TargetCondition", "Apple::Sdb::EventOptionInfo::ConditionInfo::TargetConditionInfo"),
+)
+
+
+def exact_event_target(owner, count, token):
+    conditions = owners_at(owner, EVENT_OPTION_TARGET)
+    if len(conditions) != 1:
+        return None
+    target = conditions[0]
+    expected = (
+        ("TargetType", "TargetType", "ENEMY"),
+        ("TargetCount", "int", count),
+        ("DistanceCondition", "SortType", "ASCENDING"),
+        ("OnlyHitTarget", "bool", token),
+    )
+    actual = tuple((child.tag, child.get("type"), child.get("value")) for child in target)
+    if actual != expected or any(len(child) or set(child.attrib) != {"type", "value"} for child in target):
+        return None
+    return target[-1]
+
+
+def restore_native_event_booleans(root, counts):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    named = defaultdict(list)
+    for owner in owners_at(root, EVENT_OPTION_OWNERS):
+        ids = owner.findall("Id")
+        if len(ids) == 1 and ids[0].get("value") in NATIVE_EVENT_BOOL:
+            named[ids[0].get("value")].append(owner)
+    for name, owners in named.items():
+        if len(owners) != 1:
+            continue
+        owner = owners[0]
+        ident = owner.find("Id")
+        if len(ident) or ident.attrib != {"type": "wstring", "value": name}:
+            continue
+        hit = exact_event_target(owner, *NATIVE_EVENT_BOOL[name])
+        if hit is not None:
+            hit.set("value", "true")
+            if counts is not None:
+                counts["native_event_option_only_hit_target_true"] += 1
+
+
 def restore_authored_type_aliases(root, counts=None):
     if root.tag != "allm" or root.get("type", "") or root.get("version") != "(0,0)":
         return
