@@ -127,7 +127,7 @@ def runtime(file, xml):
     costs = set()
     above_limit = {}
     noncontact = set()
-    for name, (skill, source, attributes, np) in xml.items():
+    for name, (skill, _source, attributes, np) in xml.items():
         max_level, minimum, mana, cooldown, power, growth, hits = skill.detail
         require(max_level.is_integer() and hits.is_integer() and hits >= 0 and power >= 0, "shape")
         if hits == 0 or power == 0:
