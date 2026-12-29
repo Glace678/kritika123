@@ -1,4 +1,7 @@
-"""Combined preflight + exact rollback for P9 source layers. Explicit roots, no directory guessing."""
+"""【模块职责】为自有资源、地图与着色器三层做完整预检和精确回滚。
+【上下游】显式独立根、标记包和备份点，输出实际发生变动的逐层文件数。
+【不变量】同一备份独占锁；任何层预检失败不写入，混合状态仅保留可恢复记录。
+【修改指南】在新私有测试树验证重复安装、回滚、用户编辑冲突和部分提交恢复，不碰只读原件。"""
 
 from pathlib import Path
 import argparse
@@ -45,20 +48,24 @@ def apply(roots, pack, backup, undo):
     backup.parent.mkdir(exist_ok=True, parents=True)
     with exclusive(backup.parent / (backup.name + ".p9lock")):
         states = [inspect(*layer, undo) for layer in layers]
-        done = []
-        result = {}
-        try:
-            for i in range(2, -1, -1) if undo else range(3):
-                result[keys[i]] = transfer(*layers[i], undo)
-                if result[keys[i]] and all(x == undo for x in states[i]):
-                    done.append(i)
-        except Exception:
-            # Revert only layers which were previously in one uniform state; retain mixed
-            # journals for recoverable replay rather than losing pre-existing local edits.
-            for i in reversed(done):
-                transfer(*layers[i], not undo)
-            raise
-        return result
+        return transfer_layers(layers, states, keys, undo)
+
+
+def transfer_layers(layers, states, keys, undo):
+    done = []
+    result = {}
+    try:
+        for index in range(2, -1, -1) if undo else range(3):
+            result[keys[index]] = transfer(*layers[index], undo)
+            if result[keys[index]] and all(value == undo for value in states[index]):
+                done.append(index)
+    except Exception:
+        # Revert only layers which were previously in one uniform state; retain mixed
+        # journals for recoverable replay rather than losing pre-existing local edits.
+        for index in reversed(done):
+            transfer(*layers[index], not undo)
+        raise
+    return result
 
 
 if __name__ == "__main__":
