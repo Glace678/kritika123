@@ -29,6 +29,9 @@ SERVER_HASHES = {
     "balance/SoloEconomy": (
         "a7bab31cf425074a2a3118c20dc64749d5f73aadca4425a3ebaa1e2f2bffa9a3",
         "a7bab31cf425074a2a3118c20dc64749d5f73aadca4425a3ebaa1e2f2bffa9a3",
+        # CP237: 26,712 complete existing formula oracle + integer-boundary rows,
+        # freshly compiled current Java matched actual existing Lua byte for byte.
+        "e00e8df3411b6e5cbf851b4ac96b751ad5778bce063a75a28122569a4fed0452",
     ),
     "balance/EnhanceService": (
         "7123a0d970f918c905f620a8147d5996c7fed986287d982ed7ecadb2e4380003",

@@ -232,3 +232,9 @@ Nidbark扩展全原始Projectile树同组、类型、形状控制；五个原错
 两份原始投射文件四处非法float3原始词法得到唯一不丢数值的候选分组，但独立计数原生固定Scale字段实际不同，Ryvius一个、MurcuRex三个；不能据原生值猜改原声明或将其当已通过，两文件保持原始严格拒收。
 
 旧 verify-overlay-parity 已有CLI分离原分解表、显示卖价、原classic边界；同口径AST5→0（空catch2、长函数2、深度1），原两个反例现在核对具体失败原因。真实SQLite在PRAGMA被authorizer拒绝的明确隔离夹具，旧main捕获但真实连接仍开、改用closing后立即闭合，保留原rc1。真实静态仅五表明确字段投影源目标摘要一致，原始目录源哈希前后不变；原实际目录对照旧新一致（通过 {'disassembly_catalog_keys': 1332, 'disassembly_material_ranges': 1597, 'explicit_sell_prices_xml_checked': 20622, 'explicit_sell_prices_xml_unavailable': 0}），当前classic原CLI旧新结果同样（退出1）；正常与三拒收隔离夹具4/4，原两self-test入口同等结果。仅真实离线组件不伪称全部G24/CPI或完整W07。
+
+### 旧classic单类真实精准复认证（CP237）
+
+仅附加现有严格源哈希表一个通过真实当前JDK21 + 既有Lua完整纯函数域的 SoloEconomy SHA，26,712 Java行逐字节相同、其余五类、历史受认可SHA、数字阈值及原版源库存哈希全保留。正式原classic CLI 旧拒SoloEconomy，候选仍exit1拒EnhanceService；改动Solo源的一字节负向仍exit1拒，原两self-test完全相同。另一方面当前真实静态21,375行拆解正好42,750个报价与旧黄金摘要及当前原版/安装Lua一致，另72价格、1,700特殊费用一致；但当前原版Enhance、GetPrice、GetDisassembleFee原始SHA不同，且另有ZenithGrowth和ZenithImpact，保留严格拒收（不重新认证拆解、不覆盖原值）。不是G24或原版W10。
+
+G19 新增一次私有原生诊断证据（无正式生产源码改动）；仅归因探索，绝不当作0/288硬门禁通过。
