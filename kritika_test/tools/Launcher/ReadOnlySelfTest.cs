@@ -76,13 +76,13 @@ internal static partial class Program
                               "  \"configured_ports\": [{7}, {8}, {9}],\r\n" + "  \"ports_ready\": {3},\r\n" +
                               "  \"control_ping_ok\": {4},\r\n" + "  \"option_xml\": \"{5}\",\r\n" +
                               "  \"game_currently_running\": {6}\r\n" + "}}",
-                          filesOk ? "true" : "false",
-                          File.Exists(splashPng) ? "true" : "false",
-                          File.Exists(iconIco) ? "true" : "false",
-                          portsReady ? "true" : "false",
-                          pingOk ? "true" : "false",
+                          JsonBool(filesOk),
+                          JsonBool(File.Exists(splashPng)),
+                          JsonBool(File.Exists(iconIco)),
+                          JsonBool(portsReady),
+                          JsonBool(pingOk),
                           Regex.Replace(optionStatus, "[^a-zA-Z0-9_(), :.=+-]", ""),
-                          gameRunning ? "true" : "false",
+                          JsonBool(gameRunning),
                           serverPorts[0], serverPorts[1], serverPorts[2]);
 
         if (!string.IsNullOrEmpty(outPath))
