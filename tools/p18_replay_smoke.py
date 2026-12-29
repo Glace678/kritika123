@@ -20,6 +20,7 @@ from common.p18_replay_director import analyse
 from common.p18_replay_film import camera_basis, project, scene_commands
 from common.p18_replay_reader import Replay, digest, UNKNOWN
 from common import p18_replay_library as lib
+from p18_tests.replay_integrity import full_integrity_faults
 
 
 def fixture(folder):
@@ -372,6 +373,7 @@ if __name__ == "__main__":
         "controlled_four_track": fixture(a.folder),
         "actual_dojo_owner": dojo(a.folder),
         "private_history": history(a.folder),
+        "integrity_faults": full_integrity_faults(a.folder),
         "rotation_faults": {mode: rotation_fault(a.folder, mode) for mode in ("import", "unpin", "pin-rewrite")},
         "opened_selection": selected_file_metadata(a.folder),
         "partial_damage": partial_damage(),
