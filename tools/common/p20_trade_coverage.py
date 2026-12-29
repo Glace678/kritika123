@@ -77,7 +77,7 @@ def observe_book(day, good, catalog, sells, buys, wallets):
                 min(buyers, default=0), max(buyers, default=0), affordable, ask, bid, state)
 
 
-def verify_ledger_evidence(rows, observed, books, weights, anchors, expected_days):
+def verify_ledger_evidence(rows, observed, books, weights, anchors, expected_days, actors):
     """Before publication, the three observed tables must describe the same complete ledger."""
     days, width = len(rows), len(weights)
     if days != expected_days or len(observed) != days or len(books) != days * width:
@@ -93,7 +93,7 @@ def verify_ledger_evidence(rows, observed, books, weights, anchors, expected_day
         if daily[10] != 100 * cost / base:
             raise ValueError("经济账本 CPI 与同日实际价格不一致")
         start = (day - 1) * width
-        check_book_evidence(day, books[start:start + width], volumes, anchors)
+        check_book_evidence(day, books[start:start + width], volumes, anchors, actors)
         previous = prices
 
 
@@ -113,14 +113,49 @@ def check_daily_evidence(day, daily, obs, prices, volumes, width, previous):
             raise ValueError("无成交品类不得改变上一次参考价格")
 
 
-def check_book_evidence(day, books, volumes, anchors):
+def check_book_evidence(day, books, volumes, anchors, actors):
     for commodity, (book, volume, anchor) in enumerate(zip(books, volumes, anchors, strict=True), 1):
         if book.day != day or book.commodity != commodity or book.catalog_unit_gold != anchor:
             raise ValueError("经济账本订单簿的日期、品类或原报价不一致")
+        check_book_summary(book, actors)
         if (book.outcome == "crossed") != bool(volume):
             raise ValueError("订单簿双边成交状态与实际成交量不一致")
         if volume > min(book.sellers, book.positive_bids):
             raise ValueError("实际成交量超过订单簿可用订单数")
+
+
+def check_book_summary(book, actors):
+    # Registered 24/500 actor markets allocate exactly one half to each side.
+    buyers = actors // 2
+    counts = (book.sellers, book.positive_bids, book.eligible_buyers, book.buyers_affording_lowest_ask)
+    cash = (book.poorest_eligible_wallet, book.richest_eligible_wallet)
+    if any(type(value) is not int or value < 0 for value in (*counts, *cash)):
+        raise ValueError("订单簿人数、订单数或钱包无效")
+    if (book.eligible_buyers != buyers or book.sellers > actors - buyers
+            or book.positive_bids > buyers or book.buyers_affording_lowest_ask > buyers):
+        raise ValueError("订单簿订单数量超出已登记参与人数")
+    if cash[0] > cash[1]:
+        raise ValueError("订单簿最小钱包与最大钱包顺序不一致")
+    ask, bid = book.best_ask, book.best_bid
+    for count, price in ((book.sellers, ask), (book.positive_bids, bid)):
+        if (price is None) != (count == 0) or (price is not None and (type(price) is not int or price <= 0)):
+            raise ValueError("订单簿订单数量与最优报价不一致")
+    if bid is not None and bid > cash[1]:
+        raise ValueError("订单簿最高买价超过可用钱包")
+    if not affordable_count_matches(book, buyers):
+        raise ValueError("订单簿可购买人数与钱包边界不一致")
+    if book.outcome != match_outcome(ask, bid, book.buyers_affording_lowest_ask):
+        raise ValueError("订单簿无成交原因与实际报价或钱包不一致")
+
+
+def affordable_count_matches(book, buyers):
+    ask = book.best_ask
+    count = book.buyers_affording_lowest_ask
+    if ask is None or book.richest_eligible_wallet < ask:
+        return count == 0
+    if book.poorest_eligible_wallet >= ask:
+        return count == buyers
+    return 0 < count < buyers
 
 
 def write_books(path, books):

@@ -9,12 +9,13 @@ import subprocess
 import sys
 import sqlite3
 from contextlib import closing
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
 PAIR = re.compile(r"\(\s*([0-9]+)\s*,\s*([0-9]+)\s*\)")
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+INTEGER_LITERAL = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 
 
 def interval(value):
@@ -25,6 +26,21 @@ def interval(value):
     if low > high:
         return None
     return low, high
+
+
+def positive_whole(value):
+    """Count explicit positive integer money or quantities, not SQLite's partial text CAST."""
+    if type(value) is int:
+        return value > 0
+    if type(value) is float:
+        return value > 0 and value.is_integer()
+    if not isinstance(value, str) or not INTEGER_LITERAL.fullmatch(value.strip()):
+        return False
+    try:
+        number = Decimal(value.strip())
+        return number > 0 and number == number.to_integral_value()
+    except InvalidOperation:
+        return False
 
 
 def count_gold(db):
@@ -47,26 +63,21 @@ def count_gold(db):
 
 
 def shop_sources(db):
-    result = db.execute(
-        """
-        SELECT count(*),
-               count(CASE WHEN i.Id=s.OutputItemId THEN 1 END),
-               count(CASE WHEN CAST(s.Price_Gold AS INTEGER)>0 THEN 1 END),
-               count(CASE WHEN CAST(s.Price_Gold AS INTEGER)>0
-                          AND CAST(s.OutputItemStackCount AS INTEGER)>0 THEN 1 END)
+    result = dict(offers=0, exact_output_item=0, positive_gold_component=0,
+                  positive_gold_with_explicit_stack=0)
+    sql = """
+        SELECT i.Id=s.OutputItemId, s.Price_Gold, s.OutputItemStackCount
         FROM SellItem s LEFT JOIN ItemInfo i ON i.row_id=s.OutputItem_row_id
                                              AND i._parent_table IS NULL
         WHERE s.RowKind='GOODS' AND s._parent_table='ShopInfo'
     """
-    ).fetchone()
-    fields = (
-        "offers",
-        "exact_output_item",
-        "positive_gold_component",
-        "positive_gold_with_explicit_stack",
-    )
-    return dict(zip(fields, result, strict=True))
-
+    for exact, gold, stack in db.execute(sql):
+        has_gold = positive_whole(gold)
+        result["offers"] += 1
+        result["exact_output_item"] += bool(exact)
+        result["positive_gold_component"] += has_gold
+        result["positive_gold_with_explicit_stack"] += has_gold and positive_whole(stack)
+    return result
 
 def output_sources(db):
     sql = """
@@ -93,20 +104,19 @@ def output_sources(db):
     }
 
 
+def item_prices(db):
+    result = dict(definitions=0, explicit_sell=0, positive_sell=0)
+    for (price,) in db.execute("SELECT SellPrice FROM ItemInfo WHERE _parent_table IS NULL"):
+        result["definitions"] += 1
+        result["explicit_sell"] += price is not None
+        result["positive_sell"] += positive_whole(price)
+    return result
+
+
 def static_sources(db):
-    prices = db.execute(
-        """
-        SELECT count(*), count(SellPrice),
-               count(CASE WHEN CAST(SellPrice AS INTEGER)>0 THEN 1 END)
-        FROM ItemInfo WHERE _parent_table IS NULL
-    """
-    ).fetchone()
-    crest = db.execute(
-        """
-        SELECT count(*) FROM EnhanceInfo WHERE src_file='CrestCollectionInfo_CN.xml'
-        AND CAST(RequiredGold AS INTEGER)>0
-    """
-    ).fetchone()[0]
+    crest = sum(positive_whole(gold) for (gold,) in db.execute(
+        "SELECT RequiredGold FROM EnhanceInfo WHERE src_file='CrestCollectionInfo_CN.xml'"
+    ))
     levels = db.execute(
         "SELECT count(*),min(level),max(level),min(gold),max(gold) FROM quest_reward_by_level"
     ).fetchone()
@@ -115,7 +125,7 @@ def static_sources(db):
         for r in db.execute("SELECT GoldRange FROM StageRewardGoldElement WHERE _parent_table IS NULL")
     ]
     return {
-        "items": dict(zip(("definitions", "explicit_sell", "positive_sell"), prices, strict=True)),
+        "items": item_prices(db),
         "shop": shop_sources(db),
         "disassembly": output_sources(db),
         "npc_gold_components": count_gold(db),

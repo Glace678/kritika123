@@ -301,7 +301,7 @@ def publish_ledger(staged, target):
 
 
 def ledger_report(raw, rows, observed, actors, books, anchors, expected_days):
-    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors, expected_days)
+    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors, expected_days, actors)
     first_books = [row for row in books if row.day <= 365]
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),

@@ -236,6 +236,90 @@ def verify_order_books():
     assert observe_book(2, 0, 10, sales, [(12, 0)], money).outcome == "crossed"
 
 
+BOOK_SUMMARY_FAULTS = (
+    "false-reason", "excess-sellers", "excess-bids", "extra-buyer",
+    "reversed-wallet", "unaffordable-wallet", "bid-exceeds-wallet", "missing-ask",
+)
+
+
+def inconsistent_book_summary(book, issue):
+    # Keep the expensive untraded item's real zero fills and all other tables unchanged.
+    assert book.outcome == "wallets_below_lowest_ask" and book.sellers and book.positive_bids
+    match issue:
+        case "false-reason":
+            return book._replace(outcome="no_sellers")
+        case "excess-sellers":
+            return book._replace(sellers=book.eligible_buyers + 1)
+        case "excess-bids":
+            return book._replace(positive_bids=book.eligible_buyers + 1)
+        case "extra-buyer":
+            return book._replace(eligible_buyers=book.eligible_buyers + 1)
+        case "reversed-wallet":
+            return book._replace(poorest_eligible_wallet=book.richest_eligible_wallet + 1)
+        case "unaffordable-wallet":
+            return book._replace(buyers_affording_lowest_ask=1)
+        case "bid-exceeds-wallet":
+            return book._replace(best_bid=book.richest_eligible_wallet + 1)
+        case "missing-ask":
+            return book._replace(best_ask=None, outcome="no_sellers")
+    raise ValueError(issue)
+
+
+def refuse_book_summary(root, inputs, issue):
+    target = root / issue
+
+    def malformed(day, good, catalog, sellers, buys, wallets):
+        book = observe_book(day, good, catalog, sellers, buys, wallets)
+        if (day, good) == (1, 2):
+            return inconsistent_book_summary(book, issue)
+        return book
+
+    with patch("common.p20_stock_market.observe_book", malformed):
+        try:
+            command_run(SimpleNamespace(inputs=inputs, output=target, days=365))
+        except ValueError as error:
+            assert "订单簿" in str(error) and not target.exists(), str(error)
+            print(f"BOOK_SUMMARY {issue}: ordinary 365-day publication refused inconsistent observation")
+            return
+    raise AssertionError("published inconsistent book summary: " + issue)
+
+
+def check_explicit_static_amount_counts():
+    import sqlite3
+    from contextlib import closing
+    from common.p20_economy_sources import static_sources
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            CREATE TABLE ItemInfo(row_id INTEGER,Id TEXT,SellPrice,_parent_table TEXT);
+            CREATE TABLE SellItem(RowKind TEXT,_parent_table TEXT,OutputItemId TEXT,
+                                  OutputItem_row_id INTEGER,Price_Gold,OutputItemStackCount);
+            CREATE TABLE EnhanceInfo(src_file TEXT,RequiredGold);
+            CREATE TABLE ItemDisassemblyInfo(row_id INTEGER,src_file TEXT,_parent_table TEXT);
+            CREATE TABLE DisassemblyOutput(QuantityRange,src_file TEXT,_parent_row_id TEXT,
+                                           _parent_table TEXT,ItemId TEXT);
+            CREATE TABLE ItemDropRule(RandomDropInfo_Gold_DropCount,RandomDropInfo_Gold_AmountRange,
+                                      RandomDropInfo_Gold_Probability,_parent_table TEXT);
+            CREATE TABLE quest_reward_by_level(level INTEGER,gold INTEGER);
+            CREATE TABLE StageRewardGoldElement(GoldRange,_parent_table TEXT);
+        """)
+        prices = ("7junk", "3.5", "2e+1", "10", None, "0", "1e-1", " +3.0 ", "NaN")
+        db.executemany("INSERT INTO ItemInfo VALUES(?,?,?,NULL)",
+                       [(i, f"owned-{i}", value) for i, value in enumerate(prices)])
+        lots = (("10", 2), ("9junk", "2"), ("2.5", "3"), ("1e1", "4tail"),
+                ("+3.0", "3e0"), ("7", "0"), ("1e-1", "1"), (None, "2"))
+        db.executemany("INSERT INTO SellItem VALUES('GOODS','ShopInfo','owned-0',0,?,?)", lots)
+        db.executemany("INSERT INTO EnhanceInfo VALUES('CrestCollectionInfo_CN.xml',?)",
+                       [(value,) for value in ("10", "5junk", "2.5", "-1", "+2.0", "1e-1")])
+        observed = static_sources(db)
+        assert observed["items"] == dict(definitions=9, explicit_sell=8, positive_sell=3), observed["items"]
+        wanted = dict(offers=8, exact_output_item=8, positive_gold_component=4,
+                      positive_gold_with_explicit_stack=2)
+        assert observed["shop"] == wanted, observed["shop"]
+        assert observed["positive_crest_cost_rows_not_equipment"] == 2, observed
+    print("STATIC_POSITIVE: explicit integral amounts only; malformed partial SQLite casts refused")
+
+
 def refuse_inconsistent_actor_report(root, inputs, issue):
     """模拟生成器遗漏一位角色或只改了 CSV 明细；失败不得发布残账本。"""
     output = root / issue
@@ -365,6 +449,17 @@ def refuse_short_market(root, inputs):
 def main():
     verify_coverage()
     verify_order_books()
+    if sys.argv[1:] == ["--static-positive-values"]:
+        check_explicit_static_amount_counts()
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--book-summary":
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = root / "data.json"
+            inputs.write_text(json.dumps(fixture()))
+            refuse_book_summary(root, inputs, sys.argv[2])
+        return
+    check_explicit_static_amount_counts()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         inputs = root / "data.json"
@@ -385,6 +480,8 @@ def main():
                       "carried-price", "wrong-book-outcome", "truncated-year"):
             refuse_inconsistent_market_evidence(root, inputs, issue)
         refuse_short_market(root, inputs)
+        for issue in BOOK_SUMMARY_FAULTS:
+            refuse_book_summary(root, inputs, issue)
         for days in (365, 730):
             result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
             assert result["full"]["days_with_trade_per_commodity"][-1] == 0
