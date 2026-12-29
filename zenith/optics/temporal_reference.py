@@ -50,10 +50,15 @@ void main() {
     float back = texelFetch(oldDepth,valid(ivec2(prior)),0).r;
     bool accepted = historicalAllowed(prior,vec2(domain()),depth,back,DEPTH_THRESHOLD,CAMERA_CUT);
     accepted = accepted && direction.w > 0.0;
+    vec3 now = current(at);
+    if (!accepted) {
+        outputPixel = vec4(now, 0.0);
+        return;
+    }
     vec3 average;
     vec3 deviation;
     stats(at,average,deviation);
-    outputPixel = resolveTemporal(current(at),priorSample(prior),average,deviation,direction.xy,8.0,.9,accepted);
+    outputPixel = resolveTemporal(now,priorSample(prior),average,deviation,direction.xy,8.0,.9,true);
 }
 """
 

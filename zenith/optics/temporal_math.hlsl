@@ -31,9 +31,3 @@ float4 resolveTemporal(float3 current, float3 prior, float3 average, float3 devi
     float3 color = current + historyWeight * (fromYCoCg(box.xyz) - current);
     return float4(color, historyWeight);
 }
-
-float2 screenVelocity(float4 currentClip, float4 previousClip, float2 size, float2 currentJitter, float2 previousJitter) {
-    float2 now = currentClip.xy / currentClip.w;
-    float2 then = previousClip.xy / previousClip.w;
-    return 0.5 * size * (now - then) - currentJitter + previousJitter;
-}
