@@ -6,11 +6,9 @@
 "use strict";
 {
   const data = window.P18TierData;
-  const clean = value =>
-    String(value || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
-  const positive = n => (Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+  const factText = value => typeof value === "string" ? value.trim().toLowerCase() : "";
+  const clean = value => factText(value).replace(/[^a-z0-9]/g, "");
+  const positive = (n, upper) => Number.isInteger(n) && n > 0 && n <= upper ? n : 0;
   const permitted = [
     "os",
     "device",
@@ -65,7 +63,7 @@
     return null;
   }
   function apple(f, soc, os) {
-    const family = positive(f.apple_family);
+    const family = positive(f.apple_family, 64);
     if ((family >= 4 && family <= 6) || /^(apple)?a1[123](bionic)?$/.test(soc)) {
       return "T12";
     }
@@ -77,12 +75,30 @@
     }
     return null;
   }
+  function cacheBudget(p, f) {
+    const ram = positive(f.ram_mib, 4194304), free = positive(f.free_mib, 4194304);
+    const limits = [];
+    if (p.target_bytes) {
+      limits.push(p.target_bytes);
+    }
+    if (ram) {
+      limits.push(Math.floor(ram * 1048576 * (p.host_pct || 40) / 100));
+    }
+    if (free) {
+      limits.push(free * 1048576 / 2);
+    }
+    if (!limits.length) {
+      return p.cache_kib;
+    }
+    // Same declared memory envelope and 8 KiB motion-cache ratio as p18_device_policy.
+    return Math.min(p.cache_kib, Math.max(1, Math.floor(Math.min(...limits) / 8192)));
+  }
   function plan(f, manual) {
     const id = manual || recognized(f),
       p = data[id],
-      refresh = positive(f.refresh_hz);
-    const signal = String(f.thermal || "unknown"),
-      power = String(f.power || "");
+      refresh = positive(f.refresh_hz, 1000);
+    const signal = factText(f.thermal) || "unknown",
+      power = factText(f.power);
     const constrained =
       ["severe", "serious", "critical"].indexOf(signal) >= 0 ||
       ["low-power", "battery-saver"].indexOf(power) >= 0;
@@ -94,10 +110,11 @@
       if (refresh) {
         cap = options.length ? Math.max.apply(null, options) : refresh;
       }
-      if (Array.isArray(f.apis)) {
-        backend = p.api.find(api => f.apis.indexOf(api) >= 0) || null;
+      if (Array.isArray(f.apis) && f.apis.every(api => typeof api === "string")) {
+        const reported = f.apis.map(api => api.toLowerCase());
+        backend = p.api.find(api => reported.includes(api)) || null;
       }
-      cache = p.cache_kib;
+      cache = cacheBudget(p, f);
     }
     if (constrained && cap) {
       cap = Math.min(45, cap);
@@ -117,7 +134,7 @@
       render_cap_hz: cap,
       owned_motion_cache_kib: cache,
       manual: !!manual,
-      source: f.os ? "native public API/input" : "web: no native evidence",
+      source: factText(f.os) ? "native public API/input" : "web: no native evidence",
       performance_measured: false
     };
   }

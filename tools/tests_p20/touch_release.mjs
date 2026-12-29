@@ -71,3 +71,46 @@ for (const fingers of [2, 3, 4]) {
 console.log("touch practice: six handedness/finger presets, edge releases, cancelled acknowledgements pass");
 
 console.log("saved button destinations and safe conflict rollback work in all six practice layouts");
+
+
+function checkHostPolicy() {
+  const host = new EventTarget(), select = Object.assign(new EventTarget(), { value: "" });
+  const output = { dataset: {}, value: "" }, label = { textContent: "" };
+  const nodes = { "tier-select": select, "host-output": output, "policy-label": label };
+  const context = { window: host, document: { getElementById: id => nodes[id] }, CustomEvent };
+  let frameCap = null;
+  host.addEventListener("p18-frame-cap", e => { frameCap = e.detail; });
+  for (const name of ["tier-data.js", "host.js"]) {
+    runInNewContext(readFileSync(new URL(name, base), "utf8"), context);
+  }
+  function planned(facts, manual = "") {
+    select.value = manual;
+    host.dispatchEvent(new CustomEvent("p18-facts", { detail: facts }));
+    const result = JSON.parse(output.dataset.policy);
+    assert.equal(result.render_cap_hz, frameCap, "the shown frame cap must match the event");
+    assert.equal(result.performance_measured, false);
+    return result;
+  }
+  const limited = planned({ os: " Android ", soc: "Snapdragon 8 Gen 3",
+    ram_mib: 2, free_mib: 1, refresh_hz: 120, thermal: " Critical ", apis: ["VULKAN1.3"] });
+  assert.equal(limited.id, "T14");
+  assert.equal(limited.owned_motion_cache_kib, 16, "reported tiny free RAM and critical thermal cap");
+  assert.equal(limited.render_cap_hz, 30);
+  assert.equal(limited.backend, "vulkan1.3");
+  const invalid = planned({ os: "iOS", apple_family: 65, refresh_hz: 1001 });
+  assert.equal(invalid.id, null, "out-of-contract GPU family is not evidence");
+  assert.equal(invalid.render_cap_hz, 0);
+  const noRefresh = planned({ os: "Android", soc: "Kirin 980", refresh_hz: 1001 });
+  assert.equal(noRefresh.render_cap_hz, 0);
+  if (process.argv[2]) {
+    const controls = JSON.parse(readFileSync(process.argv[2], "utf8"));
+    for (const { facts, manual, want } of controls) {
+      const got = planned(facts, manual ?? "");
+      for (const key of ["id", "backend", "render_cap_hz", "owned_motion_cache_kib"]) {
+        assert.equal(got[key], want[key], `portable/Python policy mismatch: ${key} ${JSON.stringify(facts)} ${manual}`);
+      }
+    }
+    console.log(`host policy: ${controls.length} same-source Python XML controls match exactly`);
+  }
+}
+checkHostPolicy();

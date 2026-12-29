@@ -13,6 +13,8 @@ from .p18_save_restore import restore
 
 
 def run(a):
+    if a.operation in ("snapshot", "restore") and a.game_db.resolve() == a.vault.resolve():
+        raise ValueError("game and private vault must differ")
     with closing(prepare(a.vault)) as v:
         if a.operation == "list":
             q = "SELECT id,utc,sha256,raw_size FROM snapshot WHERE owner=? ORDER BY id DESC LIMIT 30"
@@ -34,8 +36,6 @@ def run(a):
             return export(v, a.character, a.snapshot, a.directory)
         if a.operation == "import":
             return restore_exchange(v, a.character, a.manifest, a.manifest_sha256)
-        if a.game_db.resolve() == a.vault.resolve():
-            raise ValueError("game and private vault must differ")
         with closing(connect(a.game_db, getattr(a, "apply", False))) as game:
             if a.operation == "restore":
                 return restore(

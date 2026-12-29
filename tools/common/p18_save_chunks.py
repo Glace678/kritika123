@@ -79,14 +79,13 @@ def transaction(db, write=False):
     db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     try:
         yield
+        db.commit()
     except BaseException as failure:
         try:
             db.rollback()
         except sqlite3.Error as rollback_failure:
             failure.add_note(f"Save transaction rollback failed: {rollback_failure}")
         raise
-    else:
-        db.commit()
 
 
 def chunks(lines):
