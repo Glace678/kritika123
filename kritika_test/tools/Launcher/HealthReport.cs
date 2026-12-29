@@ -307,17 +307,11 @@ internal static partial class Program
         {
             return 9;
         }
-        else
+        if (complete)
         {
-            if (complete)
-            {
-                return 0;
-            }
-            else
-            {
-                return 7;
-            }
+            return 0;
         }
+        return 7;
     }
 }
 }

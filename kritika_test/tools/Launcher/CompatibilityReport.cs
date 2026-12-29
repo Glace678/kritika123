@@ -61,17 +61,14 @@ internal static partial class Program
                 {
                     arch = "x86";
                 }
+                else if (machine == 0x8664)
+                {
+                    arch = "x64";
+                }
                 else
                 {
-                    if (machine == 0x8664)
-                    {
-                        arch = "x64";
-                    }
-                    else
-                    {
-                        arch = "other";
-                    }
-                };
+                    arch = "other";
+                }
                 return arch + "_subsys_" + subMaj + "." + subMin;
             }
         }
@@ -178,20 +175,17 @@ internal static partial class Program
             box.Left = 16;
             box.Top = legacyOsNotice ? 118 : 66;
             box.Width = 428;
-            if (string.IsNullOrEmpty(currentHost))
+            if (!string.IsNullOrEmpty(currentHost))
             {
-                if (legacyOsNotice)
-                {
-                    box.Text = "";
-                }
-                else
-                {
-                    box.Text = "127.0.0.1";
-                }
+                box.Text = currentHost;
+            }
+            else if (legacyOsNotice)
+            {
+                box.Text = "";
             }
             else
             {
-                box.Text = currentHost;
+                box.Text = "127.0.0.1";
             }
 
             Button ok = new Button();
