@@ -19,6 +19,7 @@ import sqlite3
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from contextlib import closing
 from formula_subset import FormulaError, Program
 
 BASE = Path(__file__).resolve().parents[1]
@@ -258,29 +259,49 @@ def offers(resource, db):
     return n
 
 
-def catalog_detail(resource, db):
-    """Audit visible explicit sell overrides and complete ordered material/range rows."""
-    root = (resource / "Common/Database").resolve()
+def disassembly_catalog(root, db):
     native = collections.defaultdict(list)
-    rows = collections.defaultdict(list)
-    for e in ET.parse(root / "ItemDisassemblyInfo.xml").getroot().findall("./ItemDisassemblyInfos/item"):
-        k = e.find("Id").get("value")
-        native.setdefault(k, [])
-        for child in e.findall("./DisassemblyOutputs/item"):
-            native[k].append((child.find("ItemId").get("value"), child.find("QuantityRange").get("value")))
-    for (
-        k,
-        item,
-        qty,
-    ) in db.execute(
+    indexed = collections.defaultdict(list)
+    for entry in ET.parse(root / "ItemDisassemblyInfo.xml").getroot().findall("./ItemDisassemblyInfos/item"):
+        key = entry.find("Id").get("value")
+        native.setdefault(key, [])
+        for child in entry.findall("./DisassemblyOutputs/item"):
+            native[key].append((child.find("ItemId").get("value"), child.find("QuantityRange").get("value")))
+    for key, item, quantity in db.execute(
         """SELECT i.Id,d.ItemId,d.QuantityRange FROM ItemDisassemblyInfo i LEFT JOIN DisassemblyOutput d
         ON d._parent_table='ItemDisassemblyInfo' AND CAST(d._parent_row_id AS INTEGER)=i.row_id
         ORDER BY i.row_id,CAST(d._ordinal AS INTEGER),d.row_id"""
     ):
-        rows.setdefault(k, [])
+        indexed.setdefault(key, [])
         if item is not None:
-            rows[k].append((item, qty))
-    require(native == rows, "disassembly catalog output item/range drift")
+            indexed[key].append((item, quantity))
+    require(native == indexed, "disassembly catalog output item/range drift")
+    return native
+
+
+def explicit_xml_prices(source):
+    require(source.stat().st_size < 192 << 20, "oversized item catalog")
+    available = collections.Counter()
+    for _, entry in ET.iterparse(source, events=("end",)):
+        if entry.tag != "item":
+            continue
+        item = entry.find("Id")
+        price = entry.find("SellPrice")
+        if item is None or price is None:
+            entry.clear()
+            continue
+        value = price.get("value")
+        if value is None:
+            entry.clear()
+            continue
+        amount = int(value)
+        if amount >= 0:
+            available[item.get("value"), amount] += 1
+        entry.clear()
+    return available
+
+
+def explicit_sell_prices(root, db):
     checked = unavailable = 0
     for name, count in db.execute(
         """SELECT src_file,count(*) FROM ItemInfo WHERE SellPrice IS NOT NULL AND CAST(SellPrice AS INTEGER)>=0 GROUP BY src_file"""
@@ -290,18 +311,7 @@ def catalog_detail(resource, db):
         if not source.exists():
             unavailable += count
             continue
-        require(source.stat().st_size < 192 << 20, "oversized item catalog")
-        available = collections.Counter()
-        for _, e in ET.iterparse(source, events=("end",)):
-            if e.tag != "item":
-                continue
-            item = e.find("Id")
-            price_node = e.find("SellPrice")
-            if item is not None and price_node is not None:
-                val = price_node.get("value")
-                if val is not None and int(val) >= 0:
-                    available[item.get("value"), int(val)] += 1
-            e.clear()
+        available = explicit_xml_prices(source)
         indexed = collections.Counter(
             db.execute(
                 "SELECT Id,CAST(SellPrice AS INTEGER) FROM ItemInfo WHERE src_file=? AND SellPrice IS NOT NULL AND CAST(SellPrice AS INTEGER)>=0",
@@ -310,6 +320,14 @@ def catalog_detail(resource, db):
         )
         require(available == indexed, "explicit sell-price drift in " + name)
         checked += count
+    return checked, unavailable
+
+
+def catalog_detail(resource, db):
+    """Audit visible explicit sell overrides and complete ordered material/range rows."""
+    root = (resource / "Common/Database").resolve()
+    native = disassembly_catalog(root, db)
+    checked, unavailable = explicit_sell_prices(root, db)
     return {
         "disassembly_catalog_keys": len(native),
         "disassembly_material_ranges": sum(map(len, native.values())),
@@ -332,17 +350,43 @@ def selftest():
     check(p.runtime().call("F", [1]), 3, "index")
     try:
         economy({"Enhance": read(OVERLAY / "Enhance.lua").replace("10 + 2 * lv", "11 + 2 * lv")})
-    except ValueError:
-        pass
+    except ValueError as refusal:
+        require(str(refusal).startswith("GetEnhanceFee drift at "),
+                "changed fee failed for the wrong reason: " + str(refusal))
     else:
         raise AssertionError("changed fee was not detected")
     try:
         Program([("fixture", 'function F() return os.execute("x") end')]).runtime().call("F", [])
-    except FormulaError:
-        pass
+    except FormulaError as refusal:
+        require(str(refusal) == "unsupported/recursive call: os.execute",
+                "unknown builtin failed for the wrong reason: " + str(refusal))
     else:
         raise AssertionError("unknown builtin was accepted")
     return {"self_test": True, **counts}
+
+
+def classic(resource_root, server_repo, database):
+    base_checks(server_repo)
+    folder = resource_root / "Common/Script/Formula"
+    expected = json.loads((BASE / "tools/formula-source-sha256.json").read_text(encoding="utf-8"))
+    require(set(expected) == {f.name for f in folder.glob("*.lua")}, "original 19-script inventory drift")
+    for name, digest in expected.items():
+        source = folder / name
+        require(source.stat().st_size <= 1 << 20 and sha(source.read_bytes()) == digest,
+                "original formula changed: " + name)
+    native, installed = programs(folder)
+    database = (database or resource_root.parent / "jfzr.db").resolve()
+    require(database.is_file(), "supply offline SQLite catalog with --db")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+        conn.execute("PRAGMA temp_store=MEMORY")
+        return {
+            "reference": REFERENCE,
+            "formula_count": len(list(folder.glob("*.lua"))),
+            **economy(),
+            **salvage(native, installed, conn),
+            "canonical_xml_buy_offers": offers(resource_root, conn),
+            **catalog_detail(resource_root, conn),
+        }
 
 
 def main():
@@ -369,37 +413,7 @@ def main():
         if a.self_test:
             out.update(selftest())
         if a.resource_root:
-            base_checks(a.server_repo)
-            folder = a.resource_root / "Common/Script/Formula"
-            expected = json.loads((BASE / "tools/formula-source-sha256.json").read_text(encoding="utf-8"))
-            require(
-                set(expected) == {f.name for f in folder.glob("*.lua")},
-                "original 19-script inventory drift",
-            )
-            for name, h in expected.items():
-                source = folder / name
-                require(
-                    source.stat().st_size <= 1 << 20 and sha(source.read_bytes()) == h,
-                    "original formula changed: " + name,
-                )
-            native, installed = programs(folder)
-            db = (a.db or a.resource_root.parent / "jfzr.db").resolve()
-            require(db.is_file(), "supply offline SQLite catalog with --db")
-            conn = sqlite3.connect(db.as_uri() + "?mode=ro&immutable=1", uri=True)
-            conn.execute("PRAGMA temp_store=MEMORY")
-            try:
-                out.update(
-                    {
-                        "reference": REFERENCE,
-                        "formula_count": len(list(folder.glob("*.lua"))),
-                        **economy(),
-                        **salvage(native, installed, conn),
-                        "canonical_xml_buy_offers": offers(a.resource_root, conn),
-                        **catalog_detail(a.resource_root, conn),
-                    }
-                )
-            finally:
-                conn.close()
+            out.update(classic(a.resource_root, a.server_repo, a.db))
         print(json.dumps(out, indent=2))
     except (
         OSError,
