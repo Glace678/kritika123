@@ -3,12 +3,9 @@
 The normal asset tool owns command parsing; this module never starts a job at import.
 """
 
+from types import SimpleNamespace
+
 from zenith_blender_mesh import (
-    MAX_BONES,
-    MAX_VERTICES,
-    SimpleNamespace,
-    audit,
-    batches,
     bind_object,
     bpy,
     data_file,
@@ -31,6 +28,7 @@ from zenith_blender_mesh import (
     weights_close,
     write_receipt,
 )
+from zenith.mesh.partition import MAX_BONES, MAX_VERTICES, audit, batches
 
 
 def gltf_json(path):
