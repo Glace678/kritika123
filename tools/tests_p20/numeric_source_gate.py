@@ -297,6 +297,26 @@ def verify_native_monster_buff_requires_exact_source():
         assert compile_job((source, output))["status"] == "failed" and not output.exists()
 
 
+def verify_native_projectile_scale_requires_exact_source():
+    from collections import Counter
+    from sbf4_schema import parse_xml
+
+    raw = (
+        '<allm version="(0,0)"><Projectile type="array"><item type="Apple::Sdb::Projectile">'
+        '<Id type="wstring" value="MegurangBoss_Atk05b"/>'
+        '<Scale type="float3" value="(20, 20, 20"/></item></Projectile></allm>'
+    ).encode()
+    normalized = Counter()
+    tree = parse_xml(raw, numeric_normalizations=normalized)
+    assert tree.find(".//Scale").get("value") == "(20, 20, 20" and not normalized
+    try:
+        compile_xml_bytes(raw)
+    except ValueError as error:
+        assert "float3" in str(error)
+    else:
+        raise AssertionError("unproven projectile delimiter accepted")
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -355,6 +375,7 @@ if __name__ == "__main__":
     verify_native_skill_distance_requires_proven_source()
     verify_native_projectile_speed_requires_exact_source()
     verify_native_projectile_interval_requires_exact_source()
+    verify_native_projectile_scale_requires_exact_source()
     verify_native_star_engrave_requires_original_exact_source()
     verify_native_monster_buff_requires_exact_source()
     verify_unsigned_literals()

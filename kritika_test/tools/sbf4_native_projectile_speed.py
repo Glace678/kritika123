@@ -18,6 +18,10 @@ def restore_native_projectile_values(root, raw, counts):
     if projectiles is None:
         return
     source_hash = sha256(raw).hexdigest()
+    scales = PROVEN_SCALE_CLOSINGS.get(source_hash)
+    if scales is not None:
+        restore_native_projectile_scale_closings(projectiles, scales, counts)
+        return
     if source_hash == PROVEN_INTERVAL_SOURCE:
         restore_native_projectile_interval(projectiles, counts)
         return
@@ -65,3 +69,58 @@ def restore_native_projectile_interval(projectiles, counts):
     interval.set("type", "float")
     if counts is not None:
         counts["native_projectile_interval_float"] += 1
+
+
+# The native fixed float3 prefix agrees with all ten lexical triplets; only the
+# closing parenthesis is absent in these eight exact original source files.
+# Each group also has at least two independently different typed native scales.
+PROVEN_SCALE_CLOSINGS = {
+    "e7e5c6a2214e43d9a0f4f423b7d8a7e7afca178bf3760d6aa2b45d90d35db36f": {
+        "MegurangBoss_Atk05b": "(20, 20, 20",
+    },
+    "baaffab6dd22576734a56971f842f94c2ded08ab889526589c0f204c5e3ee804": {
+        "RgSp02_InQBoss_Atk04_Mark": "(8.2,3.2,8.2",
+    },
+    "03ebda6187615f4614c809939df8a364f9e136da5eade8a37ddb112893f9a95a": {
+        "ChangeShield_PageAtk03_Explosive2": "(1.5,1.5,1.5",
+    },
+    "a5cb44d19e2720420eb80b9f39ea85fc3c4a6ee35fd40359c329bad956f633f2": {
+        "Xamel_Atk09_Mark": "(17, 0.1, 17",
+        "Xamel_Atk09_Smog": "(9, 1.7, 9",
+    },
+    "c805b4706187effadb580a64cb7c9396a16344cd021838d8dca87f9cfdd2d4e3": {
+        "Monktutorial_Projectile_Fog": "(8, 0.3, 8",
+    },
+    "6b54baa8b1c9cf26349933a745c8432c5d79d66e608488c0f55fb474997f29e4": {
+        "RgSp_TreasureBox_Fog": "(1.0, 1.0, 1.0",
+    },
+    "4accc8932765c973c8808b96367dcc6c7d36f2689007f1c237bf8c58984e04d4": {
+        "InQBoss_Atk04_Mark": "(8.2,3.2,8.2",
+    },
+    "fa03f6ecd5ac9ecdef1bfcd7e0439320f19f75b0b06aacf41cc2da2faf616483": {
+        "Hastati_Atk11": "(4.3, 2.3, 4.3",
+        "Hastati_Atk11_Spin": "(4.3, 2.3, 4.3",
+    },
+}
+
+def restore_native_projectile_scale_closings(projectiles, scales, counts):
+    targets = {}
+    for owner in projectiles.findall("item"):
+        identity = owner.find("Id")
+        if owner.get("type") != "Apple::Sdb::Projectile" or identity is None:
+            continue
+        name = identity.get("value")
+        if name not in scales:
+            continue
+        scale = owner.find("Scale")
+        if name in targets or scale is None or len(scale) or scale.attrib != {
+            "type": "float3", "value": scales[name],
+        }:
+            raise ValueError("Proven projectile scale field changed: " + name)
+        targets[name] = scale
+    if targets.keys() != scales.keys():
+        raise ValueError("Proven projectile scale count changed")
+    for name, field in targets.items():
+        field.set("value", scales[name] + ")")
+    if counts is not None:
+        counts["native_projectile_scale_closing_delimiter"] += len(targets)
