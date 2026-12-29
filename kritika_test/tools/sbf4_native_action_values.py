@@ -1,6 +1,6 @@
-# 【模块职责】恢复原始 ActionList 已逐个证明的空播放时间，不将普通空数字解释成零。
+# 【模块职责】恢复原始 ActionList 已逐个证明的错误数字，不将普通错误数字解释成零。
 # 【上游入口与下游输出】编译器/独立回读器共用原始 XML 树，原文件不改写。
-# 【不变量】只有精确原版文件 SHA、类标识及唯一拥有动作匹配时使用原生正零。
+# 【不变量】只有精确原版文件 SHA、类标识及唯一拥有动作匹配时恢复原生值。
 # 【安全修改指南】新增条目必须有该类独立原生字段位置和至少两个不同已声明值的对照。
 from hashlib import sha256
 
@@ -135,6 +135,10 @@ def restore_native_action_values(root, raw, counts):
     if len(ids) != 1:
         return
     name = ids[0].get("value")
+    if name == "DuelBoss_Yolana":
+        if sha256(raw).hexdigest() == "161b1dd5cda2d75ce7d81a206c229e36c39b8ff3f71024edffd2b9c0a77a9783":
+            restore_proven_override_probability(root, counts)
+        return
     rotation = NATIVE_PLAYTIME_SOURCES.get(name)
     if rotation is not None:
         correction = (rotation, "RotationDown_Z_CW", "", "0",
@@ -158,3 +162,22 @@ def restore_proven_playtime(root, correction, counts):
     play_time.set("value", value)
     if counts is not None:
         counts[receipt] += 1
+
+def restore_proven_override_probability(root, counts):
+    # Native Follow_Al and Follow_Al_Arena each store two counted ActionId/float pairs.
+    # Three explicit controls (0.6, 0.6, 1.0) match at this position. The malformed
+    # original Follow_Al_Walk probability is native +0, not a guessed complement.
+    owners = [item for item in root.findall("Actions/item")
+              if item.find("Id").get("value") == "Follow_Al"]
+    if len(owners) != 1:
+        raise ValueError("Proven override action owner no longer matches")
+    choices = owners[0].findall("OverrideNextActions/item")
+    targets = [item for item in choices if item.find("ActionId").get("value") == "Follow_Al_Walk"]
+    if len(targets) != 1:
+        raise ValueError("Proven override probability owner no longer matches")
+    probability = targets[0].find("Probability")
+    if probability.attrib != {"type": "float", "value": "0.a"} or len(probability):
+        raise ValueError("Proven override probability field no longer matches")
+    probability.set("value", "0")
+    if counts is not None:
+        counts["native_action_override_probability_zero"] += 1

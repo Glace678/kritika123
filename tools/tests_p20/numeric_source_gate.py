@@ -168,6 +168,23 @@ def verify_native_counter_attack_requires_exact_source():
     assert binary == compile_xml_bytes(explicit, is_action=True)
 
 
+def verify_native_override_probability_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="DuelBoss_Yolana"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="Follow_Al"/><OverrideNextActions type="array">'
+        '<item type="Apple::Sdb::ActionInfo::OverrideNextAction">'
+        '<ActionId type="wstring" value="Follow_Al_Walk"/>'
+        '<Probability type="float" value="0.a"/></item></OverrideNextActions></item></Actions></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"numeric_text_not_fully_consumed": 1} and not review.normalizations
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -221,6 +238,7 @@ if __name__ == "__main__":
     verify_native_event_duration_values()
     verify_native_action_zero_requires_exact_source()
     verify_native_counter_attack_requires_exact_source()
+    verify_native_override_probability_requires_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")
