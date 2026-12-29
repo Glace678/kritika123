@@ -20,14 +20,21 @@ def cotangent(positions, faces, lower=COT_FLOOR):
         raise ValueError("Expected indexed triangles")
     if faces.min() < 0 or faces.max() >= len(vertices) or not np.isfinite(lower) or lower <= 0:
         raise ValueError("Invalid triangle indices or lower clamp")
-    xyz = vertices[faces]
-    double_area = np.linalg.norm(np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0]), axis=1)
-    span = float(np.linalg.norm(np.ptp(vertices, axis=0)))
+    with np.errstate(over="ignore", invalid="ignore"):
+        span = float(np.linalg.norm(np.ptp(vertices, axis=0)))
+        if not np.isfinite(span):
+            raise ValueError("Mesh extent exceeds finite cotangent arithmetic")
+        xyz = vertices[faces]
+        double_area = np.linalg.norm(np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0]), axis=1)
+    if not np.isfinite(double_area).all():
+        raise ValueError("Triangle area exceeds finite cotangent arithmetic")
     if not span > 0 or np.any(double_area <= span * span * 1e-14):
         raise ValueError("Near-degenerate triangles cannot define cotangents")
     matrix = edge_weights(xyz, faces, double_area, len(vertices), lower)
     degree = np.asarray(matrix.sum(axis=1)).ravel()
     mass = np.bincount(faces.ravel(), weights=np.repeat(double_area / 6.0, 3), minlength=len(vertices))
+    if not np.isfinite(degree).all() or not np.isfinite(mass).all():
+        raise ValueError("Accumulated cotangent weights or masses exceed finite arithmetic")
     if np.any(degree <= 0) or np.any(mass <= 0):
         raise ValueError("Remove unreferenced vertices before cotangent assembly")
     return matrix, degree, mass
