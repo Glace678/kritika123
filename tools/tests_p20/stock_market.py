@@ -447,6 +447,9 @@ def refuse_short_market(root, inputs):
 
 
 def main():
+    from stock_market_execution_prices import run as verify_execution_prices
+
+    verify_execution_prices()
     verify_coverage()
     verify_order_books()
     if sys.argv[1:] == ["--static-positive-values"]:

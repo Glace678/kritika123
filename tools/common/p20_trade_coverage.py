@@ -93,7 +93,7 @@ def verify_ledger_evidence(rows, observed, books, weights, anchors, expected_day
         if daily[10] != 100 * cost / base:
             raise ValueError("经济账本 CPI 与同日实际价格不一致")
         start = (day - 1) * width
-        check_book_evidence(day, books[start:start + width], volumes, anchors, actors)
+        check_book_evidence(day, books[start:start + width], prices, volumes, anchors, actors)
         previous = prices
 
 
@@ -113,8 +113,9 @@ def check_daily_evidence(day, daily, obs, prices, volumes, width, previous):
             raise ValueError("无成交品类不得改变上一次参考价格")
 
 
-def check_book_evidence(day, books, volumes, anchors, actors):
-    for commodity, (book, volume, anchor) in enumerate(zip(books, volumes, anchors, strict=True), 1):
+def check_book_evidence(day, books, prices, volumes, anchors, actors):
+    entries = zip(books, prices, volumes, anchors, strict=True)
+    for commodity, (book, price, volume, anchor) in enumerate(entries, 1):
         if book.day != day or book.commodity != commodity or book.catalog_unit_gold != anchor:
             raise ValueError("经济账本订单簿的日期、品类或原报价不一致")
         check_book_summary(book, actors)
@@ -122,6 +123,25 @@ def check_book_evidence(day, books, volumes, anchors, actors):
             raise ValueError("订单簿双边成交状态与实际成交量不一致")
         if volume > min(book.sellers, book.positive_bids):
             raise ValueError("实际成交量超过订单簿可用订单数")
+        if volume:
+            check_executable_mean(book, price, volume)
+
+
+def check_executable_mean(book, price, volume):
+    # Sorted matching always consumes the best ask and best bid first, at their integer midpoint.
+    # Remaining fills are bounded by these quotes; the published average must represent whole gold.
+    ask, bid = book.best_ask, book.best_bid
+    first = (ask + bid) // 2
+    minimum = first + (volume - 1) * ask
+    maximum = first + (volume - 1) * bid
+    if maximum >= 2 ** 53:
+        raise ValueError("成交额超过浮点记录可独立核对的精确整数范围")
+    amount = price * volume
+    if not isfinite(amount):
+        raise ValueError("成交额不是有限数值")
+    total = round(amount)
+    if not minimum <= total <= maximum or total / volume != price:
+        raise ValueError("成交均价不可能由同日订单簿的整数成交组成")
 
 
 def check_book_summary(book, actors):

@@ -247,15 +247,24 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
 
 def report(rows, observed, actors=AGENTS, books=()):
     cpi = [r[10] for r in rows]
+    prices = coverage(observed, WEIGHTS)
+    outside = sum(not 88 <= p <= 112 for p in cpi)
+    if len(prices["every_day_traded_goods"]) != len(WEIGHTS):
+        gate = "incomplete_observations"
+    elif outside:
+        gate = "outside_band"
+    else:
+        gate = "passed_offline_scenario"
     return dict(
         days=len(rows),
-        price_coverage=coverage(observed, WEIGHTS),
+        price_coverage=prices,
+        full_basket_cpi_gate=gate,
         order_book_coverage=book_coverage(books),
         actors=actors,
         actor_days=len(rows) * actors,
         cpi_low=min(cpi),
         cpi_high=max(cpi),
-        outside_12pct_days=sum(not 88 <= p <= 112 for p in cpi),
+        outside_12pct_days=outside,
         trades=sum(r[11] for r in rows),
         carried_commodity_days=sum(r[12] for r in rows),
         trades_per_commodity=[sum(r[col] for r in rows) for col in (13, 14, 15)],
