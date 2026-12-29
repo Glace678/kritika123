@@ -221,6 +221,21 @@ def verify_native_skill_distance_requires_proven_source():
         raise AssertionError("unproven skill vector was normalized")
 
 
+def verify_native_projectile_speed_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Projectile type="array"><item type="Apple::Sdb::Projectile">'
+        '<Id type="wstring" value="EO_LG_FG_Weapon_01_Ready"/>'
+        '<Speed type="float" value=""/><Duration type="float" value="1.2"/>'
+        '</item></Projectile></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=False)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=False, source_review=review)
+    assert review == {"implicit_empty_number": 1} and not review.normalizations
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -277,6 +292,7 @@ if __name__ == "__main__":
     verify_native_override_probability_requires_exact_source()
     verify_native_state_start_requires_exact_source()
     verify_native_skill_distance_requires_proven_source()
+    verify_native_projectile_speed_requires_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")
