@@ -3,15 +3,18 @@
 # 【线程模型与不变量】不读取商业资产；真实游戏加载、原生效果和渲染成本不能从该夹具推出。
 # 【安全修改指南（供人类与轻量 AI 阅读）】改动须保留空列表、恶意路径、畸形矩阵、负坐标和循环引用的反例。
 
+from collections import Counter
+import os
 from pathlib import Path
 from struct import pack, pack_into
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import itertools
 
 from p9_map_water_unlocker import Map
 from p9_sb4 import Entry, Node, chunk_name_hash
-from p9_turbo_v5_mapload_compiler import build, dependencies
+from p9_turbo_v5_mapload_compiler import build, build_dependency_graph, dependencies
 import zenith_effect_map as fx
 from zenith_effect_plan import heat_sites, waterfall_edges
 from zenith_effect_sampler import SampleCloud, Support, eco_subset
@@ -56,7 +59,58 @@ def fixture(rows):
     return bytes(body) + main.dump()
 
 
+def scan_descriptor(path):
+    graph = {}
+    errors = {}
+    build_dependency_graph({"fixture.materialinfo": path}, None, {}, graph, errors, Counter(), "stored")
+    return graph, errors
+
+
 class EnvironmentCase(unittest.TestCase):
+    def test_dependency_source_rewritten_during_scan(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "fixture.materialinfo"
+        original = b'<allm><r type="resource" value="/fx/a.dds"/></allm>'
+        replacement = b'<allm><r type="resource" value="/fx/longer.dds"/></allm>'
+        path.write_bytes(original)
+        self.assertEqual(scan_descriptor(path), ({"fixture.materialinfo": {"fx/a.dds"}}, {}))
+        path_stat = Path.stat
+        file_stat = os.fstat
+        rewritten = False
+
+        def replace_once():
+            nonlocal rewritten
+            if not rewritten:
+                rewritten = True
+                path.write_bytes(replacement)
+
+        def changing_path_stat(target, *args, **kwargs):
+            result = path_stat(target, *args, **kwargs)
+            if target == path:
+                replace_once()
+            return result
+
+        def changing_file_stat(fd):
+            result = file_stat(fd)
+            replace_once()
+            return result
+
+        with patch.object(Path, "stat", changing_path_stat), patch.object(os, "fstat", changing_file_stat):
+            graph, errors = scan_descriptor(path)
+        self.assertTrue(rewritten)
+        self.assertEqual(path.read_bytes(), replacement)
+        self.assertEqual(graph, {})
+        self.assertIn("source changed during dependency scan", errors["fixture.materialinfo"])
+
+    def test_dependency_source_disappeared_after_index(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "fixture.materialinfo"
+        path.write_bytes(b'<allm/>')
+        path.unlink()
+        graph, errors = scan_descriptor(path)
+        self.assertEqual(graph, {})
+        self.assertIn("fixture.materialinfo", errors)
+
     def test_coverage(self):
         path = "/Effect/Flame.effectInfo"
         data = fixture([(path, -0.5, 2), (path, -7.99, 1), (path, 0, 4)])
