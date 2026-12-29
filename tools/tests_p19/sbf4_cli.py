@@ -6,6 +6,7 @@ from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
 import json
+import os
 from unittest.mock import patch
 import struct
 import subprocess
@@ -155,7 +156,45 @@ def native_change_hp_string_types(root):
         assert target.read_bytes() == expected and source.read_bytes() == alternative
 
 
+def hot_overlay_keeps_declared_output_root(root):
+    source = root / "redirect-src"
+    overlay = root / "redirect-overlay"
+    original = root / "independent-payload"
+    moved = overlay / "Action"
+    for folder in (source / "Action", overlay, original):
+        folder.mkdir(parents=True)
+    xml = source / "Action" / "sample.xml"
+    xml.write_bytes(b"<r><v type='int' value='2'/></r>")
+    sentinel = original / xml.name
+    untouched = b"<r><v type='int' value='9'/></r>"
+    sentinel.write_bytes(untouched)
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", str(moved), str(original)],
+            capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr
+    else:
+        moved.symlink_to(original, target_is_directory=True)
+    try:
+        result = subprocess.run([sys.executable, COMPILER, "--batch", "--jobs", "1", source, overlay],
+                                capture_output=True)
+        assert sentinel.read_bytes() == untouched, "hot overlay replaced independent fixture"
+        assert result.returncode != 0 and b"batch output path is redirected" in result.stderr
+    finally:
+        if os.name == "nt":
+            moved.rmdir()
+        else:
+            moved.unlink()
+    cli("--batch", "--jobs", "1", source, overlay)
+    assert (moved / xml.name).is_file() and sentinel.read_bytes() == untouched
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--hot-overlay-boundary"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            hot_overlay_keeps_declared_output_root(Path(tmp))
+        raise SystemExit(0)
     if sys.argv[1:] == ["--native-change-hp"]:
         with tempfile.TemporaryDirectory() as tmp:
             native_change_hp_string_types(Path(tmp))
@@ -165,5 +204,6 @@ if __name__ == "__main__":
         exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))
+        hot_overlay_keeps_declared_output_root(Path(tmp))
     print("SBF4 rejected revision and corrected persisted readback are bound to their own actual bytes")
     print("SBF4: single=batch; narrow string; action override; legacy mesh; atomic failure; plain XML guards OK")

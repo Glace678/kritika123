@@ -293,6 +293,10 @@ def selected_inputs(source, destination, complete, sources):
                 raise ValueError(f"plain XML must remain active; move the previous override: {relative}")
             continue
         if complete or relative.parts[0].casefold() == "action" or path.stat().st_size >= 32768:
+            # Hot overlays may already contain Windows junctions or other aliases.
+            # Validate all selected destinations once before starting workers.
+            if not complete and output.resolve() != output:
+                raise ValueError(f"batch output path is redirected: {relative}")
             result.append((path, output))
     return result
 
