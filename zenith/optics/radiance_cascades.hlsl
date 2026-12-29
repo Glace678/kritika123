@@ -98,8 +98,7 @@ float4 surrounding(float2 position,uint direction,uint k,bool angular) {
             float w=(ix==0?1.-weight.x:weight.x)*(iy==0?1.-weight.y:weight.y);
             w*=visibility(position,centerAt(probe,k));
             if(w>0.){
-                float4 ray=farRay(probe,direction,k);
-                if(angular){ray=finerDirections(position,probe,direction,k);}
+                float4 ray=angular?finerDirections(position,probe,direction,k):farRay(probe,direction,k);
                 sum+=w*ray;total+=w;
             }
         }
@@ -113,8 +112,7 @@ float4 RadianceCascade(float4 fragment:SV_Position):SV_Target0 {
     uint probe=id/rays,ray=id%rays;
     uint2 dims=shapeAt(level);if(probe>=dims.x*dims.y){return 0;}
     int2 q=int2(probe%dims.x,probe/dims.x);float2 center=centerAt(q,level);
-    float angle=(float(ray)+.5)*(6.283185307179586/float(rays));
-    float2 direction=float2(cos(angle),sin(angle));
+    float2 direction=angularDirection(ray,level);
     float from=2.*((1u<<level)-1u), to=2.*((1u<<(level+1u))-1u);
     float4 nearField=interval(center,direction,from,to,true);
     if(level+1u>=levels || nearField.a<=0.){return nearField;}
@@ -123,8 +121,9 @@ float4 RadianceCascade(float4 fragment:SV_Position):SV_Target0 {
 }
 float4 RadianceCollapse(float4 fragment:SV_Position):SV_Target0 {
     uint2 xy=uint2(fragment.xy);float2 center=float2(xy)+.5;float3 sum=0.;
-    if(EmissionCoverage.Load(int3(xy,0)).a>=.999){
-        return float4(atSurface(int2(xy),EmissionCoverage.Load(int3(xy,0)).rgb),1);
+    float4 cell=EmissionCoverage.Load(int3(xy,0));
+    if(cell.a>=.999){
+        return float4(atSurface(int2(xy),cell.rgb),1);
     }
     for(uint i=0;i<4;i++){sum+=surrounding(center,i,0u,false).rgb;}
     return float4(sum*.25,1);
