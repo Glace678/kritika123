@@ -278,7 +278,7 @@ def opening_prices(db):
     return tuple(prices)
 
 
-def checked_coverage(days, opening=None):
+def checked_coverage(days, opening=None, actors=None):
     """Verify the published daily aggregates, not an invented per-actor history or a market-price target."""
     basis = basket_cost(recorded_prices(days[0]))
     previous = opening
@@ -287,6 +287,10 @@ def checked_coverage(days, opening=None):
     for row in days:
         prices = recorded_prices(row)
         check_daily_book(row, yesterday, basket_cost(prices), basis)
+        active_goods = len(prices) - row["carry"]
+        # Each synthetic actor can fill at most one side of one trade per product and day.
+        if actors is not None and row["trades"] > active_goods * (actors // 2):
+            raise ValueError(f"第 {row['day']} 日成交数量超出已登记参与人数")
         check_price_carry(row, prices, previous)
         previous = prices
         yesterday = row["closing"]
@@ -296,7 +300,7 @@ def checked_coverage(days, opening=None):
             "no_trade_days": no_trade}
 
 
-def confirmed_product_coverage(db, scenario, days, opening=None):
+def confirmed_product_coverage(db, scenario, days, opening=None, actors=None):
     """Only actual fills identify a product; an unchanged price is not a missing trade."""
     registered = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='daily_good'").fetchone()
     if not registered:
@@ -311,14 +315,14 @@ def confirmed_product_coverage(db, scenario, days, opening=None):
     previous = opening
     for row in days:
         prices = recorded_prices(row)
-        reconcile_products(entries, row, products, prices, previous)
+        reconcile_products(entries, row, products, prices, previous, actors)
         previous = prices
     if next(entries, None) is not None:
         raise ValueError("逐品成交分录多出日期或商品")
     return {"basis": "逐品实际撮合分录，与每日成交总表及报价交叉核对", "products": products}
 
 
-def reconcile_products(entries, row, products, prices, previous):
+def reconcile_products(entries, row, products, prices, previous, actors=None):
     units = amount = carried = 0
     for good, price in enumerate(prices):
         entry = next(entries, None)
@@ -327,6 +331,8 @@ def reconcile_products(entries, row, products, prices, previous):
         count, turnover = entry[2:]
         if type(count) is not int or type(turnover) is not int or not 0 <= count <= turnover:
             raise ValueError("逐品成交数量或金额无效")
+        if actors is not None and count > actors // 2:
+            raise ValueError(f"第 {row['day']} 日商品 {good} 成交数量超出已登记参与人数")
         if (count == 0) != (turnover == 0) or (count and turnover / count != price):
             raise ValueError("逐品成交金额不支持账面均价")
         if not count and previous is not None and price != previous[good]:
@@ -357,12 +363,14 @@ def read_study(db, a):
     ]
     horizon_basis = ledger_horizon(db, days)
     opening = opening_prices(db)
+    cash = opening_cash_record(db, days[0]["opening"])
+    actors = cash["actors"]
     result = {
         "native": dict(row),
         "day_count_basis": horizon_basis,
-        "opening_cash": opening_cash_record(db, days[0]["opening"]),
-        "observed_price_coverage": checked_coverage(days, opening),
-        "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days, opening),
+        "opening_cash": cash,
+        "observed_price_coverage": checked_coverage(days, opening, actors),
+        "observed_product_coverage": confirmed_product_coverage(db, a.scenario, days, opening, actors),
         "scenario": a.scenario,
         "days": len(days),
         "cpi_low": min(x["cpi"] for x in days),
