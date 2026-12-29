@@ -25,7 +25,9 @@ def order_book(wallets, stock, day, good, catalog):
             bid = min(money, round(catalog * (0.50 + pulse + 0.69 * wealth)))
             if bid > 0:
                 buy.append((bid, i))
-    return sorted(sell), sorted(buy, reverse=True)
+    sell.sort()
+    buy.sort(reverse=True)
+    return sell, buy
 
 
 def trade(wallets, stock, day, good, catalog, net, before_match=None):

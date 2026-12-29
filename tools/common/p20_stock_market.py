@@ -220,9 +220,10 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
         reconcile(opening, wallets, [cash_entry(row) for row in detail], net)
         if totals(bags) != tuple(a + b for a, b in zip(inventory, stock_delta, strict=True)):
             raise ValueError("商品在玩家间换手后不守恒")
+        material_units = [sum(material.values()) for material in mats]
         for i, amounts in enumerate(detail):
             actor_out.writerow(
-                (day, i, opening[i], *amounts, net[i], wallets[i], sum(mats[i].values()))
+                (day, i, opening[i], *amounts, net[i], wallets[i], material_units[i])
             )
         cost = sum(w * p for w, p in zip(WEIGHTS, prices, strict=True))
         if base is None:
@@ -237,7 +238,7 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
                 sum(volumes),
                 sum(not n for n in volumes),
                 *volumes,
-                sum(sum(m.values()) for m in mats),
+                sum(material_units),
             )
         )
         previous = prices

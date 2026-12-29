@@ -165,7 +165,7 @@ def actor_values(reader, day, actor, previous, material):
     if row is None or len(row) != 13:
         raise ValueError("实际角色 CSV 记录遗漏或字段数量错误")
     values = tuple(map(int, row))
-    if csv_cells(values) != row or values[:2] != (day, actor):
+    if list(map(str, values)) != row or values[:2] != (day, actor):
         raise ValueError("实际角色 CSV 日期、角色或整数格式错误")
     _, _, opening, quest, clear, resale, buy, repair, enhance, salvage, net, closing, units = values
     if min(opening, quest, clear, resale, buy, repair, enhance, salvage, closing, units) < 0:
@@ -197,8 +197,9 @@ def verify_actor_day(reader, daily, wallets, materials):
         value = actor_values(reader, daily[0], actor, opening, materials[actor])
         net_market += value[10]
         wallets[actor], materials[actor] = value[11:]
-        for index, amount in enumerate((*value[2:10], value[11])):
+        for index, amount in enumerate(value[2:10]):
             sums[index] += amount
+        sums[-1] += value[11]
     if net_market != 0 or tuple(sums) != tuple(daily[1:10]) or sum(materials) != daily[-1]:
         raise ValueError("实际角色 CSV 的每日汇总与已核对日账本不一致")
 
