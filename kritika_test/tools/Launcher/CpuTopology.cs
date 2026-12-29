@@ -134,24 +134,18 @@ internal static partial class P9Adapter
         {
             allowed = 64;
         }
+        else if (memory < 10000)
+        {
+            allowed = 256;
+        }
+        else if (memory < 16000)
+        {
+            allowed = 512;
+        }
         else
         {
-            if (memory < 10000)
-            {
-                allowed = 256;
-            }
-            else
-            {
-                if (memory < 16000)
-                {
-                    allowed = 512;
-                }
-                else
-                {
-                    allowed = 1024;
-                }
-            }
-        };
+            allowed = 1024;
+        }
         return Math.Min(requested, allowed);
     }
 }
