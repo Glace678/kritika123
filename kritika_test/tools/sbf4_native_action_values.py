@@ -117,23 +117,44 @@ NATIVE_PLAYTIME_SOURCES = {
 }
 
 
+# Independently matched BlackWidow Counter_Attack: its three exact native controls
+# locate float32 0.05 at the same field; only this original malformed stream is eligible.
+NATIVE_PLAYTIME_OTHER = {
+    "Rg08Boss_BlackWidow_Br": (
+        "fcd5abb4e711c8f89c56f0c8dcefb1e79fe0a7a3da0531ed88c3b637800b6fae",
+        "Counter_Attack", "0.05wwww", "0.05",
+        "native_action_counter_attack_playtime",
+    ),
+}
+
+
 def restore_native_action_values(root, raw, counts):
     if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
         return
     ids = root.findall("Id")
     if len(ids) != 1:
         return
-    expected = NATIVE_PLAYTIME_SOURCES.get(ids[0].get("value"))
-    if expected is None or sha256(raw).hexdigest() != expected:
+    name = ids[0].get("value")
+    rotation = NATIVE_PLAYTIME_SOURCES.get(name)
+    if rotation is not None:
+        correction = (rotation, "RotationDown_Z_CW", "", "0",
+                      "native_action_rotationdown_playtime_zero")
+    else:
+        correction = NATIVE_PLAYTIME_OTHER.get(name)
+    if correction is None or sha256(raw).hexdigest() != correction[0]:
         return
+    restore_proven_playtime(root, correction, counts)
+
+
+def restore_proven_playtime(root, correction, counts):
+    _, action, malformed, value, receipt = correction
     # The byte fingerprint binds the full header and all owning actions to the proof.
-    actions = root.findall("Actions/item")
-    owners = [item for item in actions if item.find("Id").get("value") == "RotationDown_Z_CW"]
+    owners = [item for item in root.findall("Actions/item") if item.find("Id").get("value") == action]
     if len(owners) != 1:
         raise ValueError("Proven action owner no longer matches its source")
     play_time = owners[0].find("PlayTime")
-    if play_time.attrib != {"type": "float", "value": ""} or len(play_time):
+    if play_time.attrib != {"type": "float", "value": malformed} or len(play_time):
         raise ValueError("Proven native PlayTime source field no longer matches")
-    play_time.set("value", "0")
+    play_time.set("value", value)
     if counts is not None:
-        counts["native_action_rotationdown_playtime_zero"] += 1
+        counts[receipt] += 1

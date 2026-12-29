@@ -151,6 +151,23 @@ def verify_native_action_zero_requires_exact_source():
     assert not review
 
 
+def verify_native_counter_attack_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="Rg08Boss_BlackWidow_Br"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="Counter_Attack"/><PlayTime type="float" value="0.05wwww"/>'
+        '<NextActionId type="wstring" value="Stand"/></item></Actions></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"numeric_text_not_fully_consumed": 1} and not review.normalizations
+    explicit = raw.replace(b"0.05wwww", b"0.05")
+    assert binary == compile_xml_bytes(explicit, is_action=True)
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -203,6 +220,7 @@ if __name__ == "__main__":
     verify_native_event_target_values()
     verify_native_event_duration_values()
     verify_native_action_zero_requires_exact_source()
+    verify_native_counter_attack_requires_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")
