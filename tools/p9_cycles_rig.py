@@ -7,6 +7,8 @@
 Uses the shared Cycles scene and the same first-party data as the original job.
 """
 
+import struct
+
 from p9_cycles_scene import (
     b,
     camera,
@@ -20,7 +22,6 @@ from p9_cycles_scene import (
     mesh,
     np,
     save,
-    struct,
 )
 
 
@@ -77,7 +78,7 @@ def draw_lod_panel(path, row, i, y, mat, ink, wire, paper):
         a = (points - origin) * [1.24, 1.63][row]
         return np.c_[x + a[:, 0], -a[:, 2], y - 0.08 + a[:, 1]]
 
-    obj = mesh("LOD " + str(i), transform(verts).tolist(), faces.tolist(), mat, True)
+    mesh("LOD " + str(i), transform(verts).tolist(), faces.tolist(), mat, True)
     # Inverted hull with back-face culling by a geometry node and transparent shader.
     if not ink.get("ready"):
         node = ink.node_tree.nodes
@@ -123,8 +124,6 @@ def draw_native_lod_row(run, row, key, scene, paper, frame, caption, ink, info):
 
 
 def native_lod(run):
-    import mathutils
-
     init(2560, 1440, 12)
     scene = b.context.scene
     cyan = colour("Archive", (0.25, 0.83, 0.96), emit=1.5)
