@@ -6,6 +6,8 @@
 import hashlib
 import json
 import unittest
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
@@ -87,6 +89,50 @@ class OwnedRiftAndHardware(unittest.TestCase):
             mpc.windows_probe(values)
         self.assertEqual(values["gpu_name"], "自造图形适配器")
         self.assertEqual((values["vram_mb"], values["ram_mb"]), (2048, 8192))
+
+    def local_cgroup(self, membership, limits):
+        # Windows runs ordinary pure fixtures for the kernel path layout; it does not impersonate Linux hardware.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / "proc"
+            (proc / "self").mkdir(parents=True)
+            (proc / "meminfo").write_text("MemTotal: 16777216 kB\n", encoding="ascii")
+            if membership is not None:
+                (proc / "self" / "cgroup").write_text(membership, encoding="utf8")
+            cgroups = root / "sys" / "fs" / "cgroup"
+            cgroups.mkdir(parents=True)
+            for scope, (memory, cpu) in limits.items():
+                directory = cgroups / scope
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "memory.max").write_text(memory, encoding="ascii")
+                (directory / "cpu.max").write_text(cpu, encoding="ascii")
+
+            def path(value):
+                absolute = PurePosixPath(value)
+                return root.joinpath(*absolute.parts[1:])
+
+            with patch.object(mpc, "Path", side_effect=path):
+                return mpc.linux_limits()
+
+    def test_nested_cgroup_effective_quota(self):
+        actual = self.local_cgroup("0::/desktop/worker\n", {
+            "": ("max", "max 100000"), "desktop": ("8589934592", "250000 100000"),
+            "desktop/worker": ("4294967296", "180000 100000"),
+        })
+        self.assertEqual(actual, (4096, 2))
+
+    def test_parent_tighter_than_child(self):
+        actual = self.local_cgroup("0::/parent/child\n", {
+            "": ("max", "max 100000"), "parent": ("2147483648", "100000 100000"),
+            "parent/child": ("8589934592", "max 100000"),
+        })
+        self.assertEqual(actual, (2048, 1))
+
+    def test_root_only_and_no_unified_membership(self):
+        expected = (8192, 3)
+        data = {"": ("8589934592", "250000 100000")}
+        self.assertEqual(self.local_cgroup("0::/\n", data), expected)
+        self.assertEqual(self.local_cgroup(None, data), expected)
 
     def test_available_affinity_is_reported(self):
         with (patch.object(mpc.os, "sched_getaffinity", return_value={1, 3, 4}, create=True),

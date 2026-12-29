@@ -14,22 +14,53 @@ from common import p18_tuning_cli
 PROFILES_DIR = Path(__file__).resolve().parents[1] / "kritika_test" / "profiles" / "p9"
 
 
-def linux_limits():
-    ram, quota = 0, None
-    for row in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-        if row.startswith("MemTotal:"):
-            ram = int(row.split()[1]) // 1024
-            break
-    memory = Path("/sys/fs/cgroup/memory.max")
+def cgroup_scopes(proc, root):
+    """Current unified cgroup and its ancestors; kernel limits compose across the hierarchy."""
+    membership = proc / "self" / "cgroup"
+    root = root.resolve()
+    member = root
+    if membership.is_file():
+        for row in membership.read_text(encoding="utf8").splitlines():
+            if row.startswith("0::"):
+                member = (root / row[3:].lstrip("/")).resolve()
+                break
+    if not member.is_relative_to(root):
+        raise ValueError("cgroup membership is outside the mounted hierarchy")
+    while member.is_relative_to(root):
+        yield member
+        if member == root:
+            return
+        member = member.parent
+
+
+def scope_limits(scope):
+    memory = scope / "memory.max"
+    cpu = scope / "cpu.max"
+    ram = quota = None
     if memory.is_file():
         cap = memory.read_text(encoding="ascii").strip()
         if cap.isdecimal():
-            ram = min(ram, int(cap) // 1048576)
-    cpu = Path("/sys/fs/cgroup/cpu.max")
+            ram = int(cap) // 1048576
     if cpu.is_file():
         share, period = cpu.read_text(encoding="ascii").split()
         if share.isdecimal() and int(period) > 0:
             quota = max(1, (int(share) + int(period) - 1) // int(period))
+    return ram, quota
+
+
+def linux_limits():
+    proc = Path("/proc")
+    ram, quota = 0, None
+    for row in (proc / "meminfo").read_text(encoding="ascii").splitlines():
+        if row.startswith("MemTotal:"):
+            ram = int(row.split()[1]) // 1024
+            break
+    for scope in cgroup_scopes(proc, Path("/sys/fs/cgroup")):
+        cap, cores = scope_limits(scope)
+        if cap is not None:
+            ram = min(ram, cap)
+        if cores is not None:
+            quota = cores if quota is None else min(quota, cores)
     return ram, quota
 
 
