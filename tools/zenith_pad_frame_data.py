@@ -4,6 +4,7 @@
 【安全修改指南】不从按键猜技能、取消窗口或原版攻击盒，不向计分或战斗写入。
 """
 from collections import deque
+from itertools import compress
 
 from zenith_duel_caption_view import score_changes
 from zenith_pad_camera import glyph
@@ -58,15 +59,32 @@ class FrameData:
     def draw(self, view):
         for seat, start in enumerate((32, 488)):
             view.box(start, 44, STEPS * 2, 43, (28, 39, 54))
-            for index, row in enumerate(self.rows):
-                for lane, active in enumerate(row[seat]):
-                    if active:
-                        view.box(start + index * 2, 45 + lane * 8, 2, 6, COLORS[lane])
+            self.draw_tracks(view, seat, start)
             for i, digit in enumerate(str(self.totals[seat])):
                 x = start + STEPS * 2 + 5 + i * 10
                 glyph(view, dict(rect=(x, 47, x + 8, 61), glyph=int(digit)))
+
+    def draw_tracks(self, view, seat, start):
+        # Transpose once per seat. Adjacent equal-color SDL rectangles never overlap.
+        columns = zip(*(row[seat] for row in self.rows))
+        for lane, samples in enumerate(columns):
+            paint_lane(view, start, 45 + lane * 8, COLORS[lane], samples)
 
     def caption(self):
         totals = " / ".join(map(str, self.totals))
         tracks = " ".join(TRACKS)
         return f" | Skill damage 60s {totals} | Tracks top to bottom: {tracks}"
+
+
+def paint_lane(view, x, y, color, samples):
+    first = end = -1
+    for index in compress(range(len(samples)), samples):
+        if index == end:
+            end += 1
+            continue
+        if first >= 0:
+            view.box(x + first * 2, y, (end - first) * 2, 6, color)
+        first = index
+        end = index + 1
+    if first >= 0:
+        view.box(x + first * 2, y, (end - first) * 2, 6, color)
