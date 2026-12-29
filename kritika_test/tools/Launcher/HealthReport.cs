@@ -263,6 +263,29 @@ internal static partial class Program
         }
     }
 
+    private static void CollectProfileDiagnostics(string root, string familyDir, IEnumerable<string> profileNames,
+        out List<string> valid, out List<string> invalid)
+    {
+        valid = new List<string>();
+        invalid = new List<string>();
+        foreach (string name in profileNames)
+        {
+            if (!File.Exists(Path.Combine(root, "profiles", familyDir, name + ".xml")))
+            {
+                continue;
+            }
+
+            if (ProfileIsValid(root, new LaunchOptions { Profile = name }))
+            {
+                valid.Add(name);
+            }
+            else
+            {
+                invalid.Add(name);
+            }
+        }
+    }
+
     private static int RunP6Health(string root, LaunchOptions flags)
     {
         bool selectedValid = ProfileIsValid(root, flags);
@@ -271,24 +294,9 @@ internal static partial class Program
             modules.TrueForAll(module => module.ReleaseBytes.HasValue && module.ReleaseBytes.Value > 0);
         if (!string.IsNullOrEmpty(flags.SelfTestOut))
         {
-            List<string> profiles = new List<string>(), invalidProfiles = new List<string>();
-            foreach (string name in LaunchOptions.P6Profiles())
-            {
-                if (!File.Exists(Path.Combine(root, "profiles", "p6", name + ".xml")))
-                {
-                    continue;
-                }
-
-                if (ProfileIsValid(root, new LaunchOptions { Profile = name }))
-                {
-                    profiles.Add(name);
-                }
-
-                else
-                {
-                    invalidProfiles.Add(name);
-                }
-            }
+            List<string> profiles;
+            List<string> invalidProfiles;
+            CollectProfileDiagnostics(root, "p6", LaunchOptions.P6Profiles(), out profiles, out invalidProfiles);
             bool? laa = ReadPe32Laa(Path.Combine(root, "JFZR.exe"));
             bool debug =
                 modules.Exists(module => module.ReleaseBytes.HasValue && module.CheckedFiles.Count > 0);
