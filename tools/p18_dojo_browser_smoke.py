@@ -330,6 +330,41 @@ def proof(args, origin):
             b.close()
 
 
+def verified_movement(page, origin):
+    moves = movement_ownership(page, origin)
+    assert moves["alias_opposites_stopped"] and moves["fresh_room_stayed_still"], moves
+    assert moves["actual_direction_changes"] == [[-1, 0], [0, 0], [1, 0], [0, 0]], moves
+    assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
+    return moves
+
+
+def known_reply_status(page, origin):
+    endpoint = origin + "/zenith/sparring/owned-reply-status-check"
+    actual = {}
+    for status in (400, 408, 429, 503):
+        def respond(route):
+            route.fulfill(status=status, content_type="application/json", body="null")
+
+        page.route(endpoint, respond)
+        try:
+            actual[status] = page.evaluate("""async url => {
+              const { HeldDelivery, reply } = await import("/zenith/sparring/held_delivery.js");
+              const held = new HeldDelivery(), ticket = held.track({op:"guard", on: false});
+              try { await reply(url); } catch (error) {
+                held.failed(ticket, error.status, 0);
+                let retries = 0;
+                held.retry(200, () => retries++);
+                return {status: error.status ?? null, retries};
+              }
+              throw Error("HTTP failure was accepted");
+            }""", endpoint)
+        finally:
+            page.unroute(endpoint, respond)
+    assert actual == {400: {"status": 400, "retries": 0}, 408: {"status": 408, "retries": 1},
+                      429: {"status": 429, "retries": 1}, 503: {"status": 503, "retries": 1}}, actual
+    return actual
+
+
 def held_release_cases(page, origin):
     recovered = held_delivery_recovery(page, origin)
     stalled = stalled_held_delivery(page, origin)
@@ -359,12 +394,10 @@ def drive(browser, args, origin):
     first = live_signals(page, args)
     inputs = input_sources(page, origin)
     assert all(value is True for name, value in inputs.items() if name != "authoritative_x_after_release"), inputs
-    moves = movement_ownership(page, origin)
-    assert moves["alias_opposites_stopped"] and moves["fresh_room_stayed_still"], moves
-    assert moves["actual_direction_changes"] == [[-1, 0], [0, 0], [1, 0], [0, 0]], moves
-    assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
+    moves = verified_movement(page, origin)
     key_buttons = button_keyboard(page, origin)
     assert all(key_buttons.values()), key_buttons
+    statuses = known_reply_status(page, origin)
     recovered, stalled, switched_after_stall, state_after_stall = held_release_cases(page, origin)
     report_switch = superseded_owner_report(page, origin)
     assert all(report_switch.values()), report_switch
@@ -379,6 +412,7 @@ def drive(browser, args, origin):
         "scope": "real loopback Chromium and Java; no physical audio or game",
         **first,
         "input_sources": inputs, "dropped_held_control": recovered,
+        "known_http_status_with_null_body": statuses,
         "stalled_held_control": stalled,
         "superseded_stalled_control": switched_after_stall,
         "superseded_stalled_state": state_after_stall,

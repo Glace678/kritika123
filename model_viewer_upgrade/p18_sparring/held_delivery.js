@@ -52,27 +52,28 @@ export async function reply(url, init) {
   } else {
     parent?.addEventListener("abort", cancel, { once: true });
   }
-  let timedOut = false;
+  let timedOut = false, failureStatus;
   const timeout = setTimeout(() => {
     timedOut = true;
     cancel();
   }, 4000);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
-    const data = await response.json().catch((error) => {
-      throw Object.assign(error, { status: response.ok ? undefined : response.status });
-    });
     if (!response.ok) {
-      const error = Error(data.error || "本机道场暂不可用");
-      error.status = response.status;
-      throw error;
+      failureStatus = response.status;
+    }
+    const data = await response.json();
+    if (!response.ok) {
+      throw Error(data?.error || "本机道场暂不可用");
     }
     return data;
   } catch (error) {
-    if (timedOut) {
-      throw Error("本机道场响应超时");
+    const failure = timedOut ? Error("本机道场响应超时") : error;
+    // The HTTP status is already final even if a missing or stalled body cannot be decoded.
+    if (failureStatus !== undefined) {
+      failure.status = failureStatus;
     }
-    throw error;
+    throw failure;
   } finally {
     clearTimeout(timeout);
     parent?.removeEventListener("abort", cancel);
