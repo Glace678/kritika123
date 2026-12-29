@@ -274,6 +274,29 @@ def verify_native_star_engrave_requires_original_exact_source():
         raise AssertionError("unproven untyped RequiredGold accepted")
 
 
+def verify_native_monster_buff_requires_exact_source():
+    from collections import Counter
+    from sbf4_schema import parse_xml
+
+    raw = (
+        '<allm version="(0,0)"><Buffs type="array"><item type="Apple::Sdb::Buff">'
+        '<Id type="wstring" value="Tiri_PlayerbuffRedPower"/><Levels type="array">'
+        '<item type="Apple::Sdb::BuffInfo::LevelDef"><Level type="uint" value="1"/>'
+        '<Params type="associative_array"><item type="pair">'
+        '<key type="wstring" value="BuffId_1"/><value type="float" value="Tiri_PlayerbuffRedPower"/>'
+        '</item></Params></item></Levels></item></Buffs></allm>'
+    ).encode()
+    normalized = Counter()
+    tree = parse_xml(raw, type_normalizations=normalized)
+    assert tree.find(".//Params/item/value").get("type") == "float" and not normalized
+    with TemporaryDirectory() as work:
+        source = Path(work) / "monster.xml"
+        source.write_bytes(raw)
+        output = Path(work) / "must-not-appear.sbf4"
+        from compile_sbf4 import compile_job
+        assert compile_job((source, output))["status"] == "failed" and not output.exists()
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -333,6 +356,7 @@ if __name__ == "__main__":
     verify_native_projectile_speed_requires_exact_source()
     verify_native_projectile_interval_requires_exact_source()
     verify_native_star_engrave_requires_original_exact_source()
+    verify_native_monster_buff_requires_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")

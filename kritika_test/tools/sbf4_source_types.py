@@ -6,6 +6,8 @@ from collections import defaultdict
 from hashlib import sha256
 import re
 
+from sbf4_native_buff_values import restore_native_buff_values
+
 SCALARS = frozenset("""
     bool boolean string wstring resource locale float float2 float3 float4 floatquat double int int2 int16
     int32 int64 uint uint16 uint32 uint64 short ushort long ulong
@@ -433,3 +435,8 @@ def restore_native_star_engrave(root, raw, counts=None):
         field.set("type", "int")
     if counts is not None:
         counts["native_star_engrave_level_gold_i32"] += len(fields)
+
+
+def restore_native_exact_catalog_types(root, raw, counts=None):
+    restore_native_star_engrave(root, raw, counts)
+    restore_native_buff_values(root, raw, counts)

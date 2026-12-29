@@ -13,7 +13,7 @@ from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_
 from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
 from sbf4_source_types import (
     native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
-    restore_native_string_maps, restore_native_event_values, restore_native_star_engrave,
+    restore_native_string_maps, restore_native_event_values, restore_native_exact_catalog_types,
 )
 from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
 from sbf4_native_action_values import restore_native_action_values
@@ -276,7 +276,7 @@ def parse_xml(raw: bytes, normalized=None, type_normalizations=None, numeric_nor
     restore_declared_peers(root, UNTYPED_LEAF_MAP)
     restore_authored_type_aliases(root, type_normalizations)
     restore_native_string_maps(root, type_normalizations)
-    restore_native_star_engrave(root, raw, type_normalizations)
+    restore_native_exact_catalog_types(root, raw, type_normalizations)
     restore_native_event_values(root, numeric_normalizations)
     restore_native_action_values(root, raw, numeric_normalizations)
     restore_native_skill_distance(root, raw, numeric_normalizations)

@@ -268,3 +268,7 @@ W07 主导Stage原负数声明固定原生头诊断：563原Stage行、261负值
 ### 自有WinForms设置会话托盘释放（CP244）
 
 设置热键对象的命名事件与托盘生命周期对齐，释放时只移出本人创建的菜单项、解绑本次事件、关闭计时器和接收窗，重复Dispose无副作用，保留实际前台限定以及下次启动设置。真实Windows .NET Framework csc两侧用原build-native-launcher.ps1各构建实际WinExe，再使用现有launcher_choices与自有WinForms窗口实际前台验证：旧托盘销毁后仍残留shortcut（IsDisposed=False、Items.Contains=True），新True/False，双方同一独立宿主菜单项目仍在、原下次启动偏好无文件写入，原有默认/开关/游戏XML隔离/AC温控/帧尾均绿。本定向自身窗口证据未验证真实Ctrl+Shift+F10按键或原版游戏内应用，W05/W10原版仍未运行。
+
+### 原生确证MonsterBuff文字参数（CP245）
+
+原MonsterBuff.xml 583个定义中两项红色Buff普通/Hard的等级1，6个具名BuffId/ChangeBuffId/CheckbuffId键各一次共12项被误标float。原始只读BuffList静态SQLite按既有独立完整记录解析5125项，对应两原ID、StateId、等级、float32 Duration、整个参数字典及每项确切文本全一致，另外28个同字段显式wstring原生同字典对照。仅对准确原始SHA和既定类型路径恢复12个wstring声明；不改原商业数据原字节或任何值，其它摘要/未知输入仍严格拒绝。原CLI旧拒新完整持久回读791980字节，与独立显式12类型旧CLI二进制逐字节相等，变更原SHA仍拒，5项既有SBF4定向回归旧新均绿，4文件固定AST零且生产各不超过450行。仅一个真实XML定向闭环，不将CP242正式矩阵4099/6/548改写，W07全量仍未达标。
