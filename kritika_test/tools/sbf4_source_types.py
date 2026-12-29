@@ -192,6 +192,14 @@ NATIVE_EVENT_BOOL = {
     "GoingWild": ("100", "HIT"),
     "EO_LG_FG_Lower_01": ("1", "ture"),
 }
+# The native value for precisely these BlueSpring owner conditions is +0. Ten unique
+# native records align counted JOJARYONG, float Duration and original TargetCondition;
+# 31 explicit controls distinguish 15 authored durations including +0.
+NATIVE_EVENT_ZERO_DURATION = frozenset((
+    "AL_CO_HI_01", "AL_CO_HI_02", "AL_CO_HI_03", "AL_CO_HI_04",
+    "AL_CO_RA_01", "AL_CO_RA_02", "AL_CO_RA_03",
+    "AL_CO_LG_01", "AL_CO_LG_02", "AL_CO_MY_01",
+))
 EVENT_OPTION_OWNERS = (("EventOptionInfo", "array"), ("item", "Apple::Sdb::EventOptionInfo"))
 EVENT_OPTION_TARGET = (
     ("Condition", "Apple::Sdb::EventOptionInfo::ConditionInfo"),
@@ -210,20 +218,53 @@ def exact_event_target(owner, count, token):
         ("DistanceCondition", "SortType", "ASCENDING"),
         ("OnlyHitTarget", "bool", token),
     )
-    actual = tuple((child.tag, child.get("type"), child.get("value")) for child in target)
-    if actual != expected or any(len(child) or set(child.attrib) != {"type", "value"} for child in target):
+    return target[-1] if exact_event_leaves(target, expected) else None
+
+
+def exact_event_leaves(children, expected):
+    actual = tuple((child.tag, child.get("type"), child.get("value")) for child in children)
+    return actual == expected and all(
+        not len(child) and set(child.attrib) == {"type", "value"} for child in children
+    )
+
+
+def exact_event_zero_duration(owner):
+    conditions = owners_at(owner, EVENT_OPTION_TARGET[:1])
+    if len(conditions) != 1:
         return None
-    return target[-1]
+    condition = conditions[0]
+    tags = ("InvokeCondition", "AdditionalInvokeMatchingIds", "Duration", "OnceAvailableOnSector",
+            "Probability", "TargetCondition", "Conditions")
+    if tuple(c.tag for c in condition) != tags:
+        return None
+    invoke, matches, duration, once, probability, target, extra = condition
+    leaves = (
+        ("InvokeCondition", "InvokeConditionType", "USE_SKILL"),
+        ("Duration", "float", ""),
+        ("OnceAvailableOnSector", "bool", "false"),
+        ("Probability", "float", "1"),
+    )
+    if not exact_event_leaves((invoke, duration, once, probability), leaves):
+        return None
+    if matches.attrib != {"type": "array"} or not exact_event_leaves(matches, (("item", "wstring", "JOJARYONG"),)):
+        return None
+    expected = (("TargetType", "TargetType", "SELF"), ("TargetCount", "int", "1"),
+                ("DistanceCondition", "SortType", "ASCENDING"), ("OnlyHitTarget", "bool", "true"))
+    if target.attrib != {"type": EVENT_OPTION_TARGET[1][1]} or not exact_event_leaves(target, expected):
+        return None
+    return duration if extra.attrib == {"type": "array"} and not len(extra) else None
 
 
-def restore_native_event_booleans(root, counts):
+def restore_native_event_values(root, counts):
     if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
         return
     named = defaultdict(list)
     for owner in owners_at(root, EVENT_OPTION_OWNERS):
         ids = owner.findall("Id")
-        if len(ids) == 1 and ids[0].get("value") in NATIVE_EVENT_BOOL:
-            named[ids[0].get("value")].append(owner)
+        if len(ids) == 1:
+            name = ids[0].get("value")
+            if name in NATIVE_EVENT_BOOL or name in NATIVE_EVENT_ZERO_DURATION:
+                named[name].append(owner)
     for name, owners in named.items():
         if len(owners) != 1:
             continue
@@ -231,11 +272,16 @@ def restore_native_event_booleans(root, counts):
         ident = owner.find("Id")
         if len(ident) or ident.attrib != {"type": "wstring", "value": name}:
             continue
-        hit = exact_event_target(owner, *NATIVE_EVENT_BOOL[name])
-        if hit is not None:
-            hit.set("value", "true")
+        if name in NATIVE_EVENT_BOOL:
+            node = exact_event_target(owner, *NATIVE_EVENT_BOOL[name])
+            value, receipt = "true", "native_event_option_only_hit_target_true"
+        else:
+            node = exact_event_zero_duration(owner)
+            value, receipt = "0", "native_event_option_duration_zero"
+        if node is not None:
+            node.set("value", value)
             if counts is not None:
-                counts["native_event_option_only_hit_target_true"] += 1
+                counts[receipt] += 1
 
 
 def restore_authored_type_aliases(root, counts=None):
