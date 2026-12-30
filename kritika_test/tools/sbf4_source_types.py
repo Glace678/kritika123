@@ -8,7 +8,8 @@ import re
 
 from sbf4_native_buff_values import restore_native_buff_values
 from sbf4_native_catalog_keys import (restore_native_battlepass_keys, restore_native_fixed_npc_show,
-                                    restore_native_building_event_rates)
+                                    restore_native_building_event_rates,
+                                    restore_native_power_chaos_ids)
 
 SCALARS = frozenset("""
     bool boolean string wstring resource locale float float2 float3 float4 floatquat double int int2 int16
@@ -445,3 +446,4 @@ def restore_native_exact_catalog_types(root, raw, counts=None):
     restore_native_battlepass_keys(root, raw, counts)
     restore_native_fixed_npc_show(root, raw, counts)
     restore_native_building_event_rates(root, raw, counts)
+    restore_native_power_chaos_ids(root, raw, counts)

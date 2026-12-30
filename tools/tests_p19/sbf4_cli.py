@@ -156,6 +156,49 @@ def native_change_hp_string_types(root):
         assert target.read_bytes() == expected and source.read_bytes() == alternative
 
 
+def native_power_chaos_ids(root):
+    sys.path.insert(0, str(COMPILER.parent))
+    from collections import Counter
+    import xml.etree.ElementTree as ET
+    from compile_sbf4 import compile_xml_bytes
+    from sbf4_roundtrip_verify import verify_bytes
+    import sbf4_native_catalog_keys as catalog
+
+    record = ('<item type="Apple::Sdb::PowerOfChaosInfo::RandomStatusInfo">'
+              '<Id type="int" value="Fixture_Status_{0}"/><IncreaseType type="wstring" value="ADD"/>'
+              '<Range type="associative_array"/></item>')
+    groups = []
+    for key in range(1, 6):
+        rows = ''.join(record.format(key * 8 + number) for number in range(8))
+        groups.append(f'<item type="pair"><key type="int" value="{key}"/>'
+                      f'<value type="array">{rows}</value></item>')
+    raw = ('<allm version="(0,0)"><PowerOfChaosInfo type="Apple::Sdb::PowerOfChaosInfo">'
+           '<RandomCubeStatus type="associative_array">' + ''.join(groups)
+           + '</RandomCubeStatus></PowerOfChaosInfo></allm>').encode("utf-8")
+    source, target = root / "power-status.xml", root / "power-status.sbf"
+    source.write_bytes(raw)
+    cli(source, target, success=False)
+    assert not target.exists() and source.read_bytes() == raw
+    counts = Counter()
+    tree = ET.fromstring(raw)
+    with patch.object(catalog, "POWER_CHAOS_SOURCE", sha256(raw).hexdigest()):
+        catalog.restore_native_power_chaos_ids(tree, raw, counts)
+        binary = compile_xml_bytes(raw)
+        verify_bytes(raw, binary, is_action=False)
+    assert counts == {"native_power_chaos_random_status_id_utf16": 40}
+    explicit = raw.replace(b'<Id type="int"', b'<Id type="wstring"')
+    assert compile_xml_bytes(explicit) == binary
+    assert source.read_bytes() == raw
+    changed = raw.replace(b"RandomCubeStatus", b"DifferentStatus")
+    with patch.object(catalog, "POWER_CHAOS_SOURCE", sha256(changed).hexdigest()):
+        try:
+            compile_xml_bytes(changed)
+        except ValueError as failure:
+            assert "Proven PowerOfChaosInfo owner shape changed" in str(failure)
+        else:
+            raise AssertionError("a different owner path accepted the native field evidence")
+
+
 def hot_overlay_keeps_declared_output_root(root):
     source = root / "redirect-src"
     overlay = root / "redirect-overlay"
@@ -195,12 +238,17 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             hot_overlay_keeps_declared_output_root(Path(tmp))
         raise SystemExit(0)
+    if sys.argv[1:] == ["--native-power-chaos"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            native_power_chaos_ids(Path(tmp))
+        raise SystemExit(0)
     if sys.argv[1:] == ["--native-change-hp"]:
         with tempfile.TemporaryDirectory() as tmp:
             native_change_hp_string_types(Path(tmp))
         raise SystemExit(0)
     with tempfile.TemporaryDirectory() as tmp:
         native_change_hp_string_types(Path(tmp))
+        native_power_chaos_ids(Path(tmp))
         exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))

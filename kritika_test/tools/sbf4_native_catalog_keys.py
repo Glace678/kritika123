@@ -3,6 +3,7 @@
 # 【线程模型与不变量】只补 type，不变更任何奖励键、道具、数量、区域配置或原文件。
 # 【安全修改指南】改键之前检验完整源 SHA、同源引用与全部原生计数记录；保留不适用文件的拒绝。
 from hashlib import sha256
+import re
 
 
 # 全部60个源键都有一对一同源 IdType 引用，亦存在原生完整107条计数宽键记录。
@@ -124,3 +125,40 @@ def restore_native_building_event_rates(root, raw, counts=None):
         rate.set("type", "float")
     if counts is not None:
         counts["native_building_event_floor_success_rate_f32"] += len(floors)
+
+# Five exact native RandomCubeStatus maps contain 40 counted UTF-16 Id fields.
+# All adjacent IncreaseType strings and 200 range/key and float32 pairs agree.
+POWER_CHAOS_SOURCE = "571ffc4bd52b4a17e9551a9e29e86aac71afd924a461b9ea7f88464b781c9dac"
+
+
+def restore_native_power_chaos_ids(root, raw, counts=None):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    owner = root.find("PowerOfChaosInfo")
+    if owner is None or sha256(raw).hexdigest() != POWER_CHAOS_SOURCE:
+        return
+    table = owner.find("RandomCubeStatus")
+    if owner.attrib != {"type": "Apple::Sdb::PowerOfChaosInfo"} or table is None:
+        raise ValueError("Proven PowerOfChaosInfo owner shape changed")
+    records = table.findall("item/value/item")
+    if table.attrib != {"type": "associative_array"} or len(table) != 5 or len(records) != 40:
+        raise ValueError("Proven PowerOfChaosInfo random status shape changed")
+    fields = [random_status_id(record) for record in records]
+    for field in fields:
+        field.set("type", "wstring")
+    if counts is not None:
+        counts["native_power_chaos_random_status_id_utf16"] += len(fields)
+
+
+def random_status_id(record):
+    expected = {"type": "Apple::Sdb::PowerOfChaosInfo::RandomStatusInfo"}
+    fields = record.findall("Id")
+    if record.attrib != expected or len(fields) != 1:
+        raise ValueError("Proven PowerOfChaosInfo random status owner changed")
+    field = fields[0]
+    literal = field.get("value", "")
+    if len(field) or field.attrib != {"type": "int", "value": literal}:
+        raise ValueError("Proven PowerOfChaosInfo Id shape changed")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", literal):
+        raise ValueError("Proven PowerOfChaosInfo Id shape changed")
+    return field

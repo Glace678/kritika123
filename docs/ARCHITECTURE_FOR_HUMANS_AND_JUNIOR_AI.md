@@ -490,3 +490,8 @@ P6自有固定步长离线模型旧负渲染频率、负停顿两个独立测试
 
 最近正式CP281冻结原入口quick=false 23步22 exit0总exit2；4653原XML/2186356632B前/消费/后逐份SHA一致，W07 4112持久回读/6明文/535拒收；W09实际{"short_p95_ms": 0.429999977350235, "steady_p95_ms": 0.1850000023841858, "limit_ms": 0.08}，G54目标≤.080ms；W10用户明示原JFZR不运行。固定同口径CP281 AST服务端618+1历史缺件、客户端295，物理Java934超450为0；本轮定向证据不称整体通过。G19前CP275 16独立实机进程36→16尖峰，仍非全0/288。
 回放自由镜头新候选按pointerId绑定主操作、lostpointercapture/切换模式/失焦清理、右键不误拖，正常新拖动保留。新回归用独立自有160帧controlled_fixture与实际Edge，旧/新={"stock-existing": null, "stock-new-regression": {"lost_capture_stops_drag": false, "change_mode_stops_drag": false, "right_click_ignored": false, "fresh_primary_drag": true}, "selected-existing-and-new": {"lost_capture_stops_drag": true, "change_mode_stops_drag": true, "right_click_ignored": true, "fresh_primary_drag": true}}；原回放连接、失败重试、逐帧、三镜、标记与4倍按钮旧新全绿，目标AST均0，不算实体手机/原版游戏。 真实Edge HUD CSS layout/paint containment候选36指标×2窗口72组文字全部相同但72组真实RGBA不相同，先按视觉门拒绝，不降低G54性能阈值也不跑资格后置6轮。前CP281正式Edge.185仍失败。
+
+### CP285 普通转职考官完整写盘与精确原生随机状态字段
+
+最近正式CP284冻结原入口quick=false 23步22 exit0总exit2；4653原XML/2186356632B前/消费/后逐份SHA一致，W07 4112持久回读/6明文/535拒收；W09实际{"short_p95_ms": 0.4649999737739563, "steady_p95_ms": 0.20000001788139343, "limit_ms": 0.08}，G54目标≤.080ms；W10用户明示原JFZR不运行。固定同口径CP284 AST服务端615+1历史缺件、客户端295，物理Java934超450为0；本轮定向证据不称整体通过。G19前CP275 16独立实机进程36→16尖峰，仍非全0/288。
+PowerOfChaosInfo原始131728B与Native16022B连续5组×8，40个Id全部真实计数UTF16、40相邻IncreaseType和200范围键/float32字对经结构逐个相等。固定原XML SHA及具体结构仅改type。实际旧单/批拒绝、新完整48474B独立持久回读SHA ec770f41...2799，和书写显式wstring的临时内存副本字节完全相同；全部原注册SBF4回归旧/新绿。该新增定向文件不等同整W07通过，最近正式CP284仍4112/6/535。另外ExpTable原150项和604B Native完整计数，124值原u32逐字相等，26项源超u32且原生实际全部饱和4294967295，任何saturation均非无损，继续严格拒收；服务器原数值不改。
