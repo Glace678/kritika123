@@ -71,10 +71,17 @@ def restore_native_projectile_interval(projectiles, counts):
         counts["native_projectile_interval_float"] += 1
 
 
-# The native fixed float3 prefix agrees with all ten lexical triplets; only the
-# closing parenthesis is absent in these eight exact original source files.
+# The native fixed float3 prefix agrees with these lexical triplets; only their
+# closing parenthesis is absent. Each correction is pinned to exact original bytes.
 # Each group also has at least two independently different typed native scales.
 PROVEN_SCALE_CLOSINGS = {
+    # Three exact native rows plus 36 distinct, typed controls in this source.
+    # The separate ambiguous decimal-comma Scale in this file is NOT repaired.
+    "15537da675c89715c511e9ce6d5d3bba0a6e4eef6753610f20becd20ee09e6ef": {
+        "Rg08_St07_Summonner_Fog": "(20, 20, 20",
+        "RgRd01_Smog": "(9, 1.7, 9",
+        "RgRd01_Smog_Screen": "(9, 1.7, 9",
+    },
     "e7e5c6a2214e43d9a0f4f423b7d8a7e7afca178bf3760d6aa2b45d90d35db36f": {
         "MegurangBoss_Atk05b": "(20, 20, 20",
     },

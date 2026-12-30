@@ -73,17 +73,20 @@ class Events:
             ensure(type(xyz) is list and len(xyz) == 3, "direction requires front, left, up")
             args = [number(value) for value in [*xyz, item["meters"], item["speed"]]]
             ensure(self.native.kz_scene(*args), "invalid scene or queue unavailable")
-        elif op == "strike":
+            return
+        if op == "strike":
             fields(item, "surface impulse combo breaking")
             index = SURFACES.index(item["surface"])
             self.strike(index, item, 1.0)
-        elif op == "route":
+            return
+        if op == "route":
             self.route(item)
-        elif op == "accent":
+            return
+        if op == "accent":
             fields(item, "")
             ensure(self.native.kz_accent(), "invalid accent or queue unavailable")
-        else:
-            raise ValueError("unknown audio event")
+            return
+        raise ValueError("unknown audio event")
 
     def strike(self, index, item, gain):
         impulse = number(item["impulse"])

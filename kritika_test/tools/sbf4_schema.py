@@ -19,6 +19,7 @@ from sbf4_xml_physical import FOUR_BYTE_XML, normalize_known_comment, parse_four
 from sbf4_native_action_values import restore_native_action_values
 from sbf4_native_skill_values import restore_native_skill_distance
 from sbf4_native_projectile_speed import restore_native_projectile_values
+from sbf4_native_pet_positions import restore_native_pet_positions
 
 SBF4_MAGIC = 0x000FE126
 
@@ -281,6 +282,7 @@ def parse_xml(raw: bytes, normalized=None, type_normalizations=None, numeric_nor
     restore_native_action_values(root, raw, numeric_normalizations)
     restore_native_skill_distance(root, raw, numeric_normalizations)
     restore_native_projectile_values(root, raw, numeric_normalizations)
+    restore_native_pet_positions(root, raw, numeric_normalizations)
     return root
 
 
