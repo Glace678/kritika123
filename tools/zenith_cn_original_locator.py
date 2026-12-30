@@ -36,7 +36,7 @@ def read_manifest(root, name, regular):
     path, size = regular(root, name)
     expect(size <= MANIFEST_LIMIT, "manifest_size_limit")
     with path.open("rb") as source:
-        raw = source.read(MANIFEST_LIMIT + 1)
+        raw = source.read(size + 1)
     expect(len(raw) == size, "size_changed_while_reading")
     expect(b"<!DOCTYPE" not in raw.replace(b"\0", b""), "dtd_not_supported")
     document = ElementTree.fromstring(raw)
@@ -155,9 +155,7 @@ def inventory(root, names, regular):
             unscanned.append(dict(name=name, status="missing"))
             continue
         except (OSError, ValueError, ElementTree.ParseError) as error:
-            status = "unreadable_or_invalid_xml"
-            if type(error) is ValueError:
-                status = str(error)
+            status = str(error) if type(error) is ValueError else "unreadable_or_invalid_xml"
             unscanned.append(dict(name=name, status=status))
             continue
         scanned += 1
@@ -169,19 +167,19 @@ def inventory(root, names, regular):
                 bytes_budgeted=charged, item_ids=describe(found, complete=not unscanned))
 
 
+def definition_status(rows, complete):
+    if rows == 1:
+        return "declared_unverified"
+    if rows > 1:
+        return "duplicate_declarations"
+    return "not_declared_in_enabled_loose_xml" if complete else "not_found_in_scanned_files"
+
+
 def describe(found, complete):
     result = {}
     for key, files in found.items():
         rows = sum(item["rows"] for item in files)
-        if rows == 1:
-            status = "declared_unverified"
-        elif rows > 1:
-            status = "duplicate_declarations"
-        elif complete:
-            status = "not_declared_in_enabled_loose_xml"
-        else:
-            status = "not_found_in_scanned_files"
-        result[key] = dict(status=status, rows=rows, files=files)
+        result[key] = dict(status=definition_status(rows, complete), rows=rows, files=files)
     return result
 
 
