@@ -62,12 +62,14 @@ globalThis.Path2D = class {
 };
 const pen = {
   canvas: new EventTarget(), draws: 0, points: [],
-  beginPath() {},
+  beginPath() { this.points = []; },
   clearRect() { this.points = []; },
   moveTo(x, y) { this.points.push([x, y]); },
   lineTo(x, y) { this.points.push([x, y]); },
   stroke(path) {
-    this.points = path.points;
+    if (path) {
+      this.points = path.points;
+    }
     this.draws++;
   }
 };

@@ -115,17 +115,17 @@ export class FrameGraph {
       g.clearRect(0, 0, 120, 20);
       return;
     }
-    const path = new Path2D();
+    g.beginPath();
     if (count) {
-      path.moveTo(0, this.heights[0]);
+      g.moveTo(0, this.heights[0]);
     }
     for (let x = 1; x < count; ++x) {
       if (x + 1 < count && this.heights[x - 1] === this.heights[x] && this.heights[x] === this.heights[x + 1]) {
         continue;
       }
-      path.lineTo(x, this.heights[x]);
+      g.lineTo(x, this.heights[x]);
     }
-    g.stroke(path);
+    g.stroke();
   }
 }
 function saveReport(s, format) {
