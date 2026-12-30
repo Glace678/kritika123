@@ -1,6 +1,6 @@
-# 【模块职责】仅恢复已证实原始目录的漏写或错位类型。
-# 【上游入口与下游输出】固定原文件的解析树 → 经原生结构证实的明确源类型。
-# 【线程模型与不变量】只补 type，不变更任何奖励键、道具、数量、区域配置或原文件。
+# 【模块职责】恢复原生结构逐项证实的源目录类型及唯一明确的空值默认。
+# 【上游入口与下游输出】固定原文件解析树 → 经完整原生结构证实的明确字段。
+# 【线程模型与不变量】只补证实的 type 或既有原生明确默认，不替换任何奖励、数量、区域值或原件。
 # 【安全修改指南】改键之前检验完整源 SHA、同源引用与全部原生计数记录；保留不适用文件的拒绝。
 from hashlib import sha256
 import re
@@ -200,9 +200,78 @@ def belt_link_description(pair):
     return value
 
 
+# Both complete native PeriodInfos maps have the same weekday and four exact entries
+# as the source. Only the two JOIN Repeat.Duration empty literals have native i32 zero.
+PVP_SOURCE = "26a83002cbd4b44262709acf7e8375381c495ac0bb25a8715f68e373f1889a0f"
+
+
+def restore_native_pvp_join_durations(root, raw, counts=None):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    owner = root.find("PvpInfo")
+    if owner is None or sha256(raw).hexdigest() != PVP_SOURCE:
+        return
+    tournaments = owner.find("TournamentInfos")
+    if owner.attrib != {"type": "Apple::Sdb::PvpInfo"} or tournaments is None:
+        raise ValueError("Proven PvpInfo owner changed")
+    if tournaments.attrib != {"type": "array"} or len(tournaments) != 2:
+        raise ValueError("Proven PvpInfo tournament count changed")
+    fields = [
+        pvp_join_duration(tournament, weekday)
+        for tournament, weekday in zip(tournaments, ("Monday", "Sunday"), strict=True)
+    ]
+    for field in fields:
+        field.set("value", "0")
+    if counts is not None:
+        counts["native_pvp_join_repeat_duration_zero"] += len(fields)
+
+
+def pvp_join_duration(tournament, weekday):
+    tournament_type = "Apple::Sdb::PvpInfo::TournamentInfo"
+    day = tournament.find("StartDayOfWeek")
+    table = tournament.find("PeriodInfos")
+    if tournament.attrib != {"type": tournament_type} or day is None or table is None:
+        raise ValueError("Proven PvpInfo tournament owner changed")
+    if day.attrib != {"type": "WeekDays", "value": weekday}:
+        raise ValueError("Proven PvpInfo tournament weekday changed")
+    if table.attrib != {"type": "associative_array"} or len(table) != 4:
+        raise ValueError("Proven PvpInfo period map changed")
+    joins = []
+    for pair in table:
+        key = pair.find("key")
+        if key is not None and key.get("value") == "JOIN":
+            joins.append(pair)
+    if len(joins) != 1:
+        raise ValueError("Proven PvpInfo JOIN period changed")
+    return pvp_join_repeat(joins[0], tournament_type)
+
+
+def pvp_join_repeat(pair, tournament_type):
+    if pair.tag != "item" or pair.attrib != {"type": "pair"} or len(pair) != 2:
+        raise ValueError("Proven PvpInfo JOIN pair changed")
+    key, owner = pair
+    if key.attrib != {"type": "wstring", "value": "JOIN"} or len(key):
+        raise ValueError("Proven PvpInfo JOIN key changed")
+    period_type = tournament_type + "::PeriodInfo"
+    if owner.attrib != {"type": period_type} or len(owner) != 2:
+        raise ValueError("Proven PvpInfo JOIN owner changed")
+    day, repeat = owner
+    if day.tag != "DateInProgress" or day.attrib != {"type": "int", "value": "7"}:
+        raise ValueError("Proven PvpInfo JOIN date changed")
+    if repeat.tag != "Repeat" or repeat.attrib != {"type": period_type + "::RepeatInfo"} or len(repeat) != 2:
+        raise ValueError("Proven PvpInfo JOIN Repeat changed")
+    start, duration = repeat
+    if start.tag != "StartAt" or start.attrib != {"type": "wstring", "value": ""}:
+        raise ValueError("Proven PvpInfo JOIN StartAt changed")
+    if duration.tag != "Duration" or duration.attrib != {"type": "int", "value": ""} or len(duration):
+        raise ValueError("Proven PvpInfo JOIN duration changed")
+    return duration
+
+
 def restore_native_catalog_keys(root, raw, counts=None):
     restore_native_battlepass_keys(root, raw, counts)
     restore_native_fixed_npc_show(root, raw, counts)
     restore_native_building_event_rates(root, raw, counts)
     restore_native_power_chaos_ids(root, raw, counts)
     restore_native_belt_link_descriptions(root, raw, counts)
+    restore_native_pvp_join_durations(root, raw, counts)
