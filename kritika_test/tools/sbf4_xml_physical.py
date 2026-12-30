@@ -47,3 +47,15 @@ def normalize_known_comment(text, raw, counts):
         counts["duplicate_comment_opener"] += 1
         return text.replace("<<!--", "<!--", 1)
     return text
+
+# The exact authored EnchantInfo closes both wrappers before its final 45 complete items.
+ENCHANT_PREMATURE_CLOSE_SOURCE = "dd6d87120f0e7fb343528fe102bcf6d737e5658b89f24bdec4dc6f89990c7eb9"
+ENCHANT_CLOSING_PAIR = "\t</EnchantInfo>\r\n</allm>\r\n"
+
+
+def normalize_known_enchant_root(text, raw, counts):
+    if ENCHANT_CLOSING_PAIR not in text or sha256(raw).hexdigest() != ENCHANT_PREMATURE_CLOSE_SOURCE:
+        return text
+    before, tail = text.split(ENCHANT_CLOSING_PAIR, 1)
+    counts["enchant_premature_root_close"] += 1
+    return before + tail + ENCHANT_CLOSING_PAIR
