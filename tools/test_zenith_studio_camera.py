@@ -5,6 +5,9 @@
 """
 
 import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -68,6 +71,52 @@ class StudioCameraChecks(unittest.TestCase):
         self.assertFalse(np.array_equal(left, right))
         seam = tile(new, 0, 0, 31, 36)
         np.testing.assert_array_equal(seam, right[:, :31])
+
+
+class PreviewSourceChecks(unittest.TestCase):
+    def test_awakening_selection_and_exact_input_digest(self):
+        from zenith_awakening_preview import awakening
+
+        xml = b"""<allm><Skills><item>
+          <Id value="OwnedUltimate"/><OwnerClassType value="OwnedClass"/>
+          <SkillType value="SPECIAL"/><IsDeadlySkill value="true"/><BeAwakenToLearn value="true"/>
+          <ActionListInfo><StartActionId value="OwnedStart"/></ActionListInfo>
+        </item></Skills></allm>"""
+        choice = dict(skill="OwnedUltimate", profession="OwnedClass", action="OwnedStart")
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "skill.xml"
+            source.write_bytes(xml)
+            digest = sha256(xml).hexdigest()
+            actual = awakening(source, digest, choice)
+            self.assertEqual(actual["activation"], "authored-local-preview-selection")
+            with self.assertRaisesRegex(ValueError, "skill XML digest differs"):
+                awakening(source, "0" * 64, choice)
+            with self.assertRaisesRegex(ValueError, "ultimate"):
+                awakening(source, digest, dict(choice, profession="Other"))
+
+    def test_dojo_input_rejects_growth_after_open(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from test_zenith_pad_page import GrowingReader
+        from zenith_dojo_view import local_input
+
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "clip.bin"
+            source.write_bytes(b"owned")
+            ordinary_open = Path.open
+
+            @contextmanager
+            def growing(path, mode="r", *args, **kwargs):
+                with ordinary_open(path, mode, *args, **kwargs) as stream:
+                    reader = (
+                        GrowingReader(stream, path, ordinary_open)
+                        if path == source and mode == "rb" else stream
+                    )
+                    yield reader
+
+            with patch.object(Path, "open", growing):
+                with self.assertRaisesRegex(ValueError, "大小变化"):
+                    local_input(source, 4096)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from sbf4_native_projectile_speed import restore_native_projectile_values
 from sbf4_native_pet_positions import restore_native_pet_positions
 from sbf4_native_tutorial_combo import restore_native_tutorial_combo_times
 from sbf4_native_imprinting_target import restore_native_imprinting_target_count
+from sbf4_native_ambient_positions import restore_native_ambient_positions
 
 
 def restore_native_numeric_values(root, raw, numeric_normalizations):
@@ -17,3 +18,4 @@ def restore_native_numeric_values(root, raw, numeric_normalizations):
     restore_native_pet_positions(root, raw, numeric_normalizations)
     restore_native_tutorial_combo_times(root, raw, numeric_normalizations)
     restore_native_imprinting_target_count(root, raw, numeric_normalizations)
+    restore_native_ambient_positions(root, raw, numeric_normalizations)
