@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Adversarial topology, exact rational distances and high-precision color cross-checks."""
+"""【模块职责】交叉核对离线拓扑和高精度颜色计算。
+【上游入口与下游输出】固定自有样本与明确标准参考；输出结构化误差。
+【线程模型与不变量】本地独立计算，非法数据不能产生数值通过。
+【安全修改指南】保留原精确控制并校验色域边界。"""
 
 import argparse
 import json
@@ -396,6 +399,14 @@ def test_filter_behaviors():
     alpha_pair = np.asarray([[[1, 0, 0, 0], [0, 1, 0, 1]]], dtype=float)
     output = downsample(alpha_pair, (1, 1), boundary="wrap")[0, 0]
     require(np.allclose(output, [0, 1, 0, 0.5], atol=1e-14), "transparent red cannot bleed into green")
+    for invalid in [np.full((2, 2, 3), value) for value in (np.nan, np.inf, -0.01, 1.01, 255)] + [
+        np.empty((0, 2, 3))
+    ]:
+        try:
+            color_metrics(invalid, invalid)
+        except ValueError:
+            continue
+        raise AssertionError("invalid encoded color was reported as a metric")
     metrics = color_metrics(filtered, filtered)
     require(metrics["psnrSrgbDb"] is None and metrics["ssimSrgb"] == 1, "identity color metric")
     require(metrics["deltaE00Mean"] == 0.0, "zero identical perceptual error")
