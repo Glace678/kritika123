@@ -263,10 +263,10 @@ def verify_actor_day(reader, daily, wallets, materials, supply):
 
 
 def verify_persisted_ledger(directory, daily_rows, observations, books, starting_wallets,
-                            actor_header, daily_header, lots):
+                            actor_header, daily_header, cfg):
     verify_written_rows(directory / "daily.csv", daily_header, daily_rows)
     verify_written_rows(directory / "prices.csv", PRICE_HEADER, observations)
     verify_written_rows(directory / "order_books.csv", Book._fields, books)
-    supply = SupplyAudit(lots, len(starting_wallets), books)
+    supply = SupplyAudit(cfg, len(starting_wallets), books)
     verify_written_actors(directory / "actors.csv", actor_header, daily_rows, starting_wallets, supply)
     return {"first_365": supply.report(365), "full": supply.report(len(daily_rows))}

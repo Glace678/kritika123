@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from common.p20_stock_market import command_run, write_rows
+from common.p20_stock_market import DAILY_HEADER, command_run, write_rows
 
 
 def actor_rows(path):
@@ -20,27 +20,29 @@ def actor_rows(path):
 
 
 def transposition(rows, kind):
-    amount_column, companion = (6, 8) if kind == "purchase" else (5, 4)
+    amount_column = 6 if kind == "purchase" else 5
     modulo = 4 if kind == "purchase" else 13
     for start in range(0, len(rows), 24):
-        if transpose_day(rows[start:start + 24], amount_column, companion, modulo):
+        if transpose_day(rows[start:start + 24], amount_column, modulo):
             return
     raise AssertionError("no ordinary balanced posting pair")
 
 
-def transpose_day(day, amount_column, companion, modulo):
+def transpose_day(day, amount_column, modulo):
+    purchase = amount_column == 6
     for source in day:
         amount = source[amount_column]
-        if not amount:
+        if not amount or (not purchase and source[8] < amount):
             continue
         target = next((row for row in day if row[amount_column] == 0
-                       and row[companion] >= amount and sum(row[:2]) % modulo), None)
+                       and (not purchase or row[8] >= amount) and sum(row[:2]) % modulo), None)
         if target is None:
             continue
         source[amount_column] = 0
-        source[companion] += amount
         target[amount_column] = amount
-        target[companion] -= amount
+        adjustment = amount if purchase else -amount
+        source[8] += adjustment
+        target[8] -= adjustment
         return True
     return False
 
@@ -49,6 +51,10 @@ def corrupt_actor_table(directory, kind):
     path = directory / "actors.csv"
     header, rows = actor_rows(path)
     transposition(rows, kind)
+    write_table(path, header, rows)
+
+
+def write_table(path, header, rows):
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(header)
@@ -97,6 +103,74 @@ def refuse_supply_fault(fixture, root, mode):
     raise AssertionError("balanced but impossible supply evidence was published: " + mode)
 
 
+def corrupt_source_income(rows, mode):
+    for start in range(0, len(rows), 24):
+        group = rows[start:start + 24]
+        if mode == "quest-source":
+            source, target = group[:2]
+            amount = source[3]
+            if not amount or target[4] < amount:
+                continue
+            source[3] -= amount
+            source[4] += amount
+            target[3] += amount
+            target[4] -= amount
+            return
+        source = next((row for row in group if row[4] and row[8]), None)
+        if source is not None:
+            target = next(row for row in group if row is not source)
+            source[4] -= 1
+            source[8] -= 1
+            target[4] += 1
+            target[8] += 1
+            return
+    raise AssertionError("No compatible source receipt transposition")
+
+
+def omit_required_purchase(directory, actors, daily):
+    row = next(row for row in actors if row[6])
+    amount = row[6]
+    row[6] = 0
+    row[7] += amount
+    index = row[0] - 1
+    summary = list(daily[index])
+    summary[5] -= amount
+    summary[6] += amount
+    daily[index] = tuple(summary)
+    write_table(directory / "daily.csv", DAILY_HEADER, daily)
+
+
+def corrupt_source_table(directory, rows, mode):
+    path = directory / "actors.csv"
+    header, actors = actor_rows(path)
+    if mode == "required-buy":
+        omit_required_purchase(directory, actors, rows)
+    else:
+        corrupt_source_income(actors, mode)
+    write_table(path, header, actors)
+
+
+def refuse_source_fault(fixture, root, mode):
+    source = root / (mode + ".json")
+    source.write_text(json.dumps(fixture()), encoding="utf-8")
+    target = root / mode
+
+    def corrupted(directory, values, days, actors):
+        rows, observed, books = write_rows(directory, values, days, actors)
+        corrupt_source_table(directory, rows, mode)
+        return rows, observed, books
+
+    with patch("common.p20_stock_market.write_rows", corrupted):
+        try:
+            command_run(SimpleNamespace(inputs=source, output=target, days=365))
+        except ValueError as failure:
+            assert ("原始任务" in str(failure) or "NPC购入" in str(failure)), str(failure)
+            assert not target.exists()
+            print("MARKET_SOURCE", mode, "rejected before publication")
+            return
+    raise AssertionError("balanced but wrong original income or required purchase was published: " + mode)
+
+
 def verify_normal_supply(fixture, root, zero_vendor=False):
     cfg = fixture()
     tag = "zero-vendor" if zero_vendor else "finite-vendor"
@@ -126,6 +200,8 @@ def run(fixture):
         root = Path(tmp)
         for mode in ("purchase", "resale", "oversold-book"):
             refuse_supply_fault(fixture, root, mode)
+        for mode in ("quest-source", "clear-source", "required-buy"):
+            refuse_source_fault(fixture, root, mode)
         results = [verify_normal_supply(fixture, root, flag) for flag in (False, True)]
     print("MARKET_SUPPLY ordinary exact and unresolved inventory ranges", json.dumps(results))
     return results

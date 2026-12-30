@@ -5,9 +5,20 @@
 
 from typing import NamedTuple
 
+from .p18_economy_ledger import QUEST_DAYS
+
 INITIAL_STOCK_UNITS = 3
 SHOP_BUY_INTERVAL = 4
 SHOP_RESALE_INTERVAL = 13
+
+
+def stage_clear_gold(weapon, day, actor):
+    low, high = weapon["clear_gold"]
+    return low + (high - low) * ((day + actor) % 7) // 6
+
+
+def npc_purchase_gold(lot, cadence, available):
+    return lot["gold"] if cadence % SHOP_BUY_INTERVAL == 0 and lot["gold"] <= available else 0
 
 
 class SupplyDay(NamedTuple):
@@ -20,13 +31,15 @@ class SupplyDay(NamedTuple):
 
 
 class SupplyAudit:
-    def __init__(self, lots, actors, books):
-        self.lots = lots
+    def __init__(self, cfg, actors, books):
+        self.lots = cfg["shop_lots"]
+        self.weapons = cfg["weapons"]
+        self.quests = dict(zip(QUEST_DAYS, cfg["quest_rewards"], strict=True))
         self.books = books
         self.initial = INITIAL_STOCK_UNITS * actors
-        self.lower = [self.initial] * len(lots)
+        self.lower = [self.initial] * len(self.lots)
         self.upper = list(self.lower)
-        self.days = [[] for _ in lots]
+        self.days = [[] for _ in self.lots]
         self.reset_day()
 
     def reset_day(self):
@@ -35,13 +48,15 @@ class SupplyAudit:
         self.possible_free_resales = [0] * len(self.lots)
 
     def actor(self, value):
-        day, actor = value[:2]
-        resale, buy = value[5:7]
+        day, actor, opening, quest, clear, resale, buy = value[:7]
         cadence = day + actor
         good = cadence % len(self.lots)
         lot = self.lots[good]
-        if buy and (buy != lot["gold"] or cadence % SHOP_BUY_INTERVAL):
-            raise ValueError(f"第 {day} 日角色 {actor} 的NPC购入与价目或时序不符")
+        weapon = self.weapons[actor % len(self.weapons)]
+        if quest != self.quests.get(day, 0) or clear != stage_clear_gold(weapon, day, actor):
+            raise ValueError(f"第 {day} 日角色 {actor} 的原始任务或通关金币不符")
+        if buy != npc_purchase_gold(lot, cadence, opening + quest + clear):
+            raise ValueError(f"第 {day} 日角色 {actor} 的NPC购入与价目、时序或购买前余额不符")
         if resale and (resale != lot["vendor"] or cadence % SHOP_RESALE_INTERVAL):
             raise ValueError(f"第 {day} 日角色 {actor} 的NPC售出与价目或时序不符")
         if buy:

@@ -14,7 +14,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
-from .p20_market_supply import INITIAL_STOCK_UNITS, SHOP_BUY_INTERVAL, SHOP_RESALE_INTERVAL
+from .p20_market_supply import (
+    INITIAL_STOCK_UNITS, SHOP_RESALE_INTERVAL, npc_purchase_gold, stage_clear_gold,
+)
 from .p20_trade_coverage import (
     book_coverage, coverage, observe_book, verify_ledger_evidence,
     verify_persisted_ledger, write_books, write_prices)
@@ -73,9 +75,9 @@ def service(balance, gear, weapon, day, actor, wear, materials):
 def npc_shop(balance, bag, lots, day, actor):
     kind = (day + actor) % len(lots)
     lot = lots[kind]
-    spent = sold = bought_units = sold_units = 0
-    if (day + actor) % SHOP_BUY_INTERVAL == 0 and lot["gold"] <= balance:
-        spent = lot["gold"]
+    spent = npc_purchase_gold(lot, day + actor, balance)
+    sold = bought_units = sold_units = 0
+    if spent:
         bought_units = lot["stack"]
         bag[kind] += bought_units
     if (day + actor) % SHOP_RESALE_INTERVAL == 0 and bag[kind]:
@@ -92,9 +94,8 @@ def daily_postings(state, day):
     details = []
     for actor, start in enumerate(opening):
         w = cfg["weapons"][actor % len(cfg["weapons"])]
-        low, high = w["clear_gold"]
         # 一次合成 A 评定通关，区间端点来自同级原表；不从怪物再虚构金币。
-        clear = low + (high - low) * ((day + actor) % 7) // 6
+        clear = stage_clear_gold(w, day, actor)
         quest = quests.get(day, 0)
         available = start + quest + clear
         buy, sale, kind, count = npc_shop(available, bags[actor], lots, day, actor)
@@ -338,7 +339,7 @@ def command_run(args):
         result = ledger_report(raw, rows, observed, actors, books, anchors, args.days)
         starting = [INITIAL + 1000 * (actor % 4) for actor in range(actors)]
         result["stock_supply"] = verify_persisted_ledger(
-            staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER, cfg["shop_lots"]
+            staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER, cfg
         )
         publish_ledger(staged, args.output)
     return result
