@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from sbf4_cli import COMPILER, cli
 
@@ -169,14 +170,38 @@ def one(root, mode):
         print("PASS actual SBF4 alias boundary", mode)
 
 
+def staged_parent_setup(root):
+    sys.path.insert(0, str(COMPILER.parent))
+    import compile_sbf4 as compiler
+
+    source, output = root / "parent-source", root / "parent-overlay"
+    folder = source / "Action" / "Object" / "OneSector"
+    folder.mkdir(parents=True)
+    for i in range(4):
+        (folder / f"sample-{i}.xml").write_bytes(b"<r><v type='int' value='2'/></r>")
+    ordinary_jobs = compiler.run_jobs
+
+    def checked(job, jobs, workers, **options):
+        assert all(target.parent.is_dir() for _, target in jobs), "private stage parents not ready"
+        return ordinary_jobs(job, jobs, workers, **options)
+
+    with patch.object(compiler, "run_jobs", checked):
+        assert compiler.run_batch(source, output, 2, True) == 0
+    assert len(list(output.rglob("*.xml"))) == 4
+    print("SBF4 private stage parents exist before real two-worker dispatch")
+
+
 def verify_aliases(root):
+    staged_parent_setup(root)
     for mode in (*CASES, *REDIRECT_CASES):
         one(root, mode)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        if len(sys.argv) == 2:
+        if sys.argv[1:] == ["--staging-parents"]:
+            staged_parent_setup(Path(temp))
+        elif len(sys.argv) == 2:
             one(Path(temp), sys.argv[1])
         else:
             verify_aliases(Path(temp))

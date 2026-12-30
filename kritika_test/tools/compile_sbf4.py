@@ -357,6 +357,11 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sbf4-batch-") as work:
         staged = Path(work)
         staging_jobs = [(xml, staged / out.relative_to(destination)) for xml, out in jobs]
+        # Windows non-strict realpath can return a transiently wrong path when a sibling
+        # process creates a missing parent. Prepare the new private directories before
+        # dispatch; workers still validate every destination and every source.
+        for parent in sorted({output.parent for _, output in staging_jobs}):
+            unredirected_output(parent).mkdir(parents=True, exist_ok=True)
         failed = run_jobs(compile_job, staging_jobs, workers, root=source, rows=rows)
         if failed or bad_plain:
             save_batch_receipt(receipt, rows, False)
