@@ -31,223 +31,18 @@ import re
 import shutil
 import sys
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from turbo_xml_compaction import (
+    LEADING_PROLOG_RE, compact_xml_spacing, minify_xml_lossless,
+    process_one_xml, semantic_signature, xml_signature,
+)
 
 GAME_ROOT = Path(r"e:\疾风之刃")
 RES_COMMON_DB = GAME_ROOT / "Resource" / "Common" / "Database"
 FAST_OV = GAME_ROOT / "kritika_test" / "fast_overlay"
 FAST_OV_P4 = GAME_ROOT / "kritika_test" / "fast_overlay_p4"
 OUT_ROOT = GAME_ROOT / "kritika_test" / "fast_overlay_turbo"
-
-XML_DECL_RE = re.compile(r"<\?xml\b[^?]*\?>", re.IGNORECASE)
-LEADING_PROLOG_RE = re.compile(r"^(?:\s*(?:<!--.*?-->|<\?xml\b[^?]*\?>)\s*)+", re.IGNORECASE | re.DOTALL)
-WS_BETWEEN_TAGS_RE = re.compile(r">[ \t\r\n]+<")
-EMPTY_PAIR_RE = re.compile(r'<([A-Za-z0-9_:-]+)((?:\s+[^>"\']*="[^"]*")*)\s*></\1>')
-LEAF_TYPE_RE = re.compile(r'(<[A-Za-z0-9_:-]+)\s+type="[^"]*"(\s+value="[^"]*"\s*/>)')
-SPACE_CLOSE_RE = re.compile(r"\s+/>")
-
-# Exact 1-to-1 container type= canonicalizations verified against JFZR.exe slot[7] (0x100792c0).
-# Matching expectedTypeName hits the instant fast path (0x10079371: je 0x1007987e), skipping
-# ~340,000+ slow LogStream string formats/heap allocations (309,192 on the single ActionList thread!).
-TYPE_FIXES: tuple[tuple[str, str], ...] = (
-    ('type="Apple::Sdb::ActionInfo::State"', 'type="Apple::StaticDatabase::Action::State"'),
-    ('type="Apple::PlayerInfoState"', 'type="array"'),
-    ('type="Apple::StaticDatabase::Quest::Condition"', 'type="Apple::Condition"'),
-    ('type="Apple::Sdb::ItemOptionInfo::Status"', 'type="Apple::Sdb::BasicItemOptionInfo::Status"'),
-    ('type="Apple::Sdb::StageInfo::AmbientSoundEvent"', 'type="Apple::AmbientSoundEvent"'),
-    (
-        'type="Apple::Sdb::DailyTodoInfo::AcceptConditionInfo"',
-        'type="Apple::Sdb::DailyTodoInfo::ConditionInfo"',
-    ),
-    (
-        'type="Apple::Sdb::SkillInfo::CreateProjectileIds"',
-        'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo::ProjectileOverrideInfo"',
-    ),
-    (
-        'type="Apple::Sdb::ItemOptionInfo::EventOption"',
-        'type="Apple::Sdb::BasicItemOptionInfo::EventOption"',
-    ),
-    ('type="Apple::Sdb::Skill::ActionListInfo"', 'type="Apple::Sdb::SkillInfo::_ActionListInfo"'),
-    ('type="Apple::Sdb::Skill::SkillDetailInfo"', 'type="Apple::Sdb::SkillInfo::SkillDetailInfo"'),
-    ('type="Apple::Sdb::DescParams::Params"', 'type="Apple::Sdb::SkillInfo::DescParamsInfo::ParamInfo"'),
-    (
-        'type="Apple::StaticDatabase::Quest::Condition::NpcCondition"',
-        'type="Apple::Condition::NpcCondition"',
-    ),
-    ('type="Apple::Sdb::RaidInfo::StepClearReward"', 'type="Apple::Sdb::RaidInfo:::StepClearReward"'),
-    ('type="associtive_array"', 'type="associative_array"'),
-    ('type="Apple::Sdb::ArmorOverrideInfo"', 'type="Apple::Sdb::SkillTooltipInfo::ArmorOverrideInfo"'),
-    (
-        'type="Apple::Sdb::SuperArmorCrashOverrideInfo"',
-        'type="Apple::Sdb::SkillTooltipInfo::SuperArmorCrashOverrideInfo"',
-    ),
-    (
-        'type="Apple::Sdb::CreateProjectileInfo"',
-        'type="Apple::Sdb::SkillTooltipInfo::CreateProjectileInfo"',
-    ),
-    ('type="Apple::Sdb::CreateProjectileIdsOverrideInfo"', 'type="array"'),
-    (
-        'type="Apple::Sdb::Skill::IncreaseStatusInfo"',
-        'type="Apple::Sdb::SkillInfo::SkillInfo::IncreaseStatusInfo"',
-    ),
-    ('type="MeshInfo"', 'type="Apple::Sdb::ClassInfo::CustomizingInfo::CustomizingPartInfo::MeshInfo"'),
-    (
-        'type="Apple::Sdb::ItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
-        'type="Apple::Sdb::BasicItemOptionInfo::MasteryStatusInfo::MasteryStatus"',
-    ),
-    ('type="Apple::Sdb::DescParams"', 'type="Apple::Sdb::SkillInfo::DescParamsInfo"'),
-    ('type="Apple::Sdb::Effectinfo"', 'type="Apple::Sdb::EffectInfo"'),
-    (
-        'type="Apple::Sdb::FixedNpcinfo::RandomStandingAnimationInfo::Pose"',
-        'type="Apple::Sdb::FixedNpcInfo::RandomStandingAnimationInfo::Pose"',
-    ),
-    (
-        'type="Apple::Sdb::QuestInfo::EventInfo::CreateNpc"',
-        'type="Apple::Sdb::QuestInfo::CreateNpcInfo::CreateNpc"',
-    ),
-    ('type="Apple::ItemInfo::Extend"', 'type="Apple::Sdb::ItemInfo::Extend"'),
-    (
-        'type="Apple::Sdb::EnhanceSupportInfo::DestroyPreventItemInfo"',
-        'type="Apple::Sdb::DestroyPreventItemInfo"',
-    ),
-)
-
-
-def update_xml_quote_state(character, quote, in_tag):
-    if quote:
-        if character == quote:
-            quote = ""
-        return quote, in_tag
-    if character in ('"', "'"):
-        quote = character
-    elif character == ">":
-        in_tag = False
-    return quote, in_tag
-
-
-def strip_xml_comments_safe(text: str) -> str:
-    """State-machine XML comment stripper that never alters quoted attribute values or CDATA."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    in_tag = False
-    quote = ""
-    while i < n:
-        if not in_tag:
-            if text.startswith("<!--", i):
-                end = text.find("-->", i + 4)
-                if end == -1:
-                    out.append(text[i:])
-                    break
-                i = end + 3
-                continue
-            if text.startswith("<![CDATA[", i):
-                end = text.find("]]>", i + 9)
-                if end == -1:
-                    out.append(text[i:])
-                    break
-                out.append(text[i : end + 3])
-                i = end + 3
-                continue
-            ch = text[i]
-            if ch == "<":
-                in_tag = True
-            out.append(ch)
-            i += 1
-        else:
-            ch = text[i]
-            quote, in_tag = update_xml_quote_state(ch, quote, in_tag)
-            out.append(ch)
-            i += 1
-    return "".join(out)
-
-
-def xml_signature(text: str) -> tuple[int, int, int, int] | None:
-    (
-        "Return (elem_count, non_leaf_type_attr_count, value_attr_count, "
-        "text_nonws_len) if well-formed XML, else None."
-    )
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError:
-        return None
-    elems = 0
-    non_leaf_attrs = 0
-    val_attrs = 0
-    tlen = 0
-    for e in root.iter():
-        elems += 1
-        is_leaf_val = len(e) == 0 and not (e.text and e.text.strip()) and "value" in e.attrib
-        if "value" in e.attrib:
-            val_attrs += 1
-        for k in e.attrib:
-            if is_leaf_val and k == "type":
-                continue
-            non_leaf_attrs += 1
-        if e.text and e.text.strip():
-            tlen += len(e.text.strip())
-    return (elems, non_leaf_attrs, val_attrs, tlen)
-
-
-def minify_xml_lossless(txt_clean: str) -> str:
-    """Lossless comment, inter-tag whitespace, empty-pair, leaf-primitive type= stripping,
-    and canonical container type= fixing (avoids ~340k+ slot[7] LogStream mismatch allocations)."""
-    s = strip_xml_comments_safe(txt_clean)
-    s = WS_BETWEEN_TAGS_RE.sub("><", s).strip()
-    s = EMPTY_PAIR_RE.sub(r"<\1\2/>", s)
-    s = LEAF_TYPE_RE.sub(r"\1\2", s)
-    s = SPACE_CLOSE_RE.sub("/>", s)
-    for old, new in TYPE_FIXES:
-        if old in s:
-            s = s.replace(old, new)
-    return s
-
-
-def process_one_xml(args: tuple[str, str]) -> tuple[str, int, int, str]:
-    src_s, dst_s = args
-    src = Path(src_s)
-    dst = Path(dst_s)
-    raw = src.read_bytes()
-    orig_len = len(raw)
-
-    # Decode strictly without loss
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        txt = raw.decode("utf-16")
-    elif raw[:3] == b"\xef\xbb\xbf":
-        txt = raw[3:].decode("utf-8")
-    else:
-        txt = raw.decode("utf-8")
-
-    # Strip leading XML declaration / comments so every XML starts with '<RootTag' (compatible with BOTH slot[16] and slot[27])
-    txt_clean = LEADING_PROLOG_RE.sub("", txt, count=1).lstrip()
-
-    orig_sig = xml_signature(txt)
-    if orig_sig is not None:
-        # Lossless comment + inter-tag whitespace + empty-pair + leaf type= stripping, verified via ElementTree!
-        cand = minify_xml_lossless(txt_clean)
-        cand_sig = xml_signature(cand)
-        if cand_sig == orig_sig:
-            out_bytes = cand.encode("utf-8")
-            mode = "minified_v2_verified"
-        else:
-            # Fallback: v1 minification without leaf type stripping
-            cand1 = WS_BETWEEN_TAGS_RE.sub("><", strip_xml_comments_safe(txt_clean)).strip()
-            if xml_signature(cand1) == orig_sig:
-                out_bytes = cand1.encode("utf-8")
-                mode = "minified_v1_fallback"
-            else:
-                out_bytes = txt_clean.encode("utf-8")
-                mode = "utf8_only_mismatch_fallback"
-    else:
-        # Upstream file has TinyXml-tolerated XML quirk: direct UTF-8 conversion without BOM/prolog
-        out_bytes = txt_clean.encode("utf-8")
-        mode = "utf8_only_quirk"
-
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(out_bytes)
-    return (src_s, orig_len, len(out_bytes), mode)
-
 
 def build_gpu_table(dst_path: Path) -> tuple[int, int]:
     src = FAST_OV_P4 / "PerformanceStateReferenceTable.xml"
@@ -275,11 +70,11 @@ def build_gpu_table(dst_path: Path) -> tuple[int, int]:
         )
         txt = txt.replace("        </Etc>", entry, 1)
 
-    orig_sig = xml_signature(txt)
+    orig_sig = semantic_signature(txt, normalize_types=True)
     assert orig_sig is not None, "PerformanceStateReferenceTable.xml became invalid!"
     txt_clean = LEADING_PROLOG_RE.sub("", txt, count=1).lstrip()
     minified = minify_xml_lossless(txt_clean)
-    assert xml_signature(minified) == orig_sig, "GPU table minification mismatch!"
+    assert semantic_signature(minified, normalize_types=True) == orig_sig, "GPU table minification mismatch!"
     out_bytes = minified.encode("utf-8")
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     dst_path.write_bytes(out_bytes)
@@ -378,7 +173,7 @@ def stage_turbo_extras(stage):
         else drop_raw.decode("utf-8-sig")
     )
     drop_clean = LEADING_PROLOG_RE.sub("", drop_txt, count=1).lstrip()
-    drop_min = WS_BETWEEN_TAGS_RE.sub("><", drop_clean).strip()
+    drop_min = compact_xml_spacing(drop_clean).strip()
     (stage / "Database" / "DropRuleInfos.xml").write_bytes(drop_min.encode("utf-8"))
 
 

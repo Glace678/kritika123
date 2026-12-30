@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import shutil
 import struct
+import sys
+import xml.etree.ElementTree as ET
 from tempfile import TemporaryDirectory
 
 from p9_bundle import digest, exercise, js, stage, transfer
@@ -61,6 +63,40 @@ def test_geometry():
         (shape, [], 1.21),
     ]:
         assert not safe_wall(name, box, blocked, [10, 10], lambda x, z: depth, 1.2)
+
+
+def xml_compaction_literals(work, version):
+    from p9_turbo_v4_compiler import compact, turbo3
+    v3 = turbo3()
+    raw = (
+        b'<r><Message><![CDATA[type="Apple::Sdb::Effectinfo"]]></Message>'
+        b'<Literal value=\'type="Apple::Sdb::Effectinfo"\'/>'
+        b'<Space xml:space="preserve">  <Child/>  </Space>'
+        b'<Scale type="float" value="1.2500"/></r>'
+    )
+    if version == "v4":
+        raw = raw.replace(b'Effectinfo"]]', b'Effectinfo" > <]]', 1)
+    original = ET.fromstring(raw)
+    if version == "v3":
+        source, target = work / "source.xml", work / "output.xml"
+        source.write_bytes(raw)
+        v3.process_one_xml((str(source), str(target)))
+        updated = target.read_bytes()
+        assert source.read_bytes() == raw
+    else:
+        updated, changes = compact(raw, v3)
+        assert changes == 1
+    actual = ET.fromstring(updated)
+    assert actual.findtext("Message") == original.findtext("Message"), "literal CDATA changed"
+    assert actual.find("Literal").get("value") == original.find("Literal").get("value"), (
+        "literal attribute changed"
+    )
+    assert actual.find("Space").text == "  " and actual.find("Space/Child").tail == "  ", (
+        "preserved spacing changed"
+    )
+    if version == "v4":
+        assert actual.find("Scale").get("value") == "1.25"
+    print("OWNED_XML_COMPACTION literal CDATA/attributes/space preserved", version)
 
 
 def run(kit, work, reports):
@@ -120,6 +156,10 @@ def run(kit, work, reports):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] in (["--xml-compaction-v3"], ["--xml-compaction-v4"]):
+        with TemporaryDirectory() as temp:
+            xml_compaction_literals(Path(temp), sys.argv[1][-2:])
+        raise SystemExit(0)
     p = argparse.ArgumentParser()
     p.add_argument("kit", type=Path)
     p.add_argument("reports", type=Path)
