@@ -13,6 +13,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p20_stock_market import command_run, daily_postings, write_rows
 from common.p20_trade_coverage import coverage, observe_book
+from stock_market_receipts import (
+    PERSISTED_FAULTS, reject_persisted_table_fault, refuse_inconsistent_market_evidence,
+)
 
 
 def fixture():
@@ -163,62 +166,6 @@ def refuse_incomplete_summary(root, inputs):
         else:
             raise AssertionError("summary error was hidden")
     assert not output.exists(), "a rejected summary still published a ledger"
-
-
-def corrupt_persisted_table(directory, issue):
-    table, action = issue.split(":")
-    path = directory / (table + ".csv")
-    with path.open("r", newline="", encoding="utf-8") as source:
-        rows = list(csv.reader(source))
-    mutate_table_rows(rows, action)
-    with path.open("w", newline="", encoding="utf-8") as output:
-        csv.writer(output).writerows(rows)
-
-
-def mutate_table_rows(rows, action):
-    if action == "missing":
-        rows.pop(25)
-        return
-    if action == "repeat":
-        rows.insert(2, rows[1])
-        return
-    if action == "balance":
-        rows[1][11] = str(int(rows[1][11]) + 1)
-        return
-    if action == "balanced":
-        for row_index, column in ((1, 3), (1, 11), (25, 2)):
-            row = rows[row_index]
-            row[column] = str(int(row[column]) + 1)
-        return
-    if action == "header":
-        rows[0][1] = "wrong"
-        return
-    if action == "value":
-        rows[1][1] = "9999999"
-        return
-    raise AssertionError("unknown persisted table fault")
-
-
-PERSISTED_FAULTS = (
-    "actors:missing", "actors:repeat", "actors:balance", "actors:balanced",
-    "daily:header", "prices:value", "order_books:missing",
-)
-
-
-def reject_persisted_table_fault(root, inputs, issue):
-    inputs.write_text(json.dumps(fixture()))
-    output = root / issue.replace(":", "-")
-    def broken(directory, cfg, days, actors):
-        evidence = write_rows(directory, cfg, days, actors)
-        corrupt_persisted_table(directory, issue)
-        return evidence
-    with patch("common.p20_stock_market.write_rows", broken):
-        try:
-            command_run(SimpleNamespace(inputs=inputs, output=output, days=365))
-        except ValueError:
-            assert not output.exists()
-            return
-    raise AssertionError(f"published inconsistent persisted CSV: {issue}")
 
 
 def verify_order_books():
@@ -376,66 +323,6 @@ def refuse_partial_publication(root, inputs):
         raise AssertionError("the existing destination was incorrectly replaced")
 
 
-def mismatched_market_evidence(rows, observed, books, issue):
-    match issue:
-        case "missing-book":
-            books.pop(4)
-        case "duplicate-book":
-            books[4] = books[3]
-        case "wrong-volume":
-            changed = list(observed[3])
-            changed[4] += 1
-            observed[3] = tuple(changed)
-        case "wrong-cpi":
-            changed = list(rows[2])
-            changed[10] += 0.01
-            rows[2] = tuple(changed)
-        case "carried-price":
-            change_carried_price(rows, observed)
-        case "truncated-year":
-            assert len(rows) == len(observed) == 730 and len(books) == 2190
-            return rows[:365], observed[:365], books[:1095]
-        case "wrong-book-outcome":
-            assert observed[0][-1] == 0
-            books[2] = books[2]._replace(outcome="crossed")
-        case _:
-            raise ValueError(issue)
-    return rows, observed, books
-
-
-def change_carried_price(rows, observed):
-    # The expensive third commodity has no trade. Even an internally consistent fake CPI
-    # cannot transform a carried quote into an observed market price.
-    assert observed[1][-1] == 0
-    changed = list(observed[1])
-    changed[3] += 1
-    observed[1] = tuple(changed)
-    base = sum(w * p for w, p in zip((4, 2, 1), observed[0][1:4]))
-    cost = sum(w * p for w, p in zip((4, 2, 1), observed[1][1:4]))
-    daily = list(rows[1])
-    daily[10] = 100 * cost / base
-    rows[1] = tuple(daily)
-
-
-def refuse_inconsistent_market_evidence(root, inputs, issue):
-    target = root / issue
-
-    def incomplete(*args):
-        return mismatched_market_evidence(*write_rows(*args), issue)
-
-    with patch("common.p20_stock_market.write_rows", incomplete):
-        reject_market_evidence(inputs, target, issue, 730 if issue == "truncated-year" else 365)
-
-
-def reject_market_evidence(inputs, target, issue, days):
-    try:
-        command_run(SimpleNamespace(inputs=inputs, output=target, days=days))
-    except ValueError as error:
-        assert str(error) and not target.exists()
-        return
-    raise AssertionError(f"published inconsistent market evidence: {issue}")
-
-
 def refuse_short_market(root, inputs):
     target = root / "short-market"
     try:
@@ -446,8 +333,44 @@ def refuse_short_market(root, inputs):
     raise AssertionError("published incomplete annual market evidence")
 
 
+def verify_market_failures(root, inputs):
+    reject_unverified_trades(root, inputs)
+    for field, value in (("vendor", -1), ("vendor", True), ("gold", -90), ("gold", 0), ("stack", -2)):
+        refuse_invalid_market_amounts(root, inputs, field, value)
+    inputs.write_text(json.dumps(fixture()))
+    reject_unfunded_service_quotes(root, inputs)
+    reject_probability_mass(root, inputs)
+    inputs.write_text(json.dumps(fixture()))
+    refuse_incomplete_summary(root, inputs)
+    for issue in ("missing-actor", "incorrect-actor-salvage"):
+        refuse_inconsistent_actor_report(root, inputs, issue)
+    refuse_partial_publication(root, inputs)
+    for issue in PERSISTED_FAULTS:
+        reject_persisted_table_fault(root, inputs, issue, fixture)
+    for issue in ("missing-book", "duplicate-book", "wrong-volume", "wrong-cpi",
+                  "carried-price", "wrong-book-outcome", "truncated-year"):
+        refuse_inconsistent_market_evidence(root, inputs, issue)
+    refuse_short_market(root, inputs)
+    for issue in BOOK_SUMMARY_FAULTS:
+        refuse_book_summary(root, inputs, issue)
+
+
+def verify_market_ledgers(root, inputs):
+    for days in (365, 730):
+        result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
+        assert result["full"]["days_with_trade_per_commodity"][-1] == 0
+    for name in ("actors.csv", "daily.csv", "prices.csv", "order_books.csv"):
+        assert (root / "730" / name).read_bytes().startswith((root / "365" / name).read_bytes())
+    verify(root / "730" / "actors.csv")
+    stress = command_run(SimpleNamespace(inputs=inputs, output=root / "large", days=365, actors=500))
+    assert stress["full"]["actors"] == 500 and stress["full"]["actor_days"] == 182500
+    with (root / "large/actors.csv").open() as stream:
+        assert sum(1 for _ in stream) == 182501
+
+
 def main():
     from stock_market_execution_prices import run as verify_execution_prices
+    from stock_market_supply import run as verify_supply
 
     verify_execution_prices()
     verify_coverage()
@@ -462,46 +385,20 @@ def main():
             inputs.write_text(json.dumps(fixture()))
             refuse_book_summary(root, inputs, sys.argv[2])
         return
+    verify_supply(fixture)
     check_explicit_static_amount_counts()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         inputs = root / "data.json"
-        reject_unverified_trades(root, inputs)
-        for field, value in (("vendor", -1), ("vendor", True), ("gold", -90), ("gold", 0), ("stack", -2)):
-            refuse_invalid_market_amounts(root, inputs, field, value)
-        inputs.write_text(json.dumps(fixture()))
-        reject_unfunded_service_quotes(root, inputs)
-        reject_probability_mass(root, inputs)
-        inputs.write_text(json.dumps(fixture()))
-        refuse_incomplete_summary(root, inputs)
-        for issue in ("missing-actor", "incorrect-actor-salvage"):
-            refuse_inconsistent_actor_report(root, inputs, issue)
-        refuse_partial_publication(root, inputs)
-        for issue in PERSISTED_FAULTS:
-            reject_persisted_table_fault(root, inputs, issue)
-        for issue in ("missing-book", "duplicate-book", "wrong-volume", "wrong-cpi",
-                      "carried-price", "wrong-book-outcome", "truncated-year"):
-            refuse_inconsistent_market_evidence(root, inputs, issue)
-        refuse_short_market(root, inputs)
-        for issue in BOOK_SUMMARY_FAULTS:
-            refuse_book_summary(root, inputs, issue)
-        for days in (365, 730):
-            result = command_run(SimpleNamespace(inputs=inputs, output=root / str(days), days=days))
-            assert result["full"]["days_with_trade_per_commodity"][-1] == 0
-        for name in ("actors.csv", "daily.csv", "prices.csv", "order_books.csv"):
-            assert (root / "730" / name).read_bytes().startswith((root / "365" / name).read_bytes())
-        verify(root / "730" / "actors.csv")
-        stress = command_run(SimpleNamespace(inputs=inputs, output=root / "large", days=365, actors=500))
-        assert stress["full"]["actors"] == 500 and stress["full"]["actor_days"] == 182500
-        with (root / "large/actors.csv").open() as stream:
-            assert sum(1 for _ in stream) == 182501
+        verify_market_failures(root, inputs)
+        verify_market_ledgers(root, inputs)
     print("Stock-ledger 17,520 synthetic actor-days, replay prefix and untraded good: PASS")
 
 
 def persisted_fault_command(issue):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        reject_persisted_table_fault(root, root / "inputs.json", issue)
+        reject_persisted_table_fault(root, root / "inputs.json", issue, fixture)
 
 
 if __name__ == "__main__":

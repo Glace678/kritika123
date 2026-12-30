@@ -7,6 +7,7 @@ import csv
 from collections import Counter
 from math import isfinite
 from typing import NamedTuple
+from .p20_market_supply import SupplyAudit
 
 
 PRICE_HEADER = ("day", "price_1", "price_2", "price_3", "volume_1", "volume_2", "volume_3")
@@ -232,7 +233,7 @@ def actor_values(reader, day, actor, previous, material):
     return values
 
 
-def verify_written_actors(path, header, daily_rows, starting_wallets):
+def verify_written_actors(path, header, daily_rows, starting_wallets, supply):
     wallets = list(starting_wallets)
     materials = [0] * len(wallets)
     with path.open("r", newline="", encoding="utf-8") as stream:
@@ -240,16 +241,17 @@ def verify_written_actors(path, header, daily_rows, starting_wallets):
         if next(reader, None) != list(header):
             raise ValueError("实际角色 CSV 列名错误")
         for daily in daily_rows:
-            verify_actor_day(reader, daily, wallets, materials)
+            verify_actor_day(reader, daily, wallets, materials, supply)
         if next(reader, None) is not None:
             raise ValueError("实际角色 CSV 含额外记录")
 
 
-def verify_actor_day(reader, daily, wallets, materials):
+def verify_actor_day(reader, daily, wallets, materials, supply):
     sums = [0] * 9
     net_market = 0
     for actor, opening in enumerate(wallets):
         value = actor_values(reader, daily[0], actor, opening, materials[actor])
+        supply.actor(value)
         net_market += value[10]
         wallets[actor], materials[actor] = value[11:]
         for index, amount in enumerate(value[2:10]):
@@ -257,11 +259,14 @@ def verify_actor_day(reader, daily, wallets, materials):
         sums[-1] += value[11]
     if net_market != 0 or tuple(sums) != tuple(daily[1:10]) or sum(materials) != daily[-1]:
         raise ValueError("实际角色 CSV 的每日汇总与已核对日账本不一致")
+    supply.finish_day(daily[0])
 
 
 def verify_persisted_ledger(directory, daily_rows, observations, books, starting_wallets,
-                            actor_header, daily_header):
+                            actor_header, daily_header, lots):
     verify_written_rows(directory / "daily.csv", daily_header, daily_rows)
     verify_written_rows(directory / "prices.csv", PRICE_HEADER, observations)
     verify_written_rows(directory / "order_books.csv", Book._fields, books)
-    verify_written_actors(directory / "actors.csv", actor_header, daily_rows, starting_wallets)
+    supply = SupplyAudit(lots, len(starting_wallets), books)
+    verify_written_actors(directory / "actors.csv", actor_header, daily_rows, starting_wallets, supply)
+    return {"first_365": supply.report(365), "full": supply.report(len(daily_rows))}

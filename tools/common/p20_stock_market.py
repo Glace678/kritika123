@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
+from .p20_market_supply import INITIAL_STOCK_UNITS, SHOP_BUY_INTERVAL, SHOP_RESALE_INTERVAL
 from .p20_trade_coverage import (
     book_coverage, coverage, observe_book, verify_ledger_evidence,
     verify_persisted_ledger, write_books, write_prices)
@@ -73,11 +74,11 @@ def npc_shop(balance, bag, lots, day, actor):
     kind = (day + actor) % len(lots)
     lot = lots[kind]
     spent = sold = bought_units = sold_units = 0
-    if (day + actor) % 4 == 0 and lot["gold"] <= balance:
+    if (day + actor) % SHOP_BUY_INTERVAL == 0 and lot["gold"] <= balance:
         spent = lot["gold"]
         bought_units = lot["stack"]
         bag[kind] += bought_units
-    if (day + actor) % 13 == 0 and bag[kind]:
+    if (day + actor) % SHOP_RESALE_INTERVAL == 0 and bag[kind]:
         sold = lot["vendor"]
         sold_units = 1
         bag[kind] -= 1
@@ -204,7 +205,7 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
     if actors not in (AGENTS, 500):
         raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
     wallets = [INITIAL + 1000 * (i % 4) for i in range(actors)]
-    bags = [[3] * len(WEIGHTS) for _ in wallets]
+    bags = [[INITIAL_STOCK_UNITS] * len(WEIGHTS) for _ in wallets]
     gear = [Gear(cfg["weapons"][i % len(cfg["weapons"])]["max_durability"]) for i in range(actors)]
     mats = [Counter() for _ in wallets]
     quests = dict(zip(QUEST_DAYS, cfg["quest_rewards"], strict=True))
@@ -336,7 +337,9 @@ def command_run(args):
         anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
         result = ledger_report(raw, rows, observed, actors, books, anchors, args.days)
         starting = [INITIAL + 1000 * (actor % 4) for actor in range(actors)]
-        verify_persisted_ledger(staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER)
+        result["stock_supply"] = verify_persisted_ledger(
+            staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER, cfg["shop_lots"]
+        )
         publish_ledger(staged, args.output)
     return result
 
