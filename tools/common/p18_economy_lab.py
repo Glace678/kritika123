@@ -192,10 +192,13 @@ def bake(a):
 def open_db(path):
     db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
-    if db.execute("PRAGMA application_id").fetchone()[0] != APP:
+    try:
+        if db.execute("PRAGMA application_id").fetchone()[0] != APP:
+            raise ValueError("只读独立 P18 经济实验库")
+        return db
+    except (sqlite3.Error, ValueError):
         db.close()
-        raise ValueError("只读独立 P18 经济实验库")
-    return db
+        raise
 
 
 def ledger_horizon(db, days):
