@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
-from functools import partial
 from hashlib import sha256
 from itertools import chain
 import json
@@ -21,6 +19,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from sbf4_decimal import InvalidVectorSpelling
+from sbf4_work_queue import run_jobs
 from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
@@ -365,7 +364,7 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     sources = xml_paths(source)
     jobs = selected_inputs(source, destination, complete, sources)
     if not complete:
-        return run_jobs(jobs, workers, root=source)
+        return run_jobs(compile_job, jobs, workers, root=source)
     from sbf4_roundtrip_verify import verify_tree
     if destination.exists():
         raise ValueError("full XML mode requires a new, separate overlay directory")
@@ -377,7 +376,7 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sbf4-batch-") as work:
         staged = Path(work)
         staging_jobs = [(xml, staged / out.relative_to(destination)) for xml, out in jobs]
-        failed = run_jobs(staging_jobs, workers, root=source, rows=rows)
+        failed = run_jobs(compile_job, staging_jobs, workers, root=source, rows=rows)
         if failed or bad_plain:
             save_batch_receipt(receipt, rows, False)
             print("No full overlay published: a file failed to compile.", file=sys.stderr)
@@ -397,25 +396,6 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
         os.replace(staged, destination)
     save_batch_receipt(receipt, rows, True)
     return 0
-
-
-def run_jobs(jobs, workers: int, root=None, rows=None) -> int:
-    ok = fail = raw_bytes = result_bytes = 0
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        worker = partial(compile_job, catalog=root)
-        for (src, _), record in zip(jobs, pool.map(worker, jobs, chunksize=2)):
-            if record["status"] == "failed":
-                print(f"{src}: {record['reason']}", file=sys.stderr)
-                fail += 1
-            else:
-                ok += 1
-                raw_bytes += record["source_bytes"]
-                result_bytes += record["binary_bytes"]
-            if rows is not None:
-                record["path"] = src.relative_to(root).as_posix()
-                rows.append(record)
-    print(f"Batch SBF4: ok={ok}, errors={fail}, {raw_bytes} -> {result_bytes} bytes")
-    return int(fail != 0)
 
 
 def main() -> int:

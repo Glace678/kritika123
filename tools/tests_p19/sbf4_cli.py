@@ -106,16 +106,23 @@ def rejected_bytes_do_not_change_after_worker_returns(root):
     xml.write_bytes(old)
     bad_receipt = root / "rejected.json"
     overlay = root / "revision-overlay"
-    with ProcessPoolExecutor(max_workers=1) as real_pool:
-        def publish_revision(job, jobs, chunksize):
-            for record in real_pool.map(job, jobs, chunksize=chunksize):
-                assert record["status"] == "failed"
-                xml.write_bytes(replacement)
-                yield record
+    raw_submit = ProcessPoolExecutor.submit
 
-        with patch.object(compiler, "ProcessPoolExecutor") as selected:
-            selected.return_value.__enter__.return_value.map.side_effect = publish_revision
-            assert compiler.run_batch(source, overlay, 1, complete=True, receipt=bad_receipt) == 1
+    def publish_revision(pool, *args, **kwargs):
+        future = raw_submit(pool, *args, **kwargs)
+        read_result = future.result
+
+        def deliver(*result_args, **result_kwargs):
+            records = read_result(*result_args, **result_kwargs)
+            assert all(record["status"] == "failed" for record in records)
+            xml.write_bytes(replacement)
+            return records
+
+        future.result = deliver
+        return future
+
+    with patch.object(ProcessPoolExecutor, "submit", publish_revision):
+        assert compiler.run_batch(source, overlay, 1, complete=True, receipt=bad_receipt) == 1
     row = json.loads(bad_receipt.read_bytes())["entries"][0]
     assert not overlay.exists() and row["status"] == "failed" and row["xml_parser_location"]
     assert row["source_sha256"] == sha256(old).hexdigest(), "failure was attributed to the later XML revision"
@@ -127,6 +134,41 @@ def rejected_bytes_do_not_change_after_worker_returns(root):
     absent = compiler.plain_receipt(source / "DBList.xml", source)
     assert absent["status"] == "failed" and absent["source_read_error"] == "FileNotFoundError"
     assert "source_sha256" not in absent and "source_bytes" not in absent
+
+
+def bounded_work_queue(root):
+    sys.path.insert(0, str(COMPILER.parent))
+    import compile_sbf4 as compiler
+
+    source = root / "bounded-inputs"
+    source.mkdir()
+    output = root / "bounded-output"
+    raw_submit = ProcessPoolExecutor.submit
+    pending = peak = 0
+
+    def watched(pool, *args, **kwargs):
+        nonlocal pending, peak
+        future = raw_submit(pool, *args, **kwargs)
+        pending += 1
+        peak = max(peak, pending)
+        read_result = future.result
+
+        def consume(*result_args, **result_kwargs):
+            nonlocal pending
+            pending -= 1
+            return read_result(*result_args, **result_kwargs)
+
+        future.result = consume
+        return future
+
+    for index in range(17):
+        (source / f"owned{index:02}.xml").write_bytes(b"<r><v type='int' value='7'/></r>")
+    with patch.object(ProcessPoolExecutor, "submit", watched):
+        assert compiler.run_batch(source, output, 2, complete=True) == 0
+    assert pending == 0
+    assert peak <= 4, f"unconsumed process chunks grew with the entire source tree: peak={peak}"
+    assert len(list(output.glob("*.xml"))) == 17
+    print(f"actual bounded pool: 17 files, peak={peak}")
 
 
 def native_change_hp_string_types(root):
@@ -272,6 +314,10 @@ def hot_overlay_keeps_declared_output_root(root):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--bounded-work-queue"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            bounded_work_queue(Path(tmp))
+        raise SystemExit(0)
     if sys.argv[1:] == ["--hot-overlay-boundary"]:
         with tempfile.TemporaryDirectory() as tmp:
             hot_overlay_keeps_declared_output_root(Path(tmp))
@@ -295,6 +341,7 @@ if __name__ == "__main__":
         exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))
+        bounded_work_queue(Path(tmp))
         hot_overlay_keeps_declared_output_root(Path(tmp))
     print("SBF4 rejected revision and corrected persisted readback are bound to their own actual bytes")
     print("SBF4: single=batch; narrow string; action override; legacy mesh; atomic failure; plain XML guards OK")
