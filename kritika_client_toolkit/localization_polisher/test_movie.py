@@ -48,6 +48,22 @@ class MovieTests(unittest.TestCase):
             self.assertEqual(actions.references, 2)
             self.assertEqual(dict(actions.uses), {"中文": 2, "UiAs.Test": 1})
 
+    def test_all_push_value_types_preserve_the_next_literal(self):
+        pool = record(136, b"\x01\0Pool\0")
+        scalars = b"".join(bytes([kind]) + bytes(size) for kind, size in
+                           ((1, 4), (2, 0), (3, 0), (4, 1), (5, 1), (6, 8), (7, 4)))
+        values = scalars + b"\x08\0\x09\0\0\0Literal\0"
+        result = Inventory(swf(tag(12, pool + record(150, values) + b"\0")))
+        actions = result.actions
+        self.assertEqual(dict(actions.words), {"Pool": 1, "Literal": 1})
+        self.assertEqual(dict(actions.uses), {"Pool": 2, "Literal": 1})
+        self.assertEqual((actions.direct, actions.references, actions.records), (1, 2, 3))
+
+    def test_unknown_push_and_truncated_scalars(self):
+        for raw in (b"\x0a", b"\x01\0\0\0", b"\x06" + bytes(7)):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                Inventory(swf(tag(12, record(150, raw) + b"\0")))
+
     def test_sprite_scope(self):
         nested = tag(12, record(150, b"\0UiAs.Example\0") + b"\0")
         result = Inventory(swf(tag(39, b"\x01\0\x01\0" + nested + b"\0\0")))

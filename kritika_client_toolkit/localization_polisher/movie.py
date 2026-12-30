@@ -11,6 +11,7 @@ from .typefaces import font
 
 
 LIMIT = 96 * 1024 * 1024
+PUSH_FIELDS = {1: 4, 2: 0, 3: 0, 4: 1, 5: 1, 6: 8, 7: 4}
 
 
 class Cursor:
@@ -82,24 +83,26 @@ class Actions:
         self.words.update(pool)
 
     def push(self, body):
-        lengths = {1: 4, 2: 0, 3: 0, 4: 1, 5: 1, 6: 8, 7: 4}
         while body.remaining():
-            kind = body.number(1)
-            if not kind:
-                value = body.string()
-                self.words[value] += 1
-                self.uses[value] += 1
-                self.direct += 1
-            elif kind in (8, 9):
-                index = body.number(kind - 7)
-                if index >= len(self.pool):
-                    raise ValueError("Unresolved pool index")
-                self.references += 1
-                self.uses[self.pool[index]] += 1
-            elif kind in lengths:
-                body.take(lengths[kind])
-            else:
-                raise ValueError("Unsupported ActionPush variant")
+            self.push_value(body, body.number(1))
+
+    def push_value(self, body, kind):
+        if not kind:
+            value = body.string()
+            self.words[value] += 1
+            self.uses[value] += 1
+            self.direct += 1
+            return
+        if kind in (8, 9):
+            index = body.number(kind - 7)
+            if index >= len(self.pool):
+                raise ValueError("Unresolved pool index")
+            self.references += 1
+            self.uses[self.pool[index]] += 1
+            return
+        if kind not in PUSH_FIELDS:
+            raise ValueError("Unsupported ActionPush variant")
+        body.take(PUSH_FIELDS[kind])
 
     def read(self, block):
         self.pool = []
@@ -157,15 +160,18 @@ class Inventory:
         if tag == 39:
             payload.take(4)
             self.visit(payload, depth + 1)
-        elif tag in (12, 59):
+            return
+        if tag in (12, 59):
             if tag == 59:
                 payload.take(2)
             self.actions.read(payload)
-        elif tag in (48, 75):
-            identity, face = font(payload, tag, self.points)
-            if identity in self.fonts:
-                raise ValueError("Duplicate font character identifier")
-            self.fonts[identity] = face
+            return
+        if tag not in (48, 75):
+            return
+        identity, face = font(payload, tag, self.points)
+        if identity in self.fonts:
+            raise ValueError("Duplicate font character identifier")
+        self.fonts[identity] = face
 
     def receipt(self):
         actions = self.actions
