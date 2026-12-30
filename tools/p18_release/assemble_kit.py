@@ -133,39 +133,56 @@ def inventory(dest):
     }
 
 
+def require_fresh_paths(directory, output):
+    if any(path.exists() or path.is_symlink() for path in (directory, output)):
+        raise ValueError("打包必须使用两个新路径")
+    folder, archive = directory.resolve(), output.resolve()
+    # ZIP cannot be inside its own input tree, and a file cannot be a parent directory.
+    if folder.is_relative_to(archive) or archive.is_relative_to(folder):
+        raise ValueError("目录与 ZIP 路径不得重叠")
+
+
+def write_verified_zip(dest, output, entries, manifest):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(output, "x", compression=ZIP_DEFLATED, compresslevel=6) as archive:
+        for file in sorted(dest.rglob("*")):
+            if file.is_file():
+                archive.write(file, file.relative_to(dest).as_posix())
+    with ZipFile(output) as archive:
+        expected = set(entries) | {"SHA256SUMS.json"}
+        if len(archive.namelist()) != len(expected) or set(archive.namelist()) != expected:
+            raise RuntimeError("ZIP 清单不一致")
+        if archive.read("SHA256SUMS.json") != manifest:
+            raise RuntimeError("ZIP 校验清单字节不符")
+        for name, row in entries.items():
+            require_zip_member(archive, name, row["sha256"])
+
+
+def require_zip_member(archive, name, expected):
+    with archive.open(name) as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+            raise RuntimeError("实际 ZIP 字节不符：" + name)
+
+
 def package(args):
     dest = args.directory
-    if dest.exists() or args.output.exists():
-        raise ValueError("打包必须使用两个新路径")
+    require_fresh_paths(dest, args.output)
     dest.mkdir(parents=True)
     runtime(args.python, dest / "runtime")
     support(dest)
     extras(args, dest)
     data = only_shaders(args.shaders, dest / "authored-shaders")
-    (dest / "P18_RELEASE.json").write_text(json.dumps(data, indent=2) + "\n")
+    (dest / "P18_RELEASE.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     entries = inventory(dest)
-    (dest / "SHA256SUMS.json").write_text(
-        json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
-    )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(args.output, "x", compression=ZIP_DEFLATED, compresslevel=6) as z:
-        for f in sorted(dest.rglob("*")):
-            if f.is_file():
-                z.write(f, f.relative_to(dest).as_posix())
-    with ZipFile(args.output) as z:
-        if set(z.namelist()) != set(entries) | {"SHA256SUMS.json"}:
-            raise RuntimeError("ZIP 清单不一致")
-        for n, row in entries.items():
-            with z.open(n) as f:
-                if hashlib.file_digest(f, "sha256").hexdigest() != row["sha256"]:
-                    raise RuntimeError("实际 ZIP 字节不符：" + n)
+    manifest = dest / "SHA256SUMS.json"
+    manifest.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_verified_zip(dest, args.output, entries, manifest.read_bytes())
     return {
         "files_including_index": len(entries) + 1,
         "bytes": args.output.stat().st_size,
         "sha256": digest(args.output),
         **data,
     }
-
 
 def main():
     p = argparse.ArgumentParser()
