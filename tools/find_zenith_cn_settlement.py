@@ -91,8 +91,8 @@ def survey(root):
         index["status"] = "file_size_outside_limit"
         return report, 2
     with path.open("rb") as source:
-        raw = source.read(INDEX_MAX_BYTES + 1)
-    if hashlib.sha256(raw).hexdigest() != INDEX_SHA256:
+        raw = source.read(size + 1)
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != INDEX_SHA256:
         index["status"] = "version_mismatch"
         return report, 2
     index["status"] = "matches_pinned_manifest"

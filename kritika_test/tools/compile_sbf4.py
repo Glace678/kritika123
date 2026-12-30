@@ -39,13 +39,12 @@ class Node:
     __slots__ = ("fields", "children")
 
     def __init__(self):
-        self.fields: dict[int, tuple[list[int], list[int]]] = {}
+        self.fields: dict[int, list[int]] = {}
         self.children: list[Node] = []
 
     def add(self, label: str, offset: int, copies: int = 1) -> None:
-        offsets, children = self.fields.setdefault(sbf4_hash(label), ([], []))
-        offsets.extend([offset] * copies)
-        children.extend([len(self.children)] * copies)
+        positions = self.fields.setdefault(sbf4_hash(label), [])
+        positions.extend((offset, len(self.children)) * copies)
 
 
 class InvalidSourceField(ValueError):
@@ -113,9 +112,13 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
 
 def write_index(node: Node, data: bytearray) -> None:
     data.extend(struct.pack("<I", len(node.fields)))
-    for label, (offsets, children) in node.fields.items():
-        count = len(offsets)
-        data.extend(struct.pack(f"<III{count}I{count}I", label, count, count, *offsets, *children))
+    for label, positions in node.fields.items():
+        count = len(positions) // 2
+        if count == 1:
+            data.extend(struct.pack("<IIIII", label, 1, 1, positions[0], positions[1]))
+        else:
+            data.extend(struct.pack(f"<III{count}I{count}I", label, count, count,
+                                    *positions[::2], *positions[1::2]))
     data.extend(struct.pack("<I", len(node.children)))
     for child in node.children:
         write_index(child, data)
