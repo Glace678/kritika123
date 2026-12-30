@@ -13,6 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import zstandard
 
@@ -100,6 +101,33 @@ class TerrainQueue(unittest.TestCase):
             self.receipt.write_bytes(record(dict(self.proof, **patch_row)))
             with self.assertRaises(ValueError):
                 self.load()
+
+    def test_consumed_inventory_matches_original_manifest(self):
+        import zenith_map_depot as depot
+
+        original = self.inventory.read_bytes()
+        alternate = original + record(dict(path="unrelated/ordinary.txt", size=1))
+        actual_sha = depot.sha
+        attempted = []
+
+        def source_changes(path):
+            if path != self.inventory:
+                return actual_sha(path)
+            if not attempted:
+                expected = actual_sha(path)
+                self.inventory.write_bytes(alternate)
+            else:
+                self.inventory.write_bytes(original)
+                expected = actual_sha(path)
+            attempted.append(expected)
+            return expected
+
+        try:
+            with patch.object(depot, "sha", side_effect=source_changes):
+                self.assertRaisesRegex(ValueError, "map inventory changed", self.load)
+        finally:
+            self.inventory.write_bytes(original)
+        self.assertEqual(set(self.load()), {self.key})
 
     def test_manifest_identity(self):
         digest = fingerprint(self.receipt.read_bytes())

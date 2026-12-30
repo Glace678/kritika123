@@ -70,15 +70,29 @@ class SkillEvidenceTests(unittest.TestCase):
     def test_group_and_text_both_required(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
-        db.execute("CREATE TABLE ActionList (Hash INTEGER, SerializedBinary BLOB)")
-        db.executemany("INSERT INTO ActionList VALUES (?, ?)", [
-            (signed_key("OneStart"), wide("Start")),
-            (signed_key("TwoStart"), wide("Another")),
+        db.execute("CREATE TABLE ActionList (Hash INTEGER, ClassId TEXT, SerializedBinary BLOB)")
+        db.executemany("INSERT INTO ActionList VALUES (?, ?, ?)", [
+            (signed_key("OneStart"), "One", wide("Start")),
+            (signed_key("TwoStart"), "Two", wide("Another")),
         ])
         lookup = ActionLookup(db)
         self.assertTrue(lookup.resolves("One", "Start"))
         self.assertFalse(lookup.resolves("Two", "Start"))
         self.assertFalse(lookup.resolves("Three", "Start"))
+
+    def test_exact_native_class_id_not_only_hash_and_action_text(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE ActionList (Hash INTEGER, ClassId TEXT, SerializedBinary BLOB)")
+        db.executemany("INSERT INTO ActionList VALUES (?, ?, ?)", [
+            (signed_key("RequestedStart"), "DifferentClass", wide("Start")),
+            (signed_key("DuplicateStart"), "Duplicate", wide("Start")),
+            (signed_key("DuplicateStart"), "Duplicate", wide("Start")),
+        ])
+        lookup = ActionLookup(db)
+        self.assertFalse(lookup.resolves("Requested", "Start"))
+        self.assertFalse(lookup.resolves("Duplicate", "Start"))
+        self.assertFalse(lookup.resolves("Requested", ""))
 
 
 if __name__ == "__main__":
