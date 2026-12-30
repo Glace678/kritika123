@@ -17,15 +17,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from zenith_effect_archive import closed_table, require, table
 
 
-def sources(base):
-    files = sorted([base / "StatusDeltaInfo.xml", *(base / "Buff").rglob("*.xml")])
-    state = hashlib.sha256()
-    for path in files:
-        require(path.resolve() == path and path.stat().st_size <= 16 * 1024 * 1024, "effect XML path")
-        state.update(path.relative_to(base).as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
-    require(len(files) == 54, "incomplete XML corpus")
-    require(state.hexdigest() == "aa0719d2ba606f5a6137cb60ad639940515fce7011bcb1536a7845f10fa970a3", "XML changed")
-    return files, state.hexdigest()
+XML_LIMIT = 16 * 1024 * 1024
+XML_SHA256 = "aa0719d2ba606f5a6137cb60ad639940515fce7011bcb1536a7845f10fa970a3"
+
+
+def source_paths(base):
+    files = [base / "StatusDeltaInfo.xml", *(base / "Buff").rglob("*.xml")]
+    return sorted(files, key=lambda path: path.relative_to(base).as_posix())
+
+
+def source_xml(path):
+    require(path.resolve() == path, "effect XML path")
+    with path.open("rb") as stream:
+        data = stream.read(XML_LIMIT + 1)
+    require(len(data) <= XML_LIMIT, "effect XML size")
+    return ET.fromstring(data), hashlib.sha256(data).digest()
 
 
 def field(node, key, default=None):
@@ -136,16 +142,22 @@ def record(categories, columns, compare, row, reference):
         categories["equal_compared"] += 1
 
 
-def inspect_xml(files, buffs, deltas):
+def inspect_xml(base, buffs, deltas):
+    files = source_paths(base)
+    require(len(files) == 54, "incomplete XML corpus")
+    state = hashlib.sha256()
     nodes = []
     changes = []
     for path in files:
-        tree = ET.parse(path).getroot()
+        tree, consumed = source_xml(path)
+        state.update(path.relative_to(base).as_posix().encode() + b"\0" + consumed)
         nodes.extend((field(node, "Id"), node) for node in tree.findall("Buffs/item"))
         changes.extend((field(node, "Id"), node) for node in tree.findall("StatusDeltaInfo/item"))
+    signature = state.hexdigest()
+    require(signature == XML_SHA256, "XML changed")
     require(len(nodes) == 4542 and len(changes) == 1567, "declaration counts")
     return {"buff_selected_fields_and_levels": summarize(nodes, buffs, compare_buff),
-            "delta_maps": summarize(changes, deltas, compare_delta)}
+            "delta_maps": summarize(changes, deltas, compare_delta)}, signature
 
 
 def compare_summary(row, reference):
@@ -178,9 +190,9 @@ def projected(seed, buffs, deltas):
 
 
 def audit(folder, base, seed):
-    files, signature = sources(base)
     buffs, buff_identity, buff_counts = table(folder, "BuffList")
     deltas, delta_identity, delta_counts = table(folder, "StatusDeltaInfo")
+    xml_report, signature = inspect_xml(base, buffs, deltas)
     keys = [row[0]["StatusDeltaInfoId"] for row in buffs.values() if row[0]["StatusDeltaInfoId"]]
     unique = set(keys)
     links = dict(referenced=len(keys), distinct=len(unique), resolved=sum(name in deltas for name in keys),
@@ -189,7 +201,7 @@ def audit(folder, base, seed):
         "identity": {"BuffList": buff_identity, "StatusDeltaInfo": delta_identity},
         "contents": dict(buff_counts + delta_counts),
         "links": links,
-        "xml": inspect_xml(files, buffs, deltas),
+        "xml": xml_report,
         "xml_sha256": signature,
         "projection": projected(seed, buffs, deltas),
         "comparison": "Only available fields in the declared comparison. Flat key/value pairs are not full maps.",

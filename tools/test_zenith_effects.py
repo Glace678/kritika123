@@ -4,6 +4,7 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】改动须保留空列表、恶意路径、畸形矩阵、负坐标和循环引用的反例。
 
 from collections import Counter
+import hashlib
 import os
 from pathlib import Path
 from struct import pack, pack_into
@@ -67,6 +68,42 @@ def scan_descriptor(path):
 
 
 class EnvironmentCase(unittest.TestCase):
+    def test_effect_audit_path_order_is_platform_independent(self):
+        import zenith_effect_audit as audit
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        buff = root / "Buff"
+        buff.mkdir()
+        for name in ("Zulu.xml", "apple.xml", "middle.xml"):
+            (buff / name).touch()
+        (root / "StatusDeltaInfo.xml").touch()
+        actual = [p.relative_to(root).as_posix() for p in audit.source_paths(root)]
+        self.assertEqual(actual, ["Buff/Zulu.xml", "Buff/apple.xml", "Buff/middle.xml",
+                                  "StatusDeltaInfo.xml"])
+
+    def test_effect_audit_hashes_the_xml_it_parses(self):
+        import zenith_effect_audit as audit
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        path = root / "effect.xml"
+        original = b"<root><Id value='one'/></root>"
+        replacement = b"<root><Id value='two'/></root>"
+        path.write_bytes(original)
+        parse = audit.ET.fromstring
+
+        def replaced_as_xml_is_parsed(data):
+            path.write_bytes(replacement)
+            return parse(data)
+
+        with patch.object(audit.ET, "fromstring", side_effect=replaced_as_xml_is_parsed):
+            tree, digest = audit.source_xml(path)
+        self.assertEqual(tree.find("Id").get("value"), "one")
+        self.assertEqual(digest, hashlib.sha256(original).digest())
+        self.assertEqual(path.read_bytes(), replacement)
+        with patch.object(audit, "XML_LIMIT", len(original) - 1):
+            with self.assertRaisesRegex(ValueError, "effect XML size"):
+                audit.source_xml(path)
+
     def test_dependency_source_rewritten_during_scan(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         path = root / "fixture.materialinfo"
