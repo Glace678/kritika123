@@ -313,7 +313,58 @@ def hot_overlay_keeps_declared_output_root(root):
     assert (moved / xml.name).is_file() and sentinel.read_bytes() == untouched
 
 
+def receipt_io_failure_rolls_back(root):
+    sys.path.insert(0, str(COMPILER.parent))
+    from compile_sbf4 import run_batch
+
+    source, output, receipt = root / "io-input", root / "io-overlay", root / "io.json"
+    source.mkdir()
+    sample = source / "sample.xml"
+    raw = b"<root><v type='int' value='2'/></root>"
+    sample.write_bytes(raw)
+    with patch.object(os, "link", side_effect=OSError("isolated manifest I/O failure")):
+        try:
+            run_batch(source, output, 1, True, receipt)
+        except OSError as error:
+            assert str(error) == "isolated manifest I/O failure"
+        else:
+            raise AssertionError("expected receipt failure")
+    assert not output.exists(), "receipt failure left an unreceipted overlay"
+    assert not receipt.exists()
+    assert sample.read_bytes() == raw
+    print("SBF4 receipt I/O failure rolls back only its verified overlay")
+
+
+def published_receipt_cleanup_failure(root):
+    sys.path.insert(0, str(COMPILER.parent))
+    from compile_sbf4 import run_batch
+
+    source, output, receipt = root / "cleanup-input", root / "cleanup-overlay", root / "cleanup.json"
+    source.mkdir()
+    (source / "sample.xml").write_bytes(b"<root><v type='int' value='1'/></root>")
+    original = Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path.name.startswith(".proof-"):
+            raise OSError("isolated post-publication cleanup fault")
+        return original(path, *args, **kwargs)
+
+    with patch.object(Path, "unlink", unlink):
+        assert run_batch(source, output, 1, True, receipt) == 0
+    assert (output / "sample.xml").is_file()
+    assert json.loads(receipt.read_bytes())["published_complete_overlay"]
+    print("SBF4 published receipt survives its unrelated staging cleanup fault")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--receipt-io-failure"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_io_failure_rolls_back(Path(tmp))
+        raise SystemExit(0)
+    if sys.argv[1:] == ["--receipt-cleanup"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            published_receipt_cleanup_failure(Path(tmp))
+        raise SystemExit(0)
     if sys.argv[1:] == ["--bounded-work-queue"]:
         with tempfile.TemporaryDirectory() as tmp:
             bounded_work_queue(Path(tmp))
@@ -335,6 +386,8 @@ if __name__ == "__main__":
             native_change_hp_string_types(Path(tmp))
         raise SystemExit(0)
     with tempfile.TemporaryDirectory() as tmp:
+        receipt_io_failure_rolls_back(Path(tmp))
+        published_receipt_cleanup_failure(Path(tmp))
         native_change_hp_string_types(Path(tmp))
         native_power_chaos_ids(Path(tmp))
         native_belt_link_descriptions(Path(tmp))

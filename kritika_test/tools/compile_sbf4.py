@@ -10,7 +10,6 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 from itertools import chain
-import json
 import os
 from pathlib import Path
 import struct
@@ -20,6 +19,7 @@ import xml.etree.ElementTree as ET
 
 from sbf4_decimal import InvalidVectorSpelling
 from sbf4_work_queue import run_jobs
+from sbf4_manifest import consumed_source_tree, publish_verified_overlay, save_batch_receipt
 from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
@@ -178,48 +178,6 @@ def plain_receipt(src, root):
     except (ValueError, SyntaxError, LookupError) as issue:
         row.update(status="failed", reason=str(issue))
     return row
-
-
-def consumed_source_tree(rows):
-    """Identify bytes actually processed, not an instantaneous snapshot of a live directory."""
-    fields = [(row["path"], row["source_bytes"], row["source_sha256"])
-              for row in rows if "source_sha256" in row]
-    missing = len(rows) - len(fields)
-    digest = None
-    if not missing:
-        canonical = json.dumps(sorted(fields), ensure_ascii=False, separators=(",", ":"))
-        digest = sha256(canonical.encode("utf8")).hexdigest()
-    return {"format": "relative-path,source-bytes,source-sha256/v1",
-            "files": len(rows), "unreadable": missing, "sha256": digest}
-
-
-def save_batch_receipt(path, rows, published, final_errors=()):
-    if path is None:
-        return
-    totals = Counter(row["status"] for row in rows)
-    report = {
-        "schema": "sbf4-persisted-batch-v1",
-        "scope": "Reopened flushed staging file; independent typed readback; not a power-loss or cold-disk proof.",
-        "published_complete_overlay": published,
-        "consumed_source_tree": consumed_source_tree(rows),
-        "counts": dict(totals),
-        "entries": sorted(rows, key=lambda row: row["path"]),
-    }
-    if final_errors:
-        report["final_readback_errors"] = list(final_errors)
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline="\n",
-                                         dir=path.parent, prefix=".proof-", delete=False) as out:
-            temp = Path(out.name)
-            json.dump(report, out, ensure_ascii=False, separators=(",", ":"))
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.link(temp, path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
 
 
 def read_input(src: Path, dst: Path, catalog=None):
@@ -394,10 +352,7 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
             save_batch_receipt(receipt, rows, False, report["errors"])
             print("No full overlay published: readback failed.", file=sys.stderr)
             return 1
-        if destination.exists():
-            raise ValueError("overlay destination appeared during staging")
-        os.replace(staged, destination)
-    save_batch_receipt(receipt, rows, True)
+        publish_verified_overlay(staged, destination, receipt, rows)
     return 0
 
 
