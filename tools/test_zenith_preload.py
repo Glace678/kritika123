@@ -4,10 +4,12 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】先运行本文件，再在私有副本上全量编译并单独 verify。不得以夹具测量替代客户端观察。
 
 import json
+import os
 import sqlite3
 from struct import pack
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 
@@ -156,6 +158,24 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_layers(*self.args)
         self.assertFalse((self.out / HEAD).exists())
+
+    def test_readiness_is_published_only_after_serialization(self):
+        def interrupted_encoder(*args, **kwargs):
+            yield '{"incomplete":'
+            raise OSError("owned manifest serialization interrupted")
+
+        with patch.object(json.JSONEncoder, "iterencode", interrupted_encoder):
+            with self.assertRaisesRegex(OSError, "owned manifest serialization interrupted"):
+                compile_layers(*self.args)
+        self.assertTrue((self.out / HEAD).is_file())
+        self.assertTrue((self.out / TAIL).is_file())
+        self.assertFalse((self.out / READY).exists(), "broken readiness marker was published")
+
+    def test_manifest_bytes_match_original_text_output(self):
+        report = compile_layers(*self.args)
+        text = json.dumps(report, indent=2, ensure_ascii=False)
+        self.assertEqual((self.out / READY).read_bytes(), text.replace("\n", os.linesep).encode("utf-8"))
+        self.assertEqual(verify_layers(*self.args), report)
 
     def test_wrong_binding(self):
         compile_layers(*self.args)
