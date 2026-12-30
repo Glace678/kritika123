@@ -16,7 +16,9 @@ from struct import Struct
 import sys
 import xml.etree.ElementTree as ET
 
-from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
+from compile_sbf4 import (
+    action_path, contained_source, distinct_roots, must_keep_xml, unredirected_output, xml_paths,
+)
 from sbf4_numeric_source import SourceReview, numeric_issue, opaque_class_palette_rgb
 from sbf4_source_types import native_text_normalization
 from sbf4_schema import (
@@ -257,7 +259,8 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
 
 
 def proof(source: Path, binary: Path, *, catalog=None) -> dict:
-    raw, output = source.read_bytes(), binary.read_bytes()
+    raw = contained_source(source, catalog).read_bytes()
+    output = unredirected_output(binary).read_bytes()
     issues = SourceReview()
     verify_bytes(raw, output, is_action=action_path(source, catalog), source_review=issues)
     if issues:
@@ -290,7 +293,7 @@ def verify_tree(source: Path, output: Path) -> dict:
         entry = report["directories"].setdefault(directory, {"verified": 0, "plain_xml": 0, "files": []})
         expected.add(relative)
         if must_keep_xml(relative):
-            check_plain(path, relative, output, report, entry)
+            check_plain(path, relative, output, report, entry, source)
             continue
         check_compiled(path, relative, output, report, entry, source)
     for path in xml_paths(output):
@@ -300,14 +303,14 @@ def verify_tree(source: Path, output: Path) -> dict:
     return report
 
 
-def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: dict) -> None:
+def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: dict, catalog: Path) -> None:
     label = relative.as_posix()
     override = output / relative
     if override.exists() or override.is_symlink():
         report["errors"].append(f"plain XML must remain active: {label}")
         return
     try:
-        raw = path.read_bytes()
+        raw = contained_source(path, catalog).read_bytes()
         plain_document(raw)
     except (OSError, ET.ParseError, ValueError, LookupError) as error:
         report["errors"].append(f"{label}: invalid plain XML manifest: {error}")

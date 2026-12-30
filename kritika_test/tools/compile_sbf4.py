@@ -166,8 +166,8 @@ def write_and_verify(path, expected, validate):
 def plain_receipt(src, root):
     row = {"path": src.relative_to(root).as_posix()}
     try:
-        raw = src.read_bytes()
-    except OSError as error:
+        raw = contained_source(src, root).read_bytes()
+    except (OSError, ValueError) as error:
         return {**row, "status": "failed", "reason": str(error), "source_read_error": type(error).__name__}
     row.update(source_identity(raw))
     try:
@@ -180,11 +180,26 @@ def plain_receipt(src, root):
     return row
 
 
+def contained_source(path, catalog=None):
+    resolved = path.resolve()
+    if catalog is not None and not resolved.is_relative_to(catalog):
+        raise ValueError("source XML escapes the database directory")
+    return resolved
+
+
+def unredirected_output(path):
+    resolved = path.resolve()
+    if path.is_symlink() or resolved != Path(os.path.abspath(path)):
+        raise ValueError("output path is redirected")
+    return resolved
+
+
 def read_input(src: Path, dst: Path, catalog=None):
-    resolved = src.resolve()
-    if resolved == dst.resolve() or (dst.exists() and src.samefile(dst)):
+    resolved = contained_source(src, catalog)
+    target = unredirected_output(dst)
+    if resolved == target or (dst.exists() and resolved.samefile(target)):
         raise ValueError("source and output must be distinct")
-    return src.read_bytes(), action_path(src, catalog)
+    return resolved.read_bytes(), action_path(src, catalog)
 
 
 def compile_input(raw, dst, is_action, identity):
@@ -222,7 +237,7 @@ def compile_file(src: Path, dst: Path) -> tuple[int, int]:
 
 
 def distinct_roots(source: Path, destination: Path) -> tuple[Path, Path]:
-    source, destination = source.resolve(), destination.resolve()
+    source, destination = source.resolve(), unredirected_output(destination)
     if not source.is_dir():
         raise ValueError(f"source database directory not found: {source}")
     if source == destination or source in destination.parents or destination in source.parents:
