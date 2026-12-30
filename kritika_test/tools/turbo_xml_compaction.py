@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -172,6 +171,18 @@ def significant_text(text, preserve):
     return text or "" if preserve or (text and text.strip()) else ""
 
 
+def canonical_attributes(element, normalize_types, child_count):
+    attrs = element.attrib
+    if not normalize_types or "type" not in attrs:
+        return sorted(attrs.items())
+    if child_count == 0 and not (element.text and element.text.strip()) and "value" in attrs:
+        return sorted((key, value) for key, value in attrs.items() if key != "type")
+    alias = TYPE_ALIASES.get(attrs["type"])
+    if alias is None:
+        return sorted(attrs.items())
+    return sorted((key, alias if key == "type" else value) for key, value in attrs.items())
+
+
 def semantic_signature(text, normalize_types=False):
     """Exact ordered element/attribute/text identity, excluding element-only indentation."""
     try:
@@ -184,24 +195,20 @@ def semantic_signature(text, normalize_types=False):
         element, inherited, keep_tail = pending.pop()
         mode = element.get(XML_SPACE)
         preserve = mode == "preserve" or (inherited and mode != "default")
-        children = list(element)
+        child_count = len(element)
         mixed = (
-            preserve or not children or bool(element.text and element.text.strip())
-            or any(child.tail and child.tail.strip() for child in children)
+            preserve or child_count == 0 or bool(element.text and element.text.strip())
+            or any(child.tail and child.tail.strip() for child in element)
         )
-        attrs = dict(element.attrib)
-        leaf_value = not children and not (element.text and element.text.strip()) and "value" in attrs
-        if normalize_types and leaf_value:
-            attrs.pop("type", None)
-        elif normalize_types and "type" in attrs:
-            attrs["type"] = TYPE_ALIASES.get(attrs["type"], attrs["type"])
         node = (
-            element.tag, len(children), sorted(attrs.items()),
+            element.tag, child_count, canonical_attributes(element, normalize_types, child_count),
             significant_text(element.text, mixed), significant_text(element.tail, keep_tail),
         )
-        signature.update(json.dumps(node, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        # Only strings, ints, tuples and sorted string pairs: unambiguous literal representation
+        # for this same-process comparison. No external or persisted signature format changes.
+        signature.update(repr(node).encode("utf-8"))
         signature.update(b"\n")
-        pending.extend((child, preserve, mixed) for child in reversed(children))
+        pending.extend((child, preserve, mixed) for child in reversed(element))
     return signature.hexdigest()
 
 
