@@ -54,8 +54,8 @@ export class Ring {
     const value = this.values[slot];
     const sorted = this.lower(value, this.length);
     this.order.copyWithin(sorted, sorted + 1, this.length);
-    this.total -= value;
     this.length--;
+    this.total = this.length ? this.total - value : 0;
   }
   // Drop old observations from both the time-ordered and percentile views.
   expire(cutoff) {
