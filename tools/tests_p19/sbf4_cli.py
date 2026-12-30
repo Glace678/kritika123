@@ -396,5 +396,7 @@ if __name__ == "__main__":
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))
         bounded_work_queue(Path(tmp))
         hot_overlay_keeps_declared_output_root(Path(tmp))
+        from sbf4_alias_boundaries import verify_aliases
+        verify_aliases(Path(tmp))
     print("SBF4 rejected revision and corrected persisted readback are bound to their own actual bytes")
     print("SBF4: single=batch; narrow string; action override; legacy mesh; atomic failure; plain XML guards OK")

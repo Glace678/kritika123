@@ -231,7 +231,8 @@ def distinct_roots(source: Path, destination: Path) -> tuple[Path, Path]:
 
 
 def xml_paths(source: Path) -> list[Path]:
-    return sorted(path for path in source.rglob("*") if path.suffix.casefold() == ".xml" and path.is_file())
+    return sorted(path for path in source.rglob("*")
+                  if path.suffix.casefold() == ".xml" and (path.is_file() or path.is_symlink()))
 
 
 def must_keep_xml(relative: Path) -> bool:
@@ -249,7 +250,7 @@ def selected_inputs(source, destination, complete, sources):
         relative = path.relative_to(source)
         output = destination / relative
         if must_keep_xml(relative):
-            if output.exists():
+            if output.exists() or output.is_symlink():
                 raise ValueError(f"plain XML must remain active; move the previous override: {relative}")
             continue
         if complete or relative.parts[0].casefold() == "action" or path.stat().st_size >= 32768:
@@ -288,6 +289,8 @@ def compile_job(paths, *, catalog=None):
 def full_receipt_root(source, destination, target):
     if target is None:
         return None
+    if target.is_symlink():
+        raise ValueError("supply a new receipt file inside an existing directory")
     target = target.resolve()
     if target.exists() or not target.parent.is_dir():
         raise ValueError("supply a new receipt file inside an existing directory")
@@ -321,6 +324,8 @@ def staged_generation_errors(staged_rows, readback):
 
 
 def run_batch(source: Path, destination: Path, workers: int, complete: bool = False, receipt=None) -> int:
+    if complete and destination.is_symlink():
+        raise ValueError("full XML mode requires a new, separate overlay directory")
     source, destination = distinct_roots(source, destination)
     sources = xml_paths(source)
     jobs = selected_inputs(source, destination, complete, sources)

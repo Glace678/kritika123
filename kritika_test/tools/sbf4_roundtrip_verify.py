@@ -302,7 +302,8 @@ def verify_tree(source: Path, output: Path) -> dict:
 
 def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: dict) -> None:
     label = relative.as_posix()
-    if (output / relative).exists():
+    override = output / relative
+    if override.exists() or override.is_symlink():
         report["errors"].append(f"plain XML must remain active: {label}")
         return
     try:
@@ -319,8 +320,12 @@ def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: d
 
 def check_compiled(path: Path, relative: Path, output: Path, report: dict, entry: dict, catalog: Path) -> None:
     label = relative.as_posix()
+    binary = output / relative
+    if binary.is_symlink():
+        report["errors"].append(f"overlay path is redirected: {label}")
+        return
     try:
-        details = proof(path, output / relative, catalog=catalog)
+        details = proof(path, binary, catalog=catalog)
     except (OSError, ValueError, OverflowError, ET.ParseError) as error:
         report["errors"].append(f"{label}: {error}")
         return
