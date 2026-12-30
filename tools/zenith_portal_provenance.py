@@ -123,20 +123,28 @@ def index_records(records_to_match, wanted):
     return rows
 
 
+def authored_stage(stores, graph, entry, requested):
+    from zenith_preload_schedule import layers
+
+    name = entry["id"]
+    result = {}
+    for sector in layers(stores, graph, entry):
+        identity = name, sector.name
+        if identity in requested:
+            result[identity] = {path for path in sector.resources() if path}
+    return result
+
+
 def authored_sets(pair, handoff, wanted, preview):
     # Independent read of original source-bound preview/later lists, not graph-derived path spelling.
-    from zenith_preload_schedule import layers
     from zenith_preload import HEAD, TAIL
     from zenith_preload_store import reader, PRELOAD, STAGES
     out = {}
     with reader(preview / HEAD, PRELOAD) as head, reader(preview / TAIL, (STAGES,)) as tail:
         for item in pair:
             name = item["id"]
-            if name not in wanted:
-                continue
-            for sector in layers((head, tail), handoff[name], item):
-                if (name, sector.name) in wanted[name]:
-                    out[name, sector.name] = {path for path in sector.resources() if path}
+            if name in wanted:
+                out.update(authored_stage((head, tail), handoff[name], item, wanted[name]))
     return out
 
 

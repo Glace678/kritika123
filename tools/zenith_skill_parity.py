@@ -208,6 +208,14 @@ def cross_source(xml, types, binary):
     }
     return report, comparisons
 
+def check_skill_actions(lookup, group, skill, kind, row):
+    start = lookup.resolves(group, skill.start)
+    row[kind + "_starts_bound"] += int(start)
+    row[kind + "_references"] += len(skill.actions)
+    row[kind + "_references_bound"] += sum(lookup.resolves(group, item) for item in skill.actions)
+    return start
+
+
 def class_coverage(folder, edges, xml, binary, known, comparisons):
     counts = Counter()
     by_class = defaultdict(Counter)
@@ -217,16 +225,10 @@ def class_coverage(folder, edges, xml, binary, known, comparisons):
         for number, group, name in edges:
             row = Counter(links=1, contacts=int(name in known))
             row["same_header_and_actions"] += int(name in comparisons and not comparisons[name])
-            choices = [("xml", xml[name][0])]
-            if name in binary:
-                choices.append(("archive", binary[name].skill))
-            for kind, skill in choices:
-                start = lookup.resolves(group, skill.start)
-                row[kind + "_starts_bound"] += int(start)
-                row[kind + "_references"] += len(skill.actions)
-                row[kind + "_references_bound"] += sum(lookup.resolves(group, item) for item in skill.actions)
-                if not start:
-                    unresolved.add(f"{number}:{kind}:{name}")
+            if not check_skill_actions(lookup, group, xml[name][0], "xml", row):
+                unresolved.add(f"{number}:xml:{name}")
+            if name in binary and not check_skill_actions(lookup, group, binary[name].skill, "archive", row):
+                unresolved.add(f"{number}:archive:{name}")
             by_class[number].update(row)
             counts.update(row)
     return {

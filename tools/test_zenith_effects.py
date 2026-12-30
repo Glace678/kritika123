@@ -68,6 +68,35 @@ def scan_descriptor(path):
 
 
 class EnvironmentCase(unittest.TestCase):
+    def test_utf16_effect_autofill_uses_declared_full_paths(self):
+        from zenith_effect_autofill import scan_missing_effects
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        stage = root / "Common/Database/Stage"
+        stage.mkdir(parents=True)
+        good = root / "AppleMain/Effect/Script/Present"
+        good.mkdir(parents=True)
+        (good / "Same.effectInfo").write_bytes(b"owned descriptor")
+        sample = ('<?xml version="1.0" encoding="utf-16"?>'
+                  '<allm><!-- /Effect/Comment.effectInfo -->'
+                  '<R type="resource" value="/Effect/Script/Present/Same.effectInfo"/>'
+                  '<R type="resource" value="/Effect/Script/Missing/Same.effectInfo"/>'
+                  '<R type="resource" value="/Effect/Script/../Other.effectInfo"/>'
+                  '<R type="wstring" value="/Effect/NotAResource.effectInfo"/></allm>')
+        (stage / "First.xml").write_bytes(sample.encode("utf-16"))
+        (stage / "Second.xml").write_text('<allm><R type="resource" value="/Effect/Other.effectInfo"/></allm>',
+                                         encoding="utf-8")
+        report = scan_missing_effects(root)
+        found = {row["missing_ref"]: row["reason"] for row in report["bindings"]}
+        self.assertEqual(found, {
+            "/Effect/Script/Missing/Same.effectInfo": "not_in_loose_effect_index",
+            "/Effect/Script/../Other.effectInfo": "unrecognized_effect_path",
+            "/Effect/Other.effectInfo": "not_in_loose_effect_index",
+        })
+        self.assertEqual(report["scanned_stages"], 2)
+        self.assertEqual(report["indexed_effects"], 1)
+        self.assertFalse(report["fallback_available"])
+
     def test_effect_audit_path_order_is_platform_independent(self):
         import zenith_effect_audit as audit
 

@@ -5,6 +5,8 @@
 """
 import hashlib
 import io
+import json
+from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
@@ -43,6 +45,34 @@ class OriginalLocator(unittest.TestCase):
 
     def survey(self):
         return locator.survey_original(self.root, settlement.regular, settlement.file_report)
+
+    def test_entry_source_lowercase_root_and_exact_declarations(self):
+        import zenith_cn_entry_sources as entry
+
+        database = self.root / "owner/resource/Common/Database"
+        fixtures = (
+            '<allm><item type="Apple::Sdb::Sector"><Id value="Sector02"/>'
+            '<item><NpcId value="Tutorial_NpcPopUp01"/><DefaultActionId value="Standby"/></item>'
+            '<AdditionalNpcPopInfos><item><Infos><item><Condition type="OwnedCondition">'
+            '<DestroyedNpcId value="Tutorial_NpcPopUp01"/></Condition></item></Infos></item>'
+            '</AdditionalNpcPopInfos></item></allm>',
+            '<allm><item><Id value="Tutorial_NpcPopUp01"/><ActionListId value="Tutorial_NpcCheck"/></item></allm>',
+            f'<allm><item type="resource" value="{entry.ACTION_REF}"/></allm>',
+            '<allm><Id value="Standby"/><Id value="SelfDestroy"/></allm>',
+            f'<allm><item type="resource" value="{entry.PROJECTILE_REF}"/></allm>',
+            '<allm/>',
+        )
+        for relative, markup in zip(entry.TARGETS, fixtures, strict=True):
+            path = database / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(markup, encoding="utf8")
+        captured = io.StringIO()
+        with patch("sys.argv", ["entry", str(database)]), redirect_stdout(captured):
+            self.assertEqual(entry.main(), 0)
+        report = json.loads(captured.getvalue())
+        self.assertTrue(all(report["reference_matches"].values()))
+        self.assertFalse(report["proves_runtime_trigger"])
+        self.assertFalse(report["proves_original_origin"])
 
     def test_direct_manifest_definition_not_reference_or_disabled(self):
         category = self.write(locator.CATEGORY, "<allm/>")

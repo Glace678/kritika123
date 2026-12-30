@@ -44,6 +44,30 @@ class DiagnosticTests(unittest.TestCase):
         self.addCleanup(sandbox.cleanup)
         self.root = Path(sandbox.name)
 
+    def test_authored_selected_sectors_keep_actual_layer_bytes(self):
+        from test_zenith_preload import StoreTests, example
+        from zenith_preload import compile_layers
+        from zenith_portal_provenance import authored_sets
+
+        fixture = StoreTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        report = compile_layers(*fixture.args)
+        stage = "教学区"
+        graph = {stage: dict(key=fixture.key, start="spawn", sectors={"boss": {}, "spawn": {}})}
+        pair = report["stages"] + [{"id": "unrequested"}]
+        originals = {sector.name: {path for path in sector.resources() if path} for sector in example()}
+        wanted = {stage: {(stage, "boss")}}
+        self.assertEqual(authored_sets(pair, graph, wanted, fixture.out),
+                         {(stage, "boss"): originals["boss"]})
+        wanted[stage].add((stage, "spawn"))
+        self.assertEqual(authored_sets(pair, graph, wanted, fixture.out),
+                         {(stage, sector): paths for sector, paths in originals.items()})
+        bad = deepcopy(report["stages"])
+        bad[0]["entry"] = "boss"
+        with self.assertRaisesRegex(ValueError, "different starting sector"):
+            authored_sets(bad, graph, wanted, fixture.out)
+
     def test_consumed_xml_snapshot_and_canonical_path_order(self):
         import zenith_portal_provenance as provenance
 

@@ -23,38 +23,70 @@ PROJECTILE_REF = "/Database/" + TARGETS[5] + "|WARRIOR"
 LIMIT = 8 * 1024 * 1024
 
 
-def extract(root, key):
+def direct_fields(item):
+    return {child.tag: child.get("value") for child in item if "value" in child.attrib}
+
+
+def stage_placements(root):
     rows = []
     for item in root.iter("item"):
-        fields = {child.tag: child.get("value") for child in item if "value" in child.attrib}
-        if key == TARGETS[0]:
-            if fields.get("NpcId") == ACTOR and "DefaultActionId" in fields:
-                rows.append({"placement": ACTOR, "default": fields["DefaultActionId"]})
-        if key == TARGETS[1] and fields.get("Id") == ACTOR:
-            rows.append({"npc": ACTOR, "actionList": fields.get("ActionListId")})
-        if key == TARGETS[2] and (item.get("type"), item.get("value")) == ("resource", ACTION_REF):
-            rows.append({"resource": ACTION_REF})
-        if key == TARGETS[4] and (item.get("type"), item.get("value")) == ("resource", PROJECTILE_REF):
-            rows.append({"resource": item.get("value")})
-    if key == TARGETS[0]:
-        for sector in root.iter("item"):
-            if sector.get("type") != "Apple::Sdb::Sector":
-                continue
-            sector_id = sector.find("Id")
-            for condition in sector.findall("./AdditionalNpcPopInfos/item/Infos/item/Condition"):
-                dead = condition.find("DestroyedNpcId")
-                if dead is not None and dead.get("value") == ACTOR:
-                    name = sector_id.get("value") if sector_id is not None else None
-                    rows.append({"sector": name, "requiresDestroyedNpc": ACTOR,
-                                 "conditionType": condition.get("type")})
-    if key == TARGETS[3]:
-        for element in root.iter():
-            if element.get("value") in ("Standby", "SelfDestroy"):
-                rows.append({"field": element.tag, "value": element.get("value")})
-                if len(rows) == 64:
-                    break
+        fields = direct_fields(item)
+        if fields.get("NpcId") == ACTOR and "DefaultActionId" in fields:
+            rows.append({"placement": ACTOR, "default": fields["DefaultActionId"]})
     return rows
 
+
+def stage_destroy_conditions(root):
+    rows = []
+    for sector in root.iter("item"):
+        if sector.get("type") != "Apple::Sdb::Sector":
+            continue
+        sector_id = sector.find("Id")
+        for condition in sector.findall("./AdditionalNpcPopInfos/item/Infos/item/Condition"):
+            dead = condition.find("DestroyedNpcId")
+            if dead is not None and dead.get("value") == ACTOR:
+                name = sector_id.get("value") if sector_id is not None else None
+                rows.append({"sector": name, "requiresDestroyedNpc": ACTOR,
+                             "conditionType": condition.get("type")})
+    return rows
+
+
+def npc_rows(root):
+    rows = []
+    for item in root.iter("item"):
+        fields = direct_fields(item)
+        if fields.get("Id") == ACTOR:
+            rows.append({"npc": ACTOR, "actionList": fields.get("ActionListId")})
+    return rows
+
+
+def resource_rows(root, reference):
+    return [{"resource": reference} for item in root.iter("item")
+            if (item.get("type"), item.get("value")) == ("resource", reference)]
+
+
+def action_rows(root):
+    rows = []
+    for element in root.iter():
+        if element.get("value") in ("Standby", "SelfDestroy"):
+            rows.append({"field": element.tag, "value": element.get("value")})
+            if len(rows) == 64:
+                break
+    return rows
+
+
+def extract(root, key):
+    if key == TARGETS[0]:
+        return stage_placements(root) + stage_destroy_conditions(root)
+    if key == TARGETS[1]:
+        return npc_rows(root)
+    if key == TARGETS[2]:
+        return resource_rows(root, ACTION_REF)
+    if key == TARGETS[3]:
+        return action_rows(root)
+    if key == TARGETS[4]:
+        return resource_rows(root, PROJECTILE_REF)
+    return []
 
 def inspect(root, name):
     record = {"path": name}
@@ -101,7 +133,9 @@ def main():
     parser.add_argument("database", type=Path)
     args = parser.parse_args()
     root = args.database.absolute()
-    if root.resolve() != root or root.parts[-3:] != ("Resource", "Common", "Database") or not root.is_dir():
+    expected = ("resource", "common", "database")
+    suffix = tuple(part.casefold() for part in root.parts[-3:])
+    if root.resolve() != root or suffix != expected or not root.is_dir():
         parser.error("provide the regular exported Resource/Common/Database directory")
     rows = [inspect(root, name) for name in TARGETS]
     matches = references(rows)
