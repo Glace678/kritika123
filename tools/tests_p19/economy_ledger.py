@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p18_economy_ledger import BASKET, reconcile, simulate, service_cost
+from economy_inputs import check_all_inputs
 
 
 class Chart(HTMLParser):
@@ -40,6 +41,7 @@ def check_full_chart():
 
 
 def check_actor_count():
+    check_all_inputs()
     balances = [10, 20]
     rows = [(0, 0, 0, 0), (0, 0, 0, 0)]
     for slot in range(4):
