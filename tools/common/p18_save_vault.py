@@ -12,9 +12,16 @@ from .p18_save_projection import capture, connect, decode, encode
 from .p18_save_restore import restore
 
 
-def run(a):
-    if a.operation in ("snapshot", "restore") and a.game_db.resolve() == a.vault.resolve():
+def require_separate_files(game, vault):
+    if game.resolve() == vault.resolve() or (
+        game.exists() and vault.exists() and game.samefile(vault)
+    ):
         raise ValueError("game and private vault must differ")
+
+
+def run(a):
+    if a.operation in ("snapshot", "restore"):
+        require_separate_files(a.game_db, a.vault)
     with closing(prepare(a.vault)) as v:
         if a.operation == "list":
             q = "SELECT id,utc,sha256,raw_size FROM snapshot WHERE owner=? ORDER BY id DESC LIMIT 30"

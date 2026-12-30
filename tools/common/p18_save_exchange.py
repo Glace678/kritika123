@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from .p18_save_chunks import EXTRA_MAX, libraries, pack, transaction, unpack
+from .p18_save_chunks import EXTRA_MAX, libraries, pack, read_snapshot, transaction
 from .p18_save_projection import LIMIT, canonical, decode, encode
 
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -54,17 +54,12 @@ def publish_immutable(path, data, conflict):
 
 
 def export(vault, owner, snap, target):
-    raw, sha = unpack(vault, owner, snap)
-    base = folder(target)
     parts = []
     written = 0
     new_files = []
     with transaction(vault):
-        current = vault.execute(
-            "SELECT sha256 FROM snapshot WHERE owner=? AND id=?", (owner, snap)
-        ).fetchone()
-        if current != (sha,):
-            raise ValueError("snapshot expired before transport export")
+        raw, sha = read_snapshot(vault, owner, snap)
+        base = folder(target)
         q = "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h WHERE p.snap=? ORDER BY p.pos"
         for pos, key, n, data in vault.execute(q, (snap,)):
             full = base / (key + ".zst")

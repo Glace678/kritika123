@@ -209,25 +209,30 @@ def rotate_snapshots(db, owner):
 
 
 def unpack(db, owner, snap):
+    with transaction(db):
+        return read_snapshot(db, owner, snap)
+
+
+def read_snapshot(db, owner, snap):
+    # Export can verify and stream the same SQLite read snapshot without reopening it.
     b3, zstd = libraries()
     decomp = zstd.ZstdDecompressor()
     buf = bytearray()
-    with transaction(db):
-        row = db.execute(
-            "SELECT sha256,raw_size FROM snapshot WHERE owner=? AND id=?", (owner, snap)
-        ).fetchone()
-        if not row or not 0 < row[1] <= LIMIT:
-            raise ValueError("no retained owner snapshot with that id and size")
-        q = "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h WHERE p.snap=? ORDER BY p.pos"
-        for expected, (pos, key, size, blob) in enumerate(db.execute(q, (snap,))):
-            if pos != expected or not 0 < size <= EXTRA_MAX or len(buf) + size > row[1]:
-                raise ValueError("invalid chunk geometry")
-            if zstd.frame_content_size(blob) != size:
-                raise ValueError("unexpected declared frame size")
-            data = decomp.decompress(blob, max_output_size=size, allow_extra_data=False)
-            if len(data) != size or b3(data).hexdigest() != key:
-                raise ValueError("chunk does not match BLAKE3")
-            buf.extend(data)
+    row = db.execute(
+        "SELECT sha256,raw_size FROM snapshot WHERE owner=? AND id=?", (owner, snap)
+    ).fetchone()
+    if not row or not 0 < row[1] <= LIMIT:
+        raise ValueError("no retained owner snapshot with that id and size")
+    q = "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h WHERE p.snap=? ORDER BY p.pos"
+    for expected, (pos, key, size, blob) in enumerate(db.execute(q, (snap,))):
+        if pos != expected or not 0 < size <= EXTRA_MAX or len(buf) + size > row[1]:
+            raise ValueError("invalid chunk geometry")
+        if zstd.frame_content_size(blob) != size:
+            raise ValueError("unexpected declared frame size")
+        data = decomp.decompress(blob, max_output_size=size, allow_extra_data=False)
+        if len(data) != size or b3(data).hexdigest() != key:
+            raise ValueError("chunk does not match BLAKE3")
+        buf.extend(data)
     if len(buf) != row[1] or hashlib.sha256(buf).hexdigest() != row[0]:
         raise ValueError("whole owner save SHA-256 differs")
     return bytes(buf), row[0]
