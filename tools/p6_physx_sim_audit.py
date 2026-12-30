@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
+# 【模块职责】用确定的固定步长模型比较独立物理配置，不代表真实 PhysX 或驱动性能。
+# 【上游入口与下游输出】P6 验证入口读取四份自有配置，并输出模型矩阵。
+# 【线程模型与不变量】纯函数串行执行；渲染与物理步长为正，时长对齐固定步。
+# 【安全修改指南（供人类与轻量 AI 阅读）】原模型公式与输出顺序不变，不能把模型当作真实驱动验收。
 """Calibrate a fixed-step model, not a measurement of PhysX/D3D/driver behavior."""
 
 import argparse
 from fractions import Fraction
+from itertools import product
 import json
 import math
 from pathlib import Path
@@ -24,8 +29,14 @@ def simulate(hz, physics, iterations, spike_ms, duration=2, thickness=0.20, spee
     """Frictional knockback and gravity use semi-implicit Euler; collision test is discrete.
     Each projection removes 1/2 penetration. The iteration proxy has no hardware time unit.
     """
+    if hz <= 0 or physics <= 0 or iterations <= 0 or spike_ms < 0:
+        raise ValueError("render rate, physics rate and iterations must be positive; stall must be nonnegative")
     fixed = Fraction(1, physics)
     remain = Fraction(duration)
+    if remain <= 0 or remain % fixed:
+        raise ValueError("duration must contain a positive whole number of physics steps")
+    if not math.isfinite(thickness) or thickness <= 0 or not math.isfinite(speed) or speed < 0:
+        raise ValueError("barrier thickness must be positive and initial speed nonnegative, both finite")
     accumulator = Fraction()
     dt = float(fixed)
     frames = ticks = max_ticks = 0
@@ -109,16 +120,7 @@ def main():
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
 
-    def simulation_sweep():
-        result = []
-        for h in RENDERS:
-            for t in STEPS:
-                for i in ITERS:
-                    for s in (0, 16, 33, 50):
-                        result.append(simulate(h, t, i, s))
-        return result
-
-    data = simulation_sweep()
+    data = [simulate(*values) for values in product(RENDERS, STEPS, ITERS, (0, 16, 33, 50))]
     for t in STEPS:
         same = {
             (r["ticks"], r["gravity_final_m"], r["knockback_m"]) for r in data if r["physics_hz"] == t
