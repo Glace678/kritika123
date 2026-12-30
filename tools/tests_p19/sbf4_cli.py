@@ -199,6 +199,44 @@ def native_power_chaos_ids(root):
             raise AssertionError("a different owner path accepted the native field evidence")
 
 
+def native_belt_link_descriptions(root):
+    sys.path.insert(0, str(COMPILER.parent))
+    from collections import Counter
+    import xml.etree.ElementTree as ET
+    from compile_sbf4 import compile_xml_bytes
+    from sbf4_roundtrip_verify import verify_bytes
+    import sbf4_native_catalog_keys as catalog
+
+    pairs = "".join(
+        f'<item type="pair"><key type="wstring" value="OWN_{number}"/>'
+        f'<value type="float" value="Belt.Link.OWN_{number}.Desc"/></item>'
+        for number in range(34)
+    )
+    raw = ('<allm version="(0,0)"><BeltInfo type="Apple::Sdb::BeltInfo">'
+           '<LinkDescs type="associative_array">' + pairs + '</LinkDescs></BeltInfo></allm>').encode("utf-8")
+    source, target = root / "belt.xml", root / "belt.sbf"
+    source.write_bytes(raw)
+    cli(source, target, success=False)
+    assert not target.exists() and source.read_bytes() == raw
+    counts = Counter()
+    tree = ET.fromstring(raw)
+    with patch.object(catalog, "BELT_SOURCE", sha256(raw).hexdigest()):
+        catalog.restore_native_belt_link_descriptions(tree, raw, counts)
+        binary = compile_xml_bytes(raw)
+        verify_bytes(raw, binary, is_action=False)
+    assert counts == {"native_belt_link_description_utf16": 34}
+    assert compile_xml_bytes(raw.replace(b'<value type="float"', b'<value type="wstring"')) == binary
+    changed = raw.replace(b"Belt.Link.OWN_0.Desc", b"Belt.Link.OTHER.Desc")
+    with patch.object(catalog, "BELT_SOURCE", sha256(changed).hexdigest()):
+        try:
+            compile_xml_bytes(changed)
+        except ValueError as failure:
+            assert "Proven BeltInfo LinkDescs literal changed" in str(failure)
+        else:
+            raise AssertionError("different authored description accepted as the proven string")
+    assert source.read_bytes() == raw
+
+
 def hot_overlay_keeps_declared_output_root(root):
     source = root / "redirect-src"
     overlay = root / "redirect-overlay"
@@ -238,6 +276,10 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             hot_overlay_keeps_declared_output_root(Path(tmp))
         raise SystemExit(0)
+    if sys.argv[1:] == ["--native-belt-link"]:
+        with tempfile.TemporaryDirectory() as tmp:
+            native_belt_link_descriptions(Path(tmp))
+        raise SystemExit(0)
     if sys.argv[1:] == ["--native-power-chaos"]:
         with tempfile.TemporaryDirectory() as tmp:
             native_power_chaos_ids(Path(tmp))
@@ -249,6 +291,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         native_change_hp_string_types(Path(tmp))
         native_power_chaos_ids(Path(tmp))
+        native_belt_link_descriptions(Path(tmp))
         exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))

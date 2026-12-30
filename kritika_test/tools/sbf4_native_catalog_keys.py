@@ -162,3 +162,47 @@ def random_status_id(record):
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", literal):
         raise ValueError("Proven PowerOfChaosInfo Id shape changed")
     return field
+
+# The original native binary's complete terminal 34-pair map contains precisely these
+# counted wide locale keys. Other regional option counts differ and are not substituted.
+BELT_SOURCE = "045ae4367cc388fe7931e7baa942ca5c16104f58ac49b2b33a07f286f3419ee2"
+
+
+def restore_native_belt_link_descriptions(root, raw, counts=None):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    owner = root.find("BeltInfo")
+    if owner is None or sha256(raw).hexdigest() != BELT_SOURCE:
+        return
+    table = owner.find("LinkDescs")
+    if owner.attrib != {"type": "Apple::Sdb::BeltInfo"} or table is None:
+        raise ValueError("Proven BeltInfo owner shape changed")
+    if table.attrib != {"type": "associative_array"} or len(table) != 34:
+        raise ValueError("Proven BeltInfo LinkDescs shape changed")
+    fields = [belt_link_description(pair) for pair in table]
+    for field in fields:
+        field.set("type", "wstring")
+    if counts is not None:
+        counts["native_belt_link_description_utf16"] += len(fields)
+
+
+def belt_link_description(pair):
+    if pair.tag != "item" or pair.attrib != {"type": "pair"} or len(pair) != 2:
+        raise ValueError("Proven BeltInfo LinkDescs pair changed")
+    key, value = pair
+    literal = key.get("value", "")
+    if key.tag != "key" or len(key) or key.attrib != {"type": "wstring", "value": literal}:
+        raise ValueError("Proven BeltInfo LinkDescs key changed")
+    if value.tag != "value" or len(value):
+        raise ValueError("Proven BeltInfo LinkDescs value changed")
+    if value.attrib != {"type": "float", "value": "Belt.Link." + literal + ".Desc"}:
+        raise ValueError("Proven BeltInfo LinkDescs literal changed")
+    return value
+
+
+def restore_native_catalog_keys(root, raw, counts=None):
+    restore_native_battlepass_keys(root, raw, counts)
+    restore_native_fixed_npc_show(root, raw, counts)
+    restore_native_building_event_rates(root, raw, counts)
+    restore_native_power_chaos_ids(root, raw, counts)
+    restore_native_belt_link_descriptions(root, raw, counts)

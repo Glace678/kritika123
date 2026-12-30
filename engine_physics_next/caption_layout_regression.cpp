@@ -256,6 +256,55 @@ static bool exactLastPixelColumn() {
       && glyphs[0].rect[2] == glyphs[1].rect[0] && glyphs[1].rect[2] == glyphs[2].rect[0];
 }
 
+static bool validUnplacedTarget(double anchor, bool expected) {
+  KpuHudLabel label{};
+  label.serial = 12;
+  label.lifetime = 1.;
+  label.size[0] = 10.;
+  label.size[1] = 8.;
+  label.anchor[0] = anchor;
+  label.center[0] = std::numeric_limits<double>::quiet_NaN();
+  label.center[1] = std::numeric_limits<double>::infinity();
+  const auto before = label;
+  const int code = kpu_hud_relax(&label, 1, 640., 360.);
+  if (expected) {
+    return code == 1 && bounds(label, 640., 360.);
+  }
+  return code < 0 && std::memcmp(&label, &before, sizeof(label)) == 0;
+}
+
+static bool zeroForceClampingMatches() {
+  KpuHudLabel fresh{};
+  fresh.serial = 12;
+  fresh.lifetime = 1.;
+  fresh.size[0] = 10.;
+  fresh.size[1] = 8.;
+  fresh.anchor[0] = -0.;
+  fresh.anchor[1] = -0.;
+  auto placed = fresh;
+  placed.placed = 1;
+  placed.center[0] = -0.;
+  placed.center[1] = -0.;
+  if (kpu_hud_relax(&fresh, 1, 640., 360.) != 1
+      || kpu_hud_relax(&placed, 1, 640., 360.) != 1) {
+    return false;
+  }
+  return std::memcmp(&fresh, &placed, sizeof(fresh)) == 0
+      && fresh.center[0] == 5. && fresh.center[1] == 4.;
+}
+
+static bool exactUnplacedNormBounds() {
+  for (double anchor : {1000000., -1000000., 0., -0.}) {
+    if (!validUnplacedTarget(anchor, true)) {
+      return false;
+    }
+  }
+  const double outside = std::nextafter(1000000., std::numeric_limits<double>::infinity());
+  return validUnplacedTarget(outside, false) && validUnplacedTarget(-outside, false)
+      && validUnplacedTarget(std::numeric_limits<double>::infinity(), false)
+      && validUnplacedTarget(std::numeric_limits<double>::quiet_NaN(), false);
+}
+
 // This separately measures the public sprite-emission call, not the G19 relax timer.
 static int measureBatch() {
   auto labels = crowded();
@@ -292,6 +341,10 @@ int main(int argc, char **argv) {
   if (argc == 2 && std::strcmp(argv[1], "--batch-timing") == 0) {
     return measureBatch();
   }
+  if (!exactUnplacedNormBounds() || !zeroForceClampingMatches()) {
+    return 13;
+  }
+  std::puts("unplaced exact norm boundary, invalid center ignored only for a new label, rejection atomic");
   if (!tightSeatBoundaries()) {
     return 12;
   }
