@@ -171,6 +171,55 @@ def refuse_source_fault(fixture, root, mode):
     raise AssertionError("balanced but wrong original income or required purchase was published: " + mode)
 
 
+def alter_service_rows(actors, rows, mode):
+    if mode == "materials":
+        first = next(row for row in actors if row[12])
+        for row in actors:
+            if row[1] == first[1] and row[0] >= first[0]:
+                row[12] += 1
+                summary = list(rows[row[0] - 1])
+                summary[-1] += 1
+                rows[row[0] - 1] = tuple(summary)
+    else:
+        column = {"repair": 7, "enhance": 8, "salvage": 9}[mode]
+        other = 7 + ((column - 7 + 1) % 3)
+        row = next(row for row in actors if row[column])
+        row[column] -= 1
+        row[other] += 1
+        summary = list(rows[row[0] - 1])
+        summary[column - 1] -= 1
+        summary[other - 1] += 1
+        rows[row[0] - 1] = tuple(summary)
+
+
+def corrupt_service_fees(directory, rows, mode):
+    path = directory / "actors.csv"
+    header, actors = actor_rows(path)
+    alter_service_rows(actors, rows, mode)
+    write_table(path, header, actors)
+    write_table(directory / "daily.csv", DAILY_HEADER, rows)
+
+
+def refuse_service_fault(fixture, root, mode):
+    source = root / ("service-" + mode + ".json")
+    source.write_text(json.dumps(fixture()), encoding="utf-8")
+    target = root / ("service-" + mode)
+
+    def corrupted(directory, cfg, days, actors):
+        rows, observed, books = write_rows(directory, cfg, days, actors)
+        corrupt_service_fees(directory, rows, mode)
+        return rows, observed, books
+
+    with patch("common.p20_stock_market.write_rows", corrupted):
+        try:
+            command_run(SimpleNamespace(inputs=source, output=target, days=365))
+        except ValueError as failure:
+            assert "装备费用或分解材料" in str(failure) and not target.exists()
+            print("MARKET_SERVICE", mode, "rejected before publication")
+            return
+    raise AssertionError("balanced but incorrect equipment service or material receipt published: " + mode)
+
+
 def verify_normal_supply(fixture, root, zero_vendor=False):
     cfg = fixture()
     tag = "zero-vendor" if zero_vendor else "finite-vendor"
@@ -202,6 +251,8 @@ def run(fixture):
             refuse_supply_fault(fixture, root, mode)
         for mode in ("quest-source", "clear-source", "required-buy"):
             refuse_source_fault(fixture, root, mode)
+        for mode in ("repair", "enhance", "salvage", "materials"):
+            refuse_service_fault(fixture, root, mode)
         results = [verify_normal_supply(fixture, root, flag) for flag in (False, True)]
     print("MARKET_SUPPLY ordinary exact and unresolved inventory ranges", json.dumps(results))
     return results

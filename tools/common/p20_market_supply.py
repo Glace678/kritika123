@@ -3,6 +3,7 @@
 【线程模型与不变量】原每人3件起始库存和4/13日规则不变；玩家间交易不改变总件数。
 【安全修改指南】零售价商品的免费卖出无法从现金CSV推断，只报告库存上下界，不伪造成交。"""
 
+from math import ceil
 from typing import NamedTuple
 
 from .p18_economy_ledger import QUEST_DAYS
@@ -30,12 +31,66 @@ class SupplyDay(NamedTuple):
     no_sellers: bool
 
 
+def expected_salvage_units(weapon, day, actor):
+    sample = ((day * 313 + actor * 479) % 10000) / 10000
+    boundary = 0
+    for recipe in weapon["recipes"]:
+        boundary += recipe["probability"]
+        if sample < boundary:
+            return sum((low + high) // 2 for _, low, high in recipe["outputs"])
+    raise ValueError("已登记分解配方概率不足一")
+
+
+class EquipmentReceiptAudit:
+    """独立按逐角色原始报价复核耐久、费用顺序、备件和累计分解材料。"""
+
+    def __init__(self, cfg, actors):
+        self.weapons = cfg["weapons"]
+        self.wear = cfg["wear_per_hit"]
+        self.durability = [self.weapons[i % len(self.weapons)]["max_durability"] for i in range(actors)]
+        self.spares = [3] * actors
+        self.materials = [0] * actors
+
+    def actor(self, value):
+        day, actor, opening, quest, clear, resale, purchase = value[:7]
+        weapon = self.weapons[actor % len(self.weapons)]
+        cadence = day + actor
+        fees = self.costs(weapon, actor, cadence, opening + quest + clear + resale - purchase)
+        if fees[2] is not None:
+            self.spares[actor] -= 1
+            self.materials[actor] += expected_salvage_units(weapon, day, actor)
+        expected = tuple(0 if fee is None else fee for fee in fees)
+        if expected != value[7:10] or self.materials[actor] != value[12]:
+            raise ValueError(f"第 {day} 日角色 {actor} 的装备费用或分解材料不符")
+
+    def costs(self, weapon, actor, cadence, balance):
+        cap = weapon["max_durability"]
+        remain = max(0, self.durability[actor] - self.wear * (20 + 3 * (cadence % 14)))
+        repair = enhance = salvage = None
+        if cadence % 7 == 0:
+            fee = ceil(weapon["equip_price"] * weapon["repair_rate"] * ((cap - remain) / cap))
+            if fee <= balance:
+                repair = fee
+                remain = cap
+                balance -= fee
+        self.durability[actor] = remain
+        if cadence % 5 == 0:
+            fee = ceil(weapon["upgrade_fee"])
+            if fee <= balance:
+                enhance = fee
+                balance -= fee
+        if self.spares[actor] and cadence % 11 == 0 and weapon["salvage_fee"] <= balance:
+            salvage = weapon["salvage_fee"]
+        return repair, enhance, salvage
+
+
 class SupplyAudit:
     def __init__(self, cfg, actors, books):
         self.lots = cfg["shop_lots"]
         self.weapons = cfg["weapons"]
         self.quests = dict(zip(QUEST_DAYS, cfg["quest_rewards"], strict=True))
         self.books = books
+        self.equipment = EquipmentReceiptAudit(cfg, actors)
         self.initial = INITIAL_STOCK_UNITS * actors
         self.lower = [self.initial] * len(self.lots)
         self.upper = list(self.lower)
@@ -65,6 +120,7 @@ class SupplyAudit:
             self.paid_resold[good] += 1
         elif lot["vendor"] == 0 and cadence % SHOP_RESALE_INTERVAL == 0:
             self.possible_free_resales[good] += 1
+        self.equipment.actor(value)
 
     def finish_day(self, day):
         width = len(self.lots)
