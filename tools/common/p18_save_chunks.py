@@ -134,16 +134,19 @@ def pack(db, owner, lines):
         if cursor.rowcount != 1:
             raise sqlite3.IntegrityError("save snapshot was not stored")
         snap = cursor.lastrowid
+        expected_parts = []
         for i, raw in enumerate(chunks(lines)):
             key = b3(raw).hexdigest()
-            size = store_chunk(db, raw, key, codec, zstd)
+            size, stored_sha = store_chunk(db, raw, key, codec, zstd)
             written += size
             added += bool(size)
             insert = db.execute("INSERT INTO part VALUES(?,?,?)", (snap, i, key))
             if insert.rowcount != 1:
                 raise sqlite3.IntegrityError("save snapshot part was not stored")
+            expected_parts.append((i, key, len(raw), stored_sha))
             used += 1
         rotate_snapshots(db, owner)
+        confirm_snapshot(db, snap, (owner, now, sha, raw_size), expected_parts)
     return dict(
         snapshot=snap,
         owner=owner,
@@ -161,12 +164,31 @@ def store_chunk(db, raw, key, codec, zstd):
     if previous is not None:
         if not equal_chunk(previous, raw, zstd):
             raise ValueError("existing immutable save chunk differs")
-        return 0
+        return 0, hashlib.sha256(previous[1]).digest()
     blob = codec.compress(raw)
     insert = db.execute("INSERT INTO chunk VALUES(?,?,?)", (key, len(raw), blob))
     if insert.rowcount != 1:
         raise sqlite3.IntegrityError("immutable save chunk was not stored")
-    return len(blob)
+    return len(blob), hashlib.sha256(blob).digest()
+
+
+def confirm_snapshot(db, snap, expected_header, expected_parts):
+    # The receipt describes committed bytes, including SQLite-triggered changes to an earlier insert.
+    header = db.execute(
+        "SELECT owner,utc,sha256,raw_size FROM snapshot WHERE id=?", (snap,)
+    ).fetchone()
+    if header != expected_header:
+        raise sqlite3.IntegrityError("save snapshot readback differs")
+    query = (
+        "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h "
+        "WHERE p.snap=? ORDER BY p.pos"
+    )
+    actual = [
+        (pos, key, size, hashlib.sha256(blob).digest())
+        for pos, key, size, blob in db.execute(query, (snap,))
+    ]
+    if actual != expected_parts:
+        raise sqlite3.IntegrityError("save snapshot part readback differs")
 
 
 def rotate_snapshots(db, owner):
