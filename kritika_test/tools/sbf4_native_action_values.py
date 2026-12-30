@@ -130,13 +130,26 @@ NATIVE_PLAYTIME_OTHER = {
 
 # Native state entries also carry two adjacent float32 fields and generated textual
 # StartTime/EndTime params. Same-class controls prove shape and exact native +0.
-NATIVE_STATE_START = {
+NATIVE_STATE_TIMES = {
     "Rg09_MiniGuardian_C": ("679186987707b4a4a0769b973e0b71118fb6dee4e566eac93d5b6581f587882b",
-        "MiniGuardian_C_Atk03a", ""),
+        (("MiniGuardian_C_Atk03a", "MoveToTargetPlayerFollow", "StartTime", ""),)),
     "Rg09_MiniGuardian_C_Easy": ("f85fc43227b157b9ebfde4dffb077e5b14d498dfee48484ad51ce7fcaf7488fa",
-        "MiniGuardian_C_Atk03a", ""),
+        (("MiniGuardian_C_Atk03a", "MoveToTargetPlayerFollow", "StartTime", ""),)),
     "Bg02Boss_BigHughTroll": ("b313b10d8ae43fcfd2e9016b2e761e77f32967177eab8024ab6f1509b172ff35",
-        "Bg02Boss_BigHughTroll_Atk06b", "0,5"),
+        (("Bg02Boss_BigHughTroll_Atk06b", "MoveToTargetPlayerFollow", "StartTime", "0,5"),)),
+    # Exact ClassId/ActionId, counted state ID, two float32 values and generated
+    # StartTime/EndTime text independently agree. Other spellings and files remain strict.
+    "Bg01Boss_Glassias": ("a2ebec88e6a1a54294ee7be8637332695ab60dd08eb96dba419bb44fcea63fb4",
+        (("Bg01Boss_Glassias_Atk04a", "MoveToTargetPlayerFollow", "StartTime", "=-1"),
+         ("Bg01Boss_Glassias_Atk04b", "MoveToTargetPlayerFollow", "StartTime", "=-1"))),
+    "Bg01Named_GuardianGolem": ("17f19d7f8397c12e33d864418b0a61d7c01d4a494b0c4718398d815bf63ca221",
+        (("Bg01Named_GuardianGolem_Atk01b", "MoveToTargetPlayerFollow", "StartTime", "=-1"),)),
+    "RgSp02Boss_HeadlessKnight": ("db1169b6a87abe0fef6775a39a6742ca2e0b527f6c4e639f65baeea533698864",
+        (("Run", "Move", "EndTime", "-"),)),
+    "Bg01Named_HeadlessKnight": ("026eb213bfd9429f9e6d3cf492c90f9aec470c9a92665a0cf4a9e5898c635e40",
+        (("Run", "Move", "EndTime", "-"),)),
+    "RgSpNamed_HeadlessKnight": ("f3eab36f76be7393c0dc90aa56094c4aa88d4a1b4ae1e7734e349d0a5a6eeaa4",
+        (("Run", "Move", "EndTime", "-"),)),
 }
 
 
@@ -147,10 +160,12 @@ def restore_native_action_values(root, raw, counts):
     if len(ids) != 1:
         return
     name = ids[0].get("value")
-    state = NATIVE_STATE_START.get(name)
+    state = NATIVE_STATE_TIMES.get(name)
     if state is not None:
-        if sha256(raw).hexdigest() == state[0]:
-            restore_proven_state_start(root, state[1], state[2], counts)
+        if sha256(raw).hexdigest() != state[0]:
+            return
+        for correction in state[1]:
+            restore_proven_state_time(root, correction, counts)
         return
     if name == "DuelBoss_Yolana":
         if sha256(raw).hexdigest() == "161b1dd5cda2d75ce7d81a206c229e36c39b8ff3f71024edffd2b9c0a77a9783":
@@ -199,17 +214,19 @@ def restore_proven_override_probability(root, counts):
     if counts is not None:
         counts["native_action_override_probability_zero"] += 1
 
-def restore_proven_state_start(root, action, malformed, counts):
+def restore_proven_state_time(root, correction, counts):
+    action, state, field, malformed = correction
     owners = [item for item in root.findall("Actions/item") if item.find("Id").get("value") == action]
     if len(owners) != 1:
         raise ValueError("Proven state action owner no longer matches")
     states = [item for item in owners[0].findall("States/item")
-              if item.find("Id").get("value") == "MoveToTargetPlayerFollow"]
+              if item.find("Id").get("value") == state]
     if len(states) != 1:
         raise ValueError("Proven timed state owner no longer matches")
-    start = states[0].find("StartTime")
-    if start.attrib != {"type": "float", "value": malformed} or len(start):
-        raise ValueError("Proven native State StartTime no longer matches")
-    start.set("value", "0")
+    timer = states[0].find(field)
+    if timer.attrib != {"type": "float", "value": malformed} or len(timer):
+        raise ValueError("Proven native State time no longer matches")
+    timer.set("value", "0")
     if counts is not None:
-        counts["native_action_state_start_zero"] += 1
+        receipt = "native_action_state_start_zero" if field == "StartTime" else "native_action_state_end_zero"
+        counts[receipt] += 1

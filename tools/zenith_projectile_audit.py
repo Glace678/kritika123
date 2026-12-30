@@ -92,6 +92,23 @@ def check_field(expected, observed):
     return math.isclose(expected, float(observed), rel_tol=1e-5, abs_tol=6e-7)
 
 
+def compare_projection_fields(expected_values, entries, mismatches, fields, missing):
+    bad = False
+    for column, expected, entry in zip(COLUMNS, expected_values, entries, strict=True):
+        if entry is None:
+            missing[column] += 1
+            continue
+        fields[column] += 1
+        try:
+            if not check_field(expected, entry):
+                mismatches[column] += 1
+                bad = True
+        except ValueError:
+            mismatches[column + "_malformed"] += 1
+            bad = True
+    return bad
+
+
 def project(db, rows):
     mismatches = Counter()
     fields = Counter()
@@ -104,19 +121,7 @@ def project(db, rows):
             summary["without_peer"] += 1
             continue
         seen.add(name)
-        bad = False
-        for column, expected, entry in zip(COLUMNS, rows[name], values, strict=True):
-            if entry is None:
-                missing[column] += 1
-                continue
-            fields[column] += 1
-            try:
-                if not check_field(expected, entry):
-                    mismatches[column] += 1
-                    bad = True
-            except ValueError:
-                mismatches[column + "_malformed"] += 1
-                bad = True
+        bad = compare_projection_fields(rows[name], values, mismatches, fields, missing)
         summary["different" if bad else "agree_on_present_fields"] += 1
     summary["archive_without_peer"] = len(rows.keys() - seen)
     return dict(counts=dict(summary), differences=dict(mismatches), observed=dict(fields),
