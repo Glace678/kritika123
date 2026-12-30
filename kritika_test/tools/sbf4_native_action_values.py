@@ -153,6 +153,46 @@ NATIVE_STATE_TIMES = {
 }
 
 
+# Native ActionList: five exact ClassId/ActionId bodies, each value pair starts
+# 16 bytes after the unique counted final authored BuffId/ConditionFunc.
+# AddValue 15/50/100, PvP 0/10/30 and two distinct float32 times match.
+# Three other original rows lack matching adjacent evidence and stay strict.
+NATIVE_NP_GAUGE_OWNERS = frozenset(("F_SCYTHE_00", "SIDECHARACTER5"))
+NATIVE_NP_GAUGE_TYPES = {
+    ("F_SCYTHE_00", "301621d4ba0921e2bec5e323c57fb4ccf19ea154dcc5b9f3f06d26b49e721310"): (
+        ("Revive", "0.1"), ("Revive_Scythe", "0.1"), ("PvpRevive", "0.1")),
+    ("F_SCYTHE_00", "d522c7d9667d8bd22fe7cb0b12db4d8fbe5182cf381212b3d8cd7b47b79ae9d6"): (
+        ("F_SCYTHE_01_BloodyCocon_Start_Imprinting_Set_02_03", "0.2"),),
+    ("SIDECHARACTER5", "dea3df649219bf7d5f35e01d4c313ab47be6be4f6d9db1699aec1d7e82463b9d"): (
+        ("Revive", "0.1"),),
+}
+
+
+def restore_native_action_gauge_types(root, raw, counts=None):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
+        return
+    ids = root.findall("Id")
+    if len(ids) != 1 or ids[0].get("value") not in NATIVE_NP_GAUGE_OWNERS:
+        return
+    owner = ids[0].get("value")
+    proven = NATIVE_NP_GAUGE_TYPES.get((owner, sha256(raw).hexdigest()), ())
+    for action, value in proven:
+        restore_proven_np_gauge(root, action, value)
+    if counts is not None and proven:
+        counts["native_action_np_gauge_float"] += len(proven)
+
+
+def restore_proven_np_gauge(root, action, value):
+    owners = [item for item in root.findall("Actions/item")
+              if item.find("Id").get("value") == action]
+    if len(owners) != 1:
+        raise ValueError("Proven NP action owner no longer matches")
+    fields = owners[0].findall("NPActionInfo[@type='Apple::Sdb::ActionInfo::NPInfo']/GaugeChangeTime")
+    if len(fields) != 1 or len(fields[0]) or fields[0].attrib != {"type": "uint32", "value": value}:
+        raise ValueError("Proven NP gauge source field no longer matches")
+    fields[0].set("type", "float")
+
+
 def restore_native_action_values(root, raw, counts):
     if root.tag != "allm" or root.attrib != {"version": "(0,0)"}:
         return

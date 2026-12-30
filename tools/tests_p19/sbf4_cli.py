@@ -356,6 +356,27 @@ def published_receipt_cleanup_failure(root):
     print("SBF4 published receipt survives its unrelated staging cleanup fault")
 
 
+def native_np_gauge_type_scope(root):
+    raw = (b'<allm version="(0,0)"><Id type="wstring" value="F_SCYTHE_00"/>'
+           b'<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+           b'<Id type="wstring" value="Revive"/>'
+           b'<NPActionInfo type="Apple::Sdb::ActionInfo::NPInfo">'
+           b'<AddValue type="uint32" value="100"/>'
+           b'<AddValueOnPvp type="uint32" value="30"/>'
+           b'<GaugeChangeTime type="uint32" value="0.1"/>'
+           b'</NPActionInfo></item></Actions></allm>')
+    source = root / "gauge-scope.xml"
+    target = root / "gauge-scope.bin"
+    source.write_bytes(raw.replace(b'GaugeChangeTime type="uint32"', b'GaugeChangeTime type="float"'))
+    cli(source, target)
+    reference = target.read_bytes()
+    source.write_bytes(raw)
+    result = subprocess.run([sys.executable, COMPILER, source, target], capture_output=True)
+    assert result.returncode != 0 and b"integer_truncated_or_wrapped" in result.stderr
+    assert target.read_bytes() == reference
+    print("SBF4 native NP gauge lookalikes remain strict")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--receipt-io-failure"]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -391,6 +412,7 @@ if __name__ == "__main__":
         native_change_hp_string_types(Path(tmp))
         native_power_chaos_ids(Path(tmp))
         native_belt_link_descriptions(Path(tmp))
+        native_np_gauge_type_scope(Path(tmp))
         exact_scientific_integers(Path(tmp))
         verify(Path(tmp))
         rejected_bytes_do_not_change_after_worker_returns(Path(tmp))

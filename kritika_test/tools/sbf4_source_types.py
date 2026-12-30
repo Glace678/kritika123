@@ -8,6 +8,7 @@ import re
 
 from sbf4_native_buff_values import restore_native_buff_values
 from sbf4_native_catalog_keys import restore_native_catalog_keys
+from sbf4_native_action_values import restore_native_action_gauge_types
 
 SCALARS = frozenset("""
     bool boolean string wstring resource locale float float2 float3 float4 floatquat double int int2 int16
@@ -442,3 +443,4 @@ def restore_native_exact_catalog_types(root, raw, counts=None):
     restore_native_star_engrave(root, raw, counts)
     restore_native_buff_values(root, raw, counts)
     restore_native_catalog_keys(root, raw, counts)
+    restore_native_action_gauge_types(root, raw, counts)
