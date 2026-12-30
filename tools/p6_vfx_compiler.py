@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 # 【模块职责】审查并生成自有视觉资源配置覆盖，不更改源目录。
-# 【上下游】明确的本地输入、散装候选清单、现有配置与可恢复覆盖包。
-# 【不变量】候选列举不等于批准；原字段保护与选择仍在已有 inventory/scan。
-# 【复核】现有命令行检查直接覆盖两次构建、应用、还原和缺少上下文。
+# 【上游入口与下游输出】明确的本地输入、散装候选清单、现有配置与可恢复覆盖包。
+# 【线程模型与不变量】单文件出版；候选列举不等于批准，原字段保护仍在 inventory/scan。
+# 【安全修改指南（供人类与轻量 AI 阅读）】原CLI核对构建、还原、缺上下文、失败出版和已有候选不覆盖。
 """Audit and stage approved cosmetic changes without rewriting the source Resource tree."""
 
 import argparse
 from collections import Counter, defaultdict
 from decimal import Decimal as D, ROUND_HALF_UP
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
+import tempfile
 from xml.parsers.expat import ExpatError
 
 from combat_feel_overlay import XmlSource
@@ -384,11 +386,17 @@ def write_candidate_scan(parser, source, out):
     if source.meta["format"] != "loose":
         parser.error("candidate scan requires a loose Resource directory")
     raw = js(scan(source))
-    if out:
-        with out.open("xb") as stream:
-            stream.write(raw)
-    else:
+    if out is None:
         sys.stdout.buffer.write(raw)
+        return
+    # Publish an intact new file, never a partially written approval candidate.
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".p6-scan-") as temporary:
+        staged = Path(temporary) / out.name
+        with staged.open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(staged, out)
 
 
 def main(argv=None):
