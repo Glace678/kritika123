@@ -178,6 +178,16 @@ function move(key) {
     show(tick).catch(error);
   }
 }
+function finishDrag(pointerId) {
+  if (!drag || drag.id !== pointerId) {
+    return;
+  }
+  drag = null;
+  const arena = $("arena");
+  if (arena.hasPointerCapture(pointerId)) {
+    arena.releasePointerCapture(pointerId);
+  }
+}
 function controls() {
   $("play").onclick = start;
   $("back").onclick = () => seek(tick - 1);
@@ -187,9 +197,16 @@ function controls() {
     base = tick;
     anchor = performance.now();
   };
-  for (const id of ["mode", "track"]) {
-    $(id).onchange = () => show(tick).catch(error);
-  }
+  $("mode").onchange = () => {
+    if (drag) {
+      finishDrag(drag.id);
+    }
+    show(tick).catch(error);
+  };
+  $("track").onchange = () => show(tick).catch(error);
+  cameraControls();
+}
+function cameraControls() {
   const a = $("arena");
   a.onkeydown = (e) => {
     if ($("mode").value === "free") {
@@ -197,23 +214,28 @@ function controls() {
     }
   };
   a.onpointerdown = (e) => {
-    if ($("mode").value === "free") {
-      drag = [e.clientX, e.clientY];
-      a.setPointerCapture(e.pointerId);
-    }
-  };
-  a.onpointermove = (e) => {
-    if (!drag) {
+    if ($("mode").value !== "free" || drag || e.button !== 0) {
       return;
     }
-    cam.yaw += (e.clientX - drag[0]) * 0.008;
-    cam.pitch = Math.max(-1.3, Math.min(1.3, cam.pitch - (e.clientY - drag[1]) * 0.008));
-    drag = [e.clientX, e.clientY];
+    a.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  };
+  a.onpointermove = (e) => {
+    if (!drag || e.pointerId !== drag.id) {
+      return;
+    }
+    cam.yaw += (e.clientX - drag.x) * 0.008;
+    cam.pitch = Math.max(-1.3, Math.min(1.3, cam.pitch - (e.clientY - drag.y) * 0.008));
+    drag.x = e.clientX;
+    drag.y = e.clientY;
     show(tick).catch(error);
   };
-  a.onpointerup = a.onpointercancel = () => {
-    drag = null;
-  };
+  a.onpointerup = a.onpointercancel = a.onlostpointercapture = (e) => finishDrag(e.pointerId);
+  window.addEventListener("blur", () => {
+    if (drag) {
+      finishDrag(drag.id);
+    }
+  });
 }
 async function init() {
   [meta, stats] = await Promise.all([get("meta"), get("timeline")]);
