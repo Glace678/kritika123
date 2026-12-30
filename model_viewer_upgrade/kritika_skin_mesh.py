@@ -130,14 +130,11 @@ def skin_stream(cur, count):
     return joints, weights, offsets
 
 
-def parse_mesh_bytes(data: bytes) -> dict:
-    """Original viewer keys plus FE126 skin, absolute weight offsets, and raw-tail metadata."""
-    validate_size(data)
-    cur = Cursor(data, 0x38)
+def read_mesh_header(cur):
     name = cur.text()
     nv, ni, col, pos, nrm, tan, uv1, uv2, sk = cur.read("9I")
     require(
-        0 < nv <= 2_000_000 and nv <= len(data) // 12 and 0 < ni <= len(data) // 2 and ni % 3 == 0,
+        0 < nv <= 2_000_000 and nv <= len(cur.data) // 12 and 0 < ni <= len(cur.data) // 2 and ni % 3 == 0,
         "counts not plausible for this file",
     )
     require(
@@ -147,6 +144,15 @@ def parse_mesh_bytes(data: bytes) -> dict:
     extra_header_u32 = None
     if not cur.has_marker() and cur.has_marker(cur.off + 4):
         (extra_header_u32,) = cur.read("I")
+    return name, (nv, ni, col, nrm, tan, uv1, uv2, sk), extra_header_u32
+
+
+def parse_mesh_bytes(data: bytes) -> dict:
+    """Original viewer keys plus FE126 skin, absolute weight offsets, and raw-tail metadata."""
+    validate_size(data)
+    cur = Cursor(data, 0x38)
+    name, header, extra_header_u32 = read_mesh_header(cur)
+    nv, ni, col, nrm, tan, uv1, uv2, sk = header
     ix, ix_bits = indices(cur, nv, ni)
     colour_bytes = colour_block(cur, nv) if col else None
     positions, _ = stream(cur, 3, nv)
@@ -241,21 +247,29 @@ def normal_len(v):
 
 
 def normal_replacements(mesh, zero):
+    if not zero:
+        return {}
     accum = {i: [0.0, 0.0, 0.0] for i in zero}
     pos = mesh["positions"]
     ix = mesh["indices"]
     for j in range(0, len(ix), 3):
         a, b, c = ix[j : j + 3]
-        if not ({a, b, c} & zero):
+        targets = {a, b, c} & zero
+        if not targets:
             continue
         u, v = [pos[b][k] - pos[a][k] for k in range(3)], [pos[c][k] - pos[a][k] for k in range(3)]
         normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
         if normal_len(normal) <= 1e-12:
             continue
-        for i in {a, b, c} & zero:
+        for i in targets:
             for k in range(3):
                 accum[i][k] += normal[k]
-    return {i: tuple(x / normal_len(n) for x in n) for i, n in accum.items() if normal_len(n) > 1e-12}
+    result = {}
+    for index, normal in accum.items():
+        length = normal_len(normal)
+        if length > 1e-12:
+            result[index] = tuple(value / length for value in normal)
+    return result
 
 
 def inspect_mesh(mesh, bones=None):

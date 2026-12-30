@@ -11,6 +11,21 @@ import kritika_skin_addon as A
 
 
 class Addon(unittest.TestCase):
+    def test_no_normal_repairs_do_not_scan_triangles(self):
+        from kritika_skin_mesh import normal_replacements
+
+        class ObservedIndices(list):
+            reads = 0
+
+            def __getitem__(self, item):
+                self.reads += 1
+                return super().__getitem__(item)
+
+        indices = ObservedIndices([0, 1, 2] * 40)
+        mesh = {"positions": [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)], "indices": indices}
+        self.assertEqual(normal_replacements(mesh, set()), {})
+        self.assertEqual(indices.reads, 0, "valid normals need no triangle reads")
+
     def test_byte_exact_normal_and_weights(self):
         def pack(fmt, *a):
             return struct.pack("<" + fmt, *a)
