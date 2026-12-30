@@ -1,7 +1,7 @@
 # 【模块职责】比较三种分块布局输出的完整 8K 诊断图，并独立检查子像素覆盖规则。
 # 【上游入口与下游输出】在独立目录启动工作台导出器，读取 PNG 并输出逐网格像素和边界验证记录。
 # 【线程模型与不变量】各次导出独占新文件；必须拒绝覆盖，RGB 结果与首张全图逐字节一致。
-# 【安全修改指南】仅核验 Linux CPU 工作台的自有校准几何，不等同游戏内镜头、GPU 或 Windows 真机。
+# 【安全修改指南】仅核验本机 CPU 工作台的自有校准几何，不等同原版游戏内镜头或 GPU 渲染。
 """Validate real workshop still export against two different grids and independent filters."""
 
 from hashlib import file_digest, sha256
@@ -50,7 +50,27 @@ def command(target, grid):
             "--photo8k", str(target), "--photo-tile", str(x), "--photo-band", str(y), "--photo-calibration"]
 
 
+def windows_peak(pid):
+    import psutil
+
+    try:
+        parent = psutil.Process(pid)
+        workers = [parent, *parent.children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return None
+    peaks = []
+    for worker in workers:
+        try:
+            peaks.append(worker.memory_info().peak_wset // 1024)
+        except psutil.NoSuchProcess:
+            continue
+    # A Windows venv launcher is only a small wrapper around the actual renderer.
+    return max(peaks, default=None)
+
+
 def vm_peak(pid):
+    if sys.platform == "win32":
+        return windows_peak(pid)
     if sys.platform != "linux":
         return None
     try:
@@ -83,16 +103,16 @@ def wait_for_render(process):
 def perform(target, grid):
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1")
     start = perf_counter_ns()
-    with tempfile.TemporaryFile(mode="w+t", dir=target.parent) as stdout:
-        with tempfile.TemporaryFile(mode="w+t", dir=target.parent) as stderr:
-            process = subprocess.Popen(command(target, grid), stdout=stdout, stderr=stderr, env=env)
-            maximum = wait_for_render(process)
-            elapsed = perf_counter_ns() - start
-            stderr.seek(0)
-            if process.returncode:
-                raise RuntimeError(stderr.read())
-            stdout.seek(0)
-            result = json.load(stdout)
+    with (tempfile.TemporaryFile(mode="w+t", dir=target.parent) as stdout,
+          tempfile.TemporaryFile(mode="w+t", dir=target.parent) as stderr):
+        process = subprocess.Popen(command(target, grid), stdout=stdout, stderr=stderr, env=env)
+        maximum = wait_for_render(process)
+        elapsed = perf_counter_ns() - start
+        stderr.seek(0)
+        if process.returncode:
+            raise RuntimeError(stderr.read())
+        stdout.seek(0)
+        result = json.load(stdout)
     with target.open("rb") as raw:
         digest = file_digest(raw, "sha256").hexdigest()
     with Image.open(target) as image:
@@ -143,7 +163,8 @@ def verify(work):
                     raise RuntimeError("Whole frames differ")
             target.unlink()
             trials.append(result)
-    return {"scope": "Linux CPU diagnostic workbench only, owned calibration geometry",
+    return {"scope": f"{sys.platform} CPU diagnostic workbench only, owned calibration geometry",
+            "peakRSSDefinition": "largest observed individual worker peak RSS (KiB)",
             "independentSubpixelControl": True, "refusedOverwrite": True,
             "allRGBBytesMatch": True, "samplesPerPixel": 4, "trials": trials}
 
