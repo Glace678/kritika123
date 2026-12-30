@@ -14,7 +14,8 @@ let meta = null,
   anchor = 0,
   base = 0,
   nonce = 0,
-  drag = null;
+  drag = null,
+  chartState = null;
 async function get(url) {
   const r = await fetch(url);
   if (!r.ok) {
@@ -74,7 +75,7 @@ async function show(n) {
     selected = Number($("track").value);
   const who = mode === "auto" ? pick(stats, fixed, meta.rate_hz, selected) : selected;
   paint($("arena"), rows, mode, cam, who, fixed);
-  chart($("chart"), stats, who);
+  showChart(who);
   const t = rows[who],
     name = (v) => (v === meta.unknown ? "未记录" : String(v));
   $("metrics").textContent =
@@ -84,6 +85,15 @@ async function show(n) {
   $("arena").dataset.frame = String(fixed);
   $("arena").dataset.mode = mode;
   $("arena").dataset.focus = String(who);
+}
+function showChart(who) {
+  const canvas = $("chart");
+  if (chartState && chartState.who === who &&
+      chartState.width === canvas.width && chartState.height === canvas.height) {
+    return;
+  }
+  chart(canvas, stats, who);
+  chartState = { who, width: canvas.width, height: canvas.height };
 }
 function pause() {
   playing = false;

@@ -21,6 +21,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 from common.p18_replay_reader import digest
 from common.p18_replay_film import encode, export, scene_commands
+from p18_tests.replay_chart import chart_redraw_lifecycle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -287,10 +288,9 @@ def browser(args, path, sha):
             ],
         )
         try:
-            return dict(
-                observe(b.new_page(viewport={"width": 850, "height": 760}), origin, args.output),
-                browser=b.version,
-            )
+            page = b.new_page(viewport={"width": 850, "height": 760})
+            result = observe(page, origin, args.output)
+            return dict(result, chart_redraw_lifecycle=chart_redraw_lifecycle(page), browser=b.version)
         finally:
             b.close()
 
