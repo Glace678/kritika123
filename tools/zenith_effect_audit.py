@@ -8,6 +8,7 @@ from collections import Counter
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import sys
@@ -29,8 +30,10 @@ def source_paths(base):
 def source_xml(path):
     require(path.resolve() == path, "effect XML path")
     with path.open("rb") as stream:
-        data = stream.read(XML_LIMIT + 1)
-    require(len(data) <= XML_LIMIT, "effect XML size")
+        size = os.fstat(stream.fileno()).st_size
+        require(0 < size <= XML_LIMIT, "effect XML size")
+        data = stream.read(size + 1)
+    require(len(data) == size, "effect XML length changed")
     return ET.fromstring(data), hashlib.sha256(data).digest()
 
 
