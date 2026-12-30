@@ -16,11 +16,7 @@ from sbf4_source_types import (
     restore_native_string_maps, restore_native_event_values, restore_native_exact_catalog_types,
 )
 from sbf4_xml_physical import FOUR_BYTE_XML, normalize_known_comment, parse_four_byte_xml, plain_document
-from sbf4_native_action_values import restore_native_action_values
-from sbf4_native_skill_values import restore_native_skill_distance
-from sbf4_native_projectile_speed import restore_native_projectile_values
-from sbf4_native_pet_positions import restore_native_pet_positions
-from sbf4_native_tutorial_combo import restore_native_tutorial_combo_times
+from sbf4_native_numeric_values import restore_native_numeric_values
 
 SBF4_MAGIC = 0x000FE126
 
@@ -280,11 +276,7 @@ def parse_xml(raw: bytes, normalized=None, type_normalizations=None, numeric_nor
     restore_native_string_maps(root, type_normalizations)
     restore_native_exact_catalog_types(root, raw, type_normalizations)
     restore_native_event_values(root, numeric_normalizations)
-    restore_native_action_values(root, raw, numeric_normalizations)
-    restore_native_skill_distance(root, raw, numeric_normalizations)
-    restore_native_projectile_values(root, raw, numeric_normalizations)
-    restore_native_pet_positions(root, raw, numeric_normalizations)
-    restore_native_tutorial_combo_times(root, raw, numeric_normalizations)
+    restore_native_numeric_values(root, raw, numeric_normalizations)
     return root
 
 

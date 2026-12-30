@@ -6,6 +6,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from os import fstat
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -153,7 +154,11 @@ def load_feedback(path: Path) -> Feedback:
     """Read a bounded UTF-8 resource without rewriting it or selecting a fallback."""
     require(not path.is_symlink() and path.is_file(), "Expected a regular configuration file")
     with path.open("rb") as source:
-        return parse_feedback(source.read(MAX_CONFIG_BYTES + 1))
+        size = fstat(source.fileno()).st_size
+        require(0 < size <= MAX_CONFIG_BYTES, "Invalid configuration size")
+        data = source.read(size + 1)
+    require(len(data) == size, "Invalid configuration size")
+    return parse_feedback(data)
 
 
 def event_vibration(config, event, now_ms):

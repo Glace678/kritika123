@@ -6,6 +6,7 @@
 from argparse import ArgumentParser
 from hashlib import sha256
 import json
+from os import fstat
 from pathlib import Path
 import sys
 
@@ -27,8 +28,10 @@ def demand(check, note):
 def pinned(path, limit, expected):
     demand(path.is_file() and not path.is_symlink(), "expected an explicit regular local input")
     with path.open("rb") as source:
-        payload = source.read(limit + 1)
-    demand(0 < len(payload) <= limit and sha256(payload).hexdigest() == expected, "local input digest")
+        size = fstat(source.fileno()).st_size
+        demand(0 < size <= limit, "local input digest")
+        payload = source.read(size + 1)
+    demand(len(payload) == size and sha256(payload).hexdigest() == expected, "local input digest")
     return payload
 
 

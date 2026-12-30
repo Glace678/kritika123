@@ -6,6 +6,7 @@
 import argparse
 import hashlib
 import json
+from os import fstat
 from pathlib import Path
 import re
 import sqlite3
@@ -33,8 +34,10 @@ def unique(items):
 def pinned(path, expected):
     require(path.is_file() and not path.is_symlink(), "regular file required")
     with path.open("rb") as source:
-        data = source.read(LIMIT + 1)
-    require(len(data) <= LIMIT and hashlib.sha256(data).hexdigest() == expected, "bad index size or checksum")
+        size = fstat(source.fileno()).st_size
+        require(size <= LIMIT, "bad index size or checksum")
+        data = source.read(size + 1)
+    require(len(data) == size and hashlib.sha256(data).hexdigest() == expected, "bad index size or checksum")
     document = json.loads(data, object_pairs_hook=unique)
     require(type(document) is dict, "expected an object")
     return document

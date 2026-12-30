@@ -6,6 +6,7 @@
 from contextlib import ExitStack, contextmanager, nullcontext
 from hashlib import sha256
 import json
+from os import fstat
 import sys
 
 from common.new_output import new_output_path
@@ -45,12 +46,15 @@ def invalid(_):
 
 
 def read(path, limit, digest=None):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+    if path.is_symlink() or not path.is_file():
         raise ValueError("use a bounded regular input file")
     with path.open("rb") as stream:
-        raw = stream.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError("input grew during reading")
+        size = fstat(stream.fileno()).st_size
+        if size > limit:
+            raise ValueError("use a bounded regular input file")
+        raw = stream.read(size + 1)
+    if len(raw) != size:
+        raise ValueError("input size changed during reading")
     if digest is not None and digest != sha256(raw).hexdigest():
         raise ValueError("catalog digest mismatch")
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
