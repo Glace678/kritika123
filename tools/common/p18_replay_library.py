@@ -85,6 +85,7 @@ def catalogue(path):
 
 def pin(path, key, flag=True):
     with opened(path, True) as db:
+        changes = db.total_changes
         row = db.execute(
             "UPDATE p18_match_replays SET pinned=? WHERE match_id=?", (int(flag), check_id(key))
         )
@@ -93,6 +94,8 @@ def pin(path, key, flag=True):
         stored = db.execute("SELECT pinned FROM p18_match_replays WHERE match_id=?", (key,)).fetchone()
         if stored is None or stored[0] != int(flag):
             raise sqlite3.IntegrityError("replay pin was not stored")
+        if db.total_changes != changes + 1:
+            raise sqlite3.IntegrityError("replay pin modified unrelated rows")
         if not flag:
             trim_history(db)
         return {"match_id": key, "pinned": bool(flag)}
@@ -166,9 +169,12 @@ def store_in(db, key, replay, info, expected, finished_ms):
 
 def trim_history(db):
     """The unpinned window changes on import and on unpin, in the same transaction."""
+    changes = db.total_changes
     removed = db.execute("""DELETE FROM p18_match_replays WHERE rowid IN(
         SELECT rowid FROM p18_match_replays WHERE pinned=0
         ORDER BY finished_ms DESC,match_id DESC LIMIT -1 OFFSET 50)""").rowcount
+    if db.total_changes != changes + removed:
+        raise sqlite3.IntegrityError("replay rotation modified unrelated rows")
     extra = db.execute("SELECT 1 FROM p18_match_replays WHERE pinned=0 LIMIT 1 OFFSET 50").fetchone()
     if extra is not None:
         raise sqlite3.IntegrityError("replay rotation did not retain exactly the newest window")
@@ -178,6 +184,7 @@ def trim_history(db):
 def insert_row(db, k, o, stamp):
     sql = """INSERT INTO p18_match_replays(match_id,finished_ms,sha256,bytes,source,rate_hz,tracks,frames,kd2)
               VALUES(?,?,?,?,?,?,?,?,zeroblob(?))"""
+    changes = db.total_changes
     cursor = db.execute(
         sql,
         (
@@ -192,8 +199,8 @@ def insert_row(db, k, o, stamp):
             o["bytes"],
         ),
     )
-    if cursor.rowcount != 1:
-        raise sqlite3.IntegrityError("new replay row was not stored")
+    if cursor.rowcount != 1 or db.total_changes != changes + 1:
+        raise sqlite3.IntegrityError("new replay row was not stored alone")
     return cursor.lastrowid
 
 

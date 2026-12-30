@@ -81,8 +81,84 @@ def existing_fault(folder, mode):
     return {"corruption_rejected": True, "duplicate_unchanged": True, "exact_export": True}
 
 
+
+def setup_side_effect(db, source, expected, mode):
+    lib.init(db)
+    lib.add(db, "stable", source, expected, -1)
+    lib.pin(db, "stable")
+    if mode == "insert-side-effect":
+        return
+    if mode == "pin-side-effect":
+        lib.add(db, "new", source, expected, 1)
+        return
+    if mode == "unpin-side-effect":
+        lib.add(db, "t00", source, expected, 0)
+        lib.pin(db, "t00")
+        numbers = range(1, 51)
+    else:
+        numbers = range(50)
+    for number in numbers:
+        lib.add(db, f"t{number:02}", source, expected, number)
+
+
+def side_effect_trigger(mode):
+    if mode == "insert-side-effect":
+        return """
+            AFTER INSERT ON p18_match_replays WHEN NEW.match_id='new'
+            BEGIN UPDATE p18_match_replays SET pinned=0 WHERE match_id='stable'; END
+            """
+    if mode == "pin-side-effect":
+        return """
+            AFTER UPDATE OF pinned ON p18_match_replays WHEN NEW.match_id='new' AND NEW.pinned=1
+            BEGIN UPDATE p18_match_replays SET pinned=0 WHERE match_id='stable'; END
+            """
+    return """
+        AFTER DELETE ON p18_match_replays WHEN OLD.match_id='t00'
+        BEGIN DELETE FROM p18_match_replays WHERE match_id='stable'; END
+        """
+
+
+def apply_side_effect(db, source, expected, mode):
+    if mode == "pin-side-effect":
+        return lib.pin(db, "new")
+    if mode == "unpin-side-effect":
+        return lib.pin(db, "t00", False)
+    key = "new" if mode == "insert-side-effect" else "t50"
+    return lib.add(db, key, source, expected, 50)
+
+
+def verify_side_effect_retry(db, mode, source, output):
+    rows = lib.catalogue(db)
+    stable = next(row for row in rows if row["match_id"] == "stable")
+    assert stable["pinned"] == 1
+    assert len([row for row in rows if not row["pinned"]]) <= 50
+    if mode in ("rotation-side-effect", "unpin-side-effect"):
+        assert {row["match_id"] for row in rows} == {"stable", *(f"t{i:02}" for i in range(1, 51))}
+    elif mode == "pin-side-effect":
+        assert next(row for row in rows if row["match_id"] == "new")["pinned"] == 1
+    lib.extract(db, "stable", output)
+    assert output.read_bytes() == source.read_bytes()
+
+
+def side_effect_fault(folder, mode):
+    db = folder / (mode + ".sqlite")
+    source = folder / "eight.kd2"
+    expected = digest(source)
+    setup_side_effect(db, source, expected, mode)
+    before = lib.catalogue(db)
+    execute(db, "CREATE TRIGGER unintended_replay_write " + side_effect_trigger(mode))
+    must_reject(lambda: apply_side_effect(db, source, expected, mode), sqlite3.IntegrityError, "replay")
+    assert lib.catalogue(db) == before
+    execute(db, "DROP TRIGGER unintended_replay_write")
+    apply_side_effect(db, source, expected, mode)
+    verify_side_effect_retry(db, mode, source, folder / (mode + ".kd2"))
+    return {"rollback": True, "exact_retained_rows": True, "exact_export_sha": expected}
+
+
 def full_integrity_faults(folder):
     results = {mode: insert_fault(folder, mode) for mode in ("insert-frames", "insert-source", "insert-time")}
     for mode in ("duplicate-frames", "duplicate-payload", "export-extra-byte"):
         results[mode] = existing_fault(folder, mode)
+    for mode in ("insert-side-effect", "pin-side-effect", "rotation-side-effect", "unpin-side-effect"):
+        results[mode] = side_effect_fault(folder, mode)
     return results
