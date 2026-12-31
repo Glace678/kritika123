@@ -128,31 +128,39 @@ struct Row
 };
 
 // CFL 限速由当地重力波速和水流速度 [m/s] 决定，禁止跳过过快流场直接使用显示帧间隔。
-inline double maxWave(const KpuWaterCell *grid, int count)
+inline double maxWave(const KpuWaterCell *grid, int count, const uint8_t *mask = nullptr)
 {
     double peak = 0;
 #ifdef ZENITH_WATER_X86
     if (count >= 8 && denseLanes() == 8)
     {
         const int full = count - count % 8;
-        peak = wide::maxWave(grid, full);
+        peak = wide::maxWave(grid, full, mask);
         if (!(peak >= 0.))
         {
             return -1;
         }
         grid += full;
+        if (mask)
+        {
+            mask += full;
+        }
         count -= full;
     }
 #endif
     for (int index = 0; index < count; ++index)
     {
+        if (mask && !mask[index])
+        {
+            continue;
+        }
         const auto &cell = grid[index];
         const double flux = std::max(std::abs(cell.hu), std::abs(cell.hv));
         if (!(cell.h >= 0 && cell.h <= 1.e6 && std::abs(cell.bed) <= 1.e6))
         {
             return -1;
         }
-        if (!std::isfinite(cell.hu) || !std::isfinite(cell.hv) || (cell.h == 0 && flux > 0))
+        if (!std::isfinite(cell.hu) || !std::isfinite(cell.hv) || (cell.h <= dryDepth && flux > 0))
         {
             return -1;
         }
@@ -293,7 +301,7 @@ inline bool evolve(KpuWaterCell *grid, int width, int height, double spacing, do
     double remaining = seconds;
     for (int iteration = 0; iteration < 256 && remaining > 0; ++iteration)
     {
-        const double peak = maxWave(grid, width * height);
+        const double peak = maxWave(grid, width * height, mask);
         const double wave = iteration == 0 ? source(peak) : peak;
         if (!(wave >= 0 && wave <= 1.e5))
         {
