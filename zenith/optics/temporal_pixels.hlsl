@@ -21,45 +21,111 @@ cbuffer HistoryFrame : register(b5) {
 };
 
 int2 keepInFrame(int2 pixel) {
-    return clamp(pixel, int2(0, 0), int2(dimensions) - 1);
+    int2 upper = max(int2(dimensions) - int2(1, 1), int2(0, 0));
+    return clamp(pixel, int2(0, 0), upper);
+}
+
+bool tryFrameColor(int2 pixel, out float3 color) {
+    float3 raw = currentColor.Load(int3(keepInFrame(pixel), 0)).rgb;
+    if (!isFinite3(raw)) {
+        color = float3(0.0, 0.0, 0.0);
+        return false;
+    }
+    color = clamp(raw, float3(0.0, 0.0, 0.0), float3(65504.0, 65504.0, 65504.0));
+    return true;
 }
 
 float3 frameColor(int2 pixel) {
-    return currentColor.Load(int3(keepInFrame(pixel), 0)).rgb;
+    return sanitizeHdrColor(currentColor.Load(int3(keepInFrame(pixel), 0)).rgb);
+}
+
+float3 compressYCoCg(float3 ycocg) {
+    float luma = max(ycocg.x, 0.0);
+    return ycocg / (1.0 + luma);
 }
 
 void neighborhood(int2 pixel, out float3 average, out float3 deviation) {
-    // 先围绕中心像素归一差量，避免亮部微纹理的方差被消减。
-    float3 origin = toYCoCg(frameColor(pixel));
-    average = float3(0.0, 0.0, 0.0);
-    float3 squared = average;
+    // 在 Karis/Reinhard 压缩 YCoCg 域围绕中心归一差量，防止 Firefly 撑爆方差箱与平方溢出。
+    float3 centerColor;
+    float3 origin = float3(0.0, 0.0, 0.0);
+    if (tryFrameColor(pixel, centerColor)) {
+        origin = compressYCoCg(toYCoCg(centerColor));
+    }
+    float3 meanOffset = float3(0.0, 0.0, 0.0);
+    float3 squared = float3(0.0, 0.0, 0.0);
+    float validCount = 0.0;
     for (int row = -1; row <= 1; ++row) {
         for (int col = -1; col <= 1; ++col) {
-            float3 color = toYCoCg(frameColor(pixel + int2(col, row))) - origin;
-            average += color;
-            squared += color * color;
+            float3 sampleColor;
+            if (tryFrameColor(pixel + int2(col, row), sampleColor)) {
+                float3 compressed = compressYCoCg(toYCoCg(sampleColor)) - origin;
+                meanOffset += compressed;
+                squared += compressed * compressed;
+                validCount += 1.0;
+            }
         }
     }
-    average /= 9.0;
-    deviation = sqrt(max(float3(0.0, 0.0, 0.0), squared / 9.0 - average * average));
-    average += origin;
+    if (validCount <= 0.0) {
+        average = float3(0.0, 0.0, 0.0);
+        deviation = float3(0.0, 0.0, 0.0);
+        return;
+    }
+    meanOffset /= validCount;
+    float3 compressedStd = sqrt(max(float3(0.0, 0.0, 0.0), squared / validCount - meanOffset * meanOffset));
+    float3 compressedMean = meanOffset + origin;
+    float invScale = 1.0 / max(1.0 - compressedMean.x, 1.0 / (1.0 + 65504.0));
+    average = clamp(compressedMean * invScale,
+        float3(0.0, -65504.0, -65504.0), float3(65504.0, 65504.0, 65504.0));
+    float3 rawDeviation = float3(
+        compressedStd.x * invScale * invScale,
+        compressedStd.y * invScale,
+        compressedStd.z * invScale
+    );
+    deviation = clamp(rawDeviation, float3(0.0, 0.0, 0.0), float3(65504.0, 65504.0, 65504.0));
+}
+
+bool tryHistoryAt(int2 pixel, out float3 color) {
+    float3 raw = historyColor.Load(int3(keepInFrame(pixel), 0)).rgb;
+    if (!isFinite3(raw)) {
+        color = float3(0.0, 0.0, 0.0);
+        return false;
+    }
+    color = clamp(raw, float3(0.0, 0.0, 0.0), float3(65504.0, 65504.0, 65504.0));
+    return true;
 }
 
 float3 historyAt(int2 pixel) {
-    return historyColor.Load(int3(keepInFrame(pixel), 0)).rgb;
+    return sanitizeHdrColor(historyColor.Load(int3(keepInFrame(pixel), 0)).rgb);
+}
+
+void accumulateCorner(int2 corner, float weight, inout float3 accum, inout float weightSum) {
+    if (weight <= 0.0) {
+        return;
+    }
+    float3 sampleColor;
+    if (tryHistoryAt(corner, sampleColor)) {
+        accum += weight * sampleColor;
+        weightSum += weight;
+    }
 }
 
 float3 reprojectLinear(float2 coord) {
+    if (!isFinite2(coord)) {
+        return float3(0.0, 0.0, 0.0);
+    }
     float2 base = coord - 0.5;
     int2 anchor = int2(floor(base));
-    float2 phase = base - float2(anchor);
-    float3 topLeft = historyAt(anchor);
-    float3 topRight = historyAt(anchor + int2(1, 0));
-    float3 bottomLeft = historyAt(anchor + int2(0, 1));
-    float3 bottomRight = historyAt(anchor + int2(1, 1));
-    float3 top = topLeft + phase.x * (topRight - topLeft);
-    float3 bottom = bottomLeft + phase.x * (bottomRight - bottomLeft);
-    return top + phase.y * (bottom - top);
+    float2 phase = clamp(base - float2(anchor), float2(0.0, 0.0), float2(1.0, 1.0));
+    float3 accum = float3(0.0, 0.0, 0.0);
+    float weightSum = 0.0;
+    accumulateCorner(anchor, (1.0 - phase.x) * (1.0 - phase.y), accum, weightSum);
+    accumulateCorner(anchor + int2(1, 0), phase.x * (1.0 - phase.y), accum, weightSum);
+    accumulateCorner(anchor + int2(0, 1), (1.0 - phase.x) * phase.y, accum, weightSum);
+    accumulateCorner(anchor + int2(1, 1), phase.x * phase.y, accum, weightSum);
+    if (weightSum <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return sanitizeHdrColor(accum / weightSum);
 }
 
 float4 TemporalMain(float4 fragment : SV_Position) : SV_Target0 {
@@ -67,7 +133,8 @@ float4 TemporalMain(float4 fragment : SV_Position) : SV_Target0 {
     float4 motionAndValid = velocity.Load(int3(pixel, 0));
     float2 previous = reproject(fragment.xy, motionAndValid.xy);
     float depth = currentZ.Load(int3(pixel, 0)).r;
-    float lastDepth = historyZ.Load(int3(keepInFrame(int2(previous)), 0)).r;
+    int2 priorDepthPixel = isFinite2(previous) ? keepInFrame(int2(floor(previous))) : int2(0, 0);
+    float lastDepth = historyZ.Load(int3(priorDepthPixel, 0)).r;
     bool allowed = historicalAllowed(previous, dimensions, depth, lastDepth, depthLimit, cameraCut != 0);
     allowed = allowed && motionAndValid.w > 0.0;
     float3 current = frameColor(pixel);
