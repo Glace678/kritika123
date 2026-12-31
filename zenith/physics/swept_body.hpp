@@ -211,11 +211,15 @@ struct Support
     void circle(Vector a, Vector target)
     {
         const double square = a.dot(a);
+        if (!(square > safe * safe))
+        {
+            return;
+        }
         const auto center = a * (safe / square);
         const auto axis = target - a * (a.dot(target) / square);
         const double length = axis.dot(axis);
         const double radial = 1. - center.dot(center);
-        if (radial <= 0)
+        if (!(radial > 0.))
         {
             return;
         }
@@ -377,6 +381,28 @@ struct Sweep
         return false;
     }
 
+    Vector fallbackNormal(const Relative &before, Vector step, Vector velocity) const
+    {
+        const Vector axis = before.a - before.b;
+        const double axisSq = axis.dot(axis);
+        for (const Vector candidate : {step.scaled(inverse), velocity.scaled(inverse)})
+        {
+            const Vector perp = axisSq > 1.e-24 ? candidate - axis * (candidate.dot(axis) / axisSq) : candidate;
+            const double size = perp.norm();
+            if (std::isfinite(size) && size > 1.e-12)
+            {
+                return perp * (1. / size);
+            }
+        }
+        if (!(axisSq > 1.e-24))
+        {
+            return {1., 0., 0.};
+        }
+        const auto basis = axis.x * axis.x < .5 * axisSq ? Vector{1., 0., 0.} : Vector{0., 1., 0.};
+        const auto perp = axis.cross(basis);
+        return perp * (1. / perp.norm());
+    }
+
     bool project(Vector from, Vector &to, Vector &velocity) const
     {
         if (outside(from, to))
@@ -386,7 +412,10 @@ struct Sweep
         const auto before = Relative::stretch(start, from, inverse);
         const auto after = Relative::stretch(finish, to, inverse);
         const auto delta = before.centerDelta();
-        auto n = delta * (1. / delta.norm());
+        const double length = delta.norm();
+        auto n = std::isfinite(length) && length > 1.e-12
+            ? delta * (1. / length)
+            : fallbackNormal(before, to - from, velocity);
         double end = after.minimum(n);
         if (end >= 1.000001)
         {
