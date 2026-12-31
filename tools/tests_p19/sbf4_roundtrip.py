@@ -53,6 +53,11 @@ def check_signed_zero_and_repeated_fields():
     xml = b"<x><v type='double' value='-0.0'/><v type='double' value='0.0'/></x>"
     binary = compile_xml_bytes(xml, is_action=True)
     verify_bytes(xml, binary, is_action=True)
+    # Sibling groups restart their local occurrence counters, even below different parents.
+    first = b"<Group><v type='uint16' value='17'/></Group>"
+    second = first.replace(b"17", b"83")
+    branches = b"<root>" + first + b"<Wrapper>" + second + b"</Wrapper>" + second + b"</root>"
+    verify_bytes(branches, compile_xml_bytes(branches), is_action=False)
     expect_invalid(xml.replace(b"-0.0", b"0.0"), binary, "accepted wrong zero sign")
     expect_invalid(xml.replace(b"-0.0", b"-1.0"), binary, "accepted wrong first repeated value")
     expect_invalid(xml.replace(b"value='0.0'", b"value='1.0'"), binary, "accepted wrong last repeated value")

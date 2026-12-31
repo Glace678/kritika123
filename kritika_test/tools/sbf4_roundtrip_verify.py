@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
 import json
@@ -71,12 +70,6 @@ class Cursor:
             raise InvalidSbf4(f"unconsumed {label} bytes at {self.offset}")
 
 
-@dataclass(frozen=True, slots=True)
-class Index:
-    slots: dict[int, tuple[int, ...]]
-    children: tuple[Index, ...]
-
-
 @lru_cache(maxsize=8192)
 def hash_name(label: str) -> int:
     total = 0
@@ -88,7 +81,8 @@ def hash_name(label: str) -> int:
 U32_HALF = Struct("<H")
 
 
-def read_index(cursor: Cursor, payload_end: int, depth: int = 0) -> Index:
+def read_index_node(cursor: Cursor, payload_end: int, depth: int) -> tuple[dict, int]:
+    """Read only this node; its children follow in the same order as the independent XML walk."""
     if depth > MAX_INDEX_DEPTH:
         raise InvalidSbf4(f"index nesting exceeds {MAX_INDEX_DEPTH}")
     slot_count = cursor.word()
@@ -103,7 +97,7 @@ def read_index(cursor: Cursor, payload_end: int, depth: int = 0) -> Index:
     children = cursor.word()
     if children > cursor.remaining() // 8:
         raise InvalidSbf4("child count exceeds available index bytes")
-    return Index(slots, tuple(read_index(cursor, payload_end, depth + 1) for _ in range(children)))
+    return slots, children
 
 
 @lru_cache(maxsize=128)
@@ -129,7 +123,8 @@ def read_slot(cursor: Cursor, payload_end: int) -> tuple[int, tuple[int, ...]]:
     return key, words
 
 
-def check_tree(element: ET.Element, scope: Context, index: Index, payload: Cursor, review) -> None:
+def check_tree(element: ET.Element, scope: Context, indexes: Cursor, payload: Cursor, review, depth=0) -> None:
+    slots, children = read_index_node(indexes, payload.end, depth)
     consumed: dict[int, int] = {}
     names: dict[int, str] = {}
     next_child = 0
@@ -140,7 +135,7 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
         if names.setdefault(key, child.tag) != child.tag:
             raise InvalidSbf4(f"name hash collision for {scope.parent_tag}/{child.tag}")
         copies = 2 if mirrored and field.is_leaf() and child.tag == "Radius" else 1
-        consume_slot(index, consumed, key, next_child, payload.offset, copies)
+        consume_slot(slots, consumed, key, next_child, payload.offset, copies)
         if field.is_leaf():
             palette = (scope.palette_state == CLASS_PALETTE and child.tag == "item"
                        and child.get("type") == "float3" and field.kind == "float3")
@@ -151,15 +146,17 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
             if issue and isinstance(review, SourceReview):
                 review.locate(issue, scope, child, field.kind, ordinal)
         else:
-            check_child(index, payload, child, field.kind, next_child, scope, review)
+            if next_child >= children:
+                raise InvalidSbf4("missing child index")
+            check_child(indexes, payload, child, field.kind, scope, review, depth + 1)
             next_child += 1
-    if next_child != len(index.children):
+    if next_child != children:
         raise InvalidSbf4("extra nested index records")
-    check_exhausted_slots(index, consumed)
+    check_exhausted_slots(slots, consumed)
 
 
-def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int, copies: int) -> None:
-    slot = index.slots.get(key, ())
+def consume_slot(slots: dict, consumed: dict, key: int, child: int, offset: int, copies: int) -> None:
+    slot = slots.get(key, ())
     occurrence = consumed.get(key, 0)
     count = len(slot) // 2
     end = occurrence + copies
@@ -175,23 +172,21 @@ def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int
     consumed[key] = end
 
 
-def check_exhausted_slots(index: Index, consumed: dict) -> None:
-    if tuple(index.slots) != tuple(consumed):
+def check_exhausted_slots(slots: dict, consumed: dict) -> None:
+    if tuple(slots) != tuple(consumed):
         raise InvalidSbf4("index key order or key count differs from XML")
-    if any(2 * consumed[key] != len(slot) for key, slot in index.slots.items()):
+    if any(2 * consumed[key] != len(slot) for key, slot in slots.items()):
         raise InvalidSbf4("extra field occurrences in an index slot")
 
 
 def check_child(
-    index: Index, payload: Cursor, element: ET.Element, kind: str, pointer: int, scope: Context, review
+    indexes: Cursor, payload: Cursor, element: ET.Element, kind: str, scope: Context, review, depth: int
 ) -> None:
-    if pointer >= len(index.children):
-        raise InvalidSbf4("missing child index")
     expected = (hash_name(kind), *version(element.get("version")))
     if payload.read(FIELD) != expected:
         raise InvalidSbf4(f"wrong container header for {element.tag}")
     next_scope = scope.inside(element.tag, kind, element.get("version", ""))
-    check_tree(element, next_scope, index.children[pointer], payload, review)
+    check_tree(element, next_scope, indexes, payload, review, depth)
 
 
 @lru_cache(maxsize=32)
@@ -245,13 +240,12 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
     if magic != SBF4_MAGIC or not 8 <= start <= len(binary) - 8:
         raise InvalidSbf4("invalid envelope magic or index start")
     index_cursor = Cursor(binary, start, len(binary))
-    index = read_index(index_cursor, start)
-    index_cursor.finish("index")
     payload = Cursor(binary, 8, start)
     alias_receipts = source_review.type_normalizations if isinstance(source_review, SourceReview) else None
     numeric_receipts = source_review.normalizations if isinstance(source_review, SourceReview) else None
     root = parse_xml(xml, type_normalizations=alias_receipts, numeric_normalizations=numeric_receipts)
-    check_tree(root, Context(root.tag, action=is_action), index, payload, source_review)
+    check_tree(root, Context(root.tag, action=is_action), index_cursor, payload, source_review)
+    index_cursor.finish("index")
     payload.finish("payload")
     if isinstance(source_review, SourceReview) and source_review:
         source_review.trace_refused_leaves(root)
