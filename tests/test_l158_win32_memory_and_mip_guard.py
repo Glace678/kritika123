@@ -1,8 +1,9 @@
 # 【模块职责】验证 32 位分段包读取、驻留内存硬锁与 Mip 烘焙预算闸门的正确性与抗 OOM 不变量。
-# 【上游入口与下游输出】测试 l158_stage_prefetch_scheduler_pr82 与真实 stage_pack、mip_bake.cpp 产物。
+# 【上游入口与下游输出】测试 l158_stage_prefetch_scheduler 与真实 stage_pack、mip_bake.cpp 产物。
 # 【线程模型与不变量】所有临时目录与编译产物均在隔离沙箱内创建并销毁，不修改仓库内任何既有文件。
 # 【安全修改指南（供人类与轻量 AI 阅读）】运行 pytest tests/test_l158_win32_memory_and_mip_guard.py -v 验证。
 
+from concurrent.futures import ThreadPoolExecutor
 import mmap
 from pathlib import Path
 import random
@@ -19,7 +20,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache, stage_pack
-from kritika_client_toolkit.fast_streaming.l158_stage_prefetch_scheduler_pr82 import (
+from kritika_client_toolkit.fast_streaming.l158_stage_prefetch_scheduler import (
     MIP_BYTES_PER_PIXEL,
     MemoryResidencyHardLock,
     MipBakeBudgetGuard,
@@ -78,14 +79,14 @@ def _build_sample_pack(base_dir, mode):
     return pack_dir, list(paths.keys())
 
 
-def _run_low_memory_stress(hard_cap_bytes, seed):
+def _run_low_memory_stress(case, hard_cap_bytes, seed):
     rng = random.Random(seed)
     lock = MemoryResidencyHardLock(hard_cap_bytes=hard_cap_bytes)
     hot_count = 8
     hot_size = hard_cap_bytes // 16
     hot_keys = [f"stage0/hot_{idx}" for idx in range(hot_count)]
     for key in hot_keys:
-        assert lock.try_acquire(hot_size, TIER_HOT, key=key)
+        case.assertTrue(lock.try_acquire(hot_size, TIER_HOT, key=key))
     hot_requests = 0
     hot_hits = 0
     stage_id = 0
@@ -95,7 +96,7 @@ def _run_low_memory_stress(hard_cap_bytes, seed):
             lock.demote_tier(TIER_HOT, TIER_WARM)
             hot_keys = [f"stage{stage_id}/hot_{idx}" for idx in range(hot_count)]
             for key in hot_keys:
-                assert lock.try_acquire(hot_size, TIER_HOT, key=key)
+                case.assertTrue(lock.try_acquire(hot_size, TIER_HOT, key=key))
         roll = rng.random()
         if roll < 0.55:
             hot_requests += 1
@@ -107,14 +108,14 @@ def _run_low_memory_stress(hard_cap_bytes, seed):
         else:
             cold_key = f"stage{stage_id}/cold_{step}"
             lock.try_acquire(rng.randint(4096, 16384), TIER_COLD, key=cold_key)
-        assert lock.total_bytes <= hard_cap_bytes
+        case.assertLessEqual(lock.total_bytes, hard_cap_bytes)
     return lock, hot_hits, hot_requests
 
 
 class TestMemoryResidencyHardLock(unittest.TestCase):
     def test_low_memory_64k_and_128k_stress(self):
         for cap, seed in ((64 << 10, 101), (128 << 10, 202)):
-            lock, hot_hits, hot_requests = _run_low_memory_stress(cap, seed)
+            lock, hot_hits, hot_requests = _run_low_memory_stress(self, cap, seed)
             self.assertLessEqual(lock.peak_bytes, cap)
             self.assertGreater(lock.eviction_count, 0)
             self.assertGreater(hot_requests, 0)
@@ -151,6 +152,36 @@ class TestMemoryResidencyHardLock(unittest.TestCase):
 
 
 class TestSegmentedPackReader(unittest.TestCase):
+    def test_two_open_readers_cannot_spend_the_same_window_budget(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        class PausedReader(SegmentedPackReader):
+            def _read_at(self, offset, length):
+                started.set()
+                if not release.wait(10):
+                    raise TimeoutError("second reader did not complete")
+                return super()._read_at(offset, length)
+
+        with TemporaryDirectory() as tmp:
+            pack, _ = _build_sample_pack(Path(tmp), "stored")
+            key = "stage/c_large.bin"
+            budget = MemoryResidencyHardLock(hard_cap_bytes=4096)
+            with PausedReader(pack, window_bytes=4096, memory_lock=budget) as first:
+                with SegmentedPackReader(pack, window_bytes=4096, memory_lock=budget) as second:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pending = pool.submit(first.read, key)
+                        try:
+                            self.assertTrue(started.wait(10))
+                            with self.assertRaises(MemoryError):
+                                second.read(key)
+                            self.assertEqual(budget.active_window_bytes, 4096)
+                        finally:
+                            release.set()
+                        expected = pending.result()
+                        self.assertEqual(second.read(key), expected)
+            self.assertEqual(budget.active_window_bytes, 0)
+
     def test_byte_parity_and_window_cap_stored_and_lz4(self):
         window_cap = max(8192, mmap.ALLOCATIONGRANULARITY)
         with TemporaryDirectory() as tmp:
@@ -195,6 +226,17 @@ class TestSegmentedPackReader(unittest.TestCase):
 
 
 class TestMipBakeBudgetGuard(unittest.TestCase):
+    def test_failed_admission_leaves_no_active_bake(self):
+        class UnavailableColdCache:
+            def shrink_cold(self):
+                raise OSError("cold cache unavailable")
+
+        guard = MipBakeBudgetGuard(memory_lock=UnavailableColdCache())
+        with self.assertRaisesRegex(OSError, "cold cache unavailable"):
+            with guard.acquire_slot(4, 4):
+                self.fail("a failed admission cannot start a native bake")
+        self.assertEqual((guard.active_bakes, guard.total_bakes), (0, 0))
+
     def test_peak_estimation_accuracy_and_bounds(self):
         est_4k = MipBakeBudgetGuard.estimate_peak_bytes(4096, 4096)
         self.assertEqual(est_4k, 4096 * 4096 * MIP_BYTES_PER_PIXEL)

@@ -1,29 +1,15 @@
-# 【模块职责】提供 32 位分段包读取器、全局驻留内存硬锁与 Mip 烘焙内存预算闸门，防切图 OOM。
-# 【上游入口与下游输出】关卡预加载与 Mip 烘焙调用；复用只读 CHD 索引与块校验，导出遥测与受控许可。
-# 【线程模型与不变量】硬锁由可重入互斥锁保护，驻留+在途+窗口恒不超过上限；32 位烘焙默认串行。
-# 【安全修改指南（供人类与轻量 AI 阅读）】变更配额或窗口逻辑后运行 tests/test_l158_win32_memory_and_mip_guard.py。
-
+"""Memory budgets shared by segmented pack reads and native mip baking."""
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
-import mmap
-import os
-from pathlib import Path
 import subprocess
 import threading
-
-from .chd_blocks import LIMIT, decompress
-from .chd_hash import crc32c
-from .chd_pack import MAX_PACK
-from .chd_perfect_hash import Index, LZ4, STORED, WITH_CRC
-
 
 TIER_COLD = "COLD"
 TIER_WARM = "WARM"
 TIER_HOT = "HOT"
 VALID_TIERS = (TIER_COLD, TIER_WARM, TIER_HOT)
 
-DEFAULT_WINDOW_BYTES = 16 << 20
 DEFAULT_HARD_CAP_BYTES = 192 << 20
 MIP_BYTES_PER_PIXEL = 28
 MAX_MIP_EDGE = 16384
@@ -54,6 +40,7 @@ class MemoryResidencyHardLock:
         self.resident_bytes = 0
         self.inflight_bytes = 0
         self.active_window_bytes = 0
+        self._windows = {}
         self.peak_bytes = 0
         self.eviction_count = 0
         self.evicted_bytes = 0
@@ -196,14 +183,18 @@ class MemoryResidencyHardLock:
                 raise ValueError("cannot release more inflight bytes than reserved")
             self.inflight_bytes -= size_bytes
 
-    def set_active_window(self, size_bytes):
+    def set_active_window(self, size_bytes, *, owner=None):
         _validate_non_negative_int(size_bytes, "size_bytes")
         with self._lock:
-            delta = size_bytes - self.active_window_bytes
+            delta = size_bytes - self._windows.get(owner, 0)
             if delta > 0 and not self._ensure_headroom(delta, (TIER_COLD, TIER_WARM)):
                 self.rejected_count += 1
                 return False
-            self.active_window_bytes = size_bytes
+            if size_bytes:
+                self._windows[owner] = size_bytes
+            else:
+                self._windows.pop(owner, None)
+            self.active_window_bytes += delta
             self._record_peak()
             return True
 
@@ -224,135 +215,6 @@ class MemoryResidencyHardLock:
                 "tier_bytes": tier_bytes,
                 "tier_counts": tier_counts,
             }
-
-
-class SegmentedPackReader:
-    """Bounded-window reader for warmup.blk avoiding full-file 32-bit mmap."""
-
-    def __init__(
-        self,
-        directory,
-        *,
-        window_bytes=DEFAULT_WINDOW_BYTES,
-        io_mode="pread",
-        memory_lock=None,
-    ):
-        self.directory = Path(directory)
-        self.window_bytes = _validate_positive_int(window_bytes, "window_bytes")
-        if self.window_bytes > MAX_PACK:
-            raise ValueError("window_bytes exceeds MAX_PACK")
-        if io_mode not in {"pread", "mmap"}:
-            raise ValueError("io_mode must be 'pread' or 'mmap'")
-        if io_mode == "mmap" and self.window_bytes < mmap.ALLOCATIONGRANULARITY:
-            raise ValueError("mmap window_bytes must be >= mmap.ALLOCATIONGRANULARITY")
-        self.io_mode = io_mode
-        self.memory_lock = memory_lock
-        self._io_lock = threading.Lock()
-        self._closed = False
-        self.active_window_bytes = 0
-        self.peak_window_bytes = 0
-        self.read_count = 0
-        self.bytes_read = 0
-        self.index = Index(self.directory / "fast_vfs_chd.idx")
-        try:
-            self._file = (self.directory / "warmup.blk").open("rb")
-            self.file_size = self._file.seek(0, 2)
-            if self.index.archives != 1 or not 0 < self.file_size <= MAX_PACK:
-                raise ValueError("wrong private pack size")
-            self._fd = self._file.fileno()
-        except Exception:
-            self._cleanup_on_error()
-            raise
-
-    def _cleanup_on_error(self):
-        file_obj = getattr(self, "_file", None)
-        if file_obj is not None:
-            file_obj.close()
-        self.index.data.close()
-
-    def _set_window(self, size):
-        if self.memory_lock is not None and not self.memory_lock.set_active_window(size):
-            raise MemoryError("segmented window exceeds hard memory cap")
-        self.active_window_bytes = size
-        if size > self.peak_window_bytes:
-            self.peak_window_bytes = size
-
-    def _pread_exact(self, offset, length):
-        pieces = []
-        cursor = offset
-        remaining = length
-        while remaining > 0:
-            chunk_len = min(remaining, self.window_bytes)
-            self._set_window(chunk_len)
-            chunk = self._read_at(cursor, chunk_len)
-            if not chunk:
-                raise OSError("unexpected EOF while reading warmup.blk")
-            pieces.append(chunk)
-            cursor += len(chunk)
-            remaining -= len(chunk)
-        return b"".join(pieces)
-
-    def _read_at(self, offset, length):
-        if hasattr(os, "pread"):
-            return os.pread(self._fd, length, offset)
-        with self._io_lock:
-            self._file.seek(offset)
-            return self._file.read(length)
-
-    def _mmap_window_read(self, offset, length):
-        gran = mmap.ALLOCATIONGRANULARITY
-        pieces = []
-        cursor = offset
-        remaining = length
-        while remaining > 0:
-            aligned = cursor & ~(gran - 1)
-            lead = cursor - aligned
-            map_len = min(self.window_bytes, self.file_size - aligned)
-            self._set_window(map_len)
-            with mmap.mmap(self._fd, map_len, access=mmap.ACCESS_READ, offset=aligned) as view:
-                take = min(remaining, map_len - lead)
-                pieces.append(view[lead:lead + take])
-            cursor += take
-            remaining -= take
-        return b"".join(pieces)
-
-    def _read_range(self, offset, length):
-        try:
-            if self.io_mode == "mmap":
-                return self._mmap_window_read(offset, length)
-            return self._pread_exact(offset, length)
-        finally:
-            self._set_window(0)
-
-    def read(self, key):
-        if self._closed:
-            raise ValueError("SegmentedPackReader is closed")
-        _, record = self.index.locate(key)
-        if record.codec not in {STORED, LZ4} or record.flags != WITH_CRC:
-            raise ValueError("resource does not have a trusted payload")
-        if record.offset + record.stored > self.file_size or record.decoded > LIMIT:
-            raise ValueError("invalid file range or excessive decompression")
-        raw = self._read_range(record.offset, record.stored)
-        data = decompress(raw, record.decoded) if record.codec == LZ4 else raw
-        if len(data) != record.decoded or crc32c(data) != record.checksum:
-            raise ValueError("resource integrity")
-        self.read_count += 1
-        self.bytes_read += len(data)
-        return data
-
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        self._set_window(0)
-        self._file.close()
-        self.index.data.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self.close()
 
 
 @dataclass(frozen=True)
@@ -405,21 +267,19 @@ class MipBakeBudgetGuard:
         est_bytes = self.estimate_peak_bytes(width, height)
         if self.max_bake_bytes is not None and est_bytes > self.max_bake_bytes:
             raise MemoryError(f"estimated mip bake {est_bytes} exceeds cap {self.max_bake_bytes}")
-        self._semaphore.acquire()
-        try:
+        with self._semaphore:
             freed = self.memory_lock.shrink_cold() if self.memory_lock is not None else 0
             with self._state_lock:
                 self.active_bakes += 1
-                if self.active_bakes > self.peak_concurrent_bakes:
-                    self.peak_concurrent_bakes = self.active_bakes
+                self.peak_concurrent_bakes = max(self.peak_concurrent_bakes, self.active_bakes)
                 self.total_bakes += 1
                 self.cold_bytes_freed += freed
                 self.last_estimated_bytes = est_bytes
-            yield BakePermit(width, height, est_bytes, freed)
-        finally:
-            with self._state_lock:
-                self.active_bakes -= 1
-            self._semaphore.release()
+            try:
+                yield BakePermit(width, height, est_bytes, freed)
+            finally:
+                with self._state_lock:
+                    self.active_bakes -= 1
 
     def run_bake(self, executable, width, height, fmt, rgba_bytes, *, inspect=False, timeout=120):
         cmd = [str(executable), str(width), str(height), str(fmt)]
@@ -427,17 +287,3 @@ class MipBakeBudgetGuard:
             cmd.append("--inspect")
         with self.acquire_slot(width, height):
             return subprocess.run(cmd, input=rgba_bytes, capture_output=True, timeout=timeout)
-
-
-__all__ = [
-    "BakePermit",
-    "DEFAULT_HARD_CAP_BYTES",
-    "DEFAULT_WINDOW_BYTES",
-    "MIP_BYTES_PER_PIXEL",
-    "MemoryResidencyHardLock",
-    "MipBakeBudgetGuard",
-    "SegmentedPackReader",
-    "TIER_COLD",
-    "TIER_HOT",
-    "TIER_WARM",
-]

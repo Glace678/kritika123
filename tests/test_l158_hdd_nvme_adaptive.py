@@ -3,6 +3,7 @@
 # 【线程模型与不变量】所有测试均使用确定性临时夹具与合成延迟，不触碰真实游戏目录或任何既定禁区文件。
 # 【安全修改指南（供人类与轻量 AI 阅读）】同时支持 pytest 与 unittest 运行；禁止放宽寻道放大比 ≤ 1.05x 或吞掉 CRC32C 异常。
 from pathlib import Path
+import os
 import sys
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -21,6 +22,9 @@ from kritika_client_toolkit.fast_streaming.l158_stage_prefetch_scheduler import 
     StorageTier,
     measure_seek_stats,
 )
+
+NATIVE_LZ4 = sys.platform == "linux" or (sys.platform == "win32" and bool(os.environ.get("ASTRA_TOOLS_ROOT")))
+
 
 
 def _build_rcm_60_pack(root, mode="stored"):
@@ -80,7 +84,7 @@ class ExtentCoalescerTests(unittest.TestCase):
     def test_rcm_60_stored_seek_amplification_eliminated(self):
         self._verify_60_item_pack("stored")
 
-    @unittest.skipUnless(sys.platform == "linux", "Requires system liblz4 on Linux")
+    @unittest.skipUnless(NATIVE_LZ4, "Requires configured native liblz4")
     def test_rcm_60_lz4_seek_amplification_eliminated(self):
         self._verify_60_item_pack("lz4")
 
@@ -125,7 +129,7 @@ class ExtentCoalescerTests(unittest.TestCase):
 
     def test_corrupt_bytes_caught_by_crc32c_stored_and_lz4(self):
         self._assert_corrupt_rejected("stored")
-        if sys.platform == "linux":
+        if NATIVE_LZ4:
             self._assert_corrupt_rejected("lz4")
 
 

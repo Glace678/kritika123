@@ -217,13 +217,21 @@ class Index:
         record.validate(self.archives)
         return slot, record
 
-    def fetch(self, name, backing, unpack=None):
+    def checked_record(self, name, backing_size):
         _, record = self.locate(name)
         if record.codec not in {STORED, LZ4} or record.flags != WITH_CRC:
             raise ValueError("resource does not have a trusted payload")
-        if record.offset + record.stored > len(backing) or record.decoded > 128 << 20:
+        if record.offset + record.stored > backing_size or record.decoded > 128 << 20:
             raise ValueError("invalid file range or excessive decompression")
+        return record
+
+    def fetch(self, name, backing, unpack=None):
+        record = self.checked_record(name, len(backing))
         data = backing[record.offset:record.offset + record.stored]
+        return self.decode(record, data, unpack)
+
+    @staticmethod
+    def decode(record, data, unpack):
         if record.codec == LZ4:
             if unpack is None:
                 raise ValueError("LZ4 decoder required")

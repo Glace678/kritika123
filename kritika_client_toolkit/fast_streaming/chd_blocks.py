@@ -7,6 +7,8 @@ import ctypes as c
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
+import os
+from pathlib import Path
 import sys
 import threading
 
@@ -172,9 +174,15 @@ def _pin_buffer(obj, *, writable=False):
 
 @lru_cache(maxsize=1)
 def library():
-    if sys.platform != "linux":
-        raise RuntimeError("LZ4-HC requires system liblz4 on Linux. Use stored for portable packs.")
-    lib = c.CDLL("liblz4.so.1")
+    if sys.platform == "linux":
+        lib = c.CDLL("liblz4.so.1")
+    elif sys.platform == "win32":
+        root = Path(os.environ.get("ASTRA_TOOLS_ROOT", ""))
+        if not root.is_absolute():
+            raise RuntimeError("LZ4-HC requires an absolute configured ASTRA_TOOLS_ROOT on Windows.")
+        lib = c.CDLL(str(root / "mingw64" / "bin" / "liblz4.dll"))
+    else:
+        raise RuntimeError("No native LZ4 library configured on this platform. Use stored packs.")
     lib.LZ4_compressBound.argtypes = (c.c_int,)
     lib.LZ4_compressBound.restype = c.c_int
     arguments = (c.c_void_p, c.c_void_p, c.c_int, c.c_int)
@@ -403,4 +411,3 @@ def read_block_with_fallback(
         source="cache",
         crc32c=actual_crc,
     )
-

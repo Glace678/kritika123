@@ -9,16 +9,20 @@ import mmap
 import os
 from pathlib import Path
 import shutil
+import sys
+import threading
 from tempfile import TemporaryDirectory
 
 from .chd_blocks import LIMIT, compress, decompress
 from .chd_terrain import MapSource
+from .stream_memory import _validate_positive_int
 from .chd_hash import canonical, crc32c
 from .chd_perfect_hash import Index, LZ4, Record, STORED, WITH_CRC, build
 
 
 ALIGN = 4096
 MAX_PACK = 2_000_000_000
+DEFAULT_WINDOW_BYTES = 16 << 20
 
 
 def adjacency(names, links):
@@ -123,6 +127,136 @@ class ResourceCache:
         self.index.data.close()
 
 
+class SegmentedPackReader:
+    """Bounded-window reader for warmup.blk avoiding full-file 32-bit mmap."""
+
+    def __init__(
+        self,
+        directory,
+        *,
+        window_bytes=DEFAULT_WINDOW_BYTES,
+        io_mode="pread",
+        memory_lock=None,
+    ):
+        self.directory = Path(directory)
+        self.window_bytes = _validate_positive_int(window_bytes, "window_bytes")
+        if self.window_bytes > MAX_PACK:
+            raise ValueError("window_bytes exceeds MAX_PACK")
+        if io_mode not in {"pread", "mmap"}:
+            raise ValueError("io_mode must be 'pread' or 'mmap'")
+        if io_mode == "mmap" and self.window_bytes < mmap.ALLOCATIONGRANULARITY:
+            raise ValueError("mmap window_bytes must be >= mmap.ALLOCATIONGRANULARITY")
+        self.io_mode = io_mode
+        self.memory_lock = memory_lock
+        self._io_lock = threading.Lock()
+        self._closed = False
+        self.active_window_bytes = 0
+        self.peak_window_bytes = 0
+        self.read_count = 0
+        self.bytes_read = 0
+        self.index = Index(self.directory / "fast_vfs_chd.idx")
+        try:
+            self._file = (self.directory / "warmup.blk").open("rb")
+            self.file_size = self._file.seek(0, 2)
+            if self.index.archives != 1 or not 0 < self.file_size <= MAX_PACK:
+                raise ValueError("wrong private pack size")
+            self._fd = self._file.fileno()
+        except Exception:
+            self._cleanup_on_error()
+            raise
+
+    def _cleanup_on_error(self):
+        file_obj = getattr(self, "_file", None)
+        if file_obj is not None:
+            file_obj.close()
+        self.index.data.close()
+
+    def _set_window(self, size):
+        if self.memory_lock is not None and not self.memory_lock.set_active_window(size, owner=self):
+            raise MemoryError("segmented window exceeds hard memory cap")
+        self.active_window_bytes = size
+        if size > self.peak_window_bytes:
+            self.peak_window_bytes = size
+
+    def _pread_exact(self, offset, length):
+        pieces = []
+        cursor = offset
+        remaining = length
+        while remaining > 0:
+            chunk_len = min(remaining, self.window_bytes)
+            self._set_window(chunk_len)
+            chunk = self._read_at(cursor, chunk_len)
+            if not chunk:
+                raise OSError("unexpected EOF while reading warmup.blk")
+            pieces.append(chunk)
+            cursor += len(chunk)
+            remaining -= len(chunk)
+        return b"".join(pieces)
+
+    def _read_at(self, offset, length):
+        if hasattr(os, "pread"):
+            return os.pread(self._fd, length, offset)
+        self._file.seek(offset)
+        return self._file.read(length)
+
+    def _mmap_window_read(self, offset, length):
+        gran = mmap.ALLOCATIONGRANULARITY
+        pieces = []
+        cursor = offset
+        remaining = length
+        while remaining > 0:
+            aligned = cursor & ~(gran - 1)
+            lead = cursor - aligned
+            map_len = min(self.window_bytes, self.file_size - aligned)
+            self._set_window(map_len)
+            with mmap.mmap(self._fd, map_len, access=mmap.ACCESS_READ, offset=aligned) as view:
+                take = min(remaining, map_len - lead)
+                pieces.append(view[lead:lead + take])
+            cursor += take
+            remaining -= take
+        return b"".join(pieces)
+
+    def _read_range(self, offset, length):
+        try:
+            if self.io_mode == "mmap":
+                return self._mmap_window_read(offset, length)
+            return self._pread_exact(offset, length)
+        finally:
+            self._set_window(0)
+
+    def read(self, key):
+        # A bounded reader owns one active window, including on Windows' seek/read fallback.
+        with self._io_lock:
+            if self._closed:
+                raise ValueError("SegmentedPackReader is closed")
+            record = self.index.checked_record(key, self.file_size)
+            raw = self._read_range(record.offset, record.stored)
+            data = self.index.decode(record, raw, decompress)
+            self.read_count += 1
+            self.bytes_read += len(data)
+            return data
+
+    def close(self):
+        with self._io_lock:
+            if not self._closed:
+                self._closed = True
+                self._set_window(0)
+                self._file.close()
+                self.index.data.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+def open_pack_reader(directory):
+    """32-bit processes verify through a bounded window rather than mapping the full pack."""
+    if sys.maxsize <= 2**31 - 1:
+        return SegmentedPackReader(directory)
+    return ResourceCache(directory)
+
+
 @dataclass(frozen=True)
 class Sizing:
     block_bytes: int
@@ -153,7 +287,7 @@ def build_verified(paths, order, temp, mode, *, plan=None):
     result = build(records.items(), 1, temp / "fast_vfs_chd.idx")
     with (temp / "keys.txt").open("x", encoding="utf-8", newline="\n") as keys:
         keys.writelines(key + "\n" for key in order)
-    with ResourceCache(temp) as cache:
+    with open_pack_reader(temp) as cache:
         for key in order:
             if sha256(cache.read(key)).digest() != hashes[key]:
                 raise ValueError("cache differs from source")

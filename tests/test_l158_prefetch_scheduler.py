@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache, stage_pack
-from kritika_client_toolkit.fast_streaming.l158_stage_prefetch_scheduler_pr94 import (
+from kritika_client_toolkit.fast_streaming.l158_stage_prefetch_scheduler import (
     AssetTier,
     PreemptiveTierQueue,
     PrefetchRequest,
@@ -57,6 +57,19 @@ def _build_dual_gate_pack(root: Path, per_asset_bytes: int = 5120):
 
 
 class TestL158PrefetchScheduler(unittest.TestCase):
+    def test_one_shot_hot_sector_items_are_not_lost_before_admission(self):
+        data = {"gate/terrain": b"ground", "gate/entrance": b"door"}
+        with StagePrefetchScheduler(
+            32, reader=data.__getitem__, locator=lambda key: (0, len(data[key])), auto_dispatch=False,
+        ) as scheduler:
+            hot_items = ((key, 1.0, "gate") for key in data)
+            admitted = scheduler.observe_tier({AssetTier.HOT: hot_items})
+            self.assertEqual(admitted, dict.fromkeys(data, True))
+            scheduler.drain()
+            ready, receipt = scheduler.consume_sector("gate", data, terrain_key="gate/terrain")
+            self.assertEqual(ready, data)
+            self.assertTrue(receipt.entry_ready)
+
     def test_dual_gate_switch_40kib_budget_reaches_100_percent_hit_rate(self):
         with ExitStack() as stack:
             root = Path(stack.enter_context(TemporaryDirectory()))
