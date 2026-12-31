@@ -18,17 +18,76 @@ PLAN_JSON="$(python3 -B "$SCRIPT_DIR/macos_host.py" \
   --game-root "$GAME_ROOT" \
   --prefix "$PREFIX" \
   --arch "$ARCH" \
-  --macos-major "$MACOS_MAJOR")"
+  --macos-major "$MACOS_MAJOR" \
+  --runner "${KRITIKA_RUNNER:-}")"
 
 if [[ "$DRY_RUN" == "1" ]]; then
   printf '%s\n' "$PLAN_JSON"
   exit 0
 fi
 
-python3 -B - "$PLAN_JSON" <<'PY'
-import json, os, subprocess, sys
+CHILD_PID=""
+SIGNAL_CODE=0
+CLEANED=0
+
+cleanup() {
+  if [[ "$CLEANED" -eq 1 ]]; then
+    return
+  fi
+  CLEANED=1
+  if [[ -n "$CHILD_PID" ]] && kill -0 "$CHILD_PID" 2>/dev/null; then
+    kill -TERM "$CHILD_PID" 2>/dev/null || true
+    wait "$CHILD_PID" 2>/dev/null || true
+  fi
+}
+
+handle_signal() {
+  SIGNAL_CODE=$((128 + $1))
+  cleanup
+  exit "$SIGNAL_CODE"
+}
+
+trap cleanup EXIT
+trap 'handle_signal 2' INT
+trap 'handle_signal 15' TERM
+trap 'handle_signal 1' HUP
+
+python3 -B - "$PLAN_JSON" "$SCRIPT_DIR" "$GAME_ROOT" "$PREFIX" <<'PY' &
+import json, os, sys
+from pathlib import Path
+
 plan = json.loads(sys.argv[1])
+script_dir = sys.argv[2]
+game_root = sys.argv[3]
+prefix = sys.argv[4]
+sys.path.insert(0, script_dir)
+import macos_host
+
 env = os.environ.copy()
 env.update(plan["env"])
-raise SystemExit(subprocess.call(plan["command"], env=env))
+grace = float(os.environ.get("KRITIKA_GRACE_TIMEOUT", "3.0"))
+try:
+    code = macos_host.run_managed_process(
+        plan["command"],
+        env,
+        game_root,
+        prefix,
+        plan.get("runner_kind", "wine"),
+        grace_timeout=grace,
+    )
+except (ValueError, OSError, RuntimeError) as exc:
+    print(f"macos: {exc}", file=sys.stderr)
+    code = 2
+raise SystemExit(code)
 PY
+CHILD_PID=$!
+
+set +e
+wait "$CHILD_PID"
+EXIT_CODE=$?
+set -e
+
+if [[ "$SIGNAL_CODE" -ne 0 ]]; then
+  exit "$SIGNAL_CODE"
+fi
+exit "$EXIT_CODE"

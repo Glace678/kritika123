@@ -8,7 +8,15 @@ import json
 import os
 import platform
 import shutil
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
+
+LOCK_FILENAME = ".kritika-launch.lock"
+MANAGED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+WINE_RUNNER_KINDS = ("wine", "wine64", "crossover", "custom")
 
 
 def detect_runner(explicit_runner: str = "") -> tuple[str, str]:
@@ -62,6 +70,143 @@ def build_launch_plan(
         "command": cmd,
         "env": env,
     }
+
+
+def _acquire_prefix_lock(prefix: Path) -> Path:
+    prefix.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_path = prefix / LOCK_FILENAME
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as exc:
+        raise RuntimeError(f"active launch lock already exists: {lock_path}") from exc
+    try:
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    finally:
+        os.close(fd)
+    return lock_path
+
+
+def _release_prefix_lock(lock_path: Path) -> None:
+    try:
+        lock_path.unlink()
+    except FileNotFoundError:
+        return
+
+
+def _signal_pgid(pgid: int, sig: int) -> bool:
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def _reap_child(proc: subprocess.Popen, timeout: float) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return
+
+
+def _terminate_process_group(proc: subprocess.Popen, pgid: int, grace_timeout: float) -> None:
+    if proc.poll() is not None and not _signal_pgid(pgid, 0):
+        return
+    _signal_pgid(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + max(0.0, float(grace_timeout))
+    while time.monotonic() < deadline:
+        _reap_child(proc, 0.05)
+        if proc.poll() is not None and not _signal_pgid(pgid, 0):
+            return
+        if proc.poll() is not None:
+            time.sleep(0.05)
+    if proc.poll() is None or _signal_pgid(pgid, 0):
+        _signal_pgid(pgid, signal.SIGKILL)
+        kill_deadline = time.monotonic() + 1.0
+        while time.monotonic() < kill_deadline:
+            _reap_child(proc, 0.05)
+            if proc.poll() is not None and not _signal_pgid(pgid, 0):
+                return
+            if proc.poll() is not None:
+                time.sleep(0.05)
+
+
+def _find_wineserver(command, env) -> str:
+    runner_idx = 2 if len(command) >= 3 and command[:2] == ["arch", "-x86_64"] else 0
+    if len(command) > runner_idx:
+        sibling = Path(command[runner_idx]).parent / "wineserver"
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return str(sibling)
+    return shutil.which("wineserver", path=(env or {}).get("PATH")) or ""
+
+
+def _cleanup_wineserver(kind: str, command, env) -> None:
+    if kind not in WINE_RUNNER_KINDS or not env or not env.get("WINEPREFIX"):
+        return
+    wineserver = _find_wineserver(command, env)
+    if not wineserver:
+        return
+    try:
+        subprocess.run(
+            [wineserver, "-k"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"macos: wineserver -k cleanup warning: {exc}", file=sys.stderr)
+
+
+def run_managed_process(command, env, cwd, prefix, kind, grace_timeout: float = 3.0) -> int:
+    lock_path = _acquire_prefix_lock(Path(prefix))
+    proc = None
+    caught_signal = None
+    previous_handlers = {}
+
+    def handle_signal(signum, _frame):
+        nonlocal caught_signal
+        if caught_signal is None:
+            caught_signal = signum
+        if proc is not None:
+            _signal_pgid(proc.pid, signal.SIGTERM)
+
+    try:
+        for sig in MANAGED_SIGNALS:
+            previous_handlers[sig] = signal.signal(sig, handle_signal)
+        if caught_signal is not None:
+            return 128 + int(caught_signal)
+        proc = subprocess.Popen(
+            command,
+            env=env,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        returncode = None
+        while caught_signal is None:
+            try:
+                returncode = proc.wait(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if caught_signal is not None:
+            return 128 + int(caught_signal)
+        if returncode < 0:
+            return 128 + (-returncode)
+        return returncode
+    finally:
+        try:
+            if proc is not None:
+                _terminate_process_group(proc, proc.pid, grace_timeout)
+            _cleanup_wineserver(kind, command, env)
+        finally:
+            for sig, handler in previous_handlers.items():
+                signal.signal(sig, handler)
+            _release_prefix_lock(lock_path)
 
 
 def main() -> int:
