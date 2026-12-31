@@ -17,9 +17,21 @@ from lxml import etree as E
 from playwright.sync_api import sync_playwright
 
 TOOLS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TOOLS))
+ROOT = TOOLS.parent
+for entry in (str(ROOT), str(TOOLS)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
 import zenith_impact_parity as impact
 from common.p18_economy_lab import GRADES
+from tools.p18_tests.test_l184_diagnostics import (
+    WitnessAssertionError,
+    assert_eq,
+    assert_ge,
+    assert_gt,
+    assert_lt,
+    assert_true,
+    emit_failure_diagnostic,
+)
 
 
 def sha(p):
@@ -77,12 +89,27 @@ def level_proof(a):
         [float(i) for i in line.split()]
         for line in (d / "curves.tsv").read_text().splitlines()
     ]
-    assert len(actual) == 61 and sum(len(x) - 1 for x in actual) == 793
+    assert_eq(len(actual), 61, check="economy.level_curve_rows")
+    assert_eq(
+        sum(len(x) - 1 for x in actual), 793, check="economy.level_curve_values"
+    )
     for lv, *vals in actual:
-        assert all(
-            struct.pack(">d", v) == struct.pack(">d", n)
-            for v, n in zip(vals, original[int(lv)], strict=True)
+        expected_vals = original[int(lv)]
+        assert_eq(
+            len(vals),
+            len(expected_vals),
+            check="economy.level_curve_columns",
+            case={"level": int(lv)},
         )
+        for col_idx, (v, n) in enumerate(zip(vals, expected_vals)):
+            assert_true(
+                struct.pack(">d", v) == struct.pack(">d", n),
+                check="economy.level_curve_f64_exact",
+                expected=n,
+                actual=v,
+                case={"level": int(lv), "col": col_idx},
+                message="IEEE-754 double bit pattern mismatch in level curve",
+            )
     caps = ((0.05, 35), (0.10, 10), (0.15, 10), (0.2, 8), (0.5, 2.5))
     err = 0.0
     seen = set()
@@ -104,10 +131,21 @@ def level_proof(a):
         err = max(
             err, max(abs(x - float(y)) for x, y in zip(ratios, fs[2:10], strict=True))
         )
-        assert fs[-1] == str(abs(lo - hi) >= 5).lower()
-    assert len(seen) == 3721 and err < 1e-12
+        assert_eq(
+            fs[-1],
+            str(abs(lo - hi) >= 5).lower(),
+            check="economy.ratio_gap_flag",
+            case={"lo": lo, "hi": hi},
+        )
+    assert_eq(len(seen), 3721, check="economy.ratio_pair_count")
+    assert_lt(err, 1e-12, check="economy.max_stat_ratio_error")
     reject = [x for x in response.splitlines() if x.startswith("rejected ")]
-    assert len(reject) == 5
+    assert_eq(
+        len(reject),
+        5,
+        check="economy.rejected_bad_inputs_count",
+        case={"rejected": reject},
+    )
     return {
         "levels": 61,
         "columns": 13,
@@ -162,7 +200,8 @@ def growth(a):
             TOOLS.parent / "Resource/Common/Script/Formula/ZenithGrowth.lua",
         ]
     )
-    assert jgrow == lgrow and len(jgrow.splitlines()) == 150
+    assert_eq(jgrow, lgrow, check="economy.growth_java_lua_parity")
+    assert_eq(len(jgrow.splitlines()), 150, check="economy.growth_row_count")
     return {
         "growth_rows": 150,
         "growth_integer_values": 300,
@@ -198,7 +237,7 @@ def sql_proof(a):
             "SELECT level,grade,step,common,equip,enhance FROM native"
         )
     }
-    assert len(known) == 4500
+    assert_eq(len(known), 4500, check="economy.sqlite_native_rows")
     same = [0, 0, 0]
     maxdiff = [0, 0, 0]
     count = 0
@@ -208,7 +247,7 @@ def sql_proof(a):
         for i, (x, y) in enumerate(zip(actual, map(int, nums), strict=True)):
             same[i] += x == y
             maxdiff[i] = max(maxdiff[i], abs(x - y))
-    assert count == 4500
+    assert_eq(count, 4500, check="economy.solo_tsv_rows")
     ledgers = {}
     xml_gold = E.parse(str(a.quests)).xpath(
         "/allm/Quests/item/CompleteReward/Gold/@value"
@@ -236,12 +275,47 @@ def sql_proof(a):
             "WHERE scenario=? ORDER BY day",
             (scenario,),
         ).fetchall()
-        assert len(rows) == 365 and all(
-            op + q + dr + v - f == cl for _, op, q, dr, v, f, _, _, cl, _ in rows
+        assert_eq(
+            len(rows), 365, check="economy.ledger_days", case={"scenario": scenario}
         )
-        assert all(left[8] == right[1] for left, right in zip(rows, rows[1:]))
-        assert sum(x[2] for x in rows) == 24 * sum(map(int, xml_gold))
-        assert all(0 <= x[9] < 3 for x in rows) and info["last"]["turnover"] > 0
+        for day, op, q, dr, v, f, _, _, cl, carry in rows:
+            assert_eq(
+                cl,
+                op + q + dr + v - f,
+                check="economy.ledger_daily_balance",
+                case={"scenario": scenario, "day": day},
+            )
+            assert_ge(
+                carry,
+                0,
+                check="economy.ledger_carry_lower",
+                case={"scenario": scenario, "day": day},
+            )
+            assert_lt(
+                carry,
+                3,
+                check="economy.ledger_carry_upper",
+                case={"scenario": scenario, "day": day},
+            )
+        for left, right in zip(rows, rows[1:]):
+            assert_eq(
+                right[1],
+                left[8],
+                check="economy.ledger_carryover_continuity",
+                case={"scenario": scenario, "day": right[0]},
+            )
+        assert_eq(
+            sum(x[2] for x in rows),
+            24 * sum(map(int, xml_gold)),
+            check="economy.ledger_quest_gold_total",
+            case={"scenario": scenario},
+        )
+        assert_gt(
+            info["last"]["turnover"],
+            0,
+            check="economy.ledger_last_turnover",
+            case={"scenario": scenario},
+        )
         ledgers[scenario] = {
             "observed_cpi": [info["cpi_low"], info["cpi_high"], info["last"]["cpi"]],
             "outside_band": info["outside_12pct_days"],
@@ -282,10 +356,11 @@ def page(a):
         graph = tab.locator("svg polyline").get_attribute("points").split()
         tab.locator("summary").click()
         n = tab.locator("tbody tr").count()
-        assert (
-            len(graph) == 365
-            and n == 365
-            and tab.locator("tbody tr").first.is_visible()
+        assert_eq(len(graph), 365, check="economy.page_chart_vertices")
+        assert_eq(n, 365, check="economy.page_expanded_rows")
+        assert_true(
+            tab.locator("tbody tr").first.is_visible(),
+            check="economy.page_first_row_visible",
         )
         tab.locator("summary").click()
         tab.screenshot(path=str(a.directory / "economy.png"))
@@ -318,15 +393,26 @@ def main():
     )
     a = p.parse_args()
     start = time.perf_counter()
-    result = {
-        "level_curve": level_proof(a),
-        "growth": growth(a),
-        "mirror": mirrored(a)
-        if a.full_impact
-        else {"ran": False, "reason": "historical 10000-row minimum"},
-        "econ": sql_proof(a),
-        "page": page(a),
-    }
+    result = {}
+    try:
+        result["level_curve"] = level_proof(a)
+        result["growth"] = growth(a)
+        result["mirror"] = (
+            mirrored(a)
+            if a.full_impact
+            else {"ran": False, "reason": "historical 10000-row minimum"}
+        )
+        result["econ"] = sql_proof(a)
+        result["page"] = page(a)
+    except WitnessAssertionError as exc:
+        result["smoke_seconds"] = time.perf_counter() - start
+        emit_failure_diagnostic(
+            exc,
+            proof_path=a.directory / "proof.json",
+            partial_proof=result,
+            check="economy_witness",
+        )
+        sys.exit(1)
     result["smoke_seconds"] = time.perf_counter() - start
     (a.directory / "proof.json").write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n"

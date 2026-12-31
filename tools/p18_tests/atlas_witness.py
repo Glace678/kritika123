@@ -20,6 +20,13 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "model_viewer_upgrade")]
 from tools.common.p18_atlas_query import open_atlas, inventory, stage, stages, sector
+from tools.p18_tests.test_l184_diagnostics import (
+    WitnessAssertionError,
+    assert_eq,
+    assert_gt,
+    assert_true,
+    emit_failure_diagnostic,
+)
 import p18_stage_atlas_view as route
 import p9_workshop
 
@@ -66,8 +73,15 @@ def db_proof(a):
         for s in allst:
             for sr in stage(db, s["id"])["sectors"]:
                 row = sector(db, sr["id"])
-                assert (
-                    row["points"] == direct[s["resource"], s["ordinal"], sr["ordinal"]]
+                assert_eq(
+                    row["points"],
+                    direct[s["resource"], s["ordinal"], sr["ordinal"]],
+                    check="atlas.sector_points_exact",
+                    case={
+                        "stage": s["resource"],
+                        "stage_ordinal": s["ordinal"],
+                        "sector_ordinal": sr["ordinal"],
+                    },
                 )
                 checked += len(row["points"])
                 closed += bool(row["closed_in_source"])
@@ -88,10 +102,21 @@ def db_proof(a):
                                 "target": d,
                                 "source_gate": gate["point"],
                             }
-        assert (
-            examples
-            and checked == summary["original_points"]
-            and len(direct) == summary["sectors"]
+        assert_true(
+            bool(examples),
+            check="atlas.sample_warp_found",
+            expected=True,
+            actual=bool(examples),
+        )
+        assert_eq(
+            checked,
+            summary["original_points"],
+            check="atlas.checked_points_count",
+        )
+        assert_eq(
+            len(direct),
+            summary["sectors"],
+            check="atlas.sector_count",
         )
         lengths = db.execute(
             "select min(json_array_length(pts)),max(json_array_length(pts)) from sector"
@@ -130,13 +155,34 @@ def summary_snapshot(path):
             queries = []
             reader.set_trace_callback(queries.append)
             second = inventory(reader)
-            assert first == second, "one open atlas read mixed different database generations"
-            assert len(queries) == 1, "summary is not one SQLite statement"
+            assert_eq(
+                second,
+                first,
+                check="atlas.snapshot_isolation",
+                message="one open atlas read mixed different database generations",
+            )
+            assert_eq(
+                len(queries),
+                1,
+                check="atlas.summary_single_query",
+                message="summary is not one SQLite statement",
+            )
         with open_atlas(path) as fresh:
             current = inventory(fresh)
-            assert current["definitions"] == 2 and current["registry_entries"] == 2
-            assert current["registry_village_refs"] == 1 and current["registry_stage_refs"] == 1
-            assert current["sectors"] == 0 and current["original_points"] is None
+            assert_eq(current["definitions"], 2, check="atlas.fresh_definitions")
+            assert_eq(
+                current["registry_entries"], 2, check="atlas.fresh_registry_entries"
+            )
+            assert_eq(
+                current["registry_village_refs"], 1, check="atlas.fresh_village_refs"
+            )
+            assert_eq(
+                current["registry_stage_refs"], 1, check="atlas.fresh_stage_refs"
+            )
+            assert_eq(current["sectors"], 0, check="atlas.fresh_sectors")
+            assert_eq(
+                current["original_points"], None, check="atlas.fresh_original_points"
+            )
     return {"frozen": first, "next": current, "summary_queries": len(queries)}
 
 
@@ -186,7 +232,12 @@ def sky(page, ss):
         int(np.any(np.abs(p.astype(int) - q.astype(int)) > 8, axis=2).sum())
         for p, q in zip(imgs, imgs[1:])
     ]
-    assert min(changed) > 0
+    assert_gt(
+        min(changed),
+        0,
+        check="atlas.sky_changed_pixels_min",
+        case={"samples": samples, "changed": changed},
+    )
     return {
         "selected_rows": samples,
         "actual_weather": [ss[i][3] for i in samples],
@@ -211,7 +262,13 @@ def browser(a, proof):
             page.on("pageerror", lambda err: errors.append(str(err)))
             board = operate(page, app.server_address[1], a, proof)
             sk = sky(page, ss)
-            assert not errors and board > 0
+            assert_eq(
+                len(errors),
+                0,
+                check="atlas.browser_page_errors",
+                case={"errors": errors},
+            )
+            assert_gt(board, 0, check="atlas.map_changed_pixels")
             version = browser.version
             browser.close()
         return {
@@ -237,26 +294,31 @@ def main():
     for k in ("atlas", "source", "almanac", "chromium", "out"):
         p.add_argument("--" + k, type=Path)
     a = p.parse_args()
-    if a.summary_snapshot is not None:
-        print(json.dumps(summary_snapshot(a.summary_snapshot), ensure_ascii=False))
-        return
-    if a.original_db_proof:
-        print(json.dumps(db_proof(a), ensure_ascii=False))
-        return
-    if not all((a.atlas, a.source, a.almanac, a.chromium, a.out)):
-        p.error("full witness requires atlas, source, almanac, chromium and out")
-    start = time.perf_counter()
-    proof = db_proof(a)
-    screen = browser(a, proof)
-    result = {
-        "original": proof,
-        "workshop": screen,
-        "atlas_bytes": a.atlas.stat().st_size,
-        "atlas_sha256": sha(a.atlas),
-        "almanac_sha256": sha(a.almanac),
-        "wall_seconds": time.perf_counter() - start,
-    }
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    try:
+        if a.summary_snapshot is not None:
+            print(json.dumps(summary_snapshot(a.summary_snapshot), ensure_ascii=False))
+            return
+        if a.original_db_proof:
+            print(json.dumps(db_proof(a), ensure_ascii=False))
+            return
+        if not all((a.atlas, a.source, a.almanac, a.chromium, a.out)):
+            p.error("full witness requires atlas, source, almanac, chromium and out")
+        start = time.perf_counter()
+        proof = db_proof(a)
+        screen = browser(a, proof)
+        result = {
+            "original": proof,
+            "workshop": screen,
+            "atlas_bytes": a.atlas.stat().st_size,
+            "atlas_sha256": sha(a.atlas),
+            "almanac_sha256": sha(a.almanac),
+            "wall_seconds": time.perf_counter() - start,
+        }
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    except WitnessAssertionError as exc:
+        proof_path = (a.out / "proof.json") if a.out else None
+        emit_failure_diagnostic(exc, proof_path=proof_path, check="atlas_witness")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
