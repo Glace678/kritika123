@@ -31,6 +31,18 @@ int pop_pending_up(Queue& q, P18Pulse* x) {
     }
     return 0;
 }
+
+void discard_stale_slots(Queue& q, uint64_t min_epoch) {
+    const uint32_t orig = q.head.load(std::memory_order_relaxed);
+    uint32_t r = orig;
+    const uint32_t t = q.tail.load(std::memory_order_acquire);
+    while (r != t && q.slot_epoch[r % 256u] < min_epoch) {
+        ++r;
+    }
+    if (r != orig) {
+        q.head.store(r, std::memory_order_release);
+    }
+}
 }  // namespace
 void* p18_queue_get_witness(void* p) {
     if (!p) {
@@ -49,13 +61,15 @@ extern "C" int p18_witness_attach_queue(void* p, void* witness) {
 }
 extern "C" int p18_pulse_push(void* p, P18Pulse x) {
     if (!p || x.action < 1 || x.action > 4 || !x.at_ns) {
-      return 0;
+        return 0;
     }
     auto& q = *static_cast<Queue*>(p);
-    if (void* w = q.witness.load(std::memory_order_acquire)) {
+    if (void* witness = q.witness.load(std::memory_order_acquire)) {
         const uint32_t slot = (x.action <= 2u) ? 0u : 1u;
         const uint8_t is_press = ((x.action & 1u) != 0u) ? 1u : 0u;
-        p18_witness_record_action(w, slot, is_press, x.at_ns);
+        p18_witness_record_action(witness, slot, is_press, x.at_ns);
+    }
+    const uint64_t push_epoch = q.focus_epoch.load(std::memory_order_acquire);
     const uint64_t bit = (x.action <= 2u) ? (uint64_t{1} << 0) : (uint64_t{1} << 1);
     const bool is_up = (x.action == 2u || x.action == 4u);
     if (is_up) {
@@ -64,35 +78,49 @@ extern "C" int p18_pulse_push(void* p, P18Pulse x) {
         q.pending_up_mask.fetch_and(~bit, std::memory_order_release);
         q.active_mask.fetch_or(bit, std::memory_order_release);
     }
-    auto w = q.tail.load(std::memory_order_relaxed);
-    if (w - q.head.load(std::memory_order_acquire) >= 256) {
-        q.drops.fetch_add(1, std::memory_order_relaxed);
-        if (is_up) {
+    const uint32_t w = q.tail.load(std::memory_order_relaxed);
+    if (w - q.head.load(std::memory_order_acquire) >= 256u) {
+        q.drops.fetch_add(1u, std::memory_order_relaxed);
+        if (is_up && q.focus_epoch.load(std::memory_order_acquire) == push_epoch) {
             q.pending_up_at_ns.store(x.at_ns, std::memory_order_release);
             q.pending_up_mask.fetch_or(bit, std::memory_order_release);
         }
         return 0;
     }
-    q.data[w % 256u] = x;
-    q.tail.store(w + 1, std::memory_order_release);
+    const uint32_t idx = w % 256u;
+    q.data[idx] = x;
+    q.slot_epoch[idx] = push_epoch;
+    q.tail.store(w + 1u, std::memory_order_release);
     return 1;
 }
 extern "C" int p18_pulse_pop(void* p, P18Pulse* x) {
     if (!p || !x) {
-      return 0;
+        return 0;
     }
     auto& q = *static_cast<Queue*>(p);
     if (q.pending_reset.exchange(0u, std::memory_order_acq_rel) != 0u) {
-        const uint64_t at_ns = q.reset_at_ns.load(std::memory_order_acquire);
         const uint64_t epoch = q.focus_epoch.load(std::memory_order_acquire);
+        const uint64_t at_ns = q.reset_at_ns.load(std::memory_order_acquire);
+        discard_stale_slots(q, epoch);
         *x = P18Pulse{at_ns, static_cast<uint32_t>(epoch), P18_ACTION_FOCUS_RESET};
         return 1;
     }
-    auto r = q.head.load(std::memory_order_relaxed);
-    if (r != q.tail.load(std::memory_order_acquire)) {
-        *x = q.data[r % 256u];
-        q.head.store(r + 1, std::memory_order_release);
+    const uint64_t current_epoch = q.focus_epoch.load(std::memory_order_acquire);
+    const uint32_t orig = q.head.load(std::memory_order_relaxed);
+    uint32_t r = orig;
+    const uint32_t t = q.tail.load(std::memory_order_acquire);
+    while (r != t) {
+        const uint32_t idx = r % 256u;
+        if (q.slot_epoch[idx] < current_epoch) {
+            ++r;
+            continue;
+        }
+        *x = q.data[idx];
+        q.head.store(r + 1u, std::memory_order_release);
         return 1;
+    }
+    if (r != orig) {
+        q.head.store(r, std::memory_order_release);
     }
     return pop_pending_up(q, x);
 }

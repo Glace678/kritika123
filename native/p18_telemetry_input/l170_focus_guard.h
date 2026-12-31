@@ -16,6 +16,7 @@ struct Queue {
     alignas(64) std::atomic<uint32_t> head{};
     alignas(64) std::atomic<uint32_t> tail{};
     std::array<P18Pulse, 256> data{};
+    std::array<uint64_t, 256> slot_epoch{};
     std::atomic<uint64_t> drops{};
     std::atomic<void*> witness{nullptr};
 
