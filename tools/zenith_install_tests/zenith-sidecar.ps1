@@ -10,16 +10,29 @@ param(
     [string]$Package,
     [string]$ApprovedSha256,
     [switch]$SyntheticOnly,
+    [switch]$RetainReleases,
     [ValidateSet("none","install","rollback")][string]$FixturePause = "none"
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 function FileSha([string]$Path) {
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
 }
 function NoLink($Item) {
-    if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $Item.LinkType) {
+    $hasLinkType = $null -ne $Item.PSObject.Properties['LinkType'] -and [bool]$Item.LinkType
+    if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $hasLinkType) {
         throw 'Links and reparse nodes are not accepted.'
     }
     return $Item
@@ -110,16 +123,64 @@ function CopyNew([string]$Source, [string]$Target) {
         } finally { $output.Dispose() }
     } finally { $inputStream.Dispose() }
 }
+function RemoveFile([string]$Path) {
+    if (![IO.File]::Exists($Path)) { return }
+    $item = NoLink (Get-Item -LiteralPath $Path -Force)
+    if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        [IO.File]::SetAttributes($Path, [IO.FileAttributes]::Normal)
+    }
+    [IO.File]::Delete($Path)
+}
+function ClearReadOnly([string]$Dir) {
+    $rootItem = NoLink (Get-Item -LiteralPath $Dir -Force)
+    if ($rootItem.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        $rootItem.Attributes = [IO.FileAttributes]::Directory
+    }
+    foreach ($entry in Get-ChildItem -LiteralPath $Dir -Force) {
+        $null = NoLink $entry
+        if ($entry.PSIsContainer) {
+            ClearReadOnly $entry.FullName
+        } elseif ($entry.Attributes -band [IO.FileAttributes]::ReadOnly) {
+            [IO.File]::SetAttributes($entry.FullName, [IO.FileAttributes]::Normal)
+        }
+    }
+}
+function RemoveDir([string]$Path) {
+    if (![IO.Directory]::Exists($Path)) { return }
+    ClearReadOnly $Path
+    [IO.Directory]::Delete($Path, $true)
+}
+function SweepResiduals([string]$At) {
+    foreach ($entry in Get-ChildItem -LiteralPath $At -Force) {
+        if ($entry.Name -cnotmatch '^(?:stage|commit|old)-') { continue }
+        $null = NoLink $entry
+        if ($entry.PSIsContainer) { RemoveDir $entry.FullName } else { RemoveFile $entry.FullName }
+    }
+}
+function ReclaimReleases([string]$At, [string]$KeepDigest) {
+    $keepName = if ($KeepDigest -ne '-') { 'release-' + $KeepDigest } else { '' }
+    foreach ($entry in Get-ChildItem -LiteralPath $At -Force) {
+        if (!$entry.PSIsContainer -or $entry.Name -cnotmatch '^release-[0-9a-f]{64}$') { continue }
+        if ($keepName -and $entry.Name -ceq $keepName) { continue }
+        RemoveDir $entry.FullName
+    }
+}
 function SetActive([string]$At, [string]$Selection) {
     $pointer = Child $At 'active.ref'
     $pending = Child $At ('commit-' + [Guid]::NewGuid().ToString('N'))
-    WriteNew $pending $Selection
-    if ([IO.File]::Exists($pointer)) {
-        $spare = Child $At ('old-' + [Guid]::NewGuid().ToString('N'))
-        [IO.File]::Replace($pending, $pointer, $spare)
-        # Once committed, keep the former state as evidence, even if the caller stops.
-    } else {
-        [IO.File]::Move($pending, $pointer)
+    $spare = $null
+    try {
+        WriteNew $pending $Selection
+        if ([IO.File]::Exists($pointer)) {
+            $spare = Child $At ('old-' + [Guid]::NewGuid().ToString('N'))
+            [IO.File]::Replace($pending, $pointer, $spare)
+            RemoveFile $spare
+        } else {
+            [IO.File]::Move($pending, $pointer)
+        }
+    } finally {
+        RemoveFile $pending
+        if ($null -ne $spare) { RemoveFile $spare }
     }
 }
 
@@ -138,8 +199,66 @@ function CheckRelease([string]$At, [string]$Digest) {
 function PauseFixture([string]$Point) {
     if ($FixturePause -eq $Point) {
         Write-Output 'FIXTURE_READY_BEFORE_COMMIT'
+        [Console]::Out.Flush()
         Start-Sleep -Seconds 20
     }
+}
+function InvokeRollback([string]$RootPath, [string]$Current, [string]$Previous) {
+    if ($Current -eq '-') {
+        if (!$RetainReleases) {
+            RemoveFile (Child $RootPath 'active.ref')
+            ReclaimReleases $RootPath '-'
+        }
+        Write-Output 'Synthetic selection already empty; rollback is idempotent.'
+        return
+    }
+    CheckRelease $RootPath $Previous
+    PauseFixture 'rollback'
+    if ($RetainReleases) {
+        SetActive $RootPath ($Previous + '|-')
+        Write-Output 'Synthetic previous selection restored; immutable releases retained.'
+        return
+    }
+    if ($Previous -eq '-') {
+        RemoveFile (Child $RootPath 'active.ref')
+    } else {
+        SetActive $RootPath ($Previous + '|-')
+    }
+    ReclaimReleases $RootPath $Previous
+    Write-Output 'Synthetic previous selection restored; unreferenced releases reclaimed.'
+}
+function InvokeInstall([string]$RootPath, [string]$FixtureParent, [string]$Current) {
+    if ($ApprovedSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Explicit approved digest required.' }
+    if ($Current -ceq $ApprovedSha256) {
+        CheckRelease $RootPath $ApprovedSha256
+        Write-Output 'Synthetic version already active; install is idempotent.'
+        return
+    }
+    $sourcePath = ExistingRoot $Package
+    if ([IO.Path]::GetDirectoryName($sourcePath) -cne $FixtureParent -or $sourcePath -eq $RootPath) {
+        throw 'Only a separate direct fixture package directory is accepted.'
+    }
+    $files = CheckTree $sourcePath $ApprovedSha256
+    $version = Child $RootPath ('release-' + $ApprovedSha256)
+    if (Test-Path -LiteralPath $version) {
+        # Resume after a cut between same-parent staging and pointer commit; never overwrite.
+        CheckRelease $RootPath $ApprovedSha256
+    } else {
+        $stage = Child $RootPath ('stage-' + [Guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $stage
+        try {
+            foreach ($entry in ($files.Keys | Sort-Object)) {
+                CopyNew (Child $sourcePath $entry) (Child $stage $entry)
+            }
+            $null = CheckTree $stage $ApprovedSha256
+            [IO.Directory]::Move($stage, $version)
+        } finally {
+            RemoveDir $stage
+        }
+    }
+    PauseFixture 'install'
+    SetActive $RootPath ($ApprovedSha256 + '|' + $Current)
+    Write-Output 'Synthetic immutable generation verified and selected.'
 }
 
 if (!$SyntheticOnly) {
@@ -154,41 +273,20 @@ if ($rootPath -cne (Join-Path $fixtureParent 'deploy')) {
 $marker = Child $rootPath 'zenith-synthetic-root'
 if ([IO.File]::ReadAllText($marker) -cne $FixtureToken) { throw 'Synthetic root authorization mismatch.' }
 $lockPath = Child $rootPath 'sidecar.lock'
-$lock = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 try {
+    $lock = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch [IO.IOException] {
+    throw ('Exclusive sidecar lock is being used by another process: ' + $_.Exception.Message)
+}
+try {
+    SweepResiduals $rootPath
     $current, $previous = ReadSelection $rootPath
     CheckRelease $rootPath $current
     if ($Action -eq 'Rollback') {
-        if ($current -eq '-') { throw 'No version to roll back.' }
-        CheckRelease $rootPath $previous
-        PauseFixture 'rollback'
-        SetActive $rootPath ($previous + '|-')
-        Write-Output 'Synthetic previous selection restored; immutable releases retained.'
+        InvokeRollback $rootPath $current $previous
         return
     }
-    if ($ApprovedSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Explicit approved digest required.' }
-    if ($current -ceq $ApprovedSha256) { throw 'Version already active.' }
-    $sourcePath = ExistingRoot $Package
-    if ([IO.Path]::GetDirectoryName($sourcePath) -cne $fixtureParent -or $sourcePath -eq $rootPath) {
-        throw 'Only a separate direct fixture package directory is accepted.'
-    }
-    $files = CheckTree $sourcePath $ApprovedSha256
-    $version = Child $rootPath ('release-' + $ApprovedSha256)
-    if (Test-Path -LiteralPath $version) {
-        # Resume after a cut between same-parent staging and pointer commit; never overwrite.
-        CheckRelease $rootPath $ApprovedSha256
-    } else {
-        $stage = Child $rootPath ('stage-' + [Guid]::NewGuid().ToString('N'))
-        $null = New-Item -ItemType Directory -Path $stage
-        foreach ($entry in ($files.Keys | Sort-Object)) {
-            CopyNew (Child $sourcePath $entry) (Child $stage $entry)
-        }
-        $null = CheckTree $stage $ApprovedSha256
-        [IO.Directory]::Move($stage, $version)
-    }
-    PauseFixture 'install'
-    SetActive $rootPath ($ApprovedSha256 + '|' + $current)
-    Write-Output 'Synthetic immutable generation verified and selected.'
+    InvokeInstall $rootPath $fixtureParent $current
 } finally {
     $lock.Dispose()
 }
