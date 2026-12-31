@@ -45,19 +45,69 @@ export function writePrefs(x) {
     throw error;
   }
 }
-export function warningInk(base, prefs) {
-  if (prefs.mode === "standard" || prefs.strength === 0) {
+const hex6 = /^#[0-9a-fA-F]{6}$/;
+const hex3 = /^#[0-9a-fA-F]{3}$/;
+const fallbackWarningHex = "#ff6b6b";
+const warningTargets = {
+  protan: [247, 197, 60],
+  deutan: [247, 197, 60],
+  tritan: [242, 194, 161],
+};
+function normalizeWarningBase(base) {
+  if (typeof base !== "string") {
+    return fallbackWarningHex;
+  }
+  if (hex6.test(base)) {
     return base;
   }
+  if (hex3.test(base)) {
+    return (
+      "#" +
+      base[1] +
+      base[1] +
+      base[2] +
+      base[2] +
+      base[3] +
+      base[3]
+    );
+  }
+  return fallbackWarningHex;
+}
+function isPlainObject(value) {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+export function warningInk(base, prefs) {
+  const safeBase = normalizeWarningBase(base);
+  if (
+    !isPlainObject(prefs) ||
+    !Object.hasOwn(prefs, "mode") ||
+    !valid.has(prefs.mode) ||
+    prefs.mode === "standard"
+  ) {
+    return safeBase;
+  }
+  if (
+    !Object.hasOwn(prefs, "strength") ||
+    !percent(prefs.strength) ||
+    prefs.strength === 0
+  ) {
+    return safeBase;
+  }
   // Byte colours match full-strength static palettes; warning edge remains explicit, with/without storage.
-  const target = prefs.mode === "tritan" ? [242, 194, 161] : [247, 197, 60];
+  const target = warningTargets[prefs.mode];
   const start = [0, 1, 2].map((k) =>
-    parseInt(base.slice(1 + 2 * k, 3 + 2 * k), 16),
+    parseInt(safeBase.slice(1 + 2 * k, 3 + 2 * k), 16),
   );
   const p = prefs.strength / 100;
   return (
     "rgb(" +
-    start.map((v, i) => Math.round(v + (target[i] - v) * p)).join(",") +
+    start
+      .map((v, i) => Math.min(255, Math.max(0, Math.round(v + (target[i] - v) * p))))
+      .join(",") +
     ")"
   );
 }
