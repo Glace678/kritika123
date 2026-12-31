@@ -13,8 +13,14 @@ sampler2D WaterSampler1 : register(s0) = sampler_state {
 sampler2D WaterSampler2 : register(s1) = sampler_state {
     Texture=<water_tex2>; AddressU=Wrap; AddressV=Wrap; MinFilter=Linear; MagFilter=Linear; MipFilter=Linear;
 };
-struct WaterVarying {
+struct WaterVSOut {
     float4 clip : POSITION;
+    float4 tint : COLOR0;
+    float4 uv : TEXCOORD0;
+    float4 viewDepth : TEXCOORD1;
+    float3 surface : TEXCOORD2;
+};
+struct WaterPSIn {
     float4 tint : COLOR0;
     float4 uv : TEXCOORD0;
     float4 viewDepth : TEXCOORD1;
@@ -25,8 +31,8 @@ float3 gerstner(float2 xz,float2 dir,float k,float amp,float phase) {
     float theta=dot(xz,dir)*k + phase;
     return float3(dir.x*.42*cos(theta), sin(theta), dir.y*.42*cos(theta))*amp;
 }
-WaterVarying VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD0,float2 b:TEXCOORD1) {
-    WaterVarying o;
+WaterVSOut VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD0,float2 b:TEXCOORD1) {
+    WaterVSOut o = (WaterVSOut)0;
     o.uv=float4(flow(a,textureTransform1), flow(b,textureTransform2));
     float phase = 6.2831853 * (textureTransform1[2].x*5 + textureTransform2[2].y*3);
     float2 base = p.xz;
@@ -39,13 +45,13 @@ WaterVarying VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD
     o.viewDepth=float4(-v,v.z);
     return o;
 }
-float4 PixelNormal(WaterVarying i) : COLOR0 {
+float4 PixelNormal(WaterPSIn i) : COLOR0 {
     float4 a=tex2D(WaterSampler1,i.uv.xy);
     float4 b=tex2D(WaterSampler2,i.uv.zw);
     float3 base=a.rgb*b.rgb*i.tint.rgb;
     float depth=saturate(a.a*b.a*i.tint.a);
     float2 radial=frac(i.surface.xy*.12)-.5;
-    float r=max(.0001,length(radial));
+    float r=sqrt(max(dot(radial,radial),1e-8));
     float ring=sin(72*r-i.surface.z*3)*saturate(1-2*r);
     float2 slope=(a.rg+b.gr-1)*.44+radial/r*(.09*ring);
     // World-space derivatives of both Gerstner waves. The original animated matrices provide time.
@@ -53,11 +59,16 @@ float4 PixelNormal(WaterVarying i) : COLOR0 {
     float2 k1=float2(-.6,.8)*1.52;
     slope-=k0*(.037*cos(dot(i.surface.xy,k0)+i.surface.z));
     slope-=k1*(.014*cos(dot(i.surface.xy,k1)+2*i.surface.z));
-    float3 normal=normalize(mul(float3(slope.x,1,slope.y),(float3x3)WorldView));
-    float3 eye=normalize(i.viewDepth.xyz);
+    float3 rawNormal=mul(float3(slope.x,1,slope.y),(float3x3)WorldView);
+    float3 normal=rawNormal*rsqrt(max(dot(rawNormal,rawNormal),1e-6));
+    float3 eye=i.viewDepth.xyz*rsqrt(max(dot(i.viewDepth.xyz,i.viewDepth.xyz),1e-6));
     float facing=saturate(abs(dot(normal,eye)));
-    float fresnel=.035+.9*pow(1-facing,5);
-    float glint=pow(saturate(dot(normal,normalize(eye+float3(.36,.78,.51)))),42);
+    float f=1.0-facing;
+    float f2=f*f;
+    float fresnel=.035+.9*(f2*f2*f);
+    float3 halfSum=eye+float3(.36,.78,.51);
+    float3 halfVec=halfSum*rsqrt(max(dot(halfSum,halfSum),1e-6));
+    float glint=pow(max(saturate(dot(normal,halfVec)),1e-4),42);
     float shore=(1-smoothstep(.05,.62,depth))*smoothstep(.03,.22,depth);
     float foam=shore*smoothstep(.38,.68,a.g+b.b*.31+ring*.07);
     float2 uv=i.uv.xy+(.031*slope);
@@ -65,7 +76,7 @@ float4 PixelNormal(WaterVarying i) : COLOR0 {
     float fleck=1.0-abs(2.0*fine-1.0);
     float caustic=fleck*fleck*fleck*(1-fresnel)*depth;
     float3 lit=lerp(base+float3(.051,.137,.16)*caustic,float3(.23,.55,.71),fresnel*.75)+glint*.52+foam*.33;
-    float alpha=saturate(sqrt(depth)+foam*.17);
+    float alpha=saturate(sqrt(max(depth,1e-6))+foam*.17);
     float4 fog=GetFogColorOnly(lit,i.viewDepth.w,1);
     return float4(fog.rgb, fog.a*alpha);
 }
