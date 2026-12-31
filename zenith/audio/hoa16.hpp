@@ -5,6 +5,7 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include "l167_rt_guards.hpp"
 
 namespace zenith::audio {
 class Hoa16 {
@@ -46,9 +47,11 @@ public:
 
   void encode(const float *stereo, float *output, unsigned frames) const {
     for (unsigned i = 0; i < frames; ++i) {
-      const double sample = .5 * (double(stereo[2 * i]) + stereo[2 * i + 1]);
+      const double left = stereo[2 * i];
+      const double right = stereo[2 * i + 1];
+      const double sample = (std::isfinite(left) && std::isfinite(right)) ? .5 * (left + right) : 0.;
       for (unsigned channel = 0; channel < weights.size(); ++channel) {
-        output[16 * i + channel] = static_cast<float>(sample * weights[channel]);
+        output[16 * i + channel] = sanitize_clamp(sample * weights[channel]);
       }
     }
   }

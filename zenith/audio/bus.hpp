@@ -5,9 +5,12 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
+#include "l167_rt_guards.hpp"
 #include "music.hpp"
 #include "modal.hpp"
 
@@ -53,14 +56,18 @@ public:
 };
 
 inline float limit(double sample) noexcept {
+    if (!std::isfinite(sample)) {
+        return 0.0f;
+    }
     // BS.1770-4 附件二四相插值：最大行绝对值和 16571/8192；上界 0.43 留出相间峰值余量。
     const double amplitude = std::abs(sample);
     if (amplitude <= 0.30) {
-        return static_cast<float>(sample);
+        return std::clamp(static_cast<float>(sample), -1.0f, 1.0f);
     }
     const double excess = amplitude - 0.30;
     const double eased = 0.30 + (0.13 * excess) / (0.13 + excess);
-    return static_cast<float>(std::copysign(eased, sample));
+    const float shaped = static_cast<float>(std::copysign(eased, sample));
+    return std::isfinite(shaped) ? std::clamp(shaped, -1.0f, 1.0f) : 0.0f;
 }
 
 inline constexpr unsigned voice_slots = 8;
@@ -102,6 +109,7 @@ class Mixer {
     std::unique_ptr<EchoSpace> echoes;
     Music music;
     std::array<Voice, slots> voices{};
+    std::array<DcBlocker, 2> dc_block{};
     unsigned active{};
     unsigned rejected{};
     unsigned invalid{};
@@ -242,13 +250,13 @@ public:
                 ++invalid;
             }
             if (mode == Mode::pass) {
-                out[pos * 2] = static_cast<float>(left);
-                out[pos * 2 + 1] = static_cast<float>(right);
+                out[pos * 2] = static_cast<float>(std::clamp(left, -1.0, 1.0));
+                out[pos * 2 + 1] = static_cast<float>(std::clamp(right, -1.0, 1.0));
                 continue;
             }
             Stereo result = render(left, right);
-            out[pos * 2] = limit(result.left);
-            out[pos * 2 + 1] = limit(result.right);
+            out[pos * 2] = limit(dc_block[0].process(result.left));
+            out[pos * 2 + 1] = limit(dc_block[1].process(result.right));
         }
         compact();
     }
