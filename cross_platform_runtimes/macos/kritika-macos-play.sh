@@ -14,21 +14,29 @@ MACOS_VER="$(sw_vers -productVersion 2>/dev/null || echo '15.0')"
 MACOS_MAJOR="${MACOS_VER%%.*}"
 ARCH="$(uname -m 2>/dev/null || echo 'arm64')"
 
-PLAN_JSON="$(python3 -B "$SCRIPT_DIR/macos_host.py" \
-  --game-root "$GAME_ROOT" \
-  --prefix "$PREFIX" \
-  --arch "$ARCH" \
-  --macos-major "$MACOS_MAJOR")"
+RUNNER="${KRITIKA_RUNNER:-}"
+
+PLAN_CMD=(
+  python3 -B "$SCRIPT_DIR/macos_host.py"
+  --game-root "$GAME_ROOT"
+  --prefix "$PREFIX"
+  --arch "$ARCH"
+  --macos-major "$MACOS_MAJOR"
+)
+if [[ -n "$RUNNER" ]]; then
+  PLAN_CMD+=(--runner "$RUNNER")
+fi
+
+PLAN_JSON="$("${PLAN_CMD[@]}")"
 
 if [[ "$DRY_RUN" == "1" ]]; then
   printf '%s\n' "$PLAN_JSON"
   exit 0
 fi
 
-python3 -B - "$PLAN_JSON" <<'PY'
-import json, os, subprocess, sys
-plan = json.loads(sys.argv[1])
-env = os.environ.copy()
-env.update(plan["env"])
-raise SystemExit(subprocess.call(plan["command"], env=env))
+python3 -B - "$SCRIPT_DIR" "$PLAN_JSON" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import macos_host
+raise SystemExit(macos_host.execute_launch_plan(json.loads(sys.argv[2])))
 PY
