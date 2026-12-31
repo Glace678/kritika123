@@ -1,16 +1,246 @@
-// 【模块职责】呈现工坊同一真实音频、几何报告和后端计算的触觉时间轴。
-// 【上下游】只取本机已选静态场景；普通音频控件与可选手柄标准双马达出口。
-// 【不变量】零强度、停止、切换失焦都复位，不声称系统调度等于物理反馈。
-// 【修改指南】不要扩为系统 HID 或读取设备标识；没有手柄时仍提供可看的粗频谱。
+// 【模块职责】呈现工坊同一真实音频、几何报告、触觉时间轴与 -0.1 dBFS 前端主总线硬限幅防护。
+// 【上下游】只取本机已选静态场景；音频经 WebAudio 主总线安全限幅后输出，手柄保持可选标准双马达出口。
+// 【不变量】输出峰值严格 <= -0.1 dBFS 且零非有限样本；零强度、停止、切换失焦都复位。
+// 【修改指南】保持单文件自包含与严格 CSP 兼容；验证运行 node --test tests/test_l179_master_limiter.mjs。
+const MASTER_CEILING_DBFS = -0.1;
+const MASTER_CEILING_LINEAR = Math.fround(0.988553);
+const MIN_ACOUSTIC_DISTANCE_M = 0.25;
+const MAX_ACOUSTIC_DISTANCE_M = 90.0;
+const MAX_CONCURRENT_VOICES = 64;
+const SUBNORMAL_FLOOR = 1e-24;
+const HARD_LIMITER_CURVE_SAMPLES = 4097;
+
+function sanitizeSample(x) {
+  if (!Number.isFinite(x) || Math.abs(x) < SUBNORMAL_FLOOR) {
+    return 0;
+  }
+  return x;
+}
+
+function clampAcousticDistance(distanceMeters) {
+  if (!Number.isFinite(distanceMeters) || distanceMeters < MIN_ACOUSTIC_DISTANCE_M) {
+    return MIN_ACOUSTIC_DISTANCE_M;
+  }
+  return Math.min(MAX_ACOUSTIC_DISTANCE_M, distanceMeters);
+}
+
+function computeNearFieldGain(distanceMeters, refDistance = 1.0, maxGain = 4.0) {
+  const safeDistance = clampAcousticDistance(distanceMeters);
+  const safeRef = Number.isFinite(refDistance) && refDistance > 0 ? refDistance : 1.0;
+  const safeMax = Number.isFinite(maxGain) && maxGain > 0 ? maxGain : 4.0;
+  const raw = safeRef / safeDistance;
+  return Math.min(safeMax, Math.max(0, raw));
+}
+
+function computeVoiceBudgetGain(activeVoices) {
+  if (!Number.isFinite(activeVoices) || activeVoices < 1) {
+    return 1.0;
+  }
+  const clamped = Math.min(MAX_CONCURRENT_VOICES, Math.floor(activeVoices));
+  return 1.0 / Math.sqrt(Math.max(1, clamped));
+}
+
+function resolveSafeCeiling(ceiling) {
+  if (!Number.isFinite(ceiling) || ceiling <= 0) {
+    return MASTER_CEILING_LINEAR;
+  }
+  return Math.fround(Math.min(MASTER_CEILING_LINEAR, ceiling));
+}
+
+function createHardLimiterCurve(
+  samples = HARD_LIMITER_CURVE_SAMPLES,
+  ceiling = MASTER_CEILING_LINEAR,
+) {
+  let count = HARD_LIMITER_CURVE_SAMPLES;
+  if (Number.isFinite(samples) && samples >= 3) {
+    const rounded = Math.floor(samples);
+    count = rounded % 2 === 0 ? rounded + 1 : rounded;
+  }
+  const safeCeiling = resolveSafeCeiling(ceiling);
+  const curve = new Float32Array(count);
+  const denom = count - 1;
+  for (let i = 0; i < count; i++) {
+    const x = (i * 2) / denom - 1;
+    const clamped = Math.max(-safeCeiling, Math.min(safeCeiling, x));
+    curve[i] = sanitizeSample(clamped);
+  }
+  return curve;
+}
+
+function applyMasterLimiterSample(sample, ceiling = MASTER_CEILING_LINEAR) {
+  const clean = sanitizeSample(sample);
+  const safeCeiling = resolveSafeCeiling(ceiling);
+  return Math.max(-safeCeiling, Math.min(safeCeiling, clean));
+}
+
+function setAudioParam(param, value, now) {
+  if (!param || !Number.isFinite(value)) {
+    return;
+  }
+  param.value = value;
+  if (typeof param.setValueAtTime === "function" && Number.isFinite(now)) {
+    param.setValueAtTime(value, now);
+  }
+}
+
+function configureCompressor(compressor, now) {
+  setAudioParam(compressor.threshold, -6, now);
+  setAudioParam(compressor.knee, 6, now);
+  setAudioParam(compressor.ratio, 20, now);
+  setAudioParam(compressor.attack, 0.001, now);
+  setAudioParam(compressor.release, 0.08, now);
+}
+
+function disconnectNode(node) {
+  if (node && typeof node.disconnect === "function") {
+    node.disconnect();
+  }
+}
+
+function buildLimiterNodes(audioCtx, ceiling, now) {
+  const mixBus = audioCtx.createGain();
+  const voiceBudgetGain = audioCtx.createGain();
+  const compressor = audioCtx.createDynamicsCompressor();
+  const hardLimiter = audioCtx.createWaveShaper();
+  setAudioParam(mixBus.gain, 1.0, now);
+  configureCompressor(compressor, now);
+  hardLimiter.curve = createHardLimiterCurve(HARD_LIMITER_CURVE_SAMPLES, ceiling);
+  hardLimiter.oversample = "none";
+  mixBus.connect(voiceBudgetGain);
+  voiceBudgetGain.connect(compressor);
+  compressor.connect(hardLimiter);
+  hardLimiter.connect(audioCtx.destination);
+  return { mixBus, voiceBudgetGain, compressor, hardLimiter };
+}
+
+function disposeLimiterBus(bus, attachedSources) {
+  for (const src of attachedSources) {
+    disconnectNode(src);
+  }
+  attachedSources.length = 0;
+  disconnectNode(bus.mixBus);
+  disconnectNode(bus.voiceBudgetGain);
+  disconnectNode(bus.compressor);
+  disconnectNode(bus.hardLimiter);
+  bus.mixBus = null;
+  bus.voiceBudgetGain = null;
+  bus.compressor = null;
+  bus.hardLimiter = null;
+}
+
+function attachUniqueMediaElement(audioCtx, mixBus, mediaSources, attachedSources, mediaEl) {
+  const existing = mediaSources.get(mediaEl);
+  if (existing) {
+    return existing;
+  }
+  const source = audioCtx.createMediaElementSource(mediaEl);
+  source.connect(mixBus);
+  mediaSources.set(mediaEl, source);
+  attachedSources.push(source);
+  return source;
+}
+
+function createMasterLimiterBus(audioCtx, options = {}) {
+  if (!audioCtx || typeof audioCtx.createGain !== "function") {
+    throw new TypeError("createMasterLimiterBus requires a valid AudioContext");
+  }
+  const now = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+  const nodes = buildLimiterNodes(audioCtx, resolveSafeCeiling(options.ceiling), now);
+  let activeVoices = Number.isFinite(options.activeVoices) ? options.activeVoices : 1;
+  let distance = clampAcousticDistance(options.distance === undefined ? 1.0 : options.distance);
+  let disposed = false;
+  const mediaSources = new WeakMap();
+  const attachedSources = [];
+
+  function applyBudgetGain() {
+    if (disposed) return 0;
+    const gain = computeVoiceBudgetGain(activeVoices) * computeNearFieldGain(distance);
+    const t = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+    setAudioParam(nodes.voiceBudgetGain.gain, gain, t);
+    return gain;
+  }
+
+  applyBudgetGain();
+  const bus = {
+    context: audioCtx,
+    ...nodes,
+    attachMediaElement(mediaEl) {
+      if (!mediaEl || disposed) return null;
+      return attachUniqueMediaElement(audioCtx, nodes.mixBus, mediaSources, attachedSources, mediaEl);
+    },
+    setActiveVoices(count) {
+      activeVoices = count;
+      return applyBudgetGain();
+    },
+    setDistance(distanceMeters) {
+      distance = clampAcousticDistance(distanceMeters);
+      return applyBudgetGain();
+    },
+    resume() {
+      if (!disposed && audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+        return Promise.resolve(audioCtx.resume());
+      }
+      return Promise.resolve();
+    },
+    dispose() {
+      if (!disposed) {
+        disposed = true;
+        disposeLimiterBus(bus, attachedSources);
+      }
+    },
+  };
+  return bus;
+}
+
 const el = (k) => document.getElementById(k);
-const audio = el("audio"),
-  plot = el("plot"),
-  select = el("scene");
-let record = null,
-  version = 0,
-  last = -1,
-  raf = 0,
-  activeActuator = null;
+let audio = null, plot = null, select = null, masterBus = null, masterAudioCtx = null;
+let currentDistanceM = 1.0, record = null, version = 0, last = -1, raf = 0, activeActuator = null;
+
+function clampAudioVolume(mediaEl) {
+  if (!mediaEl || !Number.isFinite(mediaEl.volume)) {
+    return;
+  }
+  if (mediaEl.volume > MASTER_CEILING_LINEAR) {
+    mediaEl.volume = MASTER_CEILING_LINEAR;
+  }
+}
+
+function ensureMasterBus() {
+  if (masterBus) {
+    masterBus.resume().catch((err) => {
+      console.warn?.("AudioContext resume failed:", err);
+    });
+    return masterBus;
+  }
+  const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AudioCtx || !audio) {
+    clampAudioVolume(audio);
+    return null;
+  }
+  try {
+    masterAudioCtx = new AudioCtx();
+    masterBus = createMasterLimiterBus(masterAudioCtx, {
+      activeVoices: 1,
+      distance: currentDistanceM,
+    });
+    masterBus.attachMediaElement(audio);
+    masterBus.resume().catch((err) => {
+      console.warn?.("AudioContext resume failed:", err);
+    });
+    return masterBus;
+  } catch (err) {
+    console.warn?.("Falling back to native audio element:", err);
+    clampAudioVolume(audio);
+    return null;
+  }
+}
+
+function formatMeters(value) {
+  if (Number.isFinite(value) && value > 0) {
+    return value.toFixed(2) + " 米";
+  }
+  return "无";
+}
 
 function resetMotor() {
   if (activeActuator?.reset) {
@@ -120,17 +350,22 @@ async function choose() {
     }
     record = r;
     const g = r.geometry;
+    const safeDistance = clampAcousticDistance(g.distance);
+    currentDistanceM = safeDistance;
+    if (masterBus) {
+      masterBus.setDistance(safeDistance);
+    }
     el("geometry").textContent =
       "阻挡 " +
       g.blocked +
       "/" +
       g.rays +
       " 条探测线 · 直达 " +
-      g.distance.toFixed(2) +
+      safeDistance.toFixed(2) +
       " 米 · 绕行 " +
-      (g.detour ? g.detour.toFixed(2) + " 米" : "无") +
+      formatMeters(g.detour) +
       " · 早反射 " +
-      (g.echo_path ? g.echo_path.toFixed(2) + " 米" : "无");
+      formatMeters(g.echo_path);
     audio.src = key + ".wav";
     audio.load();
     draw(0);
@@ -143,30 +378,60 @@ async function choose() {
     el("status").textContent = e.message;
   }
 }
-el("strength").oninput = () => {
-  el("pct").textContent = el("strength").value + "%";
-  if (Number(el("strength").value) === 0) {
-    resetMotor();
+function initAcousticRoom() {
+  audio = el("audio");
+  plot = el("plot");
+  select = el("scene");
+  if (!audio || !plot || !select) {
+    return;
   }
-};
-el("play").onclick = () => {
-  audio.currentTime = 0;
-  audio.play().catch((e) => {
-    el("status").textContent = e.message;
+  el("strength").oninput = () => {
+    el("pct").textContent = el("strength").value + "%";
+    if (Number(el("strength").value) === 0) {
+      resetMotor();
+    }
+  };
+  el("play").onclick = () => {
+    ensureMasterBus();
+    audio.currentTime = 0;
+    audio.play().catch((e) => {
+      el("status").textContent = e.message;
+    });
+  };
+  el("stop").onclick = stop;
+  select.onchange = choose;
+  audio.onplay = () => {
+    ensureMasterBus();
+    cancelAnimationFrame(raf);
+    frame();
+  };
+  audio.onpause = resetMotor;
+  audio.onended = resetMotor;
+  window.addEventListener("blur", resetMotor);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stop();
+    }
   });
-};
-el("stop").onclick = stop;
-select.onchange = choose;
-audio.onplay = () => {
-  cancelAnimationFrame(raf);
-  frame();
-};
-audio.onpause = resetMotor;
-audio.onended = resetMotor;
-window.addEventListener("blur", resetMotor);
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    stop();
-  }
+  choose();
+}
+
+globalThis.__p18AcousticLimiter = Object.freeze({
+  MASTER_CEILING_DBFS,
+  MASTER_CEILING_LINEAR,
+  MIN_ACOUSTIC_DISTANCE_M,
+  MAX_ACOUSTIC_DISTANCE_M,
+  MAX_CONCURRENT_VOICES,
+  sanitizeSample,
+  clampAcousticDistance,
+  computeNearFieldGain,
+  computeVoiceBudgetGain,
+  createHardLimiterCurve,
+  applyMasterLimiterSample,
+  createMasterLimiterBus,
+  initAcousticRoom,
 });
-choose();
+
+if (typeof document !== "undefined" && document.getElementById?.("audio")) {
+  initAcousticRoom();
+}
