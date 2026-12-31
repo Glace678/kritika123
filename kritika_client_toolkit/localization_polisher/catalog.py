@@ -8,6 +8,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from .l155_encoding_audit_pr62 import check_text_cleanliness
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 VALID_KINDS = frozenset({"translation", "escape", "bullet"})
 _HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
@@ -161,6 +162,8 @@ def validate_edits(edits=EDITS, source_sha256=None):
             raise ValueError(f"Invalid edit slice bounds for {key}")
         if edit.kind not in VALID_KINDS:
             raise ValueError(f"Unknown edit kind for {key}: {edit.kind}")
+        check_text_cleanliness(key)
+        check_text_cleanliness(edit.replacement)
         validate_clean_text(edit.replacement, allow_empty=True)
         _validate_placeholders(edit.replacement)
     return edits

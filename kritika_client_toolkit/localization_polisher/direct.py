@@ -12,6 +12,7 @@ from xml.parsers import expat
 
 from . import words_descriptions, words_fixtures, words_world
 from .catalog import is_sha256_hex, validate_clean_text
+from .l155_encoding_audit_pr62 import audit_raw_bytes, check_text_cleanliness
 from .polish import HANGUL
 
 
@@ -133,6 +134,7 @@ def percentages(value):
 def pair(key, values):
     if not isinstance(key, str) or not key.strip():
         raise ValueError("Blank or empty direct translation key")
+    check_text_cleanliness(key)
     digest = sha256(key.encode("utf-8")).hexdigest()
     text = values.get(digest)
     if not isinstance(text, str) or not text.strip():
@@ -143,6 +145,7 @@ def pair(key, values):
         raise ValueError("Punctuation-only degenerate direct translation")
     if HANGUL.search(text) or any(symbol in key + text for symbol in ('"', "\r", "\n", "\t", "\0")):
         raise ValueError("Unsupported direct translation")
+    check_text_cleanliness(text)
     if numbers(key) != numbers(text):
         raise ValueError("Numeric meaning drift")
     original = percentages(key.replace("프로보상", "%"))
@@ -166,6 +169,9 @@ def checked(root, name):
     data = path.read_bytes()
     if sha256(data).hexdigest() != FILES[name]:
         raise ValueError("Review XML revision before adding aliases")
+    audit = audit_raw_bytes(data, allow_leading_utf8_bom=True)
+    if not audit["ok"]:
+        raise ValueError(f"Encoding audit failed for {name}: {audit['issues']}")
     return data
 
 
