@@ -527,10 +527,6 @@ def main():
     protected_roots = []
     doc = {"schema": 1}
     root = None
-    if args.resource_root is not None:
-        root = no_links(args.resource_root)
-        protected_roots.append(root)
-        folder = root / "AppleMain/ClientShaders"
     fxc = no_links(args.fxc) if args.fxc else None
     if fxc is not None:
         require(
@@ -541,6 +537,18 @@ def main():
         "schema": 1,
         "scope": "original FX sources only; exact engine runtime/GPU output is not simulated",
     }
+    if args.resource_root is not None:
+        root = no_links(args.resource_root)
+        protected_roots.append(root)
+        folder = root / "AppleMain/ClientShaders"
+        result = {}
+        for name in NAMES:
+            path = source_only(folder, name)
+            row = inspect(path)
+            if fxc:
+                compile_exact(fxc, path, row)
+            result[name] = row
+        doc["shader_files"] = result
     if args.face_sdf is not None or face_sdf_path.is_file():
         doc["face_sdf_audit"] = inspect_face_sdf(face_sdf_path)
     if fxc:
