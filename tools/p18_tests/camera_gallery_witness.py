@@ -47,19 +47,29 @@ def separation(a, b, box):
 def project(f, v):
     import numpy as np
 
-    eye = np.asarray(f["eye"])
-    forward = np.asarray(f["forward"])
+    eye = np.asarray(f["eye"], dtype=float)
+    forward = np.asarray(f["forward"], dtype=float)
+    target = np.asarray(v, dtype=float)
+    fov = float(f["fov"])
+    assert eye.shape == (3,) and np.all(np.isfinite(eye)), f"non-finite eye: {f['eye']}"
+    assert forward.shape == (3,) and np.all(np.isfinite(forward)), f"non-finite forward: {f['forward']}"
+    assert target.shape == (3,) and np.all(np.isfinite(target)), f"non-finite target: {v}"
+    assert np.isfinite(fov) and 0.0 < fov < np.pi, f"invalid fov: {fov}"
+    forward_norm = float(np.linalg.norm(forward))
+    assert abs(forward_norm - 1.0) <= 1e-6, f"forward must be unit length, got norm={forward_norm}"
     right = np.cross([0.0, 1.0, 0.0], forward)
-    right /= np.linalg.norm(right)
+    right_norm = float(np.linalg.norm(right))
+    assert right_norm >= 1e-12, f"degenerate vertical forward {forward.tolist()} (norm(right)={right_norm})"
+    right /= right_norm
     up = np.cross(forward, right)
-    q = np.asarray(v) - eye
-    z = np.dot(q, forward)
-    sx = tan(f["fov"] * 0.5)
+    q = target - eye
+    z = float(np.dot(q, forward))
+    sx = tan(fov * 0.5)
     if z <= 0.01:
         return [-1.0, -1.0]
     return [
-        0.5 + 0.5 * np.dot(q, right) / (z * sx),
-        0.5 - 0.5 * np.dot(q, up) / (z * sx * 540 / 960),
+        0.5 + 0.5 * float(np.dot(q, right)) / (z * sx),
+        0.5 - 0.5 * float(np.dot(q, up)) / (z * sx * 540 / 960),
     ]
 
 
@@ -68,7 +78,8 @@ def labels(h):
 
     if h["code"] != 1:
         return 0, 0
-    a = np.array(h["labels"])
+    assert h.get("labels"), "HUD frame with code == 1 has empty labels"
+    a = np.array(h["labels"], dtype=float)
     half = a[:, 2:] * [12.5, 6.0]
     low = a[:, :2] - half
     high = a[:, :2] + half
@@ -81,16 +92,44 @@ def labels(h):
     )
 
 
+def _assert_room_metrics(result):
+    assert result["refused"] == 0, (
+        f"refused frames must be 0, got {result['refused']} of {result['submitted']}"
+    )
+    assert result["projection_max_error"] <= 1e-5, (
+        f"projection_max_error {result['projection_max_error']} exceeds 1e-5"
+    )
+    assert result["lens_line_below_tolerance"] == 0, (
+        f"lens_line_below_tolerance={result['lens_line_below_tolerance']} "
+        f"(min_pivot_to_eye_clearance_m={result['min_pivot_to_eye_clearance_m']})"
+    )
+    assert result["lens_travel_below_tolerance"] == 0, (
+        f"lens_travel_below_tolerance={result['lens_travel_below_tolerance']} "
+        f"(min_step_segment_clearance_m={result['min_step_segment_clearance_m']})"
+    )
+    assert result["hud_nontrivial_overlaps"] == 0, (
+        f"hud_nontrivial_overlaps must be 0, got {result['hud_nontrivial_overlaps']}"
+    )
+    assert result["hud_out_of_bounds"] == 0, (
+        f"hud_out_of_bounds must be 0, got {result['hud_out_of_bounds']}"
+    )
+    assert result["hud_over_15us"] == 0, (
+        f"hud_over_15us must be 0, got {result['hud_over_15us']} "
+        f"(hud_p95_us={result['hud_p95_us']})"
+    )
+    assert result["safe_pair_frames"] == result["accepted"], (
+        f"safe_pair_frames {result['safe_pair_frames']} != accepted {result['accepted']}"
+    )
+
+
 def room(r):
     import numpy as np
 
     frames = [f for f in r["frames"] if f["status"] == 1]
-    if not frames:
-        return {"submitted": len(r["frames"]), "accepted": 0, "refused": len(r["frames"]), "coverage": "no valid pose; no minima or HUD timing"}
-    last = None
-    lines = []
-    travel = []
-    err = 0.0
+    assert frames, f"all {len(r['frames'])} frames refused (accepted=0)"
+    assert len(frames) >= 2, f"need at least 2 accepted frames for step clearance, got {len(frames)}"
+    assert r["boxes"], "room has no collision boxes"
+    last, lines, travel, err = None, [], [], 0.0
     over = outside = safe = 0
     for f in frames:
         lines.append(min(separation(f["pivot"], f["eye"], b) for b in r["boxes"]))
@@ -99,36 +138,29 @@ def room(r):
         last = f["eye"]
         for key, pos in [("p", "world_p"), ("s", "world_s")]:
             err = max(err, float(np.max(np.abs(np.array(project(f, f[pos])) - f[key]))))
-        safe += all(
-            0.16 <= p[0] <= 0.84 and 0.18 <= p[1] <= 0.82 for p in [f["p"], f["s"]]
-        )
+        safe += all(0.16 <= p[0] <= 0.84 and 0.18 <= p[1] <= 0.82 for p in [f["p"], f["s"]])
         a, b = labels(f["hud"])
         over += a
         outside += b
     ns = [f["hud"]["ns"] for f in frames if f["hud"]["code"] == 1]
-    return {
-        "submitted": len(r["frames"]),
-        "accepted": len(frames),
-        "refused": len(r["frames"]) - len(frames),
+    assert ns, f"no succeeded HUD frames (hud.code == 1) across {len(frames)} accepted frames"
+    result = {
+        "submitted": len(r["frames"]), "accepted": len(frames), "refused": len(r["frames"]) - len(frames),
         "whiskers_per_pose": sorted(set(len(f["whiskers"]) for f in frames)),
-        "cast_calls": sum(f["casts"] for f in frames),
-        "triangle_checks": sum(f["tests"] for f in frames),
+        "cast_calls": sum(f["casts"] for f in frames), "triangle_checks": sum(f["tests"] for f in frames),
         "shorter_than_desired": sum(f["arm"] < f["wanted"] - 0.02 for f in frames),
-        "safe_pair_frames": safe,
-        "projection_max_error": err,
-        "min_pivot_to_eye_clearance_m": min(lines),
-        "min_step_segment_clearance_m": min(travel),
+        "safe_pair_frames": safe, "projection_max_error": err,
+        "min_pivot_to_eye_clearance_m": min(lines), "min_step_segment_clearance_m": min(travel),
         "lens_radius_m": 0.28,
         "lens_line_below_tolerance": sum(x < 0.28 - 1e-7 for x in lines),
         "lens_travel_below_tolerance": sum(x < 0.28 - 1e-7 for x in travel),
-        "hud_succeeded_frames": len(ns),
-        "hud_nontrivial_overlaps": over,
-        "hud_out_of_bounds": outside,
-        "hud_median_us": float(np.median(ns) / 1000),
-        "hud_p95_us": float(np.percentile(ns, 95) / 1000),
+        "hud_succeeded_frames": len(ns), "hud_nontrivial_overlaps": over, "hud_out_of_bounds": outside,
+        "hud_median_us": float(np.median(ns) / 1000), "hud_p95_us": float(np.percentile(ns, 95) / 1000),
         "hud_over_15us": sum(n >= 15000 for n in ns),
         "actual_digit_quads": sum(f["hud"]["quads"] for f in frames),
     }
+    _assert_room_metrics(result)
+    return result
 
 
 def view(page):
@@ -173,10 +205,16 @@ def browser(a):
         page.screenshot(path=str(a.out / "camera-gallery.png"))
         version = b.version
         b.close()
+    scene_diff = diff(initial, switched)
+    caption_diff = diff(switched, labels)
+    assert errors == [], f"browser page errors detected: {errors}"
+    assert len(external) == 0, f"unexpected external requests: {external}"
+    assert scene_diff > 0, f"scene_and_pose_changed_pixels must be > 0, got {scene_diff}"
+    assert caption_diff > 0, f"caption_switch_changed_pixels must be > 0, got {caption_diff}"
     return {
         "version": version,
-        "scene_and_pose_changed_pixels": diff(initial, switched),
-        "caption_switch_changed_pixels": diff(switched, labels),
+        "scene_and_pose_changed_pixels": scene_diff,
+        "caption_switch_changed_pixels": caption_diff,
         "page_errors": errors,
         "external_requests": len(external),
     }
