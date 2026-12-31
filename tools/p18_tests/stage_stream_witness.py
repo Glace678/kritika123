@@ -288,6 +288,7 @@ def main():
     start = time.perf_counter()
     d = a.directory
     out = {}
+    failed_steps = []
     checks = {
         "cache": lambda: proof_cache(d),
         "hints": lambda: hints(d, a.java),
@@ -299,9 +300,17 @@ def main():
             out[key] = fn()
         except Exception as e:
             out[key] = {"failure": str(e)[-600:], "error_type": type(e).__name__}
+            failed_steps.append(key)
         out["seconds"] = time.perf_counter() - start
         (d / "proof.json").write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
     print(json.dumps(out, allow_nan=False))
+    if failed_steps:
+        summary = {
+            "failed_steps": failed_steps,
+            "failures": {key: out[key] for key in failed_steps},
+        }
+        print(json.dumps(summary, ensure_ascii=False, allow_nan=False), file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
