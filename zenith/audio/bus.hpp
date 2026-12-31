@@ -282,6 +282,7 @@ public:
     }
 
     void process(const float* input, float* out, unsigned frames, int channels, int target) noexcept {
+        const ScopedDenormalGuard denormal_guard{};
         if (!out || !frames || frames > 65536 || target < 1 || target > 8) {
             return;
         }

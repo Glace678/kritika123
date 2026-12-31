@@ -68,7 +68,7 @@ class SpectralTouch {
         for (unsigned b = 0; b < 3; b++) {
             raw[b] = std::sqrt(power[b]);
             const double follow = raw[b] > envelope[b] ? .865 : .283;
-            envelope[b] += follow * (raw[b] - envelope[b]);
+            envelope[b] = zenith::audio::flush_denormal(envelope[b] + follow * (raw[b] - envelope[b]));
         }
         ++frames;
     }

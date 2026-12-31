@@ -79,6 +79,7 @@ class RoomBus {
         return true;
     }
     void process(float* stereo, unsigned n) noexcept {
+        const zenith::audio::ScopedDenormalGuard denormal_guard{};
         const Result& active = current_result();
         if (!ready || !active.rays || !stereo) {
             return;
@@ -91,9 +92,10 @@ class RoomBus {
         double target = std::clamp(raw, 1., double(ring - 2));
         for (unsigned j = 0; j < n; j++) {
             for (unsigned b = 0; b < 3; b++) {
-                smoothed[b] += glide * (active.gain[b] - smoothed[b]);
+                smoothed[b] =
+                    zenith::audio::flush_denormal(smoothed[b] + glide * (active.gain[b] - smoothed[b]));
             }
-            echoMix += glide * (active.echo.gain - echoMix);
+            echoMix = zenith::audio::flush_denormal(echoMix + glide * (active.echo.gain - echoMix));
             echoDelay += glide * (target - echoDelay);
             if (!std::isfinite(echoDelay)) {
                 echoDelay = 1.0;

@@ -5,6 +5,7 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include "l167_rt_guards.hpp"
 
 namespace zenith::acoustic18 {
 struct Biquad {
@@ -26,8 +27,8 @@ struct Biquad {
     }
     double run(double x) noexcept {
         double y = b0 * x + h1;
-        h1 = b1 * x - a1 * y + h2;
-        h2 = b2 * x - a2 * y;
+        h1 = zenith::audio::flush_denormal(b1 * x - a1 * y + h2);
+        h2 = zenith::audio::flush_denormal(b2 * x - a2 * y);
         return y;
     }
 };
