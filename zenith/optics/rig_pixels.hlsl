@@ -18,10 +18,13 @@ RWStructuredBuffer<float4> answers : register(u1);
 
 [numthreads(64, 1, 1)]
 void OpticsMain(uint3 index : SV_DispatchThreadID) {
-    uint count;
-    uint stride;
+    uint count = 0u;
+    uint stride = 0u;
     samples.GetDimensions(count, stride);
-    if (index.x >= count) {
+    uint answerCount = 0u;
+    uint answerStride = 0u;
+    answers.GetDimensions(answerCount, answerStride);
+    if (index.x >= count || answerCount < 2u || index.x >= (answerCount / 2u)) {
         return;
     }
     uint first = index.x * 2u;
