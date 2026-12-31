@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <atomic>
+void* p18_queue_get_witness(void* p);
 namespace {
 bool ours(HWND w) {
     if (!w || !IsWindowVisible(w) || GetForegroundWindow() != w) {
@@ -41,6 +42,15 @@ extern "C" int p18_route_owned_mouse(void* q, void* window, void* handle, uint64
     }
     if (raw.header.dwType != RIM_TYPEMOUSE || GET_RAWINPUT_CODE_WPARAM(raw.header.wParam) != RIM_INPUT) {
       return 0;
+    }
+    if ((raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+      const int32_t dx = static_cast<int32_t>(raw.data.mouse.lLastX);
+      const int32_t dy = static_cast<int32_t>(raw.data.mouse.lLastY);
+      if (dx != 0 || dy != 0) {
+        if (void* witness = p18_queue_get_witness(q)) {
+          p18_witness_record_mouse_delta(witness, dx, dy, t);
+        }
+      }
     }
     const USHORT flags = raw.data.mouse.usButtonFlags;
     constexpr USHORT bits[] = {RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP,

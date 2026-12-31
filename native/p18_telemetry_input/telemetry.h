@@ -28,3 +28,4 @@ P18_PERF int p18_route_owned_mouse(void* queue, void* window, void* raw_input, u
 #ifdef __cplusplus
 }
 #endif
+#include "l170_macro_witness.h"
