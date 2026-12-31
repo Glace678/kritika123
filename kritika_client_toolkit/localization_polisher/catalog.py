@@ -8,6 +8,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from .l155_encoding_audit_pr65 import audit_catalog_edit
 from .l155_encoding_audit_pr62 import check_text_cleanliness
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 VALID_KINDS = frozenset({"translation", "escape", "bullet"})
@@ -166,4 +167,7 @@ def validate_edits(edits=EDITS, source_sha256=None):
         check_text_cleanliness(edit.replacement)
         validate_clean_text(edit.replacement, allow_empty=True)
         _validate_placeholders(edit.replacement)
+        report = audit_catalog_edit(key, edit)
+        if report["status"] != "OK":
+            raise ValueError(f"Invalid catalog edit placeholders: {report['key']}: {', '.join(report['issues'])}")
     return edits
