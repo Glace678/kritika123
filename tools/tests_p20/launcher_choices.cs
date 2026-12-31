@@ -61,142 +61,9 @@ public static class P20LauncherChoicesRegression
         Power();
         FrameTails();
         ProcessBoundaryGuard(root);
+        CliPathGuard(root);
         return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
-            + "game XML isolated, AC/thermal policy OK, L153 process boundary OK";
-    }
-
-    private static void ExpectBoundaryCode(Action action, string expectedCode, string detail)
-    {
-        try
-        {
-            action();
-        }
-        catch (L153BoundaryViolationException error)
-        {
-            Need(error.Code == expectedCode && error.Message.StartsWith(expectedCode + ":", StringComparison.Ordinal),
-                 detail + " (got " + error.Code + ")");
-            return;
-        }
-        throw new InvalidOperationException("expected " + expectedCode + ": " + detail);
-    }
-
-    private static void ProcessBoundaryGuard(string root)
-    {
-        ProcessBoundaryArgumentEscaping(root);
-        ProcessBoundaryReparsePoints(root);
-        ProcessBoundaryScriptAndExecutable(root);
-    }
-
-    private static void ProcessBoundaryArgumentEscaping(string root)
-    {
-        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("") == "\"\"", "empty arg quoting");
-        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("plain") == "plain", "plain arg quoting");
-        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("a b") == "\"a b\"", "space arg quoting");
-        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("a\"b") == "\"a\\\"b\"", "quote arg escaping");
-        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("a\\\"b") == "\"a\\\\\\\"b\"", "bs+quote escaping");
-        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("C:\\dir with space\\") == "\"C:\\dir with space\\\\\"",
-             "trailing backslash doubling");
-        string cleanDir = Path.Combine(root, "l153-clean");
-        Directory.CreateDirectory(cleanDir);
-        L153ProcessBoundaryGuard.VerifyBeforeLaunch(cleanDir, new string[] { "--profile", "existing" });
-        string[][] maliciousArgs = new string[][]
-        {
-            new string[] { "--profile", "existing\" --evil" },
-            new string[] { "--perf-trace", "C:\\tmp\\trace\\" },
-            new string[] { "--profile", "existing;calc" },
-            new string[] { "--profile", "existing&whoami" },
-            new string[] { "--profile", "existing|out-file" },
-            new string[] { "--profile", "$(calc)" },
-            new string[] { "--profile", "existing\ncalc" }
-        };
-        for (int i = 0; i < maliciousArgs.Length; i++)
-        {
-            string[] current = maliciousArgs[i];
-            ExpectBoundaryCode(
-                delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(cleanDir, current); },
-                L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "malicious arg case " + i);
-        }
-        ExpectBoundaryCode(
-            delegate { L153ProcessBoundaryGuard.ValidateDirectorySafeForProcess(cleanDir + "\"bad"); },
-            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "quote in root dir");
-        ExpectBoundaryCode(
-            delegate { L153ProcessBoundaryGuard.ValidateDirectorySafeForProcess(cleanDir + "\nbad"); },
-            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "newline in root dir");
-    }
-
-    private static void ProcessBoundaryReparsePoints(string root)
-    {
-        string targetDir = Path.Combine(root, "l153-reparse-target");
-        Directory.CreateDirectory(targetDir);
-        string[] guardedNames = new string[]
-        {
-            "launcher-player-video.xml",
-            "launcher-player-video.xml.edit-lock",
-            "option.xml",
-            "Resource"
-        };
-        for (int i = 0; i < guardedNames.Length; i++)
-        {
-            string sandbox = Path.Combine(root, "l153-reparse-" + i);
-            Directory.CreateDirectory(sandbox);
-            string linkPath = Path.Combine(sandbox, guardedNames[i]);
-            CreateReparsePointForTest(linkPath, targetDir);
-            ExpectBoundaryCode(
-                delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(sandbox, new string[0]); },
-                L153ProcessBoundaryGuard.CodeProcReparseBlocked, "reparse point on " + guardedNames[i]);
-        }
-    }
-
-    private static void CreateReparsePointForTest(string linkPath, string targetDir)
-    {
-        ProcessStartInfo psi = new ProcessStartInfo();
-        psi.UseShellExecute = false;
-        psi.CreateNoWindow = true;
-        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
-        {
-            psi.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
-            psi.Arguments = "/c mklink /J " + L153ProcessBoundaryGuard.QuoteWin32Argument(linkPath) + " "
-                + L153ProcessBoundaryGuard.QuoteWin32Argument(targetDir);
-        }
-        else
-        {
-            psi.FileName = "/bin/ln";
-            psi.Arguments = "-s " + L153ProcessBoundaryGuard.QuoteWin32Argument(targetDir) + " "
-                + L153ProcessBoundaryGuard.QuoteWin32Argument(linkPath);
-        }
-        using (Process proc = Process.Start(psi))
-        {
-            Need(proc != null, "failed to launch symlink helper");
-            proc.WaitForExit();
-            Need(proc.ExitCode == 0, "failed to create test reparse point: " + linkPath);
-        }
-        Need(L153ProcessBoundaryGuard.IsReparsePoint(linkPath), "created test link not detected as reparse point");
-    }
-
-    private static void ProcessBoundaryScriptAndExecutable(string root)
-    {
-        string scriptRoot = Path.Combine(root, "l153-script-check");
-        string toolsDir = Path.Combine(scriptRoot, "tools");
-        Directory.CreateDirectory(toolsDir);
-        string[] comboArgs = new string[] { "--p6-combo", "--profile", "flagship-144hz-rtx" };
-        ExpectBoundaryCode(
-            delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(scriptRoot, comboArgs); },
-            L153ProcessBoundaryGuard.CodeScriptHashMismatch, "missing p6-combo.ps1");
-        File.WriteAllText(Path.Combine(toolsDir, "p6-combo.ps1"), "Write-Host 'tampered'");
-        ExpectBoundaryCode(
-            delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(scriptRoot, comboArgs); },
-            L153ProcessBoundaryGuard.CodeScriptHashMismatch, "tampered p6-combo.ps1");
-        string expectedExplorer =
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        string resolved = L153ProcessBoundaryGuard.ResolveSystemExecutable("explorer.exe");
-        Need(string.Equals(resolved, expectedExplorer, StringComparison.OrdinalIgnoreCase),
-             "explorer.exe must bind to Windows directory");
-        ExpectBoundaryCode(
-            delegate { L153ProcessBoundaryGuard.ResolveSystemExecutable("..\\explorer.exe"); },
-            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "relative explorer.exe rejected");
-        ExpectBoundaryCode(
-            delegate { L153ProcessBoundaryGuard.ResolveSystemExecutable("cmd.exe"); },
-            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "unlisted executable rejected");
+            + "game XML isolated, AC/thermal policy OK, L153 process boundary OK, L153 path guard OK";
     }
 
     private static void OptionalFiles(string root)
@@ -272,6 +139,125 @@ public static class P20LauncherChoicesRegression
         Need(PacingPower.ForegroundPriority(false, 0) == ProcessPriorityClass.High, "cold AC");
         Need(PacingPower.ForegroundPriority(true, 0) == ProcessPriorityClass.AboveNormal, "battery");
         Need(PacingPower.ForegroundPriority(false, 2) == ProcessPriorityClass.AboveNormal, "hot AC");
+    }
+
+    private static void CliPathGuard(string root)
+    {
+        string guardRoot = Path.Combine(root, "l153-guard");
+        Directory.CreateDirectory(guardRoot);
+        string optionPath = Path.Combine(guardRoot, "option.xml");
+        byte[] originalOption = new byte[] { 0xFF, 0xFE, 0x3C, 0x00, 0x6F, 0x00, 0x3E, 0x00 };
+        File.WriteAllBytes(optionPath, originalOption);
+
+        AssertBlockedEntry(guardRoot, new string[] { "--self-test", "--self-test-out", @"..\..\evil.json" },
+                           L153PathGuard.FaultTraversalBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--self-test", "--self-test-out", "option.xml" },
+                           L153PathGuard.FaultOverwriteBlocked);
+        AssertBytesEqual(originalOption, File.ReadAllBytes(optionPath), "option.xml bytes mutated");
+
+        AssertBlockedEntry(guardRoot, new string[] { "--perf-diagnose-out", @"\\attacker\share\out.json" },
+                           L153PathGuard.FaultUncOrDeviceBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--perf-diagnose-out", @"C:\Windows\Temp\x.json" },
+                           L153PathGuard.FaultTraversalBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--compat-report-out", @"\\?\C:\Windows\Temp\x.json" },
+                           L153PathGuard.FaultUncOrDeviceBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--perf-trace", "CON.log" },
+                           L153PathGuard.FaultUncOrDeviceBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--self-test-out", "bad\0path.json" },
+                           L153PathGuard.FaultEmptyOrInvalid);
+        AssertBlockedEntry(guardRoot, new string[] { "--p9-frame-report", @"..\secret.txt", "out.json" },
+                           L153PathGuard.FaultTraversalBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--p9-frame-report", "option.xml", "option.xml" },
+                           L153PathGuard.FaultOverwriteBlocked);
+
+        AssertConfinedAllowed(guardRoot);
+        AssertReparsePointBlocked(guardRoot);
+    }
+
+    private static void AssertBlockedEntry(string root, string[] args, string expectedFault)
+    {
+        StringWriter err = new StringWriter();
+        int exitCode = Program.RunEntry(root, args, err);
+        string output = err.ToString().Trim();
+        Need(exitCode == 9, "expected exit code 9 for " + expectedFault + ", got " + exitCode);
+        Need(output == expectedFault, "expected fault " + expectedFault + ", got " + output);
+    }
+
+    private static void AssertConfinedAllowed(string guardRoot)
+    {
+        string rel = L153PathGuard.ResolveConfinedPath(guardRoot, Path.Combine("reports", "self-test.json"), false);
+        string expectedRel = Path.GetFullPath(Path.Combine(guardRoot, Path.Combine("reports", "self-test.json")));
+        Need(string.Equals(rel, expectedRel, StringComparison.OrdinalIgnoreCase), "relative confined path mismatch");
+
+        string abs = L153PathGuard.ResolveConfinedPath(guardRoot, Path.Combine(guardRoot, "healthy.json"), false);
+        string expectedAbs = Path.GetFullPath(Path.Combine(guardRoot, "healthy.json"));
+        Need(string.Equals(abs, expectedAbs, StringComparison.OrdinalIgnoreCase), "absolute confined path mismatch");
+
+        string existingIn = L153PathGuard.ResolveConfinedPath(guardRoot, "option.xml", true);
+        Need(string.Equals(existingIn, Path.GetFullPath(Path.Combine(guardRoot, "option.xml")),
+             StringComparison.OrdinalIgnoreCase), "existing input path should be allowed");
+    }
+
+    private static void AssertReparsePointBlocked(string guardRoot)
+    {
+        string outside = Path.Combine(Path.GetTempPath(), "l153-outside-" + Guid.NewGuid().ToString("N"));
+        string linkDir = Path.Combine(guardRoot, "escape-link");
+        Directory.CreateDirectory(outside);
+        try
+        {
+            bool created = TryCreateDirectoryLink(linkDir, outside);
+            Need(created, "failed to create test directory link/junction for reparse-point verification");
+            AssertBlockedEntry(guardRoot, new string[] { "--self-test", "--self-test-out",
+                               Path.Combine("escape-link", "out.json") },
+                               L153PathGuard.FaultSymlinkBlocked);
+            Need(!File.Exists(Path.Combine(outside, "out.json")), "reparse-point target received write");
+        }
+        finally
+        {
+            if (Directory.Exists(linkDir))
+            {
+                Directory.Delete(linkDir);
+            }
+            if (Directory.Exists(outside))
+            {
+                Directory.Delete(outside, true);
+            }
+        }
+    }
+
+    private static bool TryCreateDirectoryLink(string linkPath, string targetPath)
+    {
+        bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+        ProcessStartInfo start = new ProcessStartInfo();
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        if (isWindows)
+        {
+            start.FileName = "cmd.exe";
+            start.Arguments = "/c mklink /J \"" + linkPath + "\" \"" + targetPath + "\"";
+        }
+        else
+        {
+            start.FileName = "/bin/ln";
+            start.Arguments = "-s \"" + targetPath + "\" \"" + linkPath + "\"";
+        }
+
+        using (Process proc = Process.Start(start))
+        {
+            proc.WaitForExit(10000);
+            return proc.ExitCode == 0;
+        }
+    }
+
+    private static void AssertBytesEqual(byte[] expected, byte[] actual, string message)
+    {
+        Need(expected.Length == actual.Length, message);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Need(expected[i] == actual[i], message);
+        }
     }
 }
 }

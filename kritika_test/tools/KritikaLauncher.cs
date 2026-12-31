@@ -66,10 +66,26 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         string baseDir = InstallDirectory(AppDomain.CurrentDomain.BaseDirectory);
+        return RunEntry(baseDir, args, Console.Error);
+    }
+
+    internal static int RunEntry(string baseDir, string[] args, TextWriter errorOut)
+    {
+        string[] safeArgs;
+        string faultCode;
+        if (!L153PathGuard.TryGuardCliArgs(baseDir, args, out safeArgs, out faultCode))
+        {
+            if (errorOut != null)
+            {
+                errorOut.WriteLine(faultCode);
+            }
+            return 9;
+        }
+
         try
         {
-            L153ProcessBoundaryGuard.VerifyBeforeLaunch(baseDir, args);
-            return DispatchCommand(baseDir, args);
+            L153ProcessBoundaryGuard.VerifyBeforeLaunch(baseDir, safeArgs);
+            return DispatchCommand(baseDir, safeArgs);
         }
         catch (L153BoundaryViolationException boundaryError)
         {

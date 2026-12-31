@@ -1,4 +1,5 @@
 KritikaLauncher.cs
+L153_PathGuard.cs
 Launcher/AssetPrewarmer.cs
 Launcher/CompatibilityReport.cs
 Launcher/CpuTopology.cs
