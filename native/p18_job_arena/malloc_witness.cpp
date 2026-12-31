@@ -51,14 +51,36 @@ int __wrap_posix_memalign(void** p, size_t a, size_t n) {
     return __real_posix_memalign(p, a, n);
 }
 }
-void* operator new(size_t n) {
+static void* alloc_unaligned(size_t n) noexcept {
     mark();
-    if (void* p = __real_malloc(n ? n : 1)) {
+    return __real_malloc(n ? n : 1);
+}
+static void* alloc_aligned(size_t n, std::align_val_t a) noexcept {
+    mark();
+    size_t align = static_cast<size_t>(a);
+    if (align == 0 || (align & (align - 1)) != 0) {
+      return nullptr;
+    }
+    if (align < sizeof(void*)) {
+      align = sizeof(void*);
+    }
+    void* p = nullptr;
+    if (__real_posix_memalign(&p, align, n ? n : 1) == 0) {
+      return p;
+    }
+    return nullptr;
+}
+void* operator new(size_t n) {
+    if (void* p = alloc_unaligned(n)) {
       return p;
     }
     throw std::bad_alloc();
 }
 void* operator new[](size_t n) { return ::operator new(n); }
+void* operator new(size_t n, const std::nothrow_t&) noexcept { return alloc_unaligned(n); }
+void* operator new[](size_t n, const std::nothrow_t&) noexcept {
+    return ::operator new(n, std::nothrow);
+}
 void operator delete(void* p) noexcept {
     mark();
     __real_free(p);
@@ -66,16 +88,28 @@ void operator delete(void* p) noexcept {
 void operator delete[](void* p) noexcept { ::operator delete(p); }
 void operator delete(void* p, size_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p, size_t) noexcept { ::operator delete(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { ::operator delete(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { ::operator delete(p); }
 void* operator new(size_t n, std::align_val_t a) {
-    mark();
-    void* p = nullptr;
-    if (__real_posix_memalign(&p, static_cast<size_t>(a), n ? n : 1) == 0) {
+    if (void* p = alloc_aligned(n, a)) {
       return p;
     }
     throw std::bad_alloc();
 }
 void* operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }
+void* operator new(size_t n, std::align_val_t a, const std::nothrow_t&) noexcept {
+    return alloc_aligned(n, a);
+}
+void* operator new[](size_t n, std::align_val_t a, const std::nothrow_t&) noexcept {
+    return ::operator new(n, a, std::nothrow);
+}
 void operator delete(void* p, std::align_val_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p, std::align_val_t) noexcept { ::operator delete(p); }
 void operator delete(void* p, size_t, std::align_val_t) noexcept { ::operator delete(p); }
 void operator delete[](void* p, size_t, std::align_val_t) noexcept { ::operator delete(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept {
+    ::operator delete(p);
+}
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept {
+    ::operator delete(p);
+}
