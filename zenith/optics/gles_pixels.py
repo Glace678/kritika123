@@ -18,6 +18,12 @@ precision highp int;
 #define float2 vec2
 #define float3 vec3
 #define float4 vec4
+#define int2 ivec2
+#define uint2 uvec2
+#define saturate(x) clamp((x), 0.0, 1.0)
+#define lerp mix
+#define frac fract
+#define rsqrt inversesqrt
 """
 PROBE_ES = """
 uniform highp sampler2D centerInput;

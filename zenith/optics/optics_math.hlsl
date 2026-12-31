@@ -5,11 +5,11 @@
  */
 
 float axisReach(float delta, float extent) {
-    float distance = abs(delta);
-    if (distance <= extent || distance == 0.0) {
+    float deltaLen = abs(delta);
+    if (deltaLen <= extent || deltaLen == 0.0) {
         return 1.0;
     }
-    return extent / distance;
+    return extent / deltaLen;
 }
 
 float4 centerRay(float3 center, float3 history, float3 extent) {

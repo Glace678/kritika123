@@ -10,13 +10,24 @@ from .gles_pixels import BASE, FAMILY_ES, PROBE_ES, VERTEX_ES, core, fragment_es
 
 
 def fixture(seed, count=4096):
+    if count < 9:
+        raise ValueError("fixture requires at least 9 samples")
     rng = np.random.default_rng(seed)
     center = rng.uniform(-.25, .7, (count, 4)).astype("<f4")
     history = rng.uniform(-.5, 1.1, (count, 4)).astype("<f4")
     extent = rng.uniform(.03, .45, (count, 4)).astype("<f4")
-    center[:5, :3] = [[0., .11, -.22], [0., .1, .1], [0., 0., 0.], [.5, .12, 0.], [.5, .2, .3]]
-    history[:5, :3] = [[0., .11, -.22], [.5, -.2, .4], [.2, .8, .8], [.5, .12, .0000001], [.8, .21, .3]]
-    extent[:5, :3] = [[0., .5, .3], [0., 0., 0.], [.75, .15, .45], [.3, .3, 0.], [.3, .5, .5]]
+    center[:9, :3] = [
+        [0., .11, -.22], [0., .1, .1], [0., 0., 0.], [.5, .12, 0.], [.5, .2, .3],
+        [.2, .3, -.1], [.1, .2, .3], [0., 0., 0.], [65504., 0., 0.],
+    ]
+    history[:9, :3] = [
+        [0., .11, -.22], [.5, -.2, .4], [.2, .8, .8], [.5, .12, .0000001], [.8, .21, .3],
+        [.7, -.1, .4], [.1, .2, .3], [65504., 32752., 16376.], [65504., 0., 0.],
+    ]
+    extent[:9, :3] = [
+        [0., .5, .3], [0., 0., 0.], [.75, .15, .45], [.3, .3, 0.], [.3, .5, .5],
+        [-.2, .3, .4], [-.1, -.2, -.3], [1., .5, .25], [1., 1., 1.],
+    ]
     direction = rng.uniform(-np.pi, np.pi, count)
     large = rng.uniform(.03, 2., count)
     small = large * rng.uniform(.05, .99, count)
@@ -63,6 +74,58 @@ def degrees(first, second, unsigned=False):
     return np.degrees(np.arctan2(np.abs(cross), np.abs(dot) if unsigned else dot))
 
 
+def aux_fixture():
+    hue_shoulder = np.asarray([
+        [0.0, 0.0, 0.0, 1.0],
+        [-0.5, -0.1, -0.2, 1.0],
+        [0.8, 0.4, 0.2, 1.0],
+        [65504.0, 16376.0, 4094.0, 1.0],
+        [65504.0, 65504.0, 65504.0, 16.0],
+        [65504.0, -1.0, 0.0, 1.0],
+    ], dtype="<f4")
+    texel_snap = np.asarray([
+        [0.0, 0.25],
+        [0.125, 0.25],
+        [-0.125, 0.25],
+        [0.375, 0.25],
+        [-0.375, 0.25],
+        [65504.0, 1.0],
+        [-65504.0, 0.5],
+    ], dtype="<f4")
+    return {"hueShoulder": hue_shoulder, "texelSnap": texel_snap}
+
+
+def independent_hue_shoulder(samples):
+    values = np.asarray(samples, dtype=np.float64)
+    hdr, white = values[:, :3], values[:, 3]
+    peak = np.max(hdr, axis=1)
+    result = np.zeros_like(hdr)
+    positive = peak > 0.0
+    mapped = peak[positive] / (peak[positive] + white[positive])
+    result[positive] = hdr[positive] * (mapped / peak[positive])[:, None]
+    return result
+
+
+def independent_texel_snap(samples):
+    values = np.asarray(samples, dtype=np.float64)
+    position, world_texel = values[:, 0], values[:, 1]
+    return world_texel * np.floor(position / world_texel + 0.5)
+
+
+def aux_checks(cases, observed):
+    hue_ref = independent_hue_shoulder(cases["hueShoulder"])
+    snap_ref = independent_texel_snap(cases["texelSnap"])
+    hue_obs = np.asarray(observed["hueShoulder"], dtype=np.float64)
+    snap_obs = np.asarray(observed["texelSnap"], dtype=np.float64)
+    if not (np.isfinite(hue_obs).all() and np.isfinite(snap_obs).all()):
+        raise ValueError("Auxiliary optics shader emitted NaN/Inf")
+    hue_err = float(np.max(np.abs(hue_ref - hue_obs)))
+    snap_err = float(np.max(np.abs(snap_ref - snap_obs)))
+    if hue_err >= 2e-6 or snap_err >= 2e-6:
+        raise ValueError("Auxiliary optics shader exceeded precision contract")
+    return {"hueShoulderMaxAbsolute": hue_err, "texelSnapMaxAbsolute": snap_err}
+
+
 def public_checks(case, computed):
     ray, trace = independent_ray(case), independent_axis(case)
     axis, iso = trace
@@ -88,6 +151,8 @@ def public_checks(case, computed):
         raise ValueError("Shader exceeded the angular precision contract")
     if errors["rayMaxAbsolute"] >= 2e-6 or errors["negativeIndependentAxesHueMaxDegrees"] < 1.0:
         raise ValueError("Incorrect ray or an ineffective nonparallel clipping check")
-    if not np.array_equal(observed_axis[iso, :2], axis[iso, :2]):
+    if errors["spectralMaxAbsolute"] >= 2e-6:
+        raise ValueError("Shader exceeded the spectral precision contract")
+    if not np.array_equal(observed_axis[iso, :2], axis[iso, :2]) or not np.all(observed_axis[iso, 2] == 0.0):
         raise ValueError("Isotropic tangent fallback changed")
     return errors
