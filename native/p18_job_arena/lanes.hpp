@@ -5,6 +5,7 @@
 #pragma once
 #include <condition_variable>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 #include "deque.hpp"
@@ -13,8 +14,9 @@ using Work = void (*)(void*, std::uint32_t) noexcept;
 struct Counts {
     std::uint32_t owner{}, stolen{};
 };
-class Lanes {
-    Deque deque;
+template <class Queue>
+class BasicLanes {
+    Queue deque;
     std::mutex gate;
     std::condition_variable change;
     std::thread worker;
@@ -49,14 +51,17 @@ class Lanes {
     }
 
    public:
-    explicit Lanes(unsigned count) {
+    explicit BasicLanes(unsigned count) {
+        if (count != 1 && count != 2) {
+          throw std::invalid_argument("p18::jobs::Lanes only supports 1 or 2 lanes");
+        }
         if (count == 2) {
-          worker = std::thread(&Lanes::background, this);
+          worker = std::thread(&BasicLanes::background, this);
         }
     }
-    Lanes(const Lanes&) = delete;
-    Lanes& operator=(const Lanes&) = delete;
-    ~Lanes() {
+    BasicLanes(const BasicLanes&) = delete;
+    BasicLanes& operator=(const BasicLanes&) = delete;
+    ~BasicLanes() {
         if (!worker.joinable()) {
           return;
         }
@@ -72,8 +77,11 @@ class Lanes {
           return false;
         }
         for (std::uint32_t i = 0; i < n; ++i) {
-          if (!deque.push(i)) {
-              return false;
+            if (!deque.push(i)) {
+                std::uint32_t discard{};
+                while (deque.pop(discard)) {
+                }
+                return false;
             }
         }
         counts = {};
@@ -102,4 +110,5 @@ class Lanes {
     }
     bool lockfree() const noexcept { return deque.lockfree(); }
 };
+using Lanes = BasicLanes<Deque>;
 }  // namespace p18::jobs
