@@ -8,6 +8,7 @@ from hashlib import sha256
 import re
 
 from .catalog import EDITS, SOURCE_SHA256
+from .l155_encoding_audit_pr65 import assert_placeholder_parity
 
 HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 PROTECTED = re.compile(r"%[a-zA-Z][a-zA-Z0-9_]*%|%|<[^>]+>|\{|\}|\\[ntr\\\"']|\"")
@@ -48,6 +49,7 @@ def replace(raw, text, edit):
         if text.count(r"\\n") != 1:
             raise ValueError("Expected exactly one redundant escape")
         control = text.replace(r"\\n", r"\n")
+    assert_placeholder_parity(control, result, allow_positional_reorder=False)
     if signature(control) != signature(result):
         raise ValueError("Markup or parameter mismatch")
     if HANGUL.search(result) or "\r" in result or "\n" in result or text == result:

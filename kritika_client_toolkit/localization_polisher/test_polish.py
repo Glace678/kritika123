@@ -37,6 +37,18 @@ class PolishTest(unittest.TestCase):
                 change(value, target)
         self.assertEqual("字" + value, change(value, "字" + value))
 
+    def test_argument_types_indices_and_precision_survive_publication(self):
+        for source, changed in [
+            ("数值 %d", "含义 %s"), ("数值 %lld", "含义 %d"),
+            ("名额 {0}", "名额 {1}"), ("分值 {1:F2}", "分值 {1:F1}"),
+            ("左对齐 {0,-5}", "右对齐 {0,5}"), ("值 %.*f", "值 %f"),
+            ("名字 %1$s、数量 %2$d", "名字 %1$d、数量 %2$s"),
+        ]:
+            with self.subTest(source=source):
+                with self.assertRaises(ValueError):
+                    change(source, changed)
+                self.assertEqual("新" + source, change(source, "新" + source))
+
     def test_only_reviewed_newline_may_change(self):
         self.assertEqual(r"甲\n乙", change(r"甲\\n乙", r"甲\n乙", "escape"))
         with self.assertRaises(ValueError):
