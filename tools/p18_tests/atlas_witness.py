@@ -8,10 +8,15 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 from threading import Thread
 import time
+from urllib.error import HTTPError
+from urllib.request import urlopen
 import numpy as np
 from lxml import etree as E
 from PIL import Image
@@ -28,9 +33,47 @@ def sha(p):
     return sha256(Path(p).read_bytes()).hexdigest()
 
 
+def atomic_copy(src, dst):
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", dir=dst.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out_fh, Path(src).open("rb") as in_fh:
+            shutil.copyfileobj(in_fh, out_fh)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def wait_http_ready(url, timeout=5.0, interval=0.05):
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        remaining = max(0.05, deadline - time.monotonic())
+        try:
+            with urlopen(url, timeout=min(0.5, remaining)) as resp:
+                if 200 <= resp.status < 400:
+                    return
+                last_error = f"HTTP {resp.status}"
+        except HTTPError as exc:
+            last_error = f"HTTP {exc.code}"
+            exc.close()
+        except OSError as exc:
+            last_error = exc
+        time.sleep(interval)
+    raise TimeoutError(f"HTTP readiness probe timed out for {url}: {last_error}")
+
+
 def orig_rows(source):
     paths = {}
-    for f in (source / "Database" / "Stage").rglob("*.xml"):
+    source = Path(source)
+    xml_files = sorted(
+        (source / "Database" / "Stage").rglob("*.xml"),
+        key=lambda p: p.relative_to(source).as_posix().casefold(),
+    )
+    for f in xml_files:
         data = E.parse(
             str(f), E.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
         )
@@ -110,33 +153,42 @@ def db_proof(a):
         }
 
 
-def summary_snapshot(path):
+def summary_snapshot(path=None):
     import sqlite3
     from contextlib import closing
     from tools.common.p18_atlas_bake import SQL, FMT
 
-    with closing(sqlite3.connect(path)) as writer:
-        writer.execute("pragma journal_mode=WAL")
-        writer.executescript(SQL)
-        writer.execute("insert into info values('format',?)", (json.dumps(FMT),))
-        writer.execute("insert into registry values(1,'/Database/Stage/First.xml')")
-        writer.execute("insert into stage values(1,'stage1',0,'First',1)")
-        writer.commit()
-        with open_atlas(path) as reader:
-            first = inventory(reader)
-            writer.execute("insert into registry values(2,'/Database/Village/Second.xml')")
-            writer.execute("insert into stage values(2,'stage2',0,'Second',1)")
+    with tempfile.TemporaryDirectory(prefix="p18-atlas-snapshot-") as tmpdir:
+        db_path = Path(tmpdir) / "snapshot.sqlite"
+        with closing(sqlite3.connect(db_path)) as writer:
+            writer.execute("pragma journal_mode=WAL")
+            writer.executescript(SQL)
+            writer.execute("insert into info values('format',?)", (json.dumps(FMT),))
+            writer.execute("insert into registry values(1,'/Database/Stage/First.xml')")
+            writer.execute("insert into stage values(1,'stage1',0,'First',1)")
             writer.commit()
-            queries = []
-            reader.set_trace_callback(queries.append)
-            second = inventory(reader)
-            assert first == second, "one open atlas read mixed different database generations"
-            assert len(queries) == 1, "summary is not one SQLite statement"
-        with open_atlas(path) as fresh:
-            current = inventory(fresh)
-            assert current["definitions"] == 2 and current["registry_entries"] == 2
-            assert current["registry_village_refs"] == 1 and current["registry_stage_refs"] == 1
-            assert current["sectors"] == 0 and current["original_points"] is None
+            with open_atlas(db_path) as reader:
+                first = inventory(reader)
+                writer.execute(
+                    "insert into registry values(2,'/Database/Village/Second.xml')"
+                )
+                writer.execute("insert into stage values(2,'stage2',0,'Second',1)")
+                writer.commit()
+                queries = []
+                reader.set_trace_callback(queries.append)
+                second = inventory(reader)
+                assert (
+                    first == second
+                ), "one open atlas read mixed different database generations"
+                assert len(queries) == 1, "summary is not one SQLite statement"
+            with open_atlas(db_path) as fresh:
+                current = inventory(fresh)
+                assert current["definitions"] == 2 and current["registry_entries"] == 2
+                assert (
+                    current["registry_village_refs"] == 1
+                    and current["registry_stage_refs"] == 1
+                )
+                assert current["sectors"] == 0 and current["original_points"] is None
     return {"frozen": first, "next": current, "summary_queries": len(queries)}
 
 
@@ -147,7 +199,7 @@ def picture_hash(page, where):
     return np.array(Image.open(BytesIO(data)).convert("RGB"))
 
 
-def operate(page, port, a, proof):
+def operate(page, port, a, proof, capture_path=None):
     page.goto(
         "http://127.0.0.1:" + str(port) + "/zenith/stage-atlas/", wait_until="load"
     )
@@ -161,7 +213,8 @@ def operate(page, port, a, proof):
     expect(page.locator("#detail")).to_contain_text(proof["sample"]["target"]["sector"])
     second = picture_hash(page, "#drawing")
     page.locator("#detail").scroll_into_view_if_needed()
-    page.screenshot(path=str(a.out / "atlas-workshop.png"))
+    target_png = capture_path if capture_path is not None else (a.out / "atlas-workshop.png")
+    page.screenshot(path=str(target_png))
     page.locator("#filter").fill("P18-NoSuchStage-Row")
     expect(page.locator("#status")).to_contain_text("无匹配")
     return int(
@@ -202,23 +255,33 @@ def browser(a, proof):
     thread = Thread(target=app.serve_forever, daemon=True)
     thread.start()
     errors = []
+    port = app.server_address[1]
+    ready_url = f"http://127.0.0.1:{port}/zenith/stage-atlas/"
     try:
-        with sync_playwright() as driver:
-            browser = driver.chromium.launch(
-                executable_path=str(a.chromium), args=["--disable-gpu"]
-            )
-            page = browser.new_page(viewport={"width": 790, "height": 760})
-            page.on("pageerror", lambda err: errors.append(str(err)))
-            board = operate(page, app.server_address[1], a, proof)
-            sk = sky(page, ss)
-            assert not errors and board > 0
-            version = browser.version
-            browser.close()
+        wait_http_ready(ready_url, timeout=5.0)
+        with tempfile.TemporaryDirectory(prefix="p18-atlas-browser-") as tmpdir:
+            capture_path = Path(tmpdir) / "atlas-workshop.png"
+            with sync_playwright() as driver:
+                browser_inst = driver.chromium.launch(
+                    executable_path=str(a.chromium), args=["--disable-gpu"]
+                )
+                try:
+                    page = browser_inst.new_page(viewport={"width": 790, "height": 760})
+                    page.on("pageerror", lambda err: errors.append(str(err)))
+                    board = operate(page, port, a, proof, capture_path=capture_path)
+                    sk = sky(page, ss)
+                    assert not errors and board > 0
+                    version = browser_inst.version
+                finally:
+                    browser_inst.close()
+            capture_digest = sha(capture_path)
+            if getattr(a, "keep_artifacts", False) and a.out is not None:
+                atomic_copy(capture_path, a.out / "atlas-workshop.png")
         return {
             "map_changed_pixels": board,
             "sky": sk,
             "version": version,
-            "capture_sha256": sha(a.out / "atlas-workshop.png"),
+            "capture_sha256": capture_digest,
             "errors": errors,
             "java_samples": len(ss),
             "weather_counts": dict(Counter(r[3] for r in ss)),
@@ -234,6 +297,11 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--summary-snapshot", type=Path)
     p.add_argument("--original-db-proof", action="store_true")
+    p.add_argument(
+        "--keep-artifacts",
+        action="store_true",
+        help="显式将截图原子复制到 --out 目录",
+    )
     for k in ("atlas", "source", "almanac", "chromium", "out"):
         p.add_argument("--" + k, type=Path)
     a = p.parse_args()
