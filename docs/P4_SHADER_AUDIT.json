@@ -74,6 +74,135 @@
       }
     ]
   },
+  "p9_water_audit": {
+    "all_passed": true,
+    "budgets": {
+      "max_estimated_alu_slots": 48,
+      "max_loops": 0,
+      "max_pow": 0,
+      "max_tex2d_water": 2,
+      "max_tex2d_wave": 1,
+      "max_trig": 0,
+      "ps_profile": "ps_2_0",
+      "vs_profile": "vs_2_0"
+    },
+    "dir": "shaders/p9_water",
+    "enforced": true,
+    "files": {
+      "gpu-max/Water.fx": {
+        "alu_slot_basis": "static_source_estimate_not_fxc",
+        "bytes": 3814,
+        "entry": "PixelNormal",
+        "estimated_alu_slots": 143,
+        "gate_passed": true,
+        "includes": [
+          "../Include/Common.fx",
+          "../Include/Fog.fx"
+        ],
+        "loop_sites": 0,
+        "multiply_operators": 37,
+        "native_instruction_slots": null,
+        "pow_sites": 2,
+        "profile": "ps_3_0",
+        "sampler_registers": {
+          "WaterSampler1": "s0",
+          "WaterSampler2": "s1"
+        },
+        "sha256": "deb57a161697f527f953e60a9f12f653a36102c4b06b322a803b27e1c978c1cc",
+        "shared_vs_output_unused_position": true,
+        "source_preserved": true,
+        "tex2d_sites": 3,
+        "tier": "gpu-max",
+        "trig_sites": 3,
+        "violations": [],
+        "vs_entry": "VertexNormal",
+        "vs_profile": "vs_3_0"
+      },
+      "gpu-max/Wave.fx": {
+        "alu_slot_basis": "static_source_estimate_not_fxc",
+        "bytes": 1309,
+        "entry": "PS",
+        "estimated_alu_slots": 30,
+        "gate_passed": true,
+        "includes": [
+          "../Include/Common.fx"
+        ],
+        "loop_sites": 0,
+        "multiply_operators": 8,
+        "native_instruction_slots": null,
+        "pow_sites": 0,
+        "profile": "ps_3_0",
+        "sampler_registers": {
+          "Sampler": "s0"
+        },
+        "sha256": "39080687aa62dac33d5c3a1e280df6947e3fad791288dbdf38c64615ef9c3426",
+        "shared_vs_output_unused_position": true,
+        "source_preserved": true,
+        "tex2d_sites": 1,
+        "tier": "gpu-max",
+        "trig_sites": 1,
+        "violations": [],
+        "vs_entry": "VS",
+        "vs_profile": "vs_3_0"
+      },
+      "intel-eco/Water.fx": {
+        "alu_slot_basis": "static_source_estimate_not_fxc",
+        "bytes": 2183,
+        "entry": "PixelNormal",
+        "estimated_alu_slots": 18,
+        "gate_passed": true,
+        "includes": [
+          "../Include/Common.fx",
+          "../Include/Fog.fx"
+        ],
+        "loop_sites": 0,
+        "multiply_operators": 7,
+        "native_instruction_slots": null,
+        "pow_sites": 0,
+        "profile": "ps_2_0",
+        "sampler_registers": {
+          "WaterSampler1": "s0",
+          "WaterSampler2": "s1"
+        },
+        "sha256": "5d4fa786693f37c9a5acbbcf9b02291cf0b00c69f1c9e962f8c6a414d453d575",
+        "shared_vs_output_unused_position": true,
+        "source_preserved": true,
+        "tex2d_sites": 2,
+        "tier": "intel-eco",
+        "trig_sites": 0,
+        "violations": [],
+        "vs_entry": "VertexNormal",
+        "vs_profile": "vs_2_0"
+      },
+      "intel-eco/Wave.fx": {
+        "alu_slot_basis": "static_source_estimate_not_fxc",
+        "bytes": 1215,
+        "entry": "PS",
+        "estimated_alu_slots": 9,
+        "gate_passed": true,
+        "includes": [
+          "../Include/Common.fx"
+        ],
+        "loop_sites": 0,
+        "multiply_operators": 4,
+        "native_instruction_slots": null,
+        "pow_sites": 0,
+        "profile": "ps_2_0",
+        "sampler_registers": {
+          "Sampler": "s0"
+        },
+        "sha256": "4dee8fbc76a89b9b34fc85362bb5bcb2ff0cd6b71fa3e5ed2b18453e95875b8f",
+        "shared_vs_output_unused_position": true,
+        "source_preserved": true,
+        "tex2d_sites": 1,
+        "tier": "intel-eco",
+        "trig_sites": 0,
+        "violations": [],
+        "vs_entry": "VS",
+        "vs_profile": "vs_2_0"
+      }
+    }
+  },
   "schema": 1,
   "scope": "original FX sources only; exact engine runtime/GPU output is not simulated",
   "shader_files": {
