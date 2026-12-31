@@ -17,6 +17,7 @@ FAMILIES = (
     ("switch-lang rollback", "", "language_commands"),
     ("build-turbo bake-shaders install tune-hardware", "common.p18_asset_commands", "asset_commands"),
     ("lint-all verify-all", "common.p18_qa", "qa_commands"),
+    ("formula-parity", "l173_formula_parity_harness", "register"),
     ("codex heal-quest-cache", "common.p18_quest_codex", "commands"),
     ("quest", "common.p18_quest_history_repair", "register"),
     ("codex-items", "common.p18_quest_item_audit", "register"),

@@ -847,3 +847,7 @@ G54实际Edge同64位连续镜像投影候选：原像素及原路径命令完�
 
  原01–10、30、G01–G60/W01–W10四级证据保持，未达硬门照实留，原版W10未运行，无最终结项。
 正式冻结CP354（40ce53684ab5 / 6895d2890b85），真实统一kritika_ctl.py→原WIN11_ONECLICK_VERIFY quick=false完整23步骤22 exit0，总exit2；同目录environment/verification实际绑定，W10未运行，逐文件D持久SHA已验证。原W状态W01=partial, W02=passed, W03=partial, W04=partial, W05=not_run, W06=partial, W07=failed, W08=partial, W09=failed, W10=not_run。 原独立前/消费/后逐文件同=True，实消费带源SHA4653份/2186356632B，持久4125/明文6/拒收522；W07仍按原控制器。相对CP350真实完整W07，新增持久[]，既有通过回归[]。固定AST客户端275→267。 原真实Edge稳态20秒/89样本 P95 0.140000ms，≤.080门=False。 原G19已核对实际原注册入口，详见本次实际当前独立8轮或按历史CP349未达记录；真实独立经济完整CPI、实体手机与原3D未过。完整阶段报告、JSON与5张实际自有组件PNG在D交付目录，累计包验后交付，未结案。
+
+## 公式对表入口
+
+从仓库根目录运行 `python tools/kritika_ctl.py formula-parity fees|prices|five|vectors`（四选一）。`fees` 比较原生 Lua、Python 与 Java；`five --strict-all` 保留全部五组硬校验，`vectors --server-repo <服务端目录>` 使用真实 Java 对照。写入路径通过不代表全部公式一致，严格模式的差异会返回非零。

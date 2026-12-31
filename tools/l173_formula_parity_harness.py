@@ -15,8 +15,11 @@ Verifies:
    grades, nil/non-string/table IDs, and unloaded PriceTable.lua).
 """
 
+from formula_parity_reference import GRADES
 import argparse
 import ctypes as C
+from contextlib import closing
+from ctypes.util import find_library
 import json
 import math
 import shutil
@@ -31,18 +34,6 @@ sys.path.insert(0, str(TOOLS_DIR))
 from formula_subset import Program  # noqa: E402
 
 CLIENT_FEE_SCRIPT = REPO_ROOT / "Resource/Common/Script/Formula/GetDisassembleFee.lua"
-GRADES = (
-    "LOW",
-    "MIDDLE",
-    "HIGH",
-    "RARE",
-    "RARE1",
-    "RARE2",
-    "RARE3",
-    "LEGENDARY",
-    "MYTH",
-    "HEAVEN",
-)
 HALLOWEEN_BANDS = (15, 30, 40, 50, 60)
 FIXED_AND_FALLBACK_SPECIALS = (
     "Event_Halloween_TreasureBox_unknown",
@@ -210,14 +201,23 @@ def is_positive_int(value):
 
 class Lua54Bridge:
     def __init__(self, scripts):
-        self.lib = C.CDLL("liblua5.4.so.0")
+        library = find_library("lua54" if sys.platform == "win32" else "lua5.4")
+        if library is None and sys.platform.startswith("linux"):
+            library = "liblua5.4.so.0"
+        if library is None:
+            raise OSError("找不到与当前 Python 同架构的 Lua 5.4 原生库")
+        self.lib = C.CDLL(library)
         self._bind()
         self.state = self.lib.luaL_newstate()
         if not self.state:
             raise RuntimeError("Failed to allocate Lua 5.4 state")
-        self.lib.luaL_openlibs(self.state)
-        for name, source in scripts:
-            self._exec(name, source)
+        try:
+            self.lib.luaL_openlibs(self.state)
+            for name, source in scripts:
+                self._exec(name, source)
+        except BaseException:
+            self.close()
+            raise
 
     def _bind(self):
         lib = self.lib
@@ -379,16 +379,12 @@ def run_harness(server_repo):
     subset_full = Program([("PriceTable.lua", price_table), ("GetDisassembleFee.lua", client_fee)])
     subset_unloaded = Program([("GetDisassembleFee.lua", client_fee)])
 
-    lua_full = Lua54Bridge([("PriceTable.lua", price_table), ("GetDisassembleFee.lua", client_fee)])
-    lua_unloaded = Lua54Bridge([("GetDisassembleFee.lua", client_fee)])
-    try:
+    full_scripts = [("PriceTable.lua", price_table), ("GetDisassembleFee.lua", client_fee)]
+    with closing(Lua54Bridge(full_scripts)) as lua_full, closing(Lua54Bridge(full_scripts[1:])) as lua_unloaded:
         verify_normal_domain(normal_cases, server_fees, lua_full, subset_full)
         verify_edge_probes(edge_probes, lua_full, subset_full, check_subset=True)
         verify_edge_probes(table_probes, lua_full, subset_full, check_subset=False)
         verify_edge_probes(unloaded_probes, lua_unloaded, subset_unloaded, check_subset=True)
-    finally:
-        lua_full.close()
-        lua_unloaded.close()
 
     total_edge = len(edge_probes) + len(table_probes) + len(unloaded_probes)
     return {
@@ -403,13 +399,33 @@ def run_harness(server_repo):
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--server-repo", type=Path, default=None, help="Path to kritika_zero repository")
-    args = parser.parse_args()
-    summary = run_harness(resolve_server_repo(args.server_repo))
-    print(json.dumps(summary, indent=2, ensure_ascii=False))
+SUITES = {"prices": "formula_parity_prices", "five": "formula_parity_five", "vectors": "formula_parity_vectors"}
+
+
+def run_suite(suite, args):
+    if suite != "fees":
+        from importlib import import_module
+        return int(import_module(SUITES[suite]).main(args) or 0)
+    parser = argparse.ArgumentParser(description="对照真实 Lua 5.4 与服务端的分解费公式")
+    parser.add_argument("--server-repo", type=Path, default=None)
+    opts = parser.parse_args(args)
+    print(json.dumps(run_harness(resolve_server_repo(opts.server_repo)), indent=2, ensure_ascii=False))
+    return 0
+
+
+def register(commands):
+    cmd = commands.add_parser("formula-parity", help="校验费用、强化售价、五公式或万向量")
+    cmd.add_argument("suite", choices=("fees", *SUITES))
+    cmd.add_argument("arguments", nargs=argparse.REMAINDER, help="所选场景的选项，如 --strict-all")
+    cmd.set_defaults(run=lambda opts: run_suite(opts.suite, opts.arguments))
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in ("fees", *SUITES):
+        return run_suite(args[0], args[1:])
+    return run_suite("fees", args)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

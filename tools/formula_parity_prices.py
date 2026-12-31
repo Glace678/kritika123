@@ -5,6 +5,14 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】仅与 SoloEconomy.java、EnhanceService.java 及 EnhancementPrd.java 对齐，不得放宽断言。
 """Standalone parity harness for Enhance.lua and GetPrice.lua (L173)."""
 
+from formula_parity_reference import (
+    CATEGORIES,
+    GRADES,
+    GRADE_MULT,
+    PRD_CAPS,
+    PRD_TARGETS,
+    clamp,
+)
 import json
 import math
 import sys
@@ -18,15 +26,6 @@ from formula_subset import Program
 
 BASE = TOOLS_DIR.parent
 OVERLAY = BASE / "Resource/Common/Script/Formula"
-GRADES = ("LOW", "MIDDLE", "HIGH", "RARE", "RARE1", "RARE2", "RARE3", "LEGENDARY", "MYTH", "HEAVEN")
-GRADE_MULT = dict(zip(GRADES, (1, 2, 3, 4, 4, 4, 4, 5, 6, 7)))
-CATEGORIES = ("COMMON", "CONSUME", "MATERIAL", "EQUIPMENT", "WEAPON", "ARMOR", "ACCESSORY", "", "OTHER")
-PRD_TARGETS = (1.0, 0.96, 0.92, 0.88, 0.84, 0.80, 0.75, 0.55, 0.46, 0.38, 0.30, 0.22, 0.15, 0.11, 0.08)
-PRD_CAPS = (1, 2, 2, 2, 2, 2, 2, 3, 4, 4, 5, 7, 10, 13, 18)
-
-
-def clamp(value, low, high):
-    return max(low, min(high, value))
 
 
 def check_eq(got, want, label, args):
@@ -268,7 +267,10 @@ def run_harness():
     }
 
 
-def main():
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.parse_args(argv)
     summary = run_harness()
     print(json.dumps(summary, indent=2))
 
