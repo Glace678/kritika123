@@ -3,6 +3,7 @@
 // 【不变量】禁用时旧 PCM 完全旁通；不混用不同声源位置，不申请马达或音频设备权限。
 // 【修改指南】声学实验必须保留未遮挡参考轨，上传的是自产实验数据而非游戏原音效。
 #pragma once
+#include "l167_rt_guards.hpp"
 #include "p18_haptics.hpp"
 #include "p18_paths.hpp"
 
@@ -35,6 +36,7 @@ class RoomBus {
         return true;
     }
     void process(float* stereo, unsigned n) noexcept {
+        const zenith::audio::ScopedDenormalGuard denormal_guard{};
         if (!ready || !result.rays) {
             return;
         }
@@ -43,9 +45,10 @@ class RoomBus {
                                    double(ring - 2));
         for (unsigned j = 0; j < n; j++) {
             for (unsigned b = 0; b < 3; b++) {
-                smoothed[b] += glide * (result.gain[b] - smoothed[b]);
+                smoothed[b] =
+                    zenith::audio::flush_denormal(smoothed[b] + glide * (result.gain[b] - smoothed[b]));
             }
-            echoMix += glide * (result.echo.gain - echoMix);
+            echoMix = zenith::audio::flush_denormal(echoMix + glide * (result.echo.gain - echoMix));
             echoDelay += glide * (target - echoDelay);
             unsigned whole = static_cast<unsigned>(echoDelay);
             double fraction = echoDelay - whole;

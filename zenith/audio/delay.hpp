@@ -7,6 +7,7 @@
 
 #include "spatial.hpp"
 #include "lagrange.hpp"
+#include "l167_rt_guards.hpp"
 
 namespace zenith::audio {
 
@@ -35,10 +36,7 @@ public:
         for (int index = 0; index < 4; ++index) {
             filtered += taps[index] * past[index];
         }
-        smooth = filtered + air * (smooth - filtered);
-        if (std::abs(smooth) < 1e-24) {
-            smooth = 0.0;
-        }
+        smooth = flush_denormal(filtered + air * (smooth - filtered));
         return smooth;
     }
 };

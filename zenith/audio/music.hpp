@@ -35,8 +35,8 @@ public:
 
     bool update(Stereo input) noexcept {
         const double energy = input.left * input.left + input.right * input.right;
-        fast += 0.005 * (energy - fast);
-        slow += 0.0002 * (energy - slow);
+        fast = flush_denormal(fast + 0.005 * (energy - fast));
+        slow = flush_denormal(slow + 0.0002 * (energy - slow));
         ++distance;
         if (distance > 2 * sample_rate) {
             distance = 2 * sample_rate;
@@ -64,8 +64,8 @@ struct Filter {
         const double error = input - second;
         const double band = norm * (first + gain * error);
         const double low = second + gain * band;
-        first = 2.0 * band - first;
-        second = 2.0 * low - second;
+        first = flush_denormal(2.0 * band - first);
+        second = flush_denormal(2.0 * low - second);
         return low;
     }
 };
