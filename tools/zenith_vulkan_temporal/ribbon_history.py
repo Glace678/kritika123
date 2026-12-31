@@ -3,6 +3,7 @@
 【线程模型与不变量】每个工况独占进程，只使用上次真实读回，不跨工况共享历史。
 【安全修改指南】只验证首方软件场景，不以静止输入或清零历史冒充原版实机。
 """
+import argparse
 import ctypes
 import hashlib
 import json
@@ -19,6 +20,7 @@ import numpy as np
 
 WIDTH = 80
 HEIGHT = 52
+MAX_DIMENSION = 4096
 STARTS = (6, 10, 14, 18, 22, 26, 30)
 PLANES = ("currentColor", "oldColor", "velocity", "currentDepth", "oldDepth")
 V3 = ctypes.c_double * 3
@@ -124,6 +126,24 @@ def compute_clamping_violation_rate(output_rgb, current_rgb, motion=None, fast_a
     return float(np.mean(violated[sel])) if np.any(sel) else 0.0
 
 
+def validate_dimensions(width, height):
+    if isinstance(width, bool) or isinstance(height, bool):
+        raise ValueError("Dimensions must be integers")
+    if not isinstance(width, int) or not isinstance(height, int):
+        raise ValueError("Dimensions must be integers")
+    if width < 1 or height < 1 or width > MAX_DIMENSION or height > MAX_DIMENSION:
+        raise ValueError(f"Dimensions out of range [1, {MAX_DIMENSION}]: {width}x{height}")
+    return width, height
+
+
+def wrap_ring_index(index, capacity):
+    if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity <= 0:
+        raise ValueError(f"Ring buffer capacity must be positive: {capacity}")
+    if isinstance(index, bool) or not isinstance(index, int):
+        raise ValueError("Ring buffer index must be an integer")
+    return ((index % capacity) + capacity) % capacity
+
+
 class Sample(ctypes.Structure):
     _fields_ = [("center", V3), ("tangent", V3), ("normal", V3), ("left", V3),
                 ("right", V3), ("time", ctypes.c_double), ("distance", ctypes.c_double)]
@@ -152,21 +172,25 @@ def samples(library, case):
     return vertices, points
 
 
-def camera(points):
+def camera(points, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
     coords = np.asarray(points)
     z = 1.15 + coords[..., 2]
-    return np.stack((WIDTH * .5 + 57 * coords[..., 0] / z,
-                     HEIGHT * .5 + 49 * coords[..., 1] / z,
+    scale_x = 57 * width / WIDTH
+    scale_y = 49 * height / HEIGHT
+    return np.stack((width * .5 + scale_x * coords[..., 0] / z,
+                     height * .5 + scale_y * coords[..., 1] / z,
                      .42 + .25 * coords[..., 2]), axis=-1)
 
 
-def background(case):
-    y, x = np.indices((HEIGHT, WIDTH))
+def background(case, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
+    y, x = np.indices((height, width))
     extra = (.024 * np.sin(x * .42 + case)) * np.cos(y * .29)
     image = np.stack((.075 + x * .001 + extra, .125 + y * .001 - extra,
                       .18 + (x + y) * .0004 + extra), axis=2).astype("f4")
-    depth = np.full((HEIGHT, WIDTH), .82, dtype="f4")
-    wall = (x > WIDTH * .69) & (x < WIDTH * .76) & (y < HEIGHT * .63)
+    depth = np.full((height, width), .82, dtype="f4")
+    wall = (x > width * .69) & (x < width * .76) & (y < height * .63)
     image[wall] *= .63
     depth[wall] = .40
     return image, depth
@@ -190,11 +214,20 @@ def triangle(image, depth, motion, matte, dest, prev, emissive):
     matte[selected] = True
 
 
-def raster(points, end, old, case):
-    pixels = camera(points)
+def raster(points, end, old, case, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
+    pixels = camera(points, width=width, height=height)
     shift = end - old
-    image, depth = background(case)
-    motion = np.zeros((HEIGHT, WIDTH, 4), dtype="f4")
+    if end - 4 < 0:
+        raise ValueError(f"end out of lower bound: {end}")
+    if end + 1 >= len(pixels):
+        raise ValueError(f"end out of upper bound: {end} for length {len(pixels)}")
+    if shift < 0:
+        raise ValueError(f"negative shift: {shift} (end={end}, old={old})")
+    if end - 4 - shift < 0:
+        raise ValueError(f"negative history index: end={end}, shift={shift}")
+    image, depth = background(case, width=width, height=height)
+    motion = np.zeros((height, width, 4), dtype="f4")
     motion[:, :, 3] = 1
     matte = np.zeros(depth.shape, dtype=np.bool_)
     colors = ([9, .54, .12], [.17, 7.8, 1.44], [.4, .96, 11.2])
@@ -220,7 +253,8 @@ def validated_history(frame, label):
     return frame[:, :, :3].copy()
 
 
-def vulkan(base, work, api, scene, mode, cut=False):
+def vulkan(base, work, api, scene, mode, cut=False, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
     cut = bool(cut) or mode == "current-only"
     distance = 1 if mode in ("no-depth", "neither") else .03
     module = "unclipped" if mode in ("no-ray", "neither") else "current"
@@ -255,7 +289,8 @@ def _measure_mode_tick(output, frame, ref_rgb, exposed, vacated, previous_contra
             "roiClampingViolationRate": compute_clamping_violation_rate(out_rgb, cur_rgb, frame[:, :, 4:6], mask=roi_inner)}
 
 
-def measure(outputs, frames, ref, duration):
+def measure(outputs, frames, ref, duration, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
     frames_f, ref_rgb = require_finite(frames, "frames"), require_finite(ref[:, :, :3], "ref")
     scale = float(np.max(np.abs(frames_f[:, :, :, :3] - ref_rgb)))
     if not np.isfinite(scale) or scale <= 0.0:
@@ -367,7 +402,8 @@ def audit_synthetic_controls():
     return {"total": total, "detected": detected, "detection_rate": detected / total, "cases": details}
 
 
-def capture(client, base, sub, report, points, case):
+def capture(client, base, sub, report, points, case, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
     sys.path.insert(0, str(client))
     from zenith.optics import contracts, egl32, temporal_reference as api
 
@@ -377,7 +413,7 @@ def capture(client, base, sub, report, points, case):
     modes = ("current", "current-only", "no-depth", "no-ray", "neither")
     frames = []
     outputs = {mode: [] for mode in (*modes, "gles")}
-    backdrop, backz = background(case)
+    backdrop, backz = background(case, width=width, height=height)
     histories = {}
     oldz = None
     old = STARTS[0]
@@ -386,7 +422,7 @@ def capture(client, base, sub, report, points, case):
         work = Path(path)
         report["gles_device"] = ctx.renderer
         for tick, index in enumerate(STARTS):
-            present, depth, motion, mask = raster(points, index, old, case)
+            present, depth, motion, mask = raster(points, index, old, case, width=width, height=height)
             cold_start = needs_cold_start(tick, prev_shape, present.shape[:2])
             if cold_start:
                 histories = {key: np.zeros_like(present) for key in outputs}
@@ -395,7 +431,7 @@ def capture(client, base, sub, report, points, case):
             frames.append(frame)
             for mode in modes:
                 scene = histories[mode], present, motion, depth, oldz, None
-                out, device = vulkan(base, work, api, scene, mode, cut=cold_start)
+                out, device = vulkan(base, work, api, scene, mode, cut=cold_start, width=width, height=height)
                 outputs[mode].append(out)
                 histories[mode] = validated_history(out, mode)
                 report["vulkan_device"] = device
@@ -404,7 +440,7 @@ def capture(client, base, sub, report, points, case):
                 gles_motion[:, :, 3] = 0.0
             scene = histories["gles"], present, gles_motion, depth, oldz, None
             output, _ = ctx.draw(contracts.VERTEX_ES, api.shader(),
-                                 api.inputs(scene), WIDTH, HEIGHT, 1, 3)
+                                 api.inputs(scene), width, height, 1, 3)
             actual = output[:, :, 0, :]
             outputs["gles"].append(actual)
             histories["gles"] = validated_history(actual, "gles")
@@ -416,16 +452,17 @@ def capture(client, base, sub, report, points, case):
     return np.stack(frames), screens, background_frame
 
 
-def run(client, base, destination, case):
+def run(client, base, destination, case, width=WIDTH, height=HEIGHT):
+    validate_dimensions(width, height)
     report = {"pid": os.getpid(), "case": case, "client": str(client), "start_ns": time.monotonic_ns()}
     sub = destination / ("fixed-case-" + str(case))
     sub.mkdir()
     keyframes, points = samples(base / "motion.so", case)
-    inputs, outputs, ref = capture(client, base, sub, report, points, case)
+    inputs, outputs, ref = capture(client, base, sub, report, points, case, width=width, height=height)
     identity = np.max(np.abs(outputs["current-only"][:, :, :, :3] - inputs[:, :, :, :3]))
     if identity != 0 or np.any(outputs["current-only"][:, :, :, 3] != 0):
         raise ValueError("current-only incorrect")
-    report.update(measure(outputs, inputs, ref, (STARTS[-1] - STARTS[0]) / 240))
+    report.update(measure(outputs, inputs, ref, (STARTS[-1] - STARTS[0]) / 240, width=width, height=height))
     report["synthetic_controls"] = audit_synthetic_controls()
     report["cpu_gbuffer_sha256"] = hashlib.sha256(inputs.tobytes()).hexdigest()
     report["cross_backend_max_abs"] = float(np.max(np.abs(outputs["current"] - outputs["gles"])))
@@ -465,6 +502,18 @@ def run(client, base, destination, case):
           "raw", out.stat().st_size)
 
 
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", type=Path)
+    parser.add_argument("base", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("case", type=int)
+    parser.add_argument("--width", type=int, default=WIDTH)
+    parser.add_argument("--height", type=int, default=HEIGHT)
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(),
-        Path(sys.argv[3]).resolve(), int(sys.argv[4]))
+    opts = parse_args()
+    run(opts.client.resolve(), opts.base.resolve(), opts.destination.resolve(),
+        opts.case, width=opts.width, height=opts.height)

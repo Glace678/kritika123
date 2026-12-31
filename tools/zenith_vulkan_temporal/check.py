@@ -27,6 +27,18 @@ EXPOSED_SSIM_MIN = 0.99
 CLAMPING_EPS = 1e-4
 YCOCG_MATRIX = np.asarray([[0.25, 0.5, 0.25], [0.5, 0.0, -0.5], [-0.25, 0.5, -0.25]], dtype=np.float64)
 
+MAX_DIMENSION = 4096
+
+
+def validate_dimensions(width, height):
+    if isinstance(width, bool) or isinstance(height, bool):
+        raise ValueError("Dimensions must be integers")
+    if not isinstance(width, int) or not isinstance(height, int):
+        raise ValueError("Dimensions must be integers")
+    if width < 1 or height < 1 or width > MAX_DIMENSION or height > MAX_DIMENSION:
+        raise ValueError(f"Dimensions out of range [1, {MAX_DIMENSION}]: {width}x{height}")
+    return width, height
+
 
 def sha(path):
     return sha256(path.read_bytes()).hexdigest()
@@ -68,16 +80,19 @@ def build(opts, work):
     compile_shader("ps_6_0", "TemporalMain", old, "negative.spv")
 
 
-def faint(color):
-    y, x = np.indices((24, 32))
+def faint(color, width=32, height=24):
+    validate_dimensions(width, height)
+    y, x = np.indices((height, width))
     noise = np.stack([np.sin(x * 3.1 + y), np.cos(x - y * 1.2), np.sin(y * 2.7 + x)], 2)
     present = (np.asarray(color) + noise * 9e-5).astype("f4")
     old = (np.roll(present, -1, axis=1) + np.array([.04, -.02, .02])).astype("f4")
     depth = np.full(x.shape, .58, dtype="f4")
     motion = np.zeros((*x.shape, 4), dtype="f4")
     motion[:, :, 3] = 1
-    motion[8:16, 2:12, 0] = 1
-    motion[16:24, 2:12, 0] = 8
+    h1, h2 = height // 3, (2 * height) // 3
+    w1, w2 = width // 16, (3 * width) // 8
+    motion[h1:h2, w1:w2, 0] = 1
+    motion[h2:height, w1:w2, 0] = 8
     return old, present, motion, depth, depth, None
 
 
@@ -244,7 +259,7 @@ def measure(ctx, api, scene, name, root, work):
     return result
 
 
-def worker(source, root, work):
+def worker(source, root, work, width=None, height=None):
     sys.path.insert(0, str(source))
     from zenith.optics import contracts, egl32, temporal_reference
     for module in (contracts, egl32, temporal_reference):
@@ -253,8 +268,16 @@ def worker(source, root, work):
     api = {"cpu": temporal_reference.cpu, "inputs": temporal_reference.inputs,
            "shader": temporal_reference.shader, "transform": temporal_reference.to_space,
            "vertex": contracts.VERTEX_ES}
-    scenes = {"faint": faint([.86, .859, .86]), "saturated": faint([.91, .22, .38]),
-              "motion": temporal_reference.moving_plate(), "whipPan": whip_pan(),
+    if width is not None or height is not None:
+        validate_dimensions(width, height)
+        faint_w, faint_h = width, height
+        motion_scene = temporal_reference.moving_plate(width=width, height=height)
+    else:
+        faint_w, faint_h = 32, 24
+        motion_scene = temporal_reference.moving_plate()
+    scenes = {"faint": faint([.86, .859, .86], width=faint_w, height=faint_h),
+              "saturated": faint([.91, .22, .38], width=faint_w, height=faint_h),
+              "motion": motion_scene, "whipPan": whip_pan(),
               "foregroundJump": foreground_jump()}
     with egl32.Context() as ctx:
         report = {name: measure(ctx, api, case, name, root, work) for name, case in scenes.items()}
@@ -264,6 +287,8 @@ def worker(source, root, work):
 
 
 def launch(opts):
+    if opts.width is not None or opts.height is not None:
+        validate_dimensions(opts.width, opts.height)
     source = opts.source.resolve(strict=True)
     destination = opts.output.resolve()
     if destination.is_relative_to(source):
@@ -277,11 +302,14 @@ def launch(opts):
     os.environ.update(LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="1", MESA_SHADER_CACHE_DISABLE="true",
                       VK_DRIVER_FILES=str(opts.icd), PYTHONDONTWRITEBYTECODE="1")
     reports = []
+    size_args = []
+    if opts.width is not None:
+        size_args = ["--width", str(opts.width), "--height", str(opts.height)]
     for index in range(3):
         root = destination / str(index + 1)
         root.mkdir()
         invoke([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
-                "--worker", str(source), str(root), str(destination)], destination)
+                "--worker", str(source), str(root), str(destination), *size_args], destination)
         reports.append(json.loads((root / "report.json").read_text()))
     names = ("faint", "saturated", "motion", "whipPan", "foregroundJump")
     for name in names:
@@ -297,12 +325,22 @@ def launch(opts):
 
 def main():
     if sys.argv[1:2] == ["--worker"]:
-        worker(*map(Path, sys.argv[2:]))
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--worker", action="store_true")
+        parser.add_argument("source", type=Path)
+        parser.add_argument("root", type=Path)
+        parser.add_argument("work", type=Path)
+        parser.add_argument("--width", type=int, default=None)
+        parser.add_argument("--height", type=int, default=None)
+        wopts = parser.parse_args()
+        worker(wopts.source, wopts.root, wopts.work, width=wopts.width, height=wopts.height)
         return
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("source", "sdk", "dxc", "icd", "output"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--cxx", default="g++")
+    parser.add_argument("--width", type=int, default=None)
+    parser.add_argument("--height", type=int, default=None)
     launch(parser.parse_args())
 
 
