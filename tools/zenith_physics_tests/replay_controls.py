@@ -127,11 +127,35 @@ def rejection(native, raw):
         require(not status, f"corruption accepted at seed {seed}")
         source[offset] ^= bit
         require(bytes(output) == original, "failed clip wrote destination")
-    for size, mode, capacity in ((len(raw) - 1, 0, len(output)), (len(raw), 3, len(output)), (len(raw), 0, 10)):
+    for size, mode, capacity in (
+        (len(raw) - 1, 0, len(output)),
+        (len(raw), 3, len(output)),
+        (len(raw), 0, 10),
+        (len(raw), 0, len(output) - 1),
+    ):
         require(not native.kpu_duel_play(source, size, mode, output, capacity), "invalid size or backend")
+        require(bytes(output) == original, "invalid size or capacity wrote destination")
+    # Truncated headers size=0..32
+    for trunc_size in range(33):
+        trunc = (Byte * trunc_size).from_buffer_copy(raw[:trunc_size])
+        require(not native.kpu_duel_play(trunc, trunc_size, 0, output, len(output)), f"truncated {trunc_size} accepted")
+        require(bytes(output) == original, f"truncated {trunc_size} wrote destination")
+    # Trailing 1-byte garbage (un-resealed and resealed)
+    trailing_cases = 0
+    for should_reseal in (False, True):
+        copy = bytearray(raw) + b"\x42"
+        if should_reseal:
+            reseal(copy)
+        buf = (Byte * len(copy)).from_buffer(copy)
+        require(not native.kpu_duel_play(buf, len(copy), 0, output, len(output)), "trailing garbage accepted")
+        require(bytes(output) == original, "trailing garbage wrote destination")
+        trailing_cases += 1
     invalid = (
         (8, 0), (12, 601), (16, 0), (20, 11), (24, 30), (32, 0), (36, 0), (32 + 104, 10001),
         (32 + 10 * SIZE, 3), (32 + 10 * SIZE + 8, 0),
+        # Deep header magic/version and large frame-count attacks (resealed)
+        (0, 0x32524c44), (0, 0x30524c44), (0, 0), (0, 0xffffffff),
+        (8, 0xffffffff), (12, 0xffffffff),
     )
     for offset, value in invalid:
         copy = bytearray(raw)
@@ -141,7 +165,33 @@ def rejection(native, raw):
         source = (Byte * len(copy)).from_buffer(copy)
         require(not native.kpu_duel_play(source, len(copy), 0, output, len(output)), "bad field accepted")
         require(bytes(output) == original, "bad field caused partial playback")
-    return dict(bit_flips=10000, resealed_invalid_fields=len(invalid), invalid_lengths_or_modes=3)
+    # Deep DUL1 actor position/velocity float attacks (qNaN, +Inf, -Inf, >1000) with resealed CRC
+    float_patterns = (
+        0x7ff8000000000000,  # qNaN
+        0x7ff0000000000000,  # +Inf
+        0xfff0000000000000,  # -Inf
+        struct.unpack("<Q", struct.pack("<d", 1000.0001))[0],  # out-of-range >1000
+    )
+    resealed_float_cases = 0
+    for actor_offset in (32 + 48, 32 + 176):
+        for field_idx in range(6):
+            field_offset = actor_offset + 8 + field_idx * 8
+            for bits in float_patterns:
+                copy = bytearray(raw)
+                struct.pack_into("<Q", copy, field_offset, bits)
+                reseal(copy)
+                buf = (Byte * len(copy)).from_buffer(copy)
+                require(not native.kpu_duel_play(buf, len(copy), 0, output, len(output)), "bad float accepted")
+                require(bytes(output) == original, "bad float caused partial playback")
+                resealed_float_cases += 1
+    return dict(
+        bit_flips=10000,
+        resealed_invalid_fields=len(invalid),
+        invalid_lengths_or_modes=4,
+        truncated_header_sizes=33,
+        trailing_garbage=trailing_cases,
+        resealed_invalid_floats=resealed_float_cases,
+    )
 
 
 def pathway(api, frames, reference, decision):
