@@ -12,6 +12,19 @@ ROUTES = {
     "style.css": ("style.css", "text/css"),
 }
 FRAME = re.compile(r"frame/(walk|combat|unknown)/([0-9]{1,6})")
+_NOT_FOUND = object()
+
+
+def _send_json(handler, status, payload):
+    body = json.dumps(payload, allow_nan=False).encode("utf-8")
+    if status == 200:
+        handler.reply(body, "application/json")
+        return
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
 
 
 def options(parser):
@@ -42,12 +55,21 @@ def get(handler):
         handler.send_error(404, "no two approved motion sources bound")
         return True
     m = FRAME.fullmatch(key)
-    if key == "meta":
-        value = room.metadata()
-    elif m and int(m[2]) < len(room.observe.frames):
-        value = room.at(int(m[2]), m[1])
-    else:
-        handler.send_error(404)
+    try:
+        if key == "meta":
+            value = room.metadata()
+        elif m and int(m[2]) < len(room.observe.frames):
+            value = room.at(int(m[2]), m[1])
+        else:
+            value = _NOT_FOUND
+        if value is not _NOT_FOUND:
+            _send_json(handler, 200, value)
+            return True
+    except (ValueError, KeyError, TypeError):
+        _send_json(handler, 422, {"error": "invalid motion payload"})
         return True
-    handler.reply(json.dumps(value, allow_nan=False).encode(), "application/json")
+    except Exception:
+        _send_json(handler, 500, {"error": "motion backend failure"})
+        return True
+    handler.send_error(404)
     return True
