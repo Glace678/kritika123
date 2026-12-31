@@ -13,6 +13,7 @@
 | 发束、布料跨帧率数值是否相同 | [衣物 ABI](../engine_physics_next/zenith_fabric.cpp) → [逐帧原生读取](../tools/zenith_physics_tests/fabric_timing_witness.cpp) → [三轮成对对照](../tools/zenith_physics_tests/fabric_paired_timing.py)；[Win/Linux 运行方式](../engine_physics_next/FABRIC_TIMING.md) | 两套程序加载各自的 DLL，核对 30/60/120/144/240 FPS 的所有帧。帧速测试不替代实际 GPU 或整机游戏验收。 |
 | 字幕首帧或密集场景尖峰 | [密集格位与稀疏力计算](../native_runtime_bridge/camera_director/coulomb_damage_hud.hpp)；[原生两房实测入口](../engine_physics_next/camera_gallery.cpp) | 稀疏两两作用力使用自己的临时栈；不得从计时中去掉每次启动的第一帧。 |
 | Windows 帧调度和内存队列 | `Launcher/FramePacingGovernor.cs`、`native/p18_job_arena` | 关闭已缓存的游戏窗口后重新找本进程的 HWND；x86 千帧队列跑 `make win32-queue-witness`。只有正对照有效的计量构建可以报告堆调用 0。 |
+| SBF4 独立回读的索引槽 | [回读器](../kritika_test/tools/sbf4_roundtrip_verify.py) | 每槽按实际磁盘顺序存一组整数：前半是载荷偏移，后半是子索引。逐项核对字段、顺序、重复半径和最终耗尽；不要用少分配代替检查。 |
 
 ## 怎么验证
 

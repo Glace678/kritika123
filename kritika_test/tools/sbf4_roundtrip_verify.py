@@ -71,14 +71,8 @@ class Cursor:
 
 
 @dataclass(frozen=True, slots=True)
-class Slot:
-    offsets: tuple[int, ...]
-    children: tuple[int, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class Index:
-    slots: dict[int, Slot]
+    slots: dict[int, tuple[int, ...]]
     children: tuple[Index, ...]
 
 
@@ -111,22 +105,27 @@ def read_index(cursor: Cursor, payload_end: int, depth: int = 0) -> Index:
     return Index(slots, tuple(read_index(cursor, payload_end, depth + 1) for _ in range(children)))
 
 
-def read_slot(cursor: Cursor, payload_end: int) -> tuple[int, Slot]:
+@lru_cache(maxsize=128)
+def repeated_slot_shape(count: int) -> Struct:
+    return Struct(f"<{count * 2}I")
+
+
+def read_slot(cursor: Cursor, payload_end: int) -> tuple[int, tuple[int, ...]]:
     key, offset_count, child_count = cursor.read(FIELD)
     if key >= BUCKET_LIMIT or offset_count != child_count or not offset_count:
         raise InvalidSbf4("invalid slot key or inconsistent occurrence counts")
     if offset_count > cursor.remaining() // 8:
         raise InvalidSbf4("occurrence count exceeds available vector bytes")
-    offsets = vector_words(cursor, offset_count)
-    if any(not 8 <= offset < payload_end for offset in offsets):
+    # The wire already stores one row: all payload offsets, then all child indices.
+    if offset_count == 1:
+        words = cursor.read(PAIR)
+        in_range = 8 <= words[0] < payload_end
+    else:
+        words = cursor.read(repeated_slot_shape(offset_count))
+        in_range = all(8 <= words[i] < payload_end for i in range(offset_count))
+    if not in_range:
         raise InvalidSbf4("index occurrence points outside the payload")
-    return key, Slot(offsets, vector_words(cursor, child_count))
-
-
-def vector_words(cursor: Cursor, count: int) -> tuple[int, ...]:
-    if count == 1:
-        return cursor.read(U32)
-    return tuple(item[0] for item in U32.iter_unpack(cursor.take(count * U32.size)))
+    return key, words
 
 
 def check_tree(element: ET.Element, scope: Context, index: Index, payload: Cursor, review) -> None:
@@ -159,17 +158,17 @@ def check_tree(element: ET.Element, scope: Context, index: Index, payload: Curso
 
 
 def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int, copies: int) -> None:
-    slot = index.slots.get(key)
+    slot = index.slots.get(key, ())
     occurrence = consumed.get(key, 0)
-    if slot is None or occurrence + copies > len(slot.offsets):
-        raise InvalidSbf4(f"missing index occurrence at payload byte {offset}")
+    count = len(slot) // 2
     end = occurrence + copies
+    if end > count:
+        raise InvalidSbf4(f"missing index occurrence at payload byte {offset}")
     if copies == 1:
-        matches = slot.offsets[occurrence] == offset and slot.children[occurrence] == child
+        matches = slot[occurrence] == offset and slot[count + occurrence] == child
     else:
-        # The action collision-shape contract indexes the very same Radius twice.
-        matches = (slot.offsets[occurrence:end] == (offset,) * copies
-                   and slot.children[occurrence:end] == (child,) * copies)
+        # Action collision Radius has two entries for the exact same payload and child.
+        matches = all(slot[i] == offset and slot[count + i] == child for i in range(occurrence, end))
     if not matches:
         raise InvalidSbf4(f"wrong data cursor or child index at payload byte {offset}")
     consumed[key] = end
@@ -178,7 +177,7 @@ def consume_slot(index: Index, consumed: dict, key: int, child: int, offset: int
 def check_exhausted_slots(index: Index, consumed: dict) -> None:
     if tuple(index.slots) != tuple(consumed):
         raise InvalidSbf4("index key order or key count differs from XML")
-    if any(consumed[key] != len(slot.offsets) for key, slot in index.slots.items()):
+    if any(2 * consumed[key] != len(slot) for key, slot in index.slots.items()):
         raise InvalidSbf4("extra field occurrences in an index slot")
 
 
