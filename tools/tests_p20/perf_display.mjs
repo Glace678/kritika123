@@ -4,6 +4,7 @@
 // 【复核】node tools/tests_p20/perf_display.mjs；真实 F9 另测。
 import assert from "node:assert/strict";
 import { checkReportCases } from "./perf_report_cases.mjs";
+import { checkL185DirtySamples } from "./test_l185_dirty_samples.mjs";
 import { createServer } from "node:http";
 import { Meter, Probes, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
 import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
@@ -445,3 +446,4 @@ async function checkSoundChoice() {
 }
 await checkSoundChoice();
 console.log("latest sound choice survives reordered device success and failure; genuine failure can retry");
+checkL185DirtySamples();
