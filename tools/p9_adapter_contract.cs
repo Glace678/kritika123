@@ -2,6 +2,9 @@
 // /main:KritikaOfflineLauncher.AdapterContract.
 using System;
 using System.Globalization;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Forms;
 using System.IO;
 namespace KritikaOfflineLauncher
 {
@@ -44,8 +47,65 @@ internal static class AdapterContract
         entered.Close();
     }
 
+    private sealed class QuietForm : Form
+    {
+        protected override bool ShowWithoutActivation { get { return true; } }
+    }
+
+    private static ProcessPriorityClass CurrentPriority()
+    {
+        using (Process probe = Process.GetCurrentProcess()) { return probe.PriorityClass; }
+    }
+
+    private static void WaitForOwnWindow(bool minimized)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.ElapsedMilliseconds < 3000)
+        {
+            Application.DoEvents();
+            using (Process probe = Process.GetCurrentProcess())
+            {
+                IntPtr window = probe.MainWindowHandle;
+                if (minimized && window != IntPtr.Zero && NativeMethods.IsIconic(window)) { return; }
+                if (!minimized && window == IntPtr.Zero) { return; }
+            }
+            Thread.Sleep(20);
+        }
+        throw new InvalidDataException("own pacing test window did not reach its expected state");
+    }
+
+    // Run only in a disposable test process. Show a minimized, non-activating form; never change external focus.
+    private static void CheckWindowLifecycle()
+    {
+        using (Process target = Process.GetCurrentProcess())
+        using (var governor = new FramePacingGovernor(target, null, false, 0, 0, null))
+        using (var form = new QuietForm())
+        {
+            WaitForOwnWindow(false);
+            governor.Update(2);
+            Check(CurrentPriority() == ProcessPriorityClass.AboveNormal, "thermal loading priority");
+            form.Text = "Isolated pacing check";
+            form.WindowState = FormWindowState.Minimized;
+            form.Show();
+            WaitForOwnWindow(true);
+            governor.Update(0);
+            Check(CurrentPriority() == ProcessPriorityClass.BelowNormal, "minimized background priority");
+            form.Close();
+            WaitForOwnWindow(false);
+            governor.Update(2);
+            Check(CurrentPriority() == ProcessPriorityClass.AboveNormal, "priority after closing the old window");
+        }
+    }
+
+    [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--pacing-window-lifecycle")
+        {
+            CheckWindowLifecycle();
+            Console.WriteLine("PASS: own foreground-loading / minimized / new loading state");
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "--native-gpu-probe")
         {
             string profile = P9Adapter.Probe();

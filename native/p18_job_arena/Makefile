@@ -14,6 +14,14 @@ $(OUT)/p18_fiber_arena_i686.dll: $(SRC) $(HEAD)
 $(OUT)/p18_fiber_arena_x64.dll: $(SRC) $(HEAD)
 	"$(MINGW_BIN)/x86_64-w64-mingw32-g++-posix" $(FLAGS) -static -shared -Wl,--no-insert-timestamp $(SRC) -lpsapi -o "$@"
 
+# Run with a Windows i686 C++ cross compiler, e.g. make win32-queue-witness WIN32_CXX=i686-w64-mingw32-clang++.
+WIN32_CXX ?= i686-w64-mingw32-g++
+WIN32_WRAP = -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=_aligned_malloc,--wrap=_aligned_free
+.PHONY: win32-queue-witness
+win32-queue-witness: $(OUT)/job-witness-i686.exe
+$(OUT)/job-witness-i686.exe: $(SRC) $(HEAD) witness.cpp malloc_witness.cpp
+	"$(WIN32_CXX)" $(FLAGS) -static $(SRC) witness.cpp malloc_witness.cpp $(WIN32_WRAP) -lpsapi -o "$@"
+
 WRAP = -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=aligned_alloc,--wrap=posix_memalign
 .PHONY: measure stress sanitize contract-test
 measure: $(OUT)/job-witness $(OUT)/job-tsan $(OUT)/job-asan-ubsan $(OUT)/l169_abi_laa_test $(OUT)/l169-contract-test $(OUT)/address32-linux

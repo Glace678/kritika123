@@ -124,15 +124,59 @@ Cost arena_cost() {
     std::sort(v.begin(), v.end());
     return {v[499], v[989], sum, a.water()};
 }
-}  // namespace
-int main() {
 #ifndef P18_NO_METER
+void verify_allocation_meter() {
     // Positive control in the very same linked executable, outside the frame interval.
     p18_alloc_watch(1);
     void* volatile control = ::operator new(37);
     ::operator delete(control);
     p18_alloc_watch(0);
-    require(p18_alloc_events() >= 2, "allocation counter positive control");
+    const auto ordinary_control = p18_alloc_events();
+    require(ordinary_control >= 2, "ordinary allocation control");
+    p18_alloc_watch(1);
+    void* volatile aligned = ::operator new(37, std::align_val_t{64});
+    require(reinterpret_cast<uintptr_t>(aligned) % 64 == 0, "aligned positive control");
+    ::operator delete(aligned, std::align_val_t{64});
+    p18_alloc_watch(0);
+    const auto aligned_control = p18_alloc_events();
+    require(aligned_control >= 2, "aligned allocation control");
+    // Call the actual linked C imports, not the counting wrappers themselves.
+    auto* volatile alloc = &std::malloc;
+    auto* volatile zero = &std::calloc;
+    auto* volatile resize = &std::realloc;
+    auto* volatile release = &std::free;
+    p18_alloc_watch(1);
+    void* sample = alloc(32);
+    require(sample != nullptr, "malloc positive control");
+    sample = resize(sample, 64);
+    require(sample != nullptr, "realloc positive control");
+    release(sample);
+    sample = zero(2, 16);
+    require(sample != nullptr, "calloc positive control");
+    release(sample);
+    p18_alloc_watch(0);
+    const auto c_control = p18_alloc_events();
+    require(c_control >= 5, "linked C heap controls");
+    std::fprintf(stderr, "allocator_controls ordinary=%llu aligned=%llu c_runtime=%llu pointer_bytes=%zu\n",
+                 ordinary_control, aligned_control, c_control, sizeof(void*));
+}
+#endif
+
+const char* measured_heap(uint64_t events, char (&buffer)[32]) {
+#ifdef P18_NO_METER
+    (void)events;
+    (void)buffer;
+    return "null"; // Diagnostic builds have no measured count, not zero.
+#else
+    std::snprintf(buffer, sizeof(buffer), "%llu", (unsigned long long)events);
+    return buffer;
+#endif
+}
+}  // namespace
+
+int main() {
+#ifndef P18_NO_METER
+    verify_allocation_meter();
 #endif
     p18::jobs::Counts dedicated{}, mixed{};
     bool lockfree;
@@ -149,19 +193,22 @@ int main() {
     P18Topology topo{};
     topo.bytes = sizeof(topo);
     require(p18_jobs_address(&addr) && p18_jobs_topology(&topo), "self observation");
+    char heap_json[32];
     std::printf(
         "{\"dedicated_cross_thread_steals\":%u,\"mixed_owner\":%u,\"mixed_steals\":%u,"
         "\"native_indices_lockfree\":%d,\"frames\":1000,\"rays_each\":%u,\"blocked_each\":%u,"
         "\"frame_owner_tasks\":%llu,\"frame_stolen_tasks\":%llu,\"triangle_visits\":%llu,"
-        "\"frame_arena_high\":%llu,\"visible_heap_calls\":%llu,\"elapsed_ms\":%.6f,"
+        "\"frame_arena_high\":%llu,\"visible_heap_calls\":%s,\"elapsed_ms\":%.6f,"
         "\"arena_512_alloc_batch_p50_ns_each\":%.5f,\"arena_512_alloc_batch_p99_ns_each\":%.5f,"
-        "\"arena_max\":%llu,\"checksum\":%llu,\"self_rss\":%llu,\"logical_affinity\":%u,\"max_lanes\":%"
+        "\"arena_max\":%llu,\"checksum\":%llu,\"self_rss\":%llu,\"pointer_bits\":%u,\"free_known\":%u,"
+        "\"largest_free_bytes\":%llu,\"executable_laa\":%u,\"logical_affinity\":%u,\"max_lanes\":%"
         "u}\n",
         dedicated.stolen, mixed.owner, mixed.stolen, int(lockfree), rays, frames.hits,
         (unsigned long long)frames.owner, (unsigned long long)frames.stolen,
         (unsigned long long)frames.visits, (unsigned long long)frames.water,
-        (unsigned long long)frames.heap, frames.ms, a.p50, a.p99, (unsigned long long)a.high,
-        (unsigned long long)a.checksum, (unsigned long long)addr.working_set, topo.logical,
+        measured_heap(frames.heap, heap_json), frames.ms, a.p50, a.p99, (unsigned long long)a.high,
+        (unsigned long long)a.checksum, (unsigned long long)addr.working_set, addr.pointer_bits,
+        addr.free_known, (unsigned long long)addr.largest_free, addr.executable_laa, topo.logical,
         topo.quota_lanes);
     return frames.heap ? 3 : 0;
 }

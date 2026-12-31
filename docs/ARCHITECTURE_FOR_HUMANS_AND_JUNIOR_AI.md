@@ -12,6 +12,7 @@
 | 音频和倒带可视化 | [混音工具](../tools/p9_audio_mix.py)、[倒带页面](../model_viewer_upgrade/p18_replay_room/index.html) | 保留采样率/通道数和真实输入顺序；自动化页面或 PCM 指标不代表实体设备体验。 |
 | 发束、布料跨帧率数值是否相同 | [衣物 ABI](../engine_physics_next/zenith_fabric.cpp) → [逐帧原生读取](../tools/zenith_physics_tests/fabric_timing_witness.cpp) → [三轮成对对照](../tools/zenith_physics_tests/fabric_paired_timing.py)；[Win/Linux 运行方式](../engine_physics_next/FABRIC_TIMING.md) | 两套程序加载各自的 DLL，核对 30/60/120/144/240 FPS 的所有帧。帧速测试不替代实际 GPU 或整机游戏验收。 |
 | 字幕首帧或密集场景尖峰 | [密集格位与稀疏力计算](../native_runtime_bridge/camera_director/coulomb_damage_hud.hpp)；[原生两房实测入口](../engine_physics_next/camera_gallery.cpp) | 稀疏两两作用力使用自己的临时栈；不得从计时中去掉每次启动的第一帧。 |
+| Windows 帧调度和内存队列 | `Launcher/FramePacingGovernor.cs`、`native/p18_job_arena` | 关闭已缓存的游戏窗口后重新找本进程的 HWND；x86 千帧队列跑 `make win32-queue-witness`。只有正对照有效的计量构建可以报告堆调用 0。 |
 
 ## 怎么验证
 

@@ -4,19 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】修改档位、路径或温控前复测启动参数，并在 Windows 隔离目录验证。
 using System;
 using System.Diagnostics;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Drawing;
-using System.IO;
-using System.Net.Sockets;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
 using System.Windows.Forms;
-using System.Xml;
 
 namespace KritikaOfflineLauncher
 {
@@ -81,7 +69,7 @@ internal sealed class FramePacingGovernor : IDisposable
                 return;
             }
 
-            IntPtr mainWnd = gameProc.MainWindowHandle;
+            IntPtr mainWnd = CurrentGameWindow();
             bool iconic = mainWnd != IntPtr.Zero && NativeMethods.IsIconic(mainWnd);
             // While window handle isn't created yet (initial loading), treat as foreground for fast startup
             // & stable pacing.
@@ -100,6 +88,26 @@ internal sealed class FramePacingGovernor : IDisposable
         {
             FallbackJournal.Observe(FallbackKind.Scheduling);
         }
+    }
+
+    private IntPtr CurrentGameWindow()
+    {
+        IntPtr window = gameProc.MainWindowHandle;
+        if (window == IntPtr.Zero)
+        {
+            return window;
+        }
+
+        uint owner;
+        NativeMethods.GetWindowThreadProcessId(window, out owner);
+        if (owner == (uint)gameProc.Id)
+        {
+            return window;
+        }
+
+        // Process caches a nonzero HWND even after the game closes it during a scene transition.
+        gameProc.Refresh();
+        return gameProc.MainWindowHandle;
     }
 
     private void ApplyState(bool foreground, int thermalLevel)
