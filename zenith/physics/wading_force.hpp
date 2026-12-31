@@ -60,7 +60,7 @@ struct Contact
         receipt.drag_loss += work - .5 * inverse * (x * x + z * z);
     }
 
-    void radial(int i, int stride, double budget, double desired)
+    void radial(int i, int stride, double budget, double desired, double downward)
     {
         if (!lake.across(i, stride, -1) || !lake.across(i, stride, 1))
         {
@@ -72,10 +72,17 @@ struct Contact
         double &high = stride == 1 ? right.hu : right.hv;
         const double scale = density * lake.spacing * lake.spacing;
         const double inverse = (1. / left.h + 1. / right.h) / scale;
-        const double relative = high / right.h - low / left.h;
+        const double leftVel = low / left.h;
+        const double rightVel = high / right.h;
+        const double relative = rightVel - leftVel;
         const double root = std::sqrt(relative * relative + 2. * inverse * budget);
         const double cap = relative > 0. ? 2. * budget / (root + relative) : (root - relative) / inverse;
-        const double force = std::min(desired, cap);
+        // 按邻格水深和目标合速度上限约束薄水膜冲量，防止极薄湿格流速突破浅水波速安全阈。
+        const double cflSpeed = 80. * lake.spacing / lake.dt;
+        const double maxSpeed = std::min({8. * downward, 1000., cflSpeed});
+        const double leftCap = scale * left.h * std::max(0., maxSpeed + leftVel);
+        const double rightCap = scale * right.h * std::max(0., maxSpeed - rightVel);
+        const double force = std::min({desired, cap, leftCap, rightCap});
         low -= force / scale;
         high += force / scale;
         bound.changed(left);
@@ -119,8 +126,8 @@ struct Contact
             const double impulse = factor * downward * downward;
             const double work = impulse * downward;
             receipt.vertical_budget += work;
-            radial(i, 1, .5 * work, .5 * impulse);
-            radial(i, lake.width, .5 * work, .5 * impulse);
+            radial(i, 1, .5 * work, .5 * impulse, downward);
+            radial(i, lake.width, .5 * work, .5 * impulse, downward);
         }
         observe(i, foot.position + foot.delta * touch.at, speed, touch.surface);
         receipt.wet_seconds += lake.dt * touch.duration;
