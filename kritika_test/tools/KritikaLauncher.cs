@@ -66,6 +66,7 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         string baseDir = InstallDirectory(AppDomain.CurrentDomain.BaseDirectory);
+        L153AtomicTransaction.RecoverPendingBackups(baseDir);
         return RunEntry(baseDir, args, Console.Error);
     }
 
