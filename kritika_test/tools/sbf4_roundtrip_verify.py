@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 from compile_sbf4 import (
     action_path, contained_source, distinct_roots, must_keep_xml, unredirected_output, xml_paths,
 )
+from sbf4_manifest import publish_new_json
 from sbf4_numeric_source import SourceReview, numeric_issue, opaque_class_palette_rgb
 from sbf4_source_types import native_text_normalization
 from sbf4_schema import (
@@ -343,12 +344,10 @@ def main() -> int:
     args = p.parse_args()
     try:
         result = verify_tree(args.source, args.output) if args.source.is_dir() else proof(args.source, args.output)
-        payload = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
         if args.report:
-            with args.report.open("x", encoding="utf-8") as handle:
-                handle.write(payload)
+            publish_new_json(args.report, result, indent=2, newline=None)
         else:
-            print(payload, end="")
+            print(json.dumps(result, indent=2, ensure_ascii=False))
         return int(bool(result.get("errors")))
     except (OSError, ValueError, OverflowError, ET.ParseError) as error:
         print(error, file=sys.stderr)

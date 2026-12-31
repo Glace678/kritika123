@@ -3,6 +3,8 @@
 # 【线程模型与不变量】修改副本的载荷不影响原文件；每个坏样本必须失败。
 # 【安全修改指南】别改坏样本来绕过回读；分别保留字节相等与错误拒绝断言。
 from pathlib import Path
+from unittest.mock import patch
+import json
 import struct
 import subprocess
 import sys
@@ -11,7 +13,7 @@ import tempfile
 TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 sys.path.insert(0, str(TOOLS))
 from compile_sbf4 import compile_job, compile_xml_bytes
-from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes, verify_tree
+from sbf4_roundtrip_verify import InvalidSbf4, main as verify_main, verify_bytes, verify_tree
 
 ACTION = b"""<allm><Action type="Apple::Sdb::ActionInfo::State">
   <Id type="wstring" value="Walk_Narrow"/><Params type="associative_array">
@@ -84,6 +86,13 @@ def check_batch(work: Path):
     assert not any((output / name).exists() for name in manifests)
     report = verify_tree(source, output)
     assert (report["verified"], report["plain_xml"], report["errors"]) == (1, len(manifests), [])
+    destination = work / "proof.json"
+    with patch.object(sys, "argv", ["verify", str(source), str(output), "--report", str(destination)]):
+        with patch("os.fsync", side_effect=OSError("simulated disk flush failure")):
+            assert verify_main() == 1 and not destination.exists()
+        assert verify_main() == 0 and json.loads(destination.read_text("utf8")) == report
+        saved = destination.read_bytes()
+        assert verify_main() == 1 and destination.read_bytes() == saved
     assert full_cli(source, output).returncode == 1
 
 
