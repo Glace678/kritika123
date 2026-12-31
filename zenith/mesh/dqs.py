@@ -67,8 +67,15 @@ def rotate(points, orientation):
 
 
 def deform(surface, transforms):
-    if not surface.has_skin or not len(surface.bones) or surface.bones.max() >= len(transforms):
+    if (
+        not surface.has_skin
+        or not len(surface.bones)
+        or surface.bones.min() < 0
+        or surface.bones.max() >= len(transforms)
+    ):
         raise ValueError("Skin-compatible native transform required")
+    if not np.isfinite(surface.positions).all():
+        raise ValueError("Expected finite mesh positions")
     real, dual, deviation = rigid_palette(transforms[surface.bones])
     orientation, translation = weighted_rotation(surface.weights, real, dual)
     transfer = 2.0 * mul(translation, conjugate(orientation))[:, :3]
