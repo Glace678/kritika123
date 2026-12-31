@@ -5,51 +5,83 @@
 package org.jfzr.p18.practice;
 
 import android.net.Uri;
+import android.os.SystemClock;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebView;
 
 final class PracticeHaptics {
+  private static final long MIN_INTERVAL_MS = 20L;
   private WebMessagePort input;
+  private long lastDeliveredAtMs;
 
   void close() {
     if (input != null) {
-      input.close();
+      try {
+        input.close();
+      } catch (IllegalStateException error) {
+        Log.w("P18Practice", "Cannot close haptics message port", error);
+      } finally {
+        input = null;
+      }
     }
-    input = null;
+    lastDeliveredAtMs = 0L;
   }
 
   void connect(WebView view) {
     close();
-    WebMessagePort[] channels = view.createWebMessageChannel();
-    input = channels[0];
-    input.setWebMessageCallback(
-        new WebMessagePort.WebMessageCallback() {
-          @Override
-          public void onMessage(WebMessagePort port, WebMessage message) {
-            if (port != input || !PracticeAssets.ENTRY.equals(view.getUrl())) {
-              return;
+    if (view == null) {
+      return;
+    }
+    try {
+      WebMessagePort[] channels = view.createWebMessageChannel();
+      input = channels[0];
+      input.setWebMessageCallback(
+          new WebMessagePort.WebMessageCallback() {
+            @Override
+            public void onMessage(WebMessagePort port, WebMessage message) {
+              if (port != input || message == null || !PracticeAssets.ENTRY.equals(view.getUrl())) {
+                return;
+              }
+              deliver(view, message.getData());
             }
-            deliver(view, message.getData());
-          }
-        });
-    WebMessage open = new WebMessage("p18-haptics", new WebMessagePort[] {channels[1]});
-    view.postWebMessage(open, Uri.parse(PracticeAssets.ORIGIN));
+          });
+      WebMessage open = new WebMessage("p18-haptics", new WebMessagePort[] {channels[1]});
+      view.postWebMessage(open, Uri.parse(PracticeAssets.ORIGIN));
+    } catch (IllegalStateException error) {
+      Log.w("P18Practice", "Cannot connect haptics message port", error);
+      close();
+    }
   }
 
-  private static void deliver(WebView view, String strength) {
+  private void deliver(WebView view, String strength) {
     if (!view.hasWindowFocus() || !view.isHapticFeedbackEnabled()) {
       return;
     }
+    int feedback = feedbackConstant(strength);
+    if (feedback < 0) {
+      return;
+    }
+    long now = SystemClock.uptimeMillis();
+    if (lastDeliveredAtMs != 0L && now - lastDeliveredAtMs < MIN_INTERVAL_MS) {
+      return;
+    }
+    lastDeliveredAtMs = now;
+    view.performHapticFeedback(feedback);
+  }
+
+  private static int feedbackConstant(String strength) {
     if ("light".equals(strength)) {
-      view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+      return HapticFeedbackConstants.CLOCK_TICK;
     }
     if ("medium".equals(strength)) {
-      view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+      return HapticFeedbackConstants.VIRTUAL_KEY;
     }
     if ("strong".equals(strength)) {
-      view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+      return HapticFeedbackConstants.LONG_PRESS;
     }
+    return -1;
   }
 }
