@@ -21,7 +21,7 @@ from linux_host import detect, local_socket, tool
 FILES = {
     "systemconfig.xml": "ce4b1d55d0af756ed2900ae3b52c33bed04751ab90cc676ef501c6f50da361b8",
     "WorldList.xml": "f3b1e497dad3b320fa3e8cf9ac141c05b20bb935795be443b12018d05df18fd3",
-    "PatchConfig.ini": "4000ac49ee52a1fb64370d51323ceef65d9f0e93ecf8e9a531ce78fbadd927c5",
+    "PatchConfig.ini": "7875f603b6dd692c4b73981c81c065e33b89d76ddfe967c04f9705e79b352bb8",
 }
 
 
