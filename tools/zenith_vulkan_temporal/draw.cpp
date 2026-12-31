@@ -4,6 +4,7 @@
  * 【安全修改指南】仅运行自编译着色器；保留五张真实图片、片元入口和跨后端逐像素对账。
  */
 #include <vulkan/vulkan_core.h>
+#include "finite_guard.hpp"
 #include "p18_pass_timer.hpp"
 #include <array>
 #include <cstdint>
@@ -39,8 +40,13 @@ public:
     VkQueue queue{};
     uint32_t family{};
     uint32_t w, h;
+    bool strict_finite{};
     P18PassTimer timer{};
-    Draw(uint32_t width, uint32_t height, bool timing=false): w(width), h(height) { timer.requested=timing; init(); }
+    Draw(uint32_t width, uint32_t height, bool timing = false, bool strict = false)
+        : w(width), h(height), strict_finite(strict) {
+        timer.requested = timing;
+        init();
+    }
     void init() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion = VK_API_VERSION_1_0;
@@ -167,7 +173,7 @@ public:
         VkAttachmentDescription attachment{};
         attachment.format = format;
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         attachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -283,10 +289,13 @@ public:
     }
     void execute(VkCommandBuffer cmd, VkRenderPass rp, VkFramebuffer fb, VkPipeline pipe,
                  VkPipelineLayout layout, VkDescriptorSet set) {
+        VkClearValue clear{};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         bi.renderPass = rp;
         bi.framebuffer = fb;
         bi.renderArea.extent = {w, h};
+        bi.clearValueCount = 1;
+        bi.pClearValues = &clear;
         timer.begin(cmd);
         vkCmdBeginRenderPass(cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
@@ -325,6 +334,7 @@ public:
         if (!source || source.peek() != EOF) {
             throw std::runtime_error("Texture/UBO length mismatch");
         }
+        zenith_temporal::guard_inputs(transfer.mapped, uniform.mapped, bytes, entry, strict_finite);
         std::array<Image, 5> images{};
         for (auto& in : images) {
             in = image(VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -353,6 +363,7 @@ public:
         ok(vkBeginCommandBuffer(cmd, &bi));
         copy(cmd, transfer, output, images, target, bytes, rp, fb, active, layout, live.set);
         submit(cmd);
+        zenith_temporal::guard_output(output.mapped, bytes);
         std::ofstream result(argv[6], std::ios::binary);
         result.write(static_cast<char*>(output.mapped), bytes);
         if (!result) {
@@ -417,11 +428,8 @@ public:
 
 int main(int argc, char** argv) {
     try {
-        const bool timing = argc == 9 && std::string(argv[8]) == "--timing";
-        if (argc != 7 && argc != 8 && !timing) {
-            throw std::runtime_error("width height vertex.spv temporal.spv input.raw output.raw");
-        }
-        std::string entry = argc >= 8 ? argv[7] : "TemporalMain";
+        const auto opts = zenith_temporal::parse_cli(argc, argv);
+        const std::string& entry = opts.entry;
         if (entry != "TemporalMain" && entry != "FroxelInject" && entry != "FroxelResolve"
                 && entry != "RadianceCascade" && entry != "RadianceCollapse"
                 && entry != "SixWayShade" && entry != "SixWayResolve" && entry != "AccessibilityResolve") {
@@ -433,7 +441,7 @@ int main(int argc, char** argv) {
         if (!w || !h || w > limit || h > limit) {
             throw std::runtime_error("Wrong dimensions");
         }
-        Draw(w, h, timing).run(argv, entry.c_str());
+        Draw(w, h, opts.timing, opts.strict_finite).run(argv, entry.c_str());
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
         return 1;

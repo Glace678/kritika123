@@ -110,19 +110,30 @@ def raster(points, end, old, case):
     return image, depth, motion, matte
 
 
-def vulkan(base, work, api, scene, mode):
-    cut = mode == "current-only"
+def needs_cold_start(tick, previous_shape, current_shape):
+    return tick == 0 or previous_shape != current_shape
+
+
+def validated_history(frame, label):
+    if not np.isfinite(frame).all():
+        raise ValueError(f"non-finite output ({label})")
+    return frame[:, :, :3].copy()
+
+
+def vulkan(base, work, api, scene, mode, cut=False):
+    cut = bool(cut) or mode == "current-only"
     distance = 1 if mode in ("no-depth", "neither") else .03
     module = "unclipped" if mode in ("no-ray", "neither") else "current"
-    params = struct.pack("<5fI8x", WIDTH, HEIGHT, 8, distance, .9, cut)
+    height, width = scene[1].shape[:2]
+    params = struct.pack("<5fI8x", width, height, 8, distance, .9, int(cut))
     textures = api.inputs(scene)
     source = work / "planes"
     target = work / "raster"
     source.write_bytes(b"".join(textures[key].tobytes() for key in PLANES) + params)
-    completed = subprocess.run([base / "draw", str(WIDTH), str(HEIGHT), base / "quad.spv",
+    completed = subprocess.run([base / "draw", str(width), str(height), base / "quad.spv",
                                 base / (module + ".spv"), source, target], check=True,
                                capture_output=True, text=True, timeout=20)
-    image = np.frombuffer(target.read_bytes(), dtype="<f4").reshape(HEIGHT, WIDTH, 4)
+    image = np.frombuffer(target.read_bytes(), dtype="<f4").reshape(height, width, 4)
     if not np.isfinite(image).all():
         raise ValueError("non-finite output")
     return image, completed.stderr.strip()
@@ -175,31 +186,39 @@ def capture(client, base, sub, report, points, case):
     frames = []
     outputs = {mode: [] for mode in (*modes, "gles")}
     backdrop, backz = background(case)
-    histories = dict.fromkeys(outputs, backdrop)
-    oldz = backz
+    histories = {}
+    oldz = None
     old = STARTS[0]
+    prev_shape = None
     with tempfile.TemporaryDirectory(dir=sub) as path, egl32.Context() as ctx:
         work = Path(path)
         report["gles_device"] = ctx.renderer
-        for index in STARTS:
+        for tick, index in enumerate(STARTS):
             present, depth, motion, mask = raster(points, index, old, case)
+            cold_start = needs_cold_start(tick, prev_shape, present.shape[:2])
+            if cold_start:
+                histories = {key: np.zeros_like(present) for key in outputs}
+                oldz = np.zeros_like(depth)
             frame = np.concatenate((present, depth[..., None], motion[:, :, :3], mask[..., None]), axis=2)
             frames.append(frame)
             for mode in modes:
                 scene = histories[mode], present, motion, depth, oldz, None
-                out, device = vulkan(base, work, api, scene, mode)
+                out, device = vulkan(base, work, api, scene, mode, cut=cold_start)
                 outputs[mode].append(out)
-                histories[mode] = out[:, :, :3]
+                histories[mode] = validated_history(out, mode)
                 report["vulkan_device"] = device
-            scene = histories["gles"], present, motion, depth, oldz, None
-            output, _ = ctx.draw(contracts.VERTEX_ES, api.shader(), api.inputs(scene), WIDTH, HEIGHT, 1, 3)
+            gles_motion = motion.copy() if cold_start else motion
+            if cold_start:
+                gles_motion[:, :, 3] = 0.0
+            scene = histories["gles"], present, gles_motion, depth, oldz, None
+            output, _ = ctx.draw(contracts.VERTEX_ES, api.shader(),
+                                 api.inputs(scene), WIDTH, HEIGHT, 1, 3)
             actual = output[:, :, 0, :]
-            if not np.isfinite(actual).all():
-                raise ValueError("non-finite GLES")
             outputs["gles"].append(actual)
-            histories["gles"] = actual[:, :, :3]
+            histories["gles"] = validated_history(actual, "gles")
             oldz = depth
             old = index
+            prev_shape = present.shape[:2]
     screens = {name: np.stack(value) for name, value in outputs.items()}
     background_frame = np.concatenate((backdrop, backz[..., None]), axis=2)
     return np.stack(frames), screens, background_frame
