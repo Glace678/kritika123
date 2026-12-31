@@ -6,8 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-    }
-
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
@@ -67,13 +65,9 @@ public static class P20LauncherChoicesRegression
         ProcessBoundaryGuard(root);
         CliPathGuard(root);
         L153Transactions(root);
-        return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
-            + "game XML isolated, AC/thermal policy OK, L153 process boundary OK, L153 path guard OK, L153 atomic tx OK";
-    }
-
         ManifestVerifierGate(root);
         return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
-            + "game XML isolated, AC/thermal policy OK, L153 manifest gate OK";
+            + "game XML isolated, AC/thermal policy OK, L153 process boundary OK, L153 path guard OK, L153 atomic tx OK, L153 manifest gate OK";
     }
 
     public static string RunL153Gate(string root)
