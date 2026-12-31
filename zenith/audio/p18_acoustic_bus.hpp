@@ -3,49 +3,73 @@
 // 【不变量】禁用时旧 PCM 完全旁通；不混用不同声源位置，不申请马达或音频设备权限。
 // 【修改指南】声学实验必须保留未遮挡参考轨，上传的是自产实验数据而非游戏原音效。
 #pragma once
+#include <atomic>
 #include "p18_haptics.hpp"
 #include "p18_paths.hpp"
 
 namespace zenith::acoustic18 {
 class RoomBus {
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    static_assert(std::atomic<double>::is_always_lock_free);
     static constexpr unsigned ring = 8192;
     std::array<ThreeBand, 2> bands{};
     std::array<std::array<float, ring>, 2> delay{};
+    std::array<Result, 2> slots_{};
+    std::atomic<unsigned> active_slot_{0};
     Bands smoothed{1., 1., 1.};
     double echoMix{}, echoDelay{1.};
     unsigned pos{};
 
    public:
     Mesh mesh;
-    Result result{};
     SpectralTouch touch;
-    double intensity{};
+    std::atomic<double> intensity{0.0};
     bool ready{};
     bool geometry(const double* points, unsigned nv, const Index* tris, unsigned nt) noexcept {
         ready = mesh.build(points, nv, tris, nt);
         return ready;
     }
-    bool scene(V source, V ear, unsigned rays, double spread) noexcept {
+    bool solve_scene(V source, V ear, unsigned rays, double spread, Result& out) const noexcept {
         double direct = norm(source - ear);
         if (!ready || !valid(source) || !valid(ear) || !(direct >= .25 && direct <= 90.) ||
             rays < 1 || rays > 8 || !(spread >= 0. && spread <= 1.)) {
             return false;
         }
-        result = solve(mesh, source, ear, rays, spread);
+        out = solve(mesh, source, ear, rays, spread);
+        return true;
+    }
+    void publish_result(const Result& next) noexcept {
+        const unsigned slot = 1u - active_slot_.load(std::memory_order_relaxed);
+        slots_[slot] = next;
+        active_slot_.store(slot, std::memory_order_release);
+    }
+    const Result& current_result() const noexcept {
+        return slots_[active_slot_.load(std::memory_order_acquire)];
+    }
+    void set_intensity(double value) noexcept {
+        intensity.store(value, std::memory_order_relaxed);
+    }
+    bool scene(V source, V ear, unsigned rays, double spread) noexcept {
+        Result next{};
+        if (!solve_scene(source, ear, rays, spread, next)) {
+            return false;
+        }
+        publish_result(next);
         return true;
     }
     void process(float* stereo, unsigned n) noexcept {
-        if (!ready || !result.rays) {
+        const Result& active = current_result();
+        if (!ready || !active.rays) {
             return;
         }
         constexpr double glide = .001040582;
-        double target = std::clamp((result.echo.meters - result.direct) * 48000. / sound_speed, 1.,
+        double target = std::clamp((active.echo.meters - active.direct) * 48000. / sound_speed, 1.,
                                    double(ring - 2));
         for (unsigned j = 0; j < n; j++) {
             for (unsigned b = 0; b < 3; b++) {
-                smoothed[b] += glide * (result.gain[b] - smoothed[b]);
+                smoothed[b] += glide * (active.gain[b] - smoothed[b]);
             }
-            echoMix += glide * (result.echo.gain - echoMix);
+            echoMix += glide * (active.echo.gain - echoMix);
             echoDelay += glide * (target - echoDelay);
             unsigned whole = static_cast<unsigned>(echoDelay);
             double fraction = echoDelay - whole;
@@ -64,26 +88,28 @@ class RoomBus {
         if (!out || size < 22 || !ready) {
             return false;
         }
-        out[0] = result.direct;
-        out[1] = result.around;
-        out[2] = result.blocked;
-        out[3] = result.rays;
+        const Result& active = current_result();
+        const double gain = intensity.load(std::memory_order_relaxed);
+        out[0] = active.direct;
+        out[1] = active.around;
+        out[2] = active.blocked;
+        out[3] = active.rays;
         for (unsigned i = 0; i < 3; i++) {
-            out[4 + i] = result.gain[i];
+            out[4 + i] = active.gain[i];
             out[10 + i] = touch.raw[i];
             out[13 + i] = touch.envelope[i];
         }
-        out[7] = result.echo.meters;
-        out[8] = result.echo.gain;
+        out[7] = active.echo.meters;
+        out[8] = active.echo.gain;
         out[9] = double(touch.frames);
         out[16] =
-            intensity * std::clamp(3. * (touch.envelope[0] + .28 * touch.envelope[1]), 0., 1.);
+            gain * std::clamp(3. * (touch.envelope[0] + .28 * touch.envelope[1]), 0., 1.);
         out[17] =
-            intensity * std::clamp(3. * (.72 * touch.envelope[1] + touch.envelope[2]), 0., 1.);
-        out[18] = result.corner.x;
-        out[19] = result.corner.y;
-        out[20] = result.corner.z;
-        out[21] = result.visits;
+            gain * std::clamp(3. * (.72 * touch.envelope[1] + touch.envelope[2]), 0., 1.);
+        out[18] = active.corner.x;
+        out[19] = active.corner.y;
+        out[20] = active.corner.z;
+        out[21] = active.visits;
         return true;
     }
 };

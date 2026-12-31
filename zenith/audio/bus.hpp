@@ -95,6 +95,8 @@ struct EchoSpace {
 };
 
 class Mixer {
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    static_assert(std::atomic<double>::is_always_lock_free);
     static constexpr unsigned slots = voice_slots;
     Mode mode;
     Binaural ears;
@@ -103,8 +105,21 @@ class Mixer {
     Music music;
     std::array<Voice, slots> voices{};
     unsigned active{};
-    unsigned rejected{};
-    unsigned invalid{};
+    unsigned rejected_count{};
+    unsigned invalid_count{};
+    std::atomic<unsigned> rejected{0};
+    std::atomic<unsigned> invalid{0};
+    std::atomic<unsigned> published_active{0};
+    std::atomic<double> published_bpm{120.0};
+    std::atomic<double> published_amount{0.0};
+
+    void publish_stats() noexcept {
+        published_bpm.store(music.bpm(), std::memory_order_relaxed);
+        published_amount.store(music.current(), std::memory_order_relaxed);
+        rejected.store(rejected_count, std::memory_order_relaxed);
+        invalid.store(invalid_count, std::memory_order_relaxed);
+        published_active.store(active, std::memory_order_relaxed);
+    }
 
     double pulse() noexcept {
         double amount = 0;
@@ -162,7 +177,7 @@ class Mixer {
             return;
         }
         if (active >= slots) {
-            ++rejected;
+            ++rejected_count;
             return;
         }
         if (item.type == Kind::strike_at) {
@@ -207,16 +222,26 @@ public:
                 lane.set(center);
             }
         }
+        publish_stats();
     }
 
     bool reflection_ready() const noexcept { return echoes != nullptr; }
 
     double read(unsigned index) const noexcept {
-        const double fields[]{music.bpm(), music.current(), double(rejected), double(invalid), double(active)};
-        if (index >= std::size(fields)) {
-            return -1.0;
+        switch (index) {
+            case 0:
+                return published_bpm.load(std::memory_order_relaxed);
+            case 1:
+                return published_amount.load(std::memory_order_relaxed);
+            case 2:
+                return double(rejected.load(std::memory_order_relaxed));
+            case 3:
+                return double(invalid.load(std::memory_order_relaxed));
+            case 4:
+                return double(published_active.load(std::memory_order_relaxed));
+            default:
+                return -1.0;
         }
-        return fields[index];
     }
 
     void process(const float* input, float* out, unsigned frames, int channels, int target) noexcept {
@@ -226,7 +251,8 @@ public:
         bool legal = (channels == 2 && mode != Mode::source) || (channels == 1 && mode == Mode::source);
         if (!input || !legal || target != 2 || (channels == 1 && input == out)) {
             std::fill_n(out, frames * static_cast<unsigned>(target), 0.0f);
-            ++invalid;
+            ++invalid_count;
+            invalid.store(invalid_count, std::memory_order_relaxed);
             return;
         }
         Control message{};
@@ -239,7 +265,7 @@ public:
             if (!std::isfinite(left) || !std::isfinite(right)) {
                 left = 0;
                 right = 0;
-                ++invalid;
+                ++invalid_count;
             }
             if (mode == Mode::pass) {
                 out[pos * 2] = static_cast<float>(left);
@@ -251,6 +277,7 @@ public:
             out[pos * 2 + 1] = limit(result.right);
         }
         compact();
+        publish_stats();
     }
 };
 

@@ -245,24 +245,23 @@ extern "C" int P18_SOUND_ABI kz_p18_scene(const double *source, const double *ea
   }
   using zenith::acoustic18::V;
   V p{source[0], source[1], source[2]}, q{ear[0], ear[1], ear[2]};
-  auto previous = acoustic->result;
-  if (!acoustic->scene(p, q, rays, aperture)) {
+  zenith::acoustic18::Result next{};
+  if (!acoustic->solve_scene(p, q, rays, aperture, next)) {
     return 0;
   }
-  auto r = acoustic->result;
   double c = std::cos(yaw), s = std::sin(yaw);
-  if (!kz_scene(c * r.direction.x + s * r.direction.y, -s * r.direction.x + c * r.direction.y,
-                r.direction.z, r.direct, 0.)) {
-    acoustic->result = previous;
+  if (!kz_scene(c * next.direction.x + s * next.direction.y,
+                -s * next.direction.x + c * next.direction.y, next.direction.z, next.direct, 0.)) {
     return 0;
   }
+  acoustic->publish_result(next);
   return 1;
 }
 extern "C" int P18_SOUND_ABI kz_p18_intensity(double value) noexcept {
   if (!acoustic || !(value >= 0. && value <= 1.)) {
     return 0;
   }
-  acoustic->intensity = value;
+  acoustic->set_intensity(value);
   return 1;
 }
 extern "C" int P18_SOUND_ABI kz_p18_read(double *out, unsigned count) noexcept {
