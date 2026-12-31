@@ -19,13 +19,31 @@ cbuffer ShadowInfo : register(b2) {
 };
 
 float sampleLightDepth(float2 coordinate) {
-    int2 pixel = clamp(int2(floor(coordinate)), int2(0, 0), int2(dimensions) - 1);
-    return rawDepth.Load(int3(pixel, 0)).x;
+    if (!all(isfinite(dimensions)) || dimensions.x < 1.0 || dimensions.y < 1.0) {
+        return 0.0;
+    }
+    if (!all(isfinite(coordinate))) {
+        return 0.0;
+    }
+    int2 pixel = int2(floor(coordinate));
+    int2 size = int2(dimensions);
+    if (pixel.x < 0 || pixel.y < 0 || pixel.x >= size.x || pixel.y >= size.y) {
+        return 0.0;
+    }
+    float depth = rawDepth.Load(int3(pixel, 0)).x;
+    return isfinite(depth) ? depth : 0.0;
 }
 
 #include "shadow_math.hlsl"
 
 float4 ShadowMain(float4 at : SV_Position) : SV_Target0 {
-    float4 cursor = receivers.Load(int3(int2(at.xy), 0));
+    uint recvW = 0u;
+    uint recvH = 0u;
+    receivers.GetDimensions(recvW, recvH);
+    int2 pos = int2(at.xy);
+    if (recvW == 0u || recvH == 0u || pos.x < 0 || pos.y < 0 || pos.x >= int(recvW) || pos.y >= int(recvH)) {
+        return float4(1.0, 0.0, 0.0, 0.0);
+    }
+    float4 cursor = receivers.Load(int3(pos, 0));
     return contactShadow(cursor.xy, cursor.z, sourceRadius, worldTexel, bias, searchTexels, jitter);
 }

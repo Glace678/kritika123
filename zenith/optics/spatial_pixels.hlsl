@@ -13,19 +13,35 @@ cbuffer SpatialGeometry : register(b2) {
     float2 sourceSize;
 };
 
+int2 safeSourceMax() {
+    float sx = isfinite(sourceSize.x) ? max(sourceSize.x, 1.0) : 1.0;
+    float sy = isfinite(sourceSize.y) ? max(sourceSize.y, 1.0) : 1.0;
+    return max(int2(sx, sy) - int2(1, 1), int2(0, 0));
+}
+
 float3 scenePixel(int2 at) {
-    return scene.Load(int3(clamp(at, int2(0, 0), int2(sourceSize) - 1), 0)).xyz;
+    if (!all(isfinite(sourceSize)) || sourceSize.x < 1.0 || sourceSize.y < 1.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return scene.Load(int3(clamp(at, int2(0, 0), safeSourceMax()), 0)).xyz;
 }
 
 #include "spatial_math.hlsl"
 
 float4 TensorMain(float4 pixel : SV_Position) : SV_Target0 {
+    if (!all(isfinite(sourceSize)) || sourceSize.x < 1.0 || sourceSize.y < 1.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
     return float4(gatherTensor(int2(pixel.xy)), 1.0);
 }
 
 float4 SpatialMain(float4 pixel : SV_Position) : SV_Target0 {
-    float2 coord = pixel.xy * scale - 0.5;
-    int2 at = clamp(int2(floor(coord + 0.5)), int2(0, 0), int2(sourceSize) - 1);
+    if (!all(isfinite(sourceSize)) || sourceSize.x < 1.0 || sourceSize.y < 1.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    float2 safeScale = all(isfinite(scale)) ? scale : float2(1.0, 1.0);
+    float2 coord = pixel.xy * safeScale - 0.5;
+    int2 at = clamp(int2(floor(coord + 0.5)), int2(0, 0), safeSourceMax());
     float4 frame = tangentFrame(tensor.Load(int3(at, 0)).xyz);
     return float4(spatialResolve(coord, frame), 1.0);
 }

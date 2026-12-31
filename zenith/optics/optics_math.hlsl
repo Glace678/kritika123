@@ -30,6 +30,9 @@ float3 fromYCoCg(float3 value) {
 }
 
 float4 tangentFrame(float3 j) {
+    if (isnan(j.x) || isinf(j.x) || isnan(j.y) || isinf(j.y) || isnan(j.z) || isinf(j.z)) {
+        return float4(1.0, 0.0, 0.0, 0.0);
+    }
     float trace = j.x + j.z;
     float orientation = j.x - j.z;
     float spectralGap = sqrt(orientation * orientation + 4.0 * j.y * j.y);
@@ -42,7 +45,11 @@ float4 tangentFrame(float3 j) {
     if (orientation >= 0.0) {
         selected = float2(spectralGap + orientation, 2.0 * j.y);
     }
-    float2 normal = normalize(selected);
+    float selLen = length(selected);
+    if (isnan(selLen) || isinf(selLen) || selLen <= 0.00000001) {
+        return float4(1.0, 0.0, 0.0, largest);
+    }
+    float2 normal = selected / selLen;
     float2 tangent = float2(-normal.y, normal.x);
     if (tangent.x < 0.0 || (tangent.x == 0.0 && tangent.y < 0.0)) {
         tangent = -tangent;
@@ -51,14 +58,27 @@ float4 tangentFrame(float3 j) {
 }
 
 float texelSnap(float position, float worldTexel) {
+    if (isnan(position) || isinf(position)) {
+        return 0.0;
+    }
+    if (isnan(worldTexel) || isinf(worldTexel) || worldTexel <= 0.000001) {
+        return position;
+    }
     return worldTexel * floor(position / worldTexel + 0.5);
 }
 
 float pcssPenumbra(float receiver, float meanBlocker, float sourceRadius) {
+    if (isnan(receiver) || isinf(receiver) || isnan(meanBlocker) || isinf(meanBlocker)) {
+        return 0.0;
+    }
+    if (isnan(sourceRadius) || isinf(sourceRadius) || sourceRadius <= 0.0) {
+        return 0.0;
+    }
     if (meanBlocker <= 0.0 || receiver <= meanBlocker) {
         return 0.0;
     }
-    return sourceRadius * (receiver - meanBlocker) / meanBlocker;
+    float safeBlocker = max(meanBlocker, 0.0001);
+    return min(sourceRadius * (receiver - meanBlocker) / safeBlocker, sourceRadius * 1024.0);
 }
 
 float3 hueShoulder(float3 hdr, float whiteExposure) {
