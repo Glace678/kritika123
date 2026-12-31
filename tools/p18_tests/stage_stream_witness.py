@@ -16,7 +16,10 @@ import sys
 import time
 
 TOOLS = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TOOLS))
+ROOT = TOOLS.parent
+for entry in (str(ROOT), str(TOOLS)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
 from common import (
     p18_stage_bake as bake,
     p18_stage_index as domain,
@@ -25,6 +28,15 @@ from common import (
 from common.p18_stage_store import ENVELOPE, Store, sha
 from kritika_client_toolkit.fast_streaming import chd_hash
 from PIL import Image, ImageChops, ImageStat
+from tools.p18_tests.test_l184_diagnostics import (
+    WitnessAssertionError,
+    assert_close,
+    assert_eq,
+    assert_ge,
+    assert_le,
+    assert_true,
+    emit_failure_diagnostic,
+)
 
 
 def command(args):
@@ -49,9 +61,22 @@ def refuse_damaged_reuse(source, cache):
             try:
                 bake.build(source, cache, True)
             except ValueError:
-                assert (cache / "current.json").read_bytes() == pointer
+                assert_eq(
+                    (cache / "current.json").read_bytes(),
+                    pointer,
+                    check="stage_stream.damaged_cache_pointer_unchanged",
+                    case={"file": name},
+                )
             else:
-                raise AssertionError("reported a damaged Stage cache as successfully reused: " + name)
+                assert_true(
+                    False,
+                    check="stage_stream.damaged_cache_rejected",
+                    expected="ValueError",
+                    actual="reused",
+                    case={"file": name},
+                    message="reported a damaged Stage cache as successfully reused: "
+                    + name,
+                )
         finally:
             target.write_bytes(original)
 
@@ -72,14 +97,21 @@ def proof_cache(d):
     marker.write_bytes(one.replace(b"fixture-A", b"fixture-B"))
     os.utime(marker, ns=(before.st_atime_ns, before.st_mtime_ns))
     dirty = bake.build(fork, cache, True)
-    assert (
-        dirty["generation"] != cold["generation"]
-        and dirty["rebuilt"] == 1
-        and noop["rebuilt"] == 0
+    assert_true(
+        dirty["generation"] != cold["generation"],
+        check="stage_stream.dirty_generation_changed",
+        expected=f"!={cold['generation']}",
+        actual=dirty["generation"],
     )
-    assert (
-        marker.stat().st_size == len(one)
-        and marker.stat().st_mtime_ns == before.st_mtime_ns
+    assert_eq(dirty["rebuilt"], 1, check="stage_stream.dirty_rebuilt_count")
+    assert_eq(noop["rebuilt"], 0, check="stage_stream.noop_rebuilt_count")
+    assert_eq(
+        marker.stat().st_size, len(one), check="stage_stream.marker_size_preserved"
+    )
+    assert_eq(
+        marker.stat().st_mtime_ns,
+        before.st_mtime_ns,
+        check="stage_stream.marker_mtime_preserved",
     )
     with Store(cache) as store:
         facts = readback_facts(store, src, dirty)
@@ -96,7 +128,12 @@ def readback_facts(store, src, dirty):
     observed = domain.inventory(store.meta)
     lists = (row["schema"] for row in store.meta["files"].values())
     declared = sum(len(schema["entries"]) for schema in lists if schema["type"] == "StageList")
-    assert observed["stage_list_entries"] == declared, "inventory omitted a declared stage list"
+    assert_eq(
+        observed["stage_list_entries"],
+        declared,
+        check="stage_stream.inventory_stage_list_entries",
+        message="inventory omitted a declared stage list",
+    )
     stock_total = 0
     combined = hashlib.sha256()
     case_count = 0
@@ -111,7 +148,13 @@ def readback_facts(store, src, dirty):
         case_count += 1
     paired_s = time.perf_counter() - begin
     grouped = store.meta["aligned_offsets"]
-    assert all(o % 65536 == 0 for o in grouped)
+    for offset in grouped:
+        assert_eq(
+            offset % 65536,
+            0,
+            check="stage_stream.group_offset_64k_aligned",
+            case={"offset": offset},
+        )
     reps = [store.blob(key)[ENVELOPE.size :] for key in sorted(store.meta["files"])]
     acc = 0
     tick = time.perf_counter()
@@ -172,9 +215,43 @@ def run_hint(d, java, store, gate, position, velocity):
     for dest in py["declared_destinations"]:
         name = (dest["stage"], dest["sector"], dest["gate"])
         targets.update((*name, key, path) for key in dest["stage_xml"] for path in dest["map_refs"])
-    assert {tuple(row.split("\t")) for row in native[1:]} == targets
-    assert ("eligible=true" in native[0]) == py["eligible"] == observed["eligible"]
-    assert -1.0 <= observed["heading_dot"] == py["heading_dot"] <= 1.0
+    hint_case = {"gate": list(gate), "position": [x, z], "velocity": [dx, dz]}
+    assert_eq(
+        sorted(tuple(row.split("\t")) for row in native[1:]),
+        sorted(targets),
+        check="stage_stream.hint_target_tuples",
+        case=hint_case,
+    )
+    assert_eq(
+        "eligible=true" in native[0],
+        py["eligible"],
+        check="stage_stream.hint_native_eligible_parity",
+        case=hint_case,
+    )
+    assert_eq(
+        observed["eligible"],
+        py["eligible"],
+        check="stage_stream.hint_cli_eligible_parity",
+        case=hint_case,
+    )
+    assert_eq(
+        observed["heading_dot"],
+        py["heading_dot"],
+        check="stage_stream.hint_heading_dot_parity",
+        case=hint_case,
+    )
+    assert_ge(
+        observed["heading_dot"],
+        -1.0,
+        check="stage_stream.hint_heading_dot_lower",
+        case=hint_case,
+    )
+    assert_le(
+        observed["heading_dot"],
+        1.0,
+        check="stage_stream.hint_heading_dot_upper",
+        case=hint_case,
+    )
     return {
         "distance": py["distance_source_units"], "heading": py["heading_dot"],
         "eligible": py["eligible"], "exact_target_tuples": len(targets),
@@ -199,8 +276,20 @@ def hints(d, java):
         gate, pos, cross, local = source_gate(store)
         checks = hint_cases(*pos)
         rows = [run_hint(d, java, store, gate, pos, vector) for pos, vector, _ in checks]
-        assert [row["eligible"] for row in rows] == [want for _, _, want in checks], rows
-        assert abs(rows[4]["heading"] - rows[5]["heading"]) < 1e-15
+        assert_eq(
+            [row["eligible"] for row in rows],
+            [want for _, _, want in checks],
+            check="stage_stream.hint_cases_eligible",
+            case={"gate": list(gate), "rows": rows},
+        )
+        assert_close(
+            rows[5]["heading"],
+            rows[4]["heading"],
+            abs_tol=1e-15,
+            strict=True,
+            check="stage_stream.hint_subnormal_heading_parity",
+            case={"gate": list(gate)},
+        )
         return {
             "source_gate": gate, "source_position": pos, "cross_stage_sources": cross,
             "same_stage_source_count": local, "java_and_python": rows,
@@ -215,7 +304,18 @@ def oracle(d):
         out = command([d / "chd_oracle", s.folder / "keys.chd", keys, "1808"])
         ls = out.splitlines()
         a, b = (list(map(int, x.split()[2:])) for x in ls[1:])
-        assert len(a) == len(b) == 1024
+        assert_eq(
+            len(a),
+            1024,
+            check="stage_stream.chd_oracle_canonical_batches",
+            seed=1808,
+        )
+        assert_eq(
+            len(b),
+            1024,
+            check="stage_stream.chd_oracle_prehashed_batches",
+            seed=1808,
+        )
         return {
             "verified": ls[0],
             "batches": len(a),
@@ -228,9 +328,10 @@ def oracle(d):
 
 def texture(d):
     original = (d / "gli-srgb-original.dds").read_bytes()
-    assert (
-        sha(original)
-        == "aa517122736913849acf33f8da64ebe901acad30f87f58f1e243ffe40b319be3"
+    assert_eq(
+        sha(original),
+        "aa517122736913849acf33f8da64ebe901acad30f87f58f1e243ffe40b319be3",
+        check="stage_stream.texture_source_sha256",
     )
     start, levels = color.layout(original)
     w, h, _, sz = levels[0]
@@ -262,7 +363,13 @@ def texture(d):
     )
     baked = target.read_bytes()
     at, ls = color.layout(baked)
-    assert ls == levels and at == start and baked[128:148] == original[128:148]
+    assert_eq(ls, levels, check="stage_stream.texture_mip_levels")
+    assert_eq(at, start, check="stage_stream.texture_data_offset")
+    assert_eq(
+        baked[128:148],
+        original[128:148],
+        check="stage_stream.texture_dx10_header",
+    )
     errs = []
     for w, h, o, n in ls[1:]:
         a = Image.frombytes("RGBA", (w, h), baked[o : o + n], "bcn", (1, "DXT1"))
@@ -298,10 +405,14 @@ def main():
         try:
             out[key] = fn()
         except Exception as e:
+            env = emit_failure_diagnostic(e, check=f"stage_stream.{key}")
             out[key] = {"failure": str(e)[-600:], "error_type": type(e).__name__}
+            out.setdefault("diagnostics", []).append(env)
         out["seconds"] = time.perf_counter() - start
         (d / "proof.json").write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
     print(json.dumps(out, allow_nan=False))
+    if out.get("diagnostics"):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

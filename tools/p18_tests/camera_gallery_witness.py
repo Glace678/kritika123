@@ -15,6 +15,18 @@ import sys
 import time
 
 TOOLS = Path(__file__).resolve().parents[1]
+ROOT = TOOLS.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.p18_tests.test_l184_diagnostics import (
+    WitnessAssertionError,
+    assert_eq,
+    assert_ge,
+    assert_gt,
+    assert_le,
+    assert_true,
+    emit_failure_diagnostic,
+)
 
 
 def separation(a, b, box):
@@ -106,6 +118,22 @@ def room(r):
         over += a
         outside += b
     ns = [f["hud"]["ns"] for f in frames if f["hud"]["code"] == 1]
+    min_line_clearance = min(lines)
+    min_travel_clearance = min(travel) if travel else 0.28
+    assert_le(err, 1e-4, check="camera_gallery.projection_max_error")
+    assert_ge(
+        min_line_clearance,
+        0.28 - 1e-7,
+        check="camera_gallery.min_pivot_to_eye_clearance_m",
+    )
+    if travel:
+        assert_ge(
+            min_travel_clearance,
+            0.28 - 1e-7,
+            check="camera_gallery.min_step_segment_clearance_m",
+        )
+    assert_eq(over, 0, check="camera_gallery.hud_nontrivial_overlaps")
+    assert_eq(outside, 0, check="camera_gallery.hud_out_of_bounds")
     return {
         "submitted": len(r["frames"]),
         "accepted": len(frames),
@@ -116,7 +144,7 @@ def room(r):
         "shorter_than_desired": sum(f["arm"] < f["wanted"] - 0.02 for f in frames),
         "safe_pair_frames": safe,
         "projection_max_error": err,
-        "min_pivot_to_eye_clearance_m": min(lines),
+        "min_pivot_to_eye_clearance_m": min_line_clearance,
         "min_step_segment_clearance_m": min(travel),
         "lens_radius_m": 0.28,
         "lens_line_below_tolerance": sum(x < 0.28 - 1e-7 for x in lines),
@@ -173,10 +201,26 @@ def browser(a):
         page.screenshot(path=str(a.out / "camera-gallery.png"))
         version = b.version
         b.close()
+    scene_changed = diff(initial, switched)
+    caption_changed = diff(switched, labels)
+    assert_eq(
+        len(errors),
+        0,
+        check="camera_gallery.browser_page_errors",
+        case={"errors": errors},
+    )
+    assert_eq(
+        len(external),
+        0,
+        check="camera_gallery.browser_external_requests",
+        case={"external": external},
+    )
+    assert_gt(scene_changed, 0, check="camera_gallery.scene_and_pose_changed_pixels")
+    assert_gt(caption_changed, 0, check="camera_gallery.caption_switch_changed_pixels")
     return {
         "version": version,
-        "scene_and_pose_changed_pixels": diff(initial, switched),
-        "caption_switch_changed_pixels": diff(switched, labels),
+        "scene_and_pose_changed_pixels": scene_changed,
+        "caption_switch_changed_pixels": caption_changed,
         "page_errors": errors,
         "external_requests": len(external),
     }
@@ -187,7 +231,14 @@ def expect_rejected(parse, lines, reason):
         parse("\n".join(lines))
     except ValueError:
         return reason
-    raise AssertionError("Accepted an incomplete gallery: " + reason)
+    assert_true(
+        False,
+        check="camera_gallery.record_stream_rejected",
+        expected="ValueError",
+        actual="accepted",
+        case={"reason": reason},
+        message="Accepted an incomplete gallery: " + reason,
+    )
 
 
 def check_record_stream(path):
@@ -198,8 +249,13 @@ def check_record_stream(path):
     rooms = parse("\n".join(lines))
     position = next(i for i, line in enumerate(lines) if line.startswith("F 0 1 "))
     hud = position + 1
-    if not lines[hud].startswith("H "):
-        raise AssertionError("The selected native frame did not emit its HUD")
+    assert_true(
+        lines[hud].startswith("H "),
+        check="camera_gallery.native_frame_hud_present",
+        expected="H ",
+        actual=lines[hud][:16],
+        message="The selected native frame did not emit its HUD",
+    )
     wrong_number = list(lines)
     wrong_number[position] = lines[position].replace("F 0 ", "F 1 ", 1)
     repeated = lines[:hud] + [lines[hud]] + lines[hud:]
@@ -212,8 +268,12 @@ def check_record_stream(path):
     failed = list(missing)
     failed[position] = "F 0 -1"
     preserved = parse("\n".join(failed))[0]["frames"][0]
-    if preserved != {"i": 0, "status": -1}:
-        raise AssertionError("Failed native pose was converted into a successful sample")
+    assert_eq(
+        preserved,
+        {"i": 0, "status": -1},
+        check="camera_gallery.failed_pose_preserved",
+        message="Failed native pose was converted into a successful sample",
+    )
     return {
         "native_rooms": len(rooms), "native_camera_frames": sum(len(row["frames"]) for row in rooms),
         "rejected_record_edits": refusals, "failed_pose_preserved": True, "browser_run": False,
@@ -226,38 +286,45 @@ def main():
     for k in ("program", "chromium", "out"):
         p.add_argument("--" + k, type=Path)
     a = p.parse_args()
-    if a.record_stream:
-        print(json.dumps(check_record_stream(a.record_stream), allow_nan=False))
-        return
-    if not (a.program and a.chromium and a.out):
-        p.error("Full gallery requires --program, --chromium and --out")
-    t = time.perf_counter()
-    sha = sha256(a.program.read_bytes()).hexdigest()
-    cmd = [
-        sys.executable,
-        str(TOOLS / "kritika_ctl.py"),
-        "camera-gallery",
-        "--program",
-        str(a.program),
-        "--program-sha",
-        sha,
-        "--output",
-        str(a.out / "gallery"),
-    ]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-    if done.returncode:
-        raise ValueError(done.stderr[-500:])
-    rows = json.loads((a.out / "gallery/gallery.json").read_text())
-    r = {
-        "rooms": [room(s) for s in rows],
-        "browser": browser(a),
-        "program_sha256": sha,
-        "capture_sha256": sha256(
-            (a.out / "camera-gallery.png").read_bytes()
-        ).hexdigest(),
-        "seconds": time.perf_counter() - t,
-    }
-    print(json.dumps(r, allow_nan=False, indent=2))
+    try:
+        if a.record_stream:
+            print(json.dumps(check_record_stream(a.record_stream), allow_nan=False))
+            return
+        if not (a.program and a.chromium and a.out):
+            p.error("Full gallery requires --program, --chromium and --out")
+        t = time.perf_counter()
+        sha = sha256(a.program.read_bytes()).hexdigest()
+        cmd = [
+            sys.executable,
+            str(TOOLS / "kritika_ctl.py"),
+            "camera-gallery",
+            "--program",
+            str(a.program),
+            "--program-sha",
+            sha,
+            "--output",
+            str(a.out / "gallery"),
+        ]
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        if done.returncode:
+            raise ValueError(done.stderr[-500:])
+        rows = json.loads((a.out / "gallery/gallery.json").read_text())
+        r = {
+            "rooms": [room(s) for s in rows],
+            "browser": browser(a),
+            "program_sha256": sha,
+            "capture_sha256": sha256(
+                (a.out / "camera-gallery.png").read_bytes()
+            ).hexdigest(),
+            "seconds": time.perf_counter() - t,
+        }
+        print(json.dumps(r, allow_nan=False, indent=2))
+    except WitnessAssertionError as exc:
+        proof_path = (a.out / "proof.json") if a.out else None
+        emit_failure_diagnostic(
+            exc, proof_path=proof_path, check="camera_gallery_witness"
+        )
+        sys.exit(1)
 
 
 if __name__ == "__main__":
