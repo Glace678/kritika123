@@ -20,7 +20,7 @@ struct WaterVarying {
     float4 viewDepth : TEXCOORD1;
 
 };
-float2 flow(float2 uv, float4x4 m) { return uv.x*m[0].xy + uv.y*m[1].xy + m[2].xy; }
+float2 flow(float2 uv, float4x4 m) { return uv.x*m[0].xy + uv.y*m[1].xy + frac(m[2].xy); }
 
 WaterVarying VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD0,float2 b:TEXCOORD1) {
     WaterVarying o;
@@ -39,7 +39,7 @@ float4 PixelNormal(WaterVarying i) : COLOR0 {
     float depth=saturate(a.a*b.a*i.tint.a);
     float gloss=saturate(a.g+b.r-1.18);
     float3 lit=base+gloss*gloss*float3(.11,.19,.24);
-    float alpha=sqrt(depth);
+    float alpha=smoothstep(0.0,0.04,depth)*sqrt(max(depth,1e-6));
     float4 fog=GetFogColorOnly(lit,i.viewDepth.w,1);
     return float4(fog.rgb, fog.a*alpha);
 }
