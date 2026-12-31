@@ -103,6 +103,7 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
                 major, minor = version(child.get("version"))
                 data.extend(struct.pack("<III", sbf4_hash(field.kind), major, minor))
                 serialize(child, nested, data, scope.inside(child.tag, field.kind, child.get("version", "")))
+            child.clear()  # Its payload and index now own everything needed from this subtree.
     except InvalidSourceField as error:
         error.at(scope.parent_tag, child.tag, ordinal)
         raise
@@ -125,13 +126,18 @@ def write_index(node: Node, data: bytearray) -> None:
 
 
 def compile_xml_bytes(raw: bytes, is_action: bool = False, normalized=None) -> bytes:
+    return bytes(compile_buffer(raw, is_action, normalized))
+
+
+def compile_buffer(raw: bytes, is_action: bool, normalized) -> bytearray:
     element = parse_xml(raw, normalized)
     data = bytearray(8)
     root = Node()
     serialize(element, root, data, Context(element.tag, action=is_action))
+    del element  # The source tree is no longer consulted when writing binary indexes.
     struct.pack_into("<II", data, 0, SBF4_MAGIC, len(data))
     write_index(root, data)
-    return bytes(data)
+    return data
 
 
 def source_identity(raw):
@@ -205,7 +211,7 @@ def read_input(src: Path, dst: Path, catalog=None):
 def compile_input(raw, dst, is_action, identity):
     from sbf4_roundtrip_verify import verify_bytes
     normalized = Counter()
-    binary = compile_xml_bytes(raw, is_action=is_action, normalized=normalized)
+    binary = compile_buffer(raw, is_action, normalized)
 
     review = SourceReview()
 
