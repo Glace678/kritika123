@@ -47,7 +47,7 @@ inline bool admissible(const KpuCameraControl &input, const KpuCameraPose &state
     const bool angles = std::abs(input.yaw) <= 1.e6 && std::abs(input.pitch) <= 1.5;
     const bool focus = input.focus == 0 || (input.focus >= .22 && input.focus <= .38);
     const bool projection = input.fov_x >= .35 && input.fov_x <= 2.5 && input.aspect >= .25 && input.aspect <= 5;
-    const bool time = input.seconds > 0 && input.seconds <= .25 && std::abs(input.air_height) <= 1.e5;
+    const bool time = input.seconds >= 1.e-6 && input.seconds <= .25 && std::abs(input.air_height) <= 1.e5;
     if (!limits || !angles || !focus || !projection || !time || !(input.maximum <= 1000))
     {
         return false;
@@ -262,7 +262,7 @@ struct Navigator
         const Vector oldAnchor = read(from.eye) + previous.forward * from.length;
         const Vector motion = layout.pivot - oldAnchor;
         const double speedSquared = motion.dot(motion) / (dt * dt);
-        if (speedSquared < 1.e-12 || speedSquared > 144.)
+        if (!(speedSquared >= 1.e-12 && speedSquared <= 144.))
         {
             return out.limit;
         }
