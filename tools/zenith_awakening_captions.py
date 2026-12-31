@@ -13,13 +13,12 @@ import sys
 import numpy as np
 from PIL import Image
 
-from zenith_physics_hud import configure
+from zenith_physics_hud import CAPTION_VIEWPORT as SIZE, configure
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from zenith.optics.egl32 import Context, FLOAT, INT, POINTER, UINT, require
 
-SIZE = (1920, 1080)
 ATLAS = (352, 48)
 VERTEX = """#version 310 es
 layout(location=0) out highp vec2 coords;

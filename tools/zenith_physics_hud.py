@@ -42,6 +42,7 @@ def batch(native, active, values):
     return [fields(item) for item in output[:size]]
 
 
+CAPTION_VIEWPORT = (1920, 1080)
 DUEL_CAPTION_LIFETIME = .6
 
 def duel_caption_age(tick, created):

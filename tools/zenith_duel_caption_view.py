@@ -10,10 +10,9 @@ from os import fstat
 from pathlib import Path
 import sys
 
-from zenith_awakening_captions import SIZE, render_caption
 from zenith_physics import bind, integer, number
 from zenith_physics_camera import DuelCamera
-from zenith_physics_hud import DUEL_CAPTION_LIFETIME, duel_caption_age
+from zenith_physics_hud import CAPTION_VIEWPORT as SIZE, DUEL_CAPTION_LIFETIME, duel_caption_age
 from zenith_physics_duel import SIZE as SNAPSHOT_BYTES, configure, decode
 from zenith_physics_replay import LIMIT, play, setup
 
@@ -167,6 +166,8 @@ def compose(row, root):
 
 
 def view_record(args):
+    from zenith_awakening_captions import render_caption
+
     clip = pinned(args.clip, LIMIT, args.clip_sha256)
     view = load_scene(args.scene, args.scene_sha256)
     pinned(args.library, 8 * 1024 ** 2, args.library_sha256)

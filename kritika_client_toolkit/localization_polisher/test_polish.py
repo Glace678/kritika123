@@ -7,6 +7,8 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import subprocess
+import sys
 import unittest
 
 from . import SOURCE, publish
@@ -26,6 +28,14 @@ def change(text, target, kind="translation"):
 
 
 class PolishTest(unittest.TestCase):
+    def test_text_cli_does_not_require_rendering_packages(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-S", "-m", "kritika_client_toolkit", "localization-polish", "--help"],
+            cwd=Path(__file__).resolve().parents[2], capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertIn(b"--inline-xml", result.stdout)
+
     def test_quotes_are_not_terminators(self):
         text = '“猫” "按钮" ' + r'\n\"'
         self.assertEqual(("Sample.Key", text), entry(line(text)))
