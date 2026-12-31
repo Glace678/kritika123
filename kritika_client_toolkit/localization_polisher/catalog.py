@@ -5,6 +5,8 @@
 
 from typing import NamedTuple
 
+from .l155_encoding_audit import check_text_cleanliness
+
 
 class Edit(NamedTuple):
     line_sha256: str
@@ -89,3 +91,14 @@ EDITS = {
         0, 25, "手续费 %rate%%（最低 %min% kred）", "translation",
     ),
 }
+
+
+def validate_edits(edits=None):
+    target = EDITS if edits is None else edits
+    for key, edit in target.items():
+        check_text_cleanliness(key)
+        check_text_cleanliness(edit.replacement)
+    return len(target)
+
+
+validate_edits()
