@@ -19,6 +19,13 @@ NAMES = ("currentColor", "oldColor", "velocity", "currentDepth", "oldDepth")
 PIXEL_LIMIT = 3e-6
 ANGLE_LIMIT = .05
 CHROMA_FLOOR = 1e-4
+PSNR_CEILING_DB = 120.0
+PSNR_CPU_MIN_DB = 90.0
+SSIM_CPU_MIN = 0.9999
+EXPOSED_PSNR_MIN_DB = 45.0
+EXPOSED_SSIM_MIN = 0.99
+CLAMPING_EPS = 1e-4
+YCOCG_MATRIX = np.asarray([[0.25, 0.5, 0.25], [0.5, 0.0, -0.5], [-0.25, 0.5, -0.25]], dtype=np.float64)
 
 
 def sha(path):
@@ -74,6 +81,107 @@ def faint(color):
     return old, present, motion, depth, depth, None
 
 
+def whip_pan(width=64, height=48):
+    y, x = np.indices((height, width))
+    bg = np.stack((.15 + .04 * np.sin(x * 1.7), .22 + .05 * np.cos(y * 1.3),
+                   .38 + .06 * np.sin((x + y) * 1.1)), axis=2).astype("f4")
+    prior, current = bg.copy(), bg.copy()
+    strip = (y >= 10) & (y < 38)
+    before = strip & (x >= 8) & (x <= 18)
+    after = strip & (x >= 34) & (x <= 44)
+    emissive = np.asarray([.96, .18, .06], dtype="f4")
+    prior[before], current[after] = emissive, emissive
+    vel = np.zeros((height, width, 4), dtype="f4")
+    vel[after, 0] = 26.0
+    vel[:, :, 3] = 1.0
+    z = np.full((height, width), .78, dtype="f4")
+    oldz = np.full((height, width), .78, dtype="f4")
+    z[after], oldz[before] = .26, .26
+    return prior, current, vel, z, oldz, before & ~after
+
+
+def foreground_jump(width=64, height=48):
+    y, x = np.indices((height, width))
+    bg = np.stack((.12 + .03 * np.cos(x * 1.4), .18 + .04 * np.sin(y * 1.6),
+                   .34 + .05 * np.cos((x - y) * 1.2)), axis=2).astype("f4")
+    prior, current = bg.copy(), bg.copy()
+    block = (y >= 12) & (y < 36) & (x >= 20) & (x < 40)
+    prior[block] = np.asarray([.92, .14, .08], dtype="f4")
+    current[block] = np.asarray([.12, .88, .96], dtype="f4")
+    vel = np.zeros((height, width, 4), dtype="f4")
+    vel[block, 0] = 12.0
+    vel[:, :, 3] = 1.0
+    z = np.full((height, width), .78, dtype="f4")
+    oldz = np.full((height, width), .78, dtype="f4")
+    z[block], oldz[block] = .22, .62
+    return prior, current, vel, z, oldz, block
+
+
+def compute_psnr(actual, target, data_range=1.0):
+    lhs = np.asarray(actual, dtype=np.float64)
+    rhs = np.asarray(target, dtype=np.float64)
+    if not (np.all(np.isfinite(lhs)) and np.all(np.isfinite(rhs))):
+        raise ValueError("Non-finite PSNR input")
+    mse = float(np.mean((lhs - rhs) ** 2))
+    if mse <= 0.0:
+        return PSNR_CEILING_DB
+    return min(PSNR_CEILING_DB, float(10.0 * np.log10((data_range * data_range) / mse)))
+
+
+def compute_ssim(actual, target, data_range=1.0):
+    lhs = np.asarray(actual, dtype=np.float64)
+    rhs = np.asarray(target, dtype=np.float64)
+    if not (np.all(np.isfinite(lhs)) and np.all(np.isfinite(rhs))):
+        raise ValueError("Non-finite SSIM input")
+    c1, c2 = (0.01 * data_range) ** 2, (0.03 * data_range) ** 2
+    axes = (0, 1) if lhs.ndim == 3 else (0,)
+    mu_x, mu_y = np.mean(lhs, axis=axes), np.mean(rhs, axis=axes)
+    dx, dy = lhs - mu_x, rhs - mu_y
+    var_x, var_y = np.mean(dx * dx, axis=axes), np.mean(dy * dy, axis=axes)
+    cov_xy = np.mean(dx * dy, axis=axes)
+    num = (2.0 * mu_x * mu_y + c1) * (2.0 * cov_xy + c2)
+    den = (mu_x * mu_x + mu_y * mu_y + c1) * (var_x + var_y + c2)
+    return float(np.mean(num / den))
+
+
+def clamping_violation_rate(output_rgb, current_rgb, motion, fast_at=8.0, eps=CLAMPING_EPS):
+    out_y = np.asarray(output_rgb, dtype=np.float64) @ YCOCG_MATRIX.T
+    cur_y = np.asarray(current_rgb, dtype=np.float64) @ YCOCG_MATRIX.T
+    padded = np.pad(cur_y, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    patches = np.lib.stride_tricks.sliding_window_view(padded, (3, 3), axis=(0, 1))
+    centered = patches - cur_y[:, :, :, None, None]
+    mean_d = np.mean(centered, axis=(-2, -1))
+    sigma = np.sqrt(np.maximum(0.0, np.mean(centered * centered, axis=(-2, -1)) - mean_d * mean_d))
+    mu = cur_y + mean_d
+    speed = np.clip(np.linalg.norm(np.asarray(motion, dtype=np.float64), axis=-1) / float(fast_at), 0.0, 1.0)
+    gamma = (1.25 - 0.5 * speed)[..., None]
+    low = np.minimum(cur_y, mu - gamma * sigma) - float(eps)
+    high = np.maximum(cur_y, mu + gamma * sigma) + float(eps)
+    return float(np.mean(np.any((out_y < low) | (out_y > high), axis=-1)))
+
+
+def evaluate_negative_controls(cpu_fn, scene):
+    old, present, motion, _, _, exposed = scene
+    if exposed is None or not np.any(exposed):
+        return None
+    span = max(1.0, float(np.max(np.abs(present))))
+    no_depth = cpu_fn(scene, ignore_depth=True)[:, :, :3]
+    wrong_blend = np.asarray(present, dtype=np.float64).copy()
+    wrong_blend[exposed] = 0.35 * wrong_blend[exposed] + 0.65 * np.asarray(old, dtype=np.float64)[exposed]
+    controls = {}
+    for label, candidate in (("noDepth", no_depth), ("wrongBlend", wrong_blend)):
+        psnr = compute_psnr(candidate[exposed], present[exposed], span)
+        ssim = compute_ssim(candidate[exposed], present[exposed], span)
+        clamp = clamping_violation_rate(candidate, present, motion[:, :, :2])
+        peak = float(np.max(np.abs(candidate[exposed] - present[exposed])))
+        detected = (peak >= 0.005) or (psnr < EXPOSED_PSNR_MIN_DB) or (ssim < EXPOSED_SSIM_MIN) or (clamp > 0.0)
+        if not detected:
+            raise ValueError(f"Artificial occlusion negative control {label} unexpectedly passed")
+        controls[label] = {"detected": detected, "peakAbs": peak, "exposedPsnr": psnr,
+                           "exposedSsim": ssim, "clampingViolationRate": clamp}
+    return controls
+
+
 def angle(actual, expected, transform):
     chroma_a = transform(actual[:, :, :3])[:, :, 1:]
     chroma_b = transform(expected[:, :, :3])[:, :, 1:]
@@ -111,13 +219,23 @@ def measure(ctx, api, scene, name, root, work):
     frame = struct.pack("<5fI8x", w, h, 8, .03, .9, 0)
     source.write_bytes(b"".join(textures[key].tobytes() for key in NAMES) + frame)
     actual, device, digest = read_vulkan(work, source, expected.shape, "temporal")
+    span = max(1.0, float(np.max(np.abs(expected[:, :, :3]))))
+    clamp_rate = clamping_violation_rate(actual[:, :, :3], scene[1], scene[2][:, :, :2])
+    psnr_cpu = compute_psnr(actual[:, :, :3], expected[:, :, :3], span)
+    ssim_cpu = compute_ssim(actual[:, :, :3], expected[:, :, :3], span)
     result = {"pixels": h * w, "input": sha(source), "rgba": digest, "vulkan": device,
               "vulkanGles": exact_error(actual, gles), "vulkanCpu": exact_error(actual, expected),
-              "angle": angle(actual, expected, api["transform"])}
+              "angle": angle(actual, expected, api["transform"]), "clampingViolationRate": clamp_rate,
+              "psnrCpu": psnr_cpu, "ssimCpu": ssim_cpu}
     if max(result["vulkanGles"], result["vulkanCpu"]) >= PIXEL_LIMIT:
         raise ValueError("Texture backends disagree")
     if result["angle"]["maxDegrees"] >= ANGLE_LIMIT or not result["angle"]["tested"]:
         raise ValueError("Texture chroma comparison failed")
+    if clamp_rate > 0.0 or psnr_cpu < PSNR_CPU_MIN_DB or ssim_cpu < SSIM_CPU_MIN:
+        raise ValueError("Clamping or fidelity check failed")
+    negatives = evaluate_negative_controls(api["cpu"], scene)
+    if negatives is not None:
+        result["negativeControls"] = negatives
     if name == "faint":
         negative, _, _ = read_vulkan(work, source, expected.shape, "negative")
         result["negativeVulkanGles"] = exact_error(negative, gles)
@@ -136,7 +254,8 @@ def worker(source, root, work):
            "shader": temporal_reference.shader, "transform": temporal_reference.to_space,
            "vertex": contracts.VERTEX_ES}
     scenes = {"faint": faint([.86, .859, .86]), "saturated": faint([.91, .22, .38]),
-              "motion": temporal_reference.moving_plate()}
+              "motion": temporal_reference.moving_plate(), "whipPan": whip_pan(),
+              "foregroundJump": foreground_jump()}
     with egl32.Context() as ctx:
         report = {name: measure(ctx, api, case, name, root, work) for name, case in scenes.items()}
         report["glesDevice"] = ctx.renderer
@@ -164,7 +283,7 @@ def launch(opts):
         invoke([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
                 "--worker", str(source), str(root), str(destination)], destination)
         reports.append(json.loads((root / "report.json").read_text()))
-    names = ("faint", "saturated", "motion")
+    names = ("faint", "saturated", "motion", "whipPan", "foregroundJump")
     for name in names:
         if len({(r[name]["input"], r[name]["rgba"]) for r in reports}) != 1:
             raise ValueError("Independent runs disagreed on exact inputs or outputs")
