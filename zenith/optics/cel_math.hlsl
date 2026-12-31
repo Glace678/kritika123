@@ -4,8 +4,13 @@
  * 【安全修改指南（供人类与轻量 AI 阅读）】演示配色不得标为原作；补偿 LUT、SSS 深度、实际灯光需另验。
  */
 
+#ifndef CEL_GGX_PEAK_LIMIT
+#define CEL_GGX_PEAK_LIMIT 1024.0
+#endif
+
 float hermiteEdge(float light, float center, float width) {
-    return smoothstep(center - width, center + width, light);
+    float safeWidth = max(width, 1e-5);
+    return smoothstep(center - safeWidth, center + safeWidth, light);
 }
 
 float3 celRamp(float light, float3 shadow, float3 transit, float3 clearColor, float2 edges, float feather) {
@@ -16,20 +21,32 @@ float3 celRamp(float light, float3 shadow, float3 transit, float3 clearColor, fl
 }
 
 float hairLobe(float3 tangent, float3 normal, float3 halfVector, float offset, float exponent) {
-    float3 strand = normalize(tangent + offset * normal);
+    float3 shifted = tangent + offset * normal;
+    float shiftedEnergy = dot(shifted, shifted);
+    float3 strand = float3(1.0, 0.0, 0.0);
+    if (shiftedEnergy > 1e-12) {
+        strand = shifted * (1.0 / sqrt(shiftedEnergy));
+    }
     float direction = clamp(dot(strand, halfVector), -1.0, 1.0);
     float profile = sqrt(max(0.0, 1.0 - direction * direction));
-    return smoothstep(-1.0, 0.0, direction) * pow(profile, exponent);
+    float lobe = profile > 1e-6 ? pow(profile, max(exponent, 1e-4)) : 0.0;
+    return smoothstep(-1.0, 0.0, direction) * lobe;
 }
 
 float gGXNormal(float alignment, float roughness) {
-    float squares = roughness * roughness;
-    float base = alignment * alignment * (squares - 1.0) + 1.0;
-    return squares / (3.141592653589793 * base * base);
+    float ndoth = clamp(alignment, 0.0, 1.0);
+    float r = clamp(roughness, 0.02, 1.0);
+    float squares = r * r;
+    float base = ndoth * ndoth * (squares - 1.0) + 1.0;
+    float denom = max(3.141592653589793 * base * base, 1e-6);
+    return min(squares / denom, CEL_GGX_PEAK_LIMIT);
 }
 
 float3 schlick(float cosine, float3 facingReflectance) {
-    return facingReflectance + (float3(1.0, 1.0, 1.0) - facingReflectance) * pow(1.0 - cosine, 5.0);
+    float x = clamp(1.0 - clamp(cosine, 0.0, 1.0), 0.0, 1.0);
+    float x2 = x * x;
+    float x5 = x2 * x2 * x;
+    return facingReflectance + (float3(1.0, 1.0, 1.0) - facingReflectance) * x5;
 }
 
 float safeShading(float3 light, float3 view, out float3 halfway) {
