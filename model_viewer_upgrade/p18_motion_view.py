@@ -1,8 +1,9 @@
 """【职责】读本机已固定的外部步态对照，不由浏览器指定文件或库，不修改或重新选取游戏资源。"""
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
+from urllib.parse import urlsplit
 
 BASE = "/zenith/motion-room/"
 ROOT = Path(__file__).resolve().parent / "p18_motion_room"
@@ -30,9 +31,22 @@ def attach(server, config):
 
 
 def get(handler):
-    if not handler.path.startswith(BASE):
+    parts = urlsplit(handler.path)
+    if parts.scheme or parts.netloc:
         return False
-    key = handler.path[len(BASE) :]
+    path = parts.path
+    if path == BASE.rstrip("/"):
+        location = f"{BASE}?{parts.query}" if parts.query else BASE
+        handler.reply(
+            b"",
+            "text/plain; charset=utf-8",
+            status=301,
+            extra_headers=(("Location", location),),
+        )
+        return True
+    if not path.startswith(BASE):
+        return False
+    key = path[len(BASE) :]
     if key in ROUTES:
         name, mime = ROUTES[key]
         handler.reply((ROOT / name).read_bytes(), mime)
