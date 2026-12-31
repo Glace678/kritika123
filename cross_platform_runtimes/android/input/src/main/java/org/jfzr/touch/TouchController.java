@@ -21,9 +21,11 @@ public final class TouchController {
   private final float[] x = new float[LIMIT];
   private final float[] y = new float[LIMIT];
   private final TouchCommand[] queue = new TouchCommand[128];
+  private final TouchCommand dodgeSlot = new TouchCommand();
   private TouchLayout layout;
   private int head;
   private int size;
+  private boolean dodgePending;
   private long active;
   private long eventTime = -1;
   private long inputEpoch;
@@ -63,6 +65,7 @@ public final class TouchController {
     eventTime = -1;
     size = 0;
     head = 0;
+    dodgePending = false;
     routes.cancel();
     stopMovement();
   }
@@ -224,8 +227,33 @@ public final class TouchController {
     return ground.target((x[id] - startX[id]) / unit, (startY[id] - y[id]) / unit, yaw, command);
   }
 
+  private boolean emitDodge(int id) {
+    if (dodgePending) {
+      ++dropped;
+    }
+    dodgeSlot.x = 0;
+    dodgeSlot.y = 0;
+    dodgeSlot.z = 0;
+    dodgeSlot.range = 0;
+    dodgeSlot.pointerId = id;
+    dodgeSlot.timeMillis = eventTime;
+    dodgeSlot.slot = DODGE;
+    dodgeSlot.phase = 0;
+    dodgeSlot.actionId = 0;
+    dodgeSlot.serial = ++serial;
+    dodgePending = true;
+    return true;
+  }
+
   private boolean emit(int id, int slot) {
-    if (size == queue.length || serial == Long.MAX_VALUE) {
+    if (serial == Long.MAX_VALUE) {
+      ++dropped;
+      return false;
+    }
+    if (slot == DODGE) {
+      return emitDodge(id);
+    }
+    if (size == queue.length) {
       ++dropped;
       return false;
     }
@@ -267,6 +295,11 @@ public final class TouchController {
   }
 
   public boolean poll(TouchCommand command) {
+    if (dodgePending) {
+      command.copy(dodgeSlot);
+      dodgePending = false;
+      return true;
+    }
     if (size == 0) {
       return false;
     }
