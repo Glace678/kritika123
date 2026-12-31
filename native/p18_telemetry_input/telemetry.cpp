@@ -103,14 +103,18 @@ extern "C" uint64_t p18_pulse_drops(void* p) {
     return static_cast<Queue*>(p)->drops.load();
 }
 extern "C" double p18_frame_wait_ms(double period, double cpu, double safety) {
-    if (!std::isfinite(period + cpu + safety) || period <= 0 || period > 250 || cpu < 0 || safety < 0) {
-      return 0;
+    if (!std::isfinite(period) || !std::isfinite(cpu) || !std::isfinite(safety) ||
+        period <= 0.0 || period > 250.0 || cpu < 0.0 || safety < 0.0) {
+      return 0.0;
+    }
+    if (cpu >= period || safety >= period - cpu) {
+      return 0.0;
     }
     return std::clamp(period - cpu - safety, 0.0, period);
 }
 extern "C" double p18_arrival_jitter(double j, double diff) {
-    if (!std::isfinite(j + diff) || j < 0) {
-      return -1;
+    if (!std::isfinite(j) || !std::isfinite(diff) || j < 0.0) {
+      return -1.0;
     }
     return j + (std::abs(diff) - j) / 16.0;
 }
