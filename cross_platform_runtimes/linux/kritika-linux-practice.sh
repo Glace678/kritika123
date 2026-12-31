@@ -23,7 +23,12 @@ if sys.version_info < (3, 10) or not sys.platform.startswith("linux"):
     raise SystemExit("Linux with Python 3.10+ required")
 root = Path(sys.argv.pop(1)).parents[1]
 sys.path.insert(0, str(root))
-from kritika_client_toolkit.cli import main
-
-raise SystemExit(main())
+try:
+    from kritika_client_toolkit.cli import main
+    raise SystemExit(main())
+except ModuleNotFoundError as exc:
+    missing = exc.name or str(exc)
+    print(f"practice: missing Python dependency '{missing}'", file=sys.stderr)
+    print(f"remediation: python3 -m pip install --user {missing}", file=sys.stderr)
+    raise SystemExit(2)
 SCRIPT
