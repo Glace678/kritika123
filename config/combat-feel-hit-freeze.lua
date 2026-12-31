@@ -6,7 +6,8 @@ function HitFreezeForProjectile_OnUpdate(dt, actor, state, stage)
 
     local elapsed = state:GetFloat("PassedTime")
     local dep = state:GetString("SpeedDependency")
-    local step = math.max(0, dt)
+    if dt ~= dt then dt = 0 end
+    local step = math.min(0.05, math.max(0, dt))
     local changedSpeed = state:HasParam("ChangeSpeedValue")
     local tries = __DURATION_CAPS__
 
