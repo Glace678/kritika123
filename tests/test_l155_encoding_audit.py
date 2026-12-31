@@ -125,6 +125,28 @@ class L155EncodingAuditTests(unittest.TestCase):
             with patch.dict(direct.FILES, {xml_name: sha256(good_bytes).hexdigest()}):
                 self.assertEqual(direct.checked(root, xml_name), good_bytes)
 
+    def test_reviewed_wide_xml_is_exact_and_unknown_encodings_stay_rejected(self):
+        name = "Buff/DoomBladeBuff.xml"
+        payload = "<root value='原始数据'/>".encode("utf-16-le")
+        valid = b"\xff\xfe" + payload
+        invalid = (payload, valid[:-1], b"\xfe\xff" + payload, b"\xff\xfe" + valid)
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / name
+            target.parent.mkdir()
+            target.write_bytes(valid)
+            with patch.dict(direct.FILES, {name: sha256(valid).hexdigest()}):
+                self.assertEqual(direct.checked(root, name), valid)
+                target.write_bytes(valid + b"\x00\x00")
+                with self.assertRaisesRegex(ValueError, "Review XML revision"):
+                    direct.checked(root, name)
+            for data in invalid:
+                with self.subTest(data=data[:8]):
+                    target.write_bytes(data)
+                    with patch.dict(direct.FILES, {name: sha256(data).hexdigest()}):
+                        with self.assertRaisesRegex(ValueError, "Encoding audit failed"):
+                            direct.checked(root, name)
+
     def test_catalog_validate_edits_blocks_pollution_and_passes_existing(self):
         validated = catalog.validate_edits()
         self.assertEqual(len(validated), 18)

@@ -16,7 +16,7 @@ from .placeholders import assert_placeholder_parity
 from .polish import HANGUL
 
 
-FILES = {
+_UTF16LE_FILES = {
     "Quest/Quest_Mentoring_CN.xml":
         "49cd24616bbaed9a4b527cca3388cb907a85ef9590da57077bc27e81d1892c09",
     "Buff/DarkstalkerBuff.xml":
@@ -41,8 +41,6 @@ FILES = {
         "f339f0e8053e35d65e40b7f5fb501e6a8b251dc4ae8964d9d3f73fd854db117a",
     "Item/EventOption_PET.xml":
         "9d5fe109971a93ae9f0eb80eb26c5202f4629265f527637f5f3fc81bffccef5e",
-    "Item/PetInfo.xml":
-        "7461431dd211b9bd9712143ed6f37506d6db9ef903088c83abea00612012de83",
     "Item/Test_Avatar.xml":
         "bca32fe27d9831b30287b715efef70a563051c5ca01c6a2ce68ddd492b2bb203",
     "Item/Test_Consume.xml":
@@ -65,8 +63,6 @@ FILES = {
         "dcb5beaae7fead2579b51ab92a2cbca2bf3fb81ab6451666c1a82e6a6eb4892f",
     "NpcList/95_EventNpc/TransformationNpc.xml":
         "98b090413fea38534f0efdb61dc83e6d6874e770ac6f41689bd738aca6884587",
-    "PlantInfo.xml":
-        "0e8510c583ea0fdd999d2280f4e7d139b0aff5fe3fd39e124c18a00f017e0076",
     "Skill/TransformationMonster.xml":
         "e6597efc9b5442383f28da881743454d2c72c1c86b047ffcf2952a0902f2ead0",
     "Stage/EpEvent/PopUp/Advent_St02.xml":
@@ -89,6 +85,15 @@ FILES = {
         "eb8c6cccbce179c01119853f958472af6cb8f7d8609201b5189745011661fd3b",
     "Village/RgBrVillage01.xml":
         "51300bacf7f8cc732227194b2a8c01de0d6315144c3d0916d4e79939bd051397",
+}
+
+# 编码来自已逐份核对的签名原件，而非由输入声称；未列入宽字节清单的文件仍严格按 UTF-8 校验。
+FILES = {
+    **_UTF16LE_FILES,
+    "Item/PetInfo.xml":
+        "7461431dd211b9bd9712143ed6f37506d6db9ef903088c83abea00612012de83",
+    "PlantInfo.xml":
+        "0e8510c583ea0fdd999d2280f4e7d139b0aff5fe3fd39e124c18a00f017e0076",
 }
 
 
@@ -163,7 +168,10 @@ def checked(root, name):
     data = path.read_bytes()
     if sha256(data).hexdigest() != FILES[name]:
         raise ValueError("Review XML revision before adding aliases")
-    audit = audit_raw_bytes(data, allow_leading_utf8_bom=True)
+    codec = "utf-16-le" if name in _UTF16LE_FILES else "utf-8"
+    audit = audit_raw_bytes(data, expected_encoding=codec)
+    if codec == "utf-16-le" and audit["bom"] is None:
+        raise ValueError(f"Encoding audit failed for {name}: missing reviewed UTF-16LE BOM")
     if not audit["ok"]:
         raise ValueError(f"Encoding audit failed for {name}: {audit['issues']}")
     return data
