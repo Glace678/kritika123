@@ -15,7 +15,9 @@ button,label{margin-right:1rem} output{display:block;margin:1rem 0}
 <p>原创骨架与模型。点击走路或跑动，再急停观察。只影响此页面，不修改游戏文件或其他工坊视图。</p>
 <canvas id="body" width="640" height="480"></canvas>
 <p><label><input id="enabled" type="checkbox">惯性表现</label>
-<label><input id="prop" type="checkbox" checked>背部道具</label></p>
+<label><input id="prop" type="checkbox" checked>背部道具</label>
+<label>实例数 <input id="crowd" type="number" min="1" max="2000" value="1" style="width:5rem"></label>
+<label>DrawCall 预算 <input id="budget" type="number" min="1" max="64" value="16" style="width:4rem"></label></p>
 <button id="walk">走路</button><button id="run">跑动</button><button id="stop">急停</button>
 <output id="status" aria-live="polite">就绪</output>
 <p><a href="/zenith">返回工坊</a></p>
