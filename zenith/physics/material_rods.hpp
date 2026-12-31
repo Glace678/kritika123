@@ -85,6 +85,7 @@ struct EdgeQuad
 
     void compile(const Edge *edges)
     {
+        eligible = false;
         for (int lane = 0; lane < 4; ++lane)
         {
             const auto &e = edges[lane];
@@ -155,11 +156,16 @@ struct Pattern
     double height = 0;
     double length = 0;
 
-    void add(const Nodes &rest, int a, int b, double compliance)
+    bool add(const Nodes &rest, int a, int b, double compliance)
     {
+        if (count < 0 || count >= links)
+        {
+            return false;
+        }
         const double alpha = compliance / (tick * tick);
         const double effective = 1. / ((a >= columns) + (b >= columns) + alpha);
         edges[count++] = {a, b, (rest[b] - rest[a]).norm(), alpha, effective};
+        return true;
     }
 
     Vector pin(const Body &pose, int id) const
@@ -181,6 +187,10 @@ struct Pattern
 
     bool measure(const Body &pose, Nodes &rest)
     {
+        count = 0;
+#ifdef ZENITH_ROD_LANES
+        quads.fill({});
+#endif
         for (int i = 0; i < tubes; ++i)
         {
             if (!cage[i].measure(pose, i))
@@ -207,17 +217,20 @@ struct Pattern
                 rest[first + k] = pin(pose, first) + Vector{0, -k * segment[strand], 0};
             }
         }
-        connect(rest);
+        if (!connect(rest))
+        {
+            return false;
+        }
 #ifdef ZENITH_ROD_LANES
         for (int edge = 0; edge + 4 <= count; edge += 4)
         {
             quads[edge / 4].compile(edges.data() + edge);
         }
 #endif
-        return count <= links;
+        return count >= 0 && count <= links;
     }
 
-    void strips(const Nodes &rest, int start, int first, int last, double compliance)
+    bool strips(const Nodes &rest, int start, int first, int last, double compliance)
     {
         for (int group = 0; group < 2; ++group)
         {
@@ -225,13 +238,17 @@ struct Pattern
             {
                 for (int i = y * columns + start; i < (y + 1) * columns; ++i)
                 {
-                    add(rest, i - first, i - last, compliance);
+                    if (!add(rest, i - first, i - last, compliance))
+                    {
+                        return false;
+                    }
                 }
             }
         }
+        return true;
     }
 
-    void sideways(const Nodes &rest, int span, int firstColor, double compliance)
+    bool sideways(const Nodes &rest, int span, int firstColor, double compliance)
     {
         for (int group = 0; group < 2; ++group)
         {
@@ -243,24 +260,31 @@ struct Pattern
                 }
                 for (int i = columns + x; i < panel; i += columns)
                 {
-                    add(rest, i - span, i, compliance);
+                    if (!add(rest, i - span, i, compliance))
+                    {
+                        return false;
+                    }
                 }
             }
         }
+        return true;
     }
 
-    void connect(const Nodes &rest)
+    bool connect(const Nodes &rest)
     {
         // 每族按相隔一条带的方式二着色；同色内端点互异，避免逐点递推等待。
         constexpr int structural = (2 * columns - 1) * (rows - 1);
         constexpr int diagonals = 2 * (columns - 1) * (rows - 1);
         constexpr int bending = (columns - 2) * (rows - 1) + (rows - 2) * columns;
         static_assert(structural + diagonals + bending <= links);
-        strips(rest, 0, columns, 0, 1.5e-7);
-        sideways(rest, 1, 1, 2.7e-7);
-        strips(rest, 1, columns + 1, 0, 3.e-6);
-        strips(rest, 1, columns, 1, 3.e-6);
-        sideways(rest, 2, 0, 8.e-6);
+        if (!strips(rest, 0, columns, 0, 1.5e-7) ||
+            !sideways(rest, 1, 1, 2.7e-7) ||
+            !strips(rest, 1, columns + 1, 0, 3.e-6) ||
+            !strips(rest, 1, columns, 1, 3.e-6) ||
+            !sideways(rest, 2, 0, 8.e-6))
+        {
+            return false;
+        }
         for (int group = 0; group < 2; ++group)
         {
             for (int y = 2; y < rows; ++y)
@@ -271,10 +295,14 @@ struct Pattern
                 }
                 for (int i = y * columns; i < (y + 1) * columns; ++i)
                 {
-                    add(rest, i - 2 * columns, i, 8.e-6);
+                    if (!add(rest, i - 2 * columns, i, 8.e-6))
+                    {
+                        return false;
+                    }
                 }
             }
         }
+        return true;
     }
 };
 
