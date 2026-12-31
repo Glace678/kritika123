@@ -382,6 +382,9 @@ def main():
         for day, start, award, drop, vendor, fees, trades, turnover, end, cpi, *_ in rows:
             assert start + award + drop + vendor - fees == end and min(trades, turnover, end) >= 0
             assert cpi > 0
+    import test_l186_economy_ledger_fuzz
+
+    test_l186_economy_ledger_fuzz.run_all()
     print("Independent service settlement + 730 synthetic daily ledgers: PASS")
 
 
