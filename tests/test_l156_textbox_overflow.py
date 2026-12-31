@@ -1,5 +1,5 @@
 # 【模块职责】以合成 SWF 字节夹具验证像素级文本框超宽、折行顶爆、富文本测量与省略号数值遮盖审计。
-# 【上游入口与下游输出】unittest 直接调用 l156_ui_overflow_glyph_audit_pr72，验证告警结构与边界条件，不触碰真实游戏资产。
+# 【上游入口与下游输出】unittest 直接调用 text_layout，验证告警结构与边界条件，不触碰真实游戏资产。
 # 【线程模型与不变量】纯内存合成夹具单线程执行；正负对照覆盖 100% 检出率、0 误报率与 0% 富文本跳过率。
 # 【安全修改指南（供人类与轻量 AI 阅读）】新增用例保持自包含夹具；改动后用 unittest discover 与 readability_lint 复核。
 
@@ -7,7 +7,7 @@ from struct import pack
 import unittest
 import zlib
 
-from kritika_client_toolkit.localization_polisher.l156_ui_overflow_glyph_audit_pr72 import (
+from kritika_client_toolkit.localization_polisher.text_layout import (
     audit_swf_textboxes,
     inspect_swf_layout,
 )

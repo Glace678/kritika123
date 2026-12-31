@@ -33,6 +33,15 @@ class Bits:
             raise ValueError("Trailing glyph bits")
 
 
+def read_rect_twips(cursor) -> tuple[int, int, int, int]:
+    if not cursor.remaining():
+        raise ValueError("Missing SWF RECT")
+    nbits = cursor.data[cursor.pos] >> 3
+    reader = Bits(cursor.take((5 + 4 * nbits + 7) // 8))
+    reader.take(5)
+    return reader.signed(nbits), reader.signed(nbits), reader.signed(nbits), reader.signed(nbits)
+
+
 def cross(a, b):
     return a[0] * b[1] - a[1] * b[0]
 

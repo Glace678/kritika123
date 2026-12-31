@@ -66,6 +66,44 @@ def movie(raw):
     return cursor
 
 
+class SwfTagError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def movie_tags(cursor, *, max_tags=None):
+    """Yield tags in file order, counting Sprite and End records at every level."""
+    stack = [cursor]
+    seen = 0
+    while stack:
+        current = stack[-1]
+        if not current.remaining():
+            raise SwfTagError("missing_swf_end", "Missing SWF End tag")
+        head = current.number(2)
+        tag, size = head >> 6, head & 63
+        if size == 63:
+            size = current.number(4)
+        record = Cursor(current.take(size))
+        seen += 1
+        if max_tags is not None and seen > max_tags:
+            raise ValueError("SWF tag count exceeds limit")
+        if tag == 0:
+            record.finish()
+            current.finish()
+            stack.pop()
+        elif tag == 39:
+            if len(stack) > 32:
+                raise SwfTagError("sprite_nesting", "SWF sprite nesting exceeded limit")
+            record.take(4)
+            stack.append(record)
+        # Only leaf payloads belong to callers; the walker owns each sprite cursor.
+        if tag in (0, 39):
+            yield tag, None
+        else:
+            yield tag, record
+
+
 class Actions:
     def __init__(self):
         self.words = Counter()
@@ -133,34 +171,12 @@ class Inventory:
         self.actions = Actions()
         self.fonts = {}
         self.total = 0
-        self.visit(movie(raw), 0)
-
-    def visit(self, cursor, depth):
-        if depth > 32:
-            raise ValueError("Sprite nesting")
-        while cursor.remaining():
-            head = cursor.number(2)
-            tag = head >> 6
-            size = head & 63
-            if size == 63:
-                size = cursor.number(4)
-            payload = Cursor(cursor.take(size))
+        for tag, payload in movie_tags(movie(raw), max_tags=1_000_000):
             self.total += 1
-            if self.total > 1_000_000:
-                raise ValueError("Too many tags")
             self.tags[tag] += 1
-            if tag == 0:
-                payload.finish()
-                cursor.finish()
-                return
-            self.inspect(tag, payload, depth)
-        raise ValueError("Missing SWF End")
+            self.inspect(tag, payload)
 
-    def inspect(self, tag, payload, depth):
-        if tag == 39:
-            payload.take(4)
-            self.visit(payload, depth + 1)
-            return
+    def inspect(self, tag, payload):
         if tag in (12, 59):
             if tag == 59:
                 payload.take(2)

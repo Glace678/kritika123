@@ -1,4 +1,4 @@
-"""【模块职责】验证 l156_ui_overflow_glyph_audit_pr70 的豆腐块识别、倒排索引、富文本剥离与零容忍门禁。
+"""【模块职责】验证 glyph_shapes 的豆腐块识别、倒排索引、富文本剥离与零容忍门禁。
 【上游入口与下游输出】unittest 合成 SWF 字库与本地化词库，覆盖缺码、空轮廓、单双框豆腐块与零误报夹具。
 【线程模型与不变量】纯内存与临时目录只读测试，不读取游戏商业字库或修改任何既有模块。
 【安全修改指南（供人类与轻量 AI 阅读）】新增几何判定或白名单条目时须同步补充正向检出与负向零误报断言。
@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import zlib
 
-from kritika_client_toolkit.localization_polisher.l156_ui_overflow_glyph_audit_pr70 import (
+from kritika_client_toolkit.localization_polisher.glyph_shapes import (
     GlyphStreamError,
     STATUS_EMPTY,
     STATUS_MISSING,

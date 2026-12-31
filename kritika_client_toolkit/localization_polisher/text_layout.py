@@ -8,8 +8,8 @@ import html
 import re
 from struct import unpack
 
-from .movie import Cursor, movie
-from .outlines import Bits
+from .movie import Cursor, movie, movie_tags
+from .outlines import read_rect_twips
 
 TWIPS_PER_PX = 20.0
 EM_DEFINE_FONT2 = 1024.0
@@ -136,13 +136,7 @@ class AuditReport:
 
 
 def read_rect_px(cursor: Cursor) -> tuple[float, float]:
-    if not cursor.remaining():
-        raise ValueError("Missing SWF RECT")
-    nbits = cursor.data[cursor.pos] >> 3
-    reader = Bits(cursor.take((5 + 4 * nbits + 7) // 8))
-    reader.take(5)
-    xmin, xmax = reader.signed(nbits), reader.signed(nbits)
-    ymin, ymax = reader.signed(nbits), reader.signed(nbits)
+    xmin, xmax, ymin, ymax = read_rect_twips(cursor)
     if xmax < xmin or ymax < ymin:
         raise ValueError("Inverted SWF RECT bounds")
     return (xmax - xmin) / TWIPS_PER_PX, (ymax - ymin) / TWIPS_PER_PX
@@ -228,10 +222,7 @@ def parse_font_metrics(payload: Cursor, tag: int) -> FontMetrics:
     return FontMetrics(cid, name, tag, True, *layout)
 
 
-def _dispatch_layout_tag(tag: int, payload: Cursor, catalog: SwfLayoutCatalog, depth: int) -> None:
-    if tag == 39:
-        payload.take(4)
-        _visit_layout_tags(payload, catalog, depth + 1)
+def _dispatch_layout_tag(tag: int, payload: Cursor, catalog: SwfLayoutCatalog) -> None:
     if tag == 37:
         box = parse_edit_text(payload)
         catalog.textboxes[box.character_id] = box
@@ -242,26 +233,11 @@ def _dispatch_layout_tag(tag: int, payload: Cursor, catalog: SwfLayoutCatalog, d
         catalog.fonts[face.character_id] = face
 
 
-def _visit_layout_tags(cursor: Cursor, catalog: SwfLayoutCatalog, depth: int) -> None:
-    if depth > 32:
-        raise ValueError("Sprite nesting too deep")
-    while cursor.remaining():
-        head = cursor.number(2)
-        tag, size = head >> 6, head & 63
-        if size == 63:
-            size = cursor.number(4)
-        payload = Cursor(cursor.take(size))
-        if tag == 0:
-            payload.finish()
-            cursor.finish()
-            return
-        _dispatch_layout_tag(tag, payload, catalog, depth)
-    raise ValueError("Missing SWF End tag")
-
 
 def inspect_swf_layout(raw: bytes) -> SwfLayoutCatalog:
     catalog = SwfLayoutCatalog()
-    _visit_layout_tags(movie(raw), catalog, 0)
+    for tag, record in movie_tags(movie(raw)):
+        _dispatch_layout_tag(tag, record, catalog)
     return catalog
 
 

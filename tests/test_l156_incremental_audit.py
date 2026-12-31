@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from kritika_client_toolkit.localization_polisher.l156_ui_overflow_glyph_audit_pr68 import (
+from kritika_client_toolkit.localization_polisher.asset_audit import (
     TextBoxSpec,
     load_dictionary,
     load_swf,
@@ -170,6 +170,16 @@ class L156IncrementalAuditTests(unittest.TestCase):
                 self.assertEqual(report["assets"]["dictionary"]["sha256"], sha256(dict_bytes).hexdigest())
                 self.assertEqual(report["assets"]["uiSwf"]["format"], fmt)
                 self.assertFalse(report["assets"]["dictionary"]["expectedSha256Verified"])
+
+    def test_zws_size_and_termination_must_agree(self):
+        valid = self._base_ui_swf(fmt="ZWS")
+        size = int.from_bytes(valid[4:8], "little")
+        for invalid in (valid[:4] + pack("<I", size - 1) + valid[8:],
+                        valid[:4] + pack("<I", size + 1) + valid[8:],
+                        valid[:8] + pack("<I", len(valid) - 18) + valid[12:-1],
+                        valid[:8] + pack("<I", len(valid) - 16) + valid[12:] + b"X"):
+            with self.subTest(length=len(invalid)), self.assertRaises(ValueError):
+                load_swf(invalid)
 
     def _destructive_cases(self) -> list[tuple[str, dict[str, str], bytes, bytes]]:
         base = self._base_entries()

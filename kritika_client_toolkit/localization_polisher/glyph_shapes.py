@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from .movie import Cursor, LIMIT, movie
+from .movie import Cursor, LIMIT, SwfTagError, movie, movie_tags
 from .outlines import Bits, cross, shifted
 from .symbols import GEOMETRIC
 
@@ -297,11 +297,7 @@ def _parse_define_font(payload, tag):
     payload.finish()
     return font_id, font_name, tag, flags, codes, shapes
 
-def _dispatch_swf_tag(tag, payload, depth, raw_fonts, symbol_map):
-    if tag == 39:
-        payload.take(4)
-        _walk_swf_tags(payload, depth + 1, raw_fonts, symbol_map)
-        return
+def _dispatch_swf_tag(tag, payload, raw_fonts, symbol_map):
     if tag in (56, 76):
         _parse_symbol_table(payload, symbol_map)
         return
@@ -312,26 +308,15 @@ def _dispatch_swf_tag(tag, payload, depth, raw_fonts, symbol_map):
         raise GlyphStreamError("duplicate_font_id", f"Duplicate font ID {parsed[0]}", font_name=parsed[1])
     raw_fonts[parsed[0]] = parsed
 
-def _walk_swf_tags(cursor, depth, raw_fonts, symbol_map):
-    if depth > 32:
-        raise GlyphStreamError("sprite_nesting", "SWF sprite nesting exceeded limit")
-    while cursor.remaining():
-        head = cursor.number(2)
-        tag, size = head >> 6, head & 63
-        if size == 63:
-            size = cursor.number(4)
-        payload = Cursor(cursor.take(size))
-        if tag == 0:
-            payload.finish()
-            cursor.finish()
-            return
-        _dispatch_swf_tag(tag, payload, depth, raw_fonts, symbol_map)
-    raise GlyphStreamError("missing_swf_end", "Missing SWF End tag")
+
 
 def read_swf_fonts(raw_swf):
     raw_fonts, symbol_map = {}, defaultdict(list)
     try:
-        _walk_swf_tags(movie(raw_swf), 0, raw_fonts, symbol_map)
+        for tag, record in movie_tags(movie(raw_swf)):
+            _dispatch_swf_tag(tag, record, raw_fonts, symbol_map)
+    except SwfTagError as exc:
+        raise GlyphStreamError(exc.code, str(exc)) from exc
     except GlyphStreamError:
         raise
     except ValueError as exc:

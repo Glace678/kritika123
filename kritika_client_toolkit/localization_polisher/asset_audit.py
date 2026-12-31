@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from .movie import Actions, Cursor, LIMIT
-from .outlines import Bits, spacing
+from .movie import Actions, Cursor, LIMIT, movie_tags
+from .outlines import read_rect_twips, spacing
 from .polish import HANGUL, entry
 from .typefaces import Typeface, font
 
@@ -119,12 +119,20 @@ def load_dictionary(source: Path | str | bytes | Mapping[str, str], expected_sha
 def _decompress_zws(raw: bytes, expected: int) -> bytes:
     if len(raw) < 17 or len(raw) - 17 != int.from_bytes(raw[8:12], "little"):
         raise ValueError("Invalid ZWS header or compressed payload length")
-    stream = raw[12:17] + (expected - 8).to_bytes(8, "little") + raw[17:]
-    decoder = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
-    payload = decoder.decompress(stream, max_length=expected - 7)
-    if not decoder.eof or decoder.unused_data:
-        raise ValueError("Truncated or trailing ZWS LZMA stream")
-    return payload
+    size = expected - 8
+    # An LZMA1 body may terminate with its own end marker or with the SWF size.
+    for frame_size in (b"\xff" * 8, size.to_bytes(8, "little")):
+        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+        try:
+            payload = decoder.decompress(raw[12:17] + frame_size + raw[17:], max_length=size + 1)
+        except lzma.LZMAError:
+            continue
+        if decoder.unused_data or len(payload) > size:
+            raise ValueError("Trailing or oversized ZWS LZMA stream")
+        if decoder.eof and len(payload) == size:
+            return payload
+    raise ValueError("Invalid or truncated ZWS LZMA stream")
+
 
 def _decompress_swf_payload(raw: bytes) -> tuple[str, bytes]:
     if len(raw) < 12 or len(raw) > LIMIT or raw[:3] not in SWF_MAGICS:
@@ -146,16 +154,10 @@ def _decompress_swf_payload(raw: bytes) -> tuple[str, bytes]:
         raise ValueError("Declared SWF uncompressed length mismatch")
     return magic.decode("ascii"), payload
 
-def _read_rect_twips(cursor: Cursor) -> tuple[int, int, int, int]:
-    if not cursor.remaining():
-        raise ValueError("Missing SWF RECT")
-    nbits = cursor.data[cursor.pos] >> 3
-    reader = Bits(cursor.take((5 + 4 * nbits + 7) // 8))
-    reader.take(5)
-    return reader.signed(nbits), reader.signed(nbits), reader.signed(nbits), reader.signed(nbits)
+
 
 def _parse_edit_text(payload: Cursor) -> TextBoxSpec:
-    box_id, (xmin, xmax, ymin, ymax) = payload.number(2), _read_rect_twips(payload)
+    box_id, (xmin, xmax, ymin, ymax) = payload.number(2), read_rect_twips(payload)
     f1, f2 = payload.number(1), payload.number(1)
     font_id = payload.number(2) if (f1 & 0x01) else None
     if f2 & 0x80:
@@ -175,30 +177,10 @@ def _parse_edit_text(payload: Cursor) -> TextBoxSpec:
     width_px = max(0.0, (xmax - xmin - left_margin - right_margin) / 20.0)
     return TextBoxSpec(box_id, var_name, width_px, max(0.0, (ymax - ymin) / 20.0), font_id, font_height / 20.0, bool(f1 & 0x20), bool(f1 & 0x40), bool(f2 & 0x02), max_length, initial)
 
-def _visit_swf_tags(cursor: Cursor, state: dict, depth: int) -> None:
-    if depth > 32:
-        raise ValueError("SWF sprite nesting exceeds limit")
-    while cursor.remaining():
-        head = cursor.number(2)
-        tag, size = head >> 6, head & 63
-        if size == 63:
-            size = cursor.number(4)
-        payload = Cursor(cursor.take(size))
-        state["total"] += 1
-        if state["total"] > 1_000_000:
-            raise ValueError("SWF tag count exceeds limit")
-        if tag == 0:
-            payload.finish()
-            cursor.finish()
-            return
-        _dispatch_swf_tag(tag, payload, state, depth)
-    raise ValueError("Missing SWF End tag")
 
-def _dispatch_swf_tag(tag: int, payload: Cursor, state: dict, depth: int) -> None:
-    if tag == 39:
-        payload.take(4)
-        _visit_swf_tags(payload, state, depth + 1)
-    elif tag in (12, 59):
+
+def _dispatch_swf_tag(tag: int, payload: Cursor, state: dict) -> None:
+    if tag in (12, 59):
         if tag == 59:
             payload.take(2)
         state["actions"].read(payload)
@@ -221,10 +203,11 @@ def load_swf(source: Path | str | bytes, points: set[int] | None = None, expecte
     verified = _verify_sha256(digest, expected_sha256, "SWF")
     fmt, payload = _decompress_swf_payload(raw)
     cursor = Cursor(payload)
-    _read_rect_twips(cursor)
+    read_rect_twips(cursor)
     cursor.take(4)
-    state = {"points": points, "fonts": {}, "boxes": [], "actions": Actions(), "total": 0}
-    _visit_swf_tags(cursor, state, 0)
+    state = {"points": points, "fonts": {}, "boxes": [], "actions": Actions()}
+    for tag, record in movie_tags(cursor, max_tags=1_000_000):
+        _dispatch_swf_tag(tag, record, state)
     return SwfAsset(label, digest, fmt, verified, state["fonts"], state["boxes"], state["actions"].uses)
 
 def _advance_map(fonts: dict[int, Typeface], font_id: int | None) -> tuple[dict[int, int], float]:

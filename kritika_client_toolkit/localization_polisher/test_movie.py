@@ -7,7 +7,7 @@ from struct import pack
 import unittest
 import zlib
 
-from .movie import Inventory
+from .movie import Inventory, SwfTagError, movie, movie_tags
 
 
 def tag(kind, content):
@@ -68,6 +68,25 @@ class MovieTests(unittest.TestCase):
         nested = tag(12, record(150, b"\0UiAs.Example\0") + b"\0")
         result = Inventory(swf(tag(39, b"\x01\0\x01\0" + nested + b"\0\0")))
         self.assertEqual(result.actions.words["UiAs.Example"], 1)
+
+    def test_tag_budget_covers_containers_and_ends(self):
+        wrapped = tag(39, b"\x01\0\x01\0" + tag(9, b"RGB") + b"\0\0")
+        tags = [(kind, body.take(body.remaining()) if body is not None else None)
+                for kind, body in movie_tags(movie(swf(wrapped)), max_tags=4)]
+        self.assertEqual(tags, [(39, None), (9, b"RGB"), (0, None), (0, None)])
+        with self.assertRaises(ValueError):
+            list(movie_tags(movie(swf(wrapped)), max_tags=3))
+
+    def test_sprite_depth_accepts_last_level_and_reports_next_level(self):
+        nested = tag(9, b"RGB")
+        for depth in range(1, 34):
+            nested = tag(39, b"\x01\0\x01\0" + nested + b"\0\0")
+            if depth == 32:
+                self.assertEqual(Inventory(swf(nested)).tags[39], 32)
+            if depth == 33:
+                with self.assertRaises(SwfTagError) as error:
+                    Inventory(swf(nested))
+                self.assertEqual(error.exception.code, "sprite_nesting")
 
     def test_fonts(self):
         for wide in (False, True):
