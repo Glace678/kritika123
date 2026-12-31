@@ -8,6 +8,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sys
 from threading import Thread
@@ -28,6 +29,19 @@ def sha(p):
     return sha256(Path(p).read_bytes()).hexdigest()
 
 
+MIN_SKY_CHANGE_RATIO = 0.01
+
+
+def parse_sector_point(raw):
+    parts = [v.strip() for v in raw.strip("()").split(",")]
+    if len(parts) != 2 or any(not v for v in parts):
+        raise ValueError(f"SectorLimitPoints must be 2D coordinate: {raw!r}")
+    pt = [float(v) for v in parts]
+    if len(pt) != 2 or not all(math.isfinite(v) for v in pt):
+        raise ValueError(f"SectorLimitPoints contains non-finite value: {raw!r}")
+    return pt
+
+
 def orig_rows(source):
     paths = {}
     for f in (source / "Database" / "Stage").rglob("*.xml"):
@@ -38,7 +52,7 @@ def orig_rows(source):
         for ins, s in enumerate(data.xpath("/allm/Stage/item")):
             for sec, k in enumerate(s.findall("Sectors/item")):
                 pts = [
-                    [float(v) for v in p.strip("()").split(",")]
+                    parse_sector_point(p)
                     for p in k.xpath("SectorLimitPoints/item/@value")
                 ]
                 paths[key, ins, sec] = pts
@@ -171,6 +185,39 @@ def operate(page, port, a, proof):
     )
 
 
+def assert_sky_transitions(imgs, weathers, angles, min_ratio=MIN_SKY_CHANGE_RATIO):
+    assert len(imgs) == 4 and len(weathers) == 4 and len(angles) == 4, (
+        "sky witness requires 4 samples"
+    )
+    height, width = imgs[0].shape[:2]
+    total_pixels = height * width
+    assert total_pixels > 0 and all(img.shape[:2] == (height, width) for img in imgs), (
+        "sky frames must share non-empty dimensions"
+    )
+    assert all(math.isfinite(a) and -90.0 <= a <= 90.0 for a in angles), (
+        f"invalid sky solar angles: {angles}"
+    )
+    assert min(angles) < 0.0 < max(angles), (
+        f"sky samples must cover both night (<0) and day (>0) angles: {angles}"
+    )
+    assert all(isinstance(w, str) and bool(w) for w in weathers), (
+        f"invalid sky weather labels: {weathers}"
+    )
+    assert weathers[3] != weathers[2] and len(set(weathers)) >= 2, (
+        f"sky samples must distinguish weather at midday: {weathers}"
+    )
+    changed = [
+        int(np.any(np.abs(p.astype(int) - q.astype(int)) > 8, axis=2).sum())
+        for p, q in zip(imgs, imgs[1:])
+    ]
+    ratios = [count / total_pixels for count in changed]
+    assert all(ratio >= min_ratio for ratio in ratios), (
+        f"sky changed pixel ratios {ratios} below {min_ratio:.2%} threshold "
+        f"(changed={changed}, total_pixels={total_pixels})"
+    )
+    return changed, ratios
+
+
 def sky(page, ss):
     # 选同一游戏日三个太阳高度 + 一个不同天气但同小时样本；按 Java 真值定位，不给 UI 硬编码颜色。
     first, mid, night = 0, 48, 24
@@ -182,16 +229,15 @@ def sky(page, ss):
         cl.fill(str(i))
         cl.dispatch_event("input")
         imgs.append(picture_hash(page, "#sky"))
-    changed = [
-        int(np.any(np.abs(p.astype(int) - q.astype(int)) > 8, axis=2).sum())
-        for p, q in zip(imgs, imgs[1:])
-    ]
-    assert min(changed) > 0
+    weathers = [ss[i][3] for i in samples]
+    angles = [ss[i][2] for i in samples]
+    changed, ratios = assert_sky_transitions(imgs, weathers, angles)
     return {
         "selected_rows": samples,
-        "actual_weather": [ss[i][3] for i in samples],
-        "source_angles": [ss[i][2] for i in samples],
+        "actual_weather": weathers,
+        "source_angles": angles,
         "changed_pixels": changed,
+        "changed_pixel_ratios": ratios,
     }
 
 

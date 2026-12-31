@@ -143,6 +143,7 @@ def mirrored(a):
         impact.compare(l.split(), expected, 6401 + i, maxima)
         impact.cross_check(j.split(), l.split(), 6401 + i, between)
     return {
+        "ran": True,
         "rows": 10_000,
         "components": 8,
         "flags_and_damage_exact": 10_000,
@@ -168,6 +169,67 @@ def growth(a):
         "growth_integer_values": 300,
         "sha256": hashlib.sha256(jgrow.encode()).hexdigest(),
     }
+
+
+SOLO_MATCHED_BASELINE = [300, 0, 0]
+SOLO_MAX_DIFF_BASELINE = [999868, 8250, 1482275]
+SOLO_MAX_DIFF_TOL = 1.0
+LEDGER_CPI_TOL = 0.05
+LEDGER_CONTRACT = {
+    "reference": {
+        "outside_12pct_days": 338,
+        "cpi_low": 95.00,
+        "cpi_high": 156.62,
+        "last_cpi": 130.65,
+    },
+    "drop_stress": {
+        "outside_12pct_days": 338,
+        "cpi_low": 98.57,
+        "cpi_high": 163.41,
+        "last_cpi": 140.27,
+    },
+}
+
+
+def assert_solo_parity(same, maxdiff):
+    assert same == SOLO_MATCHED_BASELINE, (
+        f"solo matched_of_4500 drift: actual={same} expected={SOLO_MATCHED_BASELINE}"
+    )
+    assert len(maxdiff) == len(SOLO_MAX_DIFF_BASELINE), (
+        f"solo max_abs_difference length mismatch: {maxdiff}"
+    )
+    for col, obs, exp in zip(
+        ("common", "equipment", "enhance"),
+        maxdiff,
+        SOLO_MAX_DIFF_BASELINE,
+        strict=True,
+    ):
+        assert math.isfinite(obs) and abs(obs - exp) <= SOLO_MAX_DIFF_TOL, (
+            f"solo {col} max_abs_difference drift: actual={obs} expected={exp}"
+        )
+
+
+def assert_ledger_contract(scenario, info):
+    expected = LEDGER_CONTRACT[scenario]
+    outside = info["outside_12pct_days"]
+    cpi_low = info["cpi_low"]
+    cpi_high = info["cpi_high"]
+    last_cpi = info["last"]["cpi"]
+    assert all(math.isfinite(v) for v in (cpi_low, cpi_high, last_cpi)), (
+        f"{scenario} non-finite CPI: {[cpi_low, cpi_high, last_cpi]}"
+    )
+    assert 0 < cpi_low <= last_cpi <= cpi_high, (
+        f"{scenario} invalid CPI ordering: {[cpi_low, last_cpi, cpi_high]}"
+    )
+    assert outside == expected["outside_12pct_days"], (
+        f"{scenario} outside_12pct_days drift: actual={outside} "
+        f"expected={expected['outside_12pct_days']}"
+    )
+    for name, obs in (("cpi_low", cpi_low), ("cpi_high", cpi_high), ("last_cpi", last_cpi)):
+        exp = expected[name]
+        assert abs(obs - exp) <= LEDGER_CPI_TOL, (
+            f"{scenario} {name} drift: actual={obs} expected={exp}"
+        )
 
 
 def sql_proof(a):
@@ -209,6 +271,7 @@ def sql_proof(a):
             same[i] += x == y
             maxdiff[i] = max(maxdiff[i], abs(x - y))
     assert count == 4500
+    assert_solo_parity(same, maxdiff)
     ledgers = {}
     xml_gold = E.parse(str(a.quests)).xpath(
         "/allm/Quests/item/CompleteReward/Gold/@value"
@@ -242,6 +305,7 @@ def sql_proof(a):
         assert all(left[8] == right[1] for left, right in zip(rows, rows[1:]))
         assert sum(x[2] for x in rows) == 24 * sum(map(int, xml_gold))
         assert all(0 <= x[9] < 3 for x in rows) and info["last"]["turnover"] > 0
+        assert_ledger_contract(scenario, info)
         ledgers[scenario] = {
             "observed_cpi": [info["cpi_low"], info["cpi_high"], info["last"]["cpi"]],
             "outside_band": info["outside_12pct_days"],
@@ -270,36 +334,55 @@ def sql_proof(a):
 
 
 def page(a):
+    page_errors = []
+    external_requests = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=str(a.chromium), args=["--no-sandbox", "--disable-gpu"]
         )
-        context = browser.new_context(
-            viewport={"width": 820, "height": 700}, offline=True
-        )
-        tab = context.new_page()
-        tab.goto((a.directory / "economy.html").resolve().as_uri(), wait_until="load")
-        graph = tab.locator("svg polyline").get_attribute("points").split()
-        tab.locator("summary").click()
-        n = tab.locator("tbody tr").count()
-        assert (
-            len(graph) == 365
-            and n == 365
-            and tab.locator("tbody tr").first.is_visible()
-        )
-        tab.locator("summary").click()
-        tab.screenshot(path=str(a.directory / "economy.png"))
-        version = browser.version
-        browser.close()
+        try:
+            context = browser.new_context(
+                viewport={"width": 820, "height": 700}, offline=True
+            )
+            tab = context.new_page()
+            tab.on("pageerror", lambda err: page_errors.append(str(err)))
+            tab.on(
+                "request",
+                lambda req: (
+                    external_requests.append(req.url)
+                    if not req.url.startswith("file:")
+                    else None
+                ),
+            )
+            tab.goto((a.directory / "economy.html").resolve().as_uri(), wait_until="load")
+            graph = tab.locator("svg polyline").get_attribute("points").split()
+            tab.locator("summary").click()
+            n = tab.locator("tbody tr").count()
+            assert (
+                len(graph) == 365
+                and n == 365
+                and tab.locator("tbody tr").first.is_visible()
+            )
+            tab.locator("summary").click()
+            tab.screenshot(path=str(a.directory / "economy.png"))
+            version = browser.version
+        finally:
+            browser.close()
+    assert page_errors == [], f"economy page errors detected: {page_errors}"
+    assert len(external_requests) == 0, (
+        f"economy page issued non-file requests: {external_requests}"
+    )
     return {
         "offline_browser": version,
         "chart_vertices": len(graph),
         "expanded_rows": n,
+        "page_errors": page_errors,
+        "external_requests": len(external_requests),
         "screenshot_sha256": sha(a.directory / "economy.png"),
     }
 
 
-def main():
+def build_parser():
     p = argparse.ArgumentParser()
     for k in (
         "directory",
@@ -314,16 +397,18 @@ def main():
     p.add_argument(
         "--full-impact",
         action="store_true",
-        help="只在统一阶段三跑既有 10000 行 Java/Lua 实际门槛；轻量默认不冒充",
+        help="历史兼容参数；10,000 行 Java/Lua/Python 三端核对现已默认必跑",
     )
-    a = p.parse_args()
+    return p
+
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
     start = time.perf_counter()
     result = {
         "level_curve": level_proof(a),
         "growth": growth(a),
-        "mirror": mirrored(a)
-        if a.full_impact
-        else {"ran": False, "reason": "historical 10000-row minimum"},
+        "mirror": mirrored(a),
         "econ": sql_proof(a),
         "page": page(a),
     }
@@ -332,6 +417,7 @@ def main():
         json.dumps(result, indent=2, allow_nan=False) + "\n"
     )
     print(json.dumps(result, allow_nan=False))
+    return result
 
 
 if __name__ == "__main__":

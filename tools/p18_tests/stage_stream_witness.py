@@ -182,48 +182,180 @@ def run_hint(d, java, store, gate, position, velocity):
     }
 
 
+ORACLE_SEEDS = (1808, 2026, 4096)
+MIP_LARGE_RGB_RMS_MAX = 16.0
+MIP_SMALL_RGB_RMS_MAX = 24.0
+MIP_ALPHA_RMS_MAX = 1.0
+
+
 def hint_cases(gx, gz):
     tiny = math.ulp(0.0)
     near = (gx - 10, gz)
+    inside_35 = (math.cos(math.radians(34.99)), math.sin(math.radians(34.99)))
+    outside_35 = (math.cos(math.radians(35.01)), math.sin(math.radians(35.01)))
     return [
         (near, (1, 0), True), (near, (-1, 0), False), ((gx - 30, gz), (1, 0), False),
         (near, (1e308, 0), True), (near, (1, 1), False), (near, (tiny, tiny), False),
         (near, (tiny, 0), True), ((gx, gz), (tiny, tiny), True),
         ((gx + 10, gz), (-tiny, 0), True), ((gx + 10, gz), (-1e308, -1e308), False),
         ((-1e300, -1e300), (-1e300, 0), False),
+        ((gx - (25.0 - 1e-6), gz), (1, 0), True),
+        ((gx - 25.0, gz), (1, 0), False),
+        ((gx - (25.0 + 1e-6), gz), (1, 0), False),
+        (near, inside_35, True),
+        (near, outside_35, False),
     ]
+
+
+def hint_negative_cases(gx, gz):
+    near = (gx - 10, gz)
+    return [
+        ("zero_velocity", near, (0.0, 0.0)),
+        ("nan_position", (math.nan, gz), (1.0, 0.0)),
+        ("inf_position", (math.inf, gz), (1.0, 0.0)),
+        ("nan_velocity", near, (math.nan, 0.0)),
+        ("inf_velocity", near, (math.inf, 0.0)),
+    ]
+
+
+def reject_invalid_hint(d, java, store, gate, label, position, velocity):
+    x, z = position
+    dx, dz = velocity
+    try:
+        domain.hint(store.meta, *gate, x, z, dx, dz)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"python hint accepted invalid input: {label}")
+    classes = os.pathsep.join(
+        map(str, (d / "server.jar", TOOLS.parent.parent / "server/app/lib/*"))
+    )
+    for tag, args in (
+        (
+            "java",
+            [
+                java, "-XX:ActiveProcessorCount=2", "-cp", classes,
+                "org.jfzr.physics.StagePreloadHintService",
+                store.folder / "doors.tsv", store.meta["gate_table_sha256"],
+                *gate, x, z, dx, dz,
+            ],
+        ),
+        (
+            "cli",
+            [
+                sys.executable, TOOLS / "kritika_ctl.py", "stage-stream", "hint",
+                "--cache", d / "cache", "--stage", gate[0], "--sector", gate[1],
+                "--gate", gate[2], "--position", x, z, "--velocity", dx, dz,
+            ],
+        ),
+    ):
+        try:
+            command(args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{tag} hint accepted invalid input: {label}")
+    return {"case": label, "rejected": True}
 
 
 def hints(d, java):
     with Store(d / "cache") as store:
         gate, pos, cross, local = source_gate(store)
         checks = hint_cases(*pos)
-        rows = [run_hint(d, java, store, gate, pos, vector) for pos, vector, _ in checks]
+        rows = [run_hint(d, java, store, gate, p, vector) for p, vector, _ in checks]
         assert [row["eligible"] for row in rows] == [want for _, _, want in checks], rows
         assert abs(rows[4]["heading"] - rows[5]["heading"]) < 1e-15
+        rejected = [
+            reject_invalid_hint(d, java, store, gate, label, p, vector)
+            for label, p, vector in hint_negative_cases(*pos)
+        ]
         return {
             "source_gate": gate, "source_position": pos, "cross_stage_sources": cross,
             "same_stage_source_count": local, "java_and_python": rows,
+            "rejected_invalid_inputs": rejected,
             "movement_authority": False, "map_bodies": 0,
         }
 
 
-def oracle(d):
+def parse_oracle_header(header, expected_slots, seed):
+    parts = header.strip().split()
+    assert len(parts) == 12, f"unexpected chd_oracle header: {header!r}"
+    labels = (parts[0], parts[2], parts[4], parts[6], parts[8], parts[10])
+    assert labels == ("slots", "conflicts", "readable", "batch", "blocks", "seed"), (
+        f"malformed chd_oracle header labels: {header!r}"
+    )
+    slots, conflicts, readable, batch, blocks, seen_seed = map(int, parts[1::2])
+    assert slots == expected_slots and slots > 0, (
+        f"oracle slot count mismatch: actual={slots} expected={expected_slots}"
+    )
+    assert conflicts == 0 and readable == expected_slots, (
+        f"oracle integrity failure: conflicts={conflicts} readable={readable}/{expected_slots}"
+    )
+    assert batch == 1024 and blocks == 1024 and seen_seed == seed, (
+        f"oracle parameters mismatch: {header!r} expected seed={seed}"
+    )
+    return header.strip()
+
+
+def run_oracle_seed(d, store, keys, expected_slots, seed):
+    out = command([d / "chd_oracle", store.folder / "keys.chd", keys, str(seed)])
+    ls = out.splitlines()
+    assert len(ls) == 3, f"expected 3 oracle lines for seed {seed}, got {len(ls)}"
+    verified = parse_oracle_header(ls[0], expected_slots, seed)
+    p_toks, h_toks = ls[1].split(), ls[2].split()
+    assert p_toks[0] == "canonical_utf8" and h_toks[0] == "prehashed", (
+        f"unexpected oracle series names: {p_toks[0]!r}, {h_toks[0]!r}"
+    )
+    assert int(p_toks[1]) == int(h_toks[1]) > 0, (
+        f"oracle digest mismatch for seed {seed}: {p_toks[1]} vs {h_toks[1]}"
+    )
+    a, b = list(map(int, p_toks[2:])), list(map(int, h_toks[2:]))
+    assert len(a) == len(b) == 1024 and min(a) >= 0 and min(b) >= 0
+    return {
+        "seed": seed,
+        "verified": verified,
+        "batches": len(a),
+        "lookups_per_batch": 1024,
+        "canonical_path_median_ns": statistics.median(a) / 1024,
+        "prehashed_median_ns": statistics.median(b) / 1024,
+    }
+
+
+def oracle(d, seeds=ORACLE_SEEDS):
+    assert len(seeds) >= 2, "oracle requires multiple deterministic seeds"
     with Store(d / "cache") as s:
         keys = d / "keys.txt"
+        expected_slots = len(s.meta["files"])
         keys.write_text("\n".join(sorted(s.meta["files"])) + "\n")
-        out = command([d / "chd_oracle", s.folder / "keys.chd", keys, "1808"])
-        ls = out.splitlines()
-        a, b = (list(map(int, x.split()[2:])) for x in ls[1:])
-        assert len(a) == len(b) == 1024
+        runs = [run_oracle_seed(d, s, keys, expected_slots, seed) for seed in seeds]
         return {
-            "verified": ls[0],
-            "batches": len(a),
-            "lookups_per_batch": 1024,
-            "canonical_path_median_ns": statistics.median(a) / 1024,
-            "prehashed_median_ns": statistics.median(b) / 1024,
-            "single_seed": 1808,
+            "verified": runs[0]["verified"],
+            "batches": runs[0]["batches"],
+            "lookups_per_batch": runs[0]["lookups_per_batch"],
+            "canonical_path_median_ns": runs[0]["canonical_path_median_ns"],
+            "prehashed_median_ns": runs[0]["prehashed_median_ns"],
+            "seeds": list(seeds),
+            "runs": runs,
         }
+
+
+def assert_heldout_rms(errs):
+    assert len(errs) > 0, "heldout_rgba_rms must be non-empty"
+    for row in errs:
+        assert len(row) == 6, f"invalid heldout_rgba_rms entry: {row}"
+        w, h, r, g, b, alpha = row
+        assert w >= 1 and h >= 1, f"invalid mip dimensions: {(w, h)}"
+        channels = (r, g, b, alpha)
+        assert all(math.isfinite(v) and v >= 0.0 for v in channels), (
+            f"non-finite or negative mip RMS at {w}x{h}: {channels}"
+        )
+        rgb_limit = MIP_LARGE_RGB_RMS_MAX if (w >= 4 and h >= 4) else MIP_SMALL_RGB_RMS_MAX
+        assert max(r, g, b) <= rgb_limit, (
+            f"mip {w}x{h} RGB RMS {max(r, g, b):.3f} exceeds bound {rgb_limit}"
+        )
+        assert alpha <= MIP_ALPHA_RMS_MAX, (
+            f"mip {w}x{h} alpha RMS {alpha:.3f} exceeds bound {MIP_ALPHA_RMS_MAX}"
+        )
 
 
 def texture(d):
@@ -269,6 +401,7 @@ def texture(d):
         b = Image.frombytes("RGBA", (w, h), original[o : o + n], "bcn", (1, "DXT1"))
         err = ImageStat.Stat(ImageChops.difference(a, b)).rms
         errs.append([w, h, *err])
+    assert_heldout_rms(errs)
     return {
         "public_source_sha256": sha(original),
         "source_kind": "public GLI complete texture; single-level private derivative",
@@ -302,6 +435,8 @@ def main():
         out["seconds"] = time.perf_counter() - start
         (d / "proof.json").write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
     print(json.dumps(out, allow_nan=False))
+    if any(isinstance(out.get(k), dict) and "failure" in out[k] for k in checks):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
