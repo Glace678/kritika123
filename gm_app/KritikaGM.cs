@@ -31,17 +31,19 @@ internal sealed partial class GMApp : Form
     readonly ComboBox server = new ComboBox();
     readonly TextBox user = new TextBox(), password = new TextBox(), search = new TextBox();
     readonly Button login = new Button(), refresh = new Button(), lab = new Button(), gmBtn = new Button(),
-                    backupBtn = new Button();
+                    backupBtn = new Button(), readOnlyLockBtn = new Button();
     readonly Button[] tabs = new Button[10];
     readonly DataGridView grid = new DataGridView();
     readonly Label info = new Label(), title = new Label();
     readonly Plot live = new Plot();
     int selected, generation, revision;
     Connection active;
+    bool clientReadOnlyLock;
     volatile bool quitting;
 
     public GMApp()
     {
+        Connection.EnsureTlsPolicy();
         Text = "Kritika  /  GM 实时运营管理端";
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
@@ -53,6 +55,7 @@ internal sealed partial class GMApp : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         info.Text = "输入本次启动管理员口令连接自建服。仅收藏地址，不保存口令。";
         FlowLayoutPanel top = CreateConnectionBar();
+        AttachReadOnlyLockButton(top);
         FlowLayoutPanel nav = CreateNavigation();
         Panel surface = CreateMainSurface();
         info.Dock = DockStyle.Bottom;
@@ -72,6 +75,50 @@ internal sealed partial class GMApp : Form
             Disconnect();
         };
         AcceptButton = login;
+    }
+
+    void AttachReadOnlyLockButton(FlowLayoutPanel top)
+    {
+        Style(readOnlyLockBtn, "只读锁：关");
+        readOnlyLockBtn.Width = 116;
+        readOnlyLockBtn.AccessibleName = "ClientReadOnlyLock";
+        readOnlyLockBtn.Click += delegate
+        {
+            ToggleReadOnlyLock();
+        };
+        UpdateReadOnlyLockButton();
+        top.Controls.Add(readOnlyLockBtn);
+    }
+
+    void ToggleReadOnlyLock()
+    {
+        clientReadOnlyLock = !clientReadOnlyLock;
+        if (active != null)
+        {
+            active.ClientReadOnlyLock = clientReadOnlyLock;
+        }
+        UpdateReadOnlyLockButton();
+        SyncWriteButtons();
+        info.Text = clientReadOnlyLock
+            ? "已启用客户端只读安全锁，所有写操作入口已禁用。"
+            : "已解锁读写（按服务端权限生效）。";
+    }
+
+    void UpdateReadOnlyLockButton()
+    {
+        readOnlyLockBtn.Text = clientReadOnlyLock ? "只读锁：开" : "只读锁：关";
+        readOnlyLockBtn.ForeColor = clientReadOnlyLock ? Amber : Color.White;
+        readOnlyLockBtn.FlatAppearance.BorderColor = clientReadOnlyLock ? Amber : Color.FromArgb(54, 72, 76);
+    }
+
+    void SyncWriteButtons()
+    {
+        bool serverCanWrite = active != null && active.ServerCanWrite;
+        bool canWrite = active != null && active.CanWrite;
+        gmBtn.Visible = serverCanWrite;
+        gmBtn.Enabled = canWrite;
+        backupBtn.Visible = serverCanWrite && active.Role == "SUPER_ADMIN" && selected == 6;
+        backupBtn.Enabled = canWrite;
     }
     [STAThread]
     static void Main(string[] args)

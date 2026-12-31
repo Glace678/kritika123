@@ -25,17 +25,32 @@ internal sealed partial class GMApp
         public readonly CookieContainer Cookies = new CookieContainer();
         public volatile HttpWebRequest Stream;
         public volatile bool Stopped;
+        public volatile bool ClientReadOnlyLock;
         public string Role, Csrf, Mode;
+        static Connection()
+        {
+            EnsureTlsPolicy();
+        }
+        internal static void EnsureTlsPolicy()
+        {
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+        }
         public bool Practice
         {
             get {
                 return Role == "SUPER_ADMIN" && Mode == "isolated-fixture";
             }
         }
-        public bool CanWrite
+        public bool ServerCanWrite
         {
             get {
                 return (Role == "SUPER_ADMIN" || Role == "GM_OPERATOR") && Mode == "read-write";
+            }
+        }
+        public bool CanWrite
+        {
+            get {
+                return !ClientReadOnlyLock && ServerCanWrite;
             }
         }
         public Connection(Uri root)
@@ -106,14 +121,15 @@ internal sealed partial class GMApp
         return octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) ||
                (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31);
     }
-    static Uri ParseServer(string input)
+    internal static Uri ParseServer(string input)
     {
         Uri endpoint;
-        if (!Uri.TryCreate(input.Trim(), UriKind.Absolute, out endpoint) || endpoint.Scheme != "http" ||
+        if (!Uri.TryCreate((input ?? "").Trim(), UriKind.Absolute, out endpoint) ||
+            (endpoint.Scheme != "http" && endpoint.Scheme != "https") ||
             !IsAllowedHost(endpoint.Host) || endpoint.Port < 1024 || endpoint.UserInfo != "" ||
             endpoint.PathAndQuery != "/" || endpoint.Fragment != "")
         {
-            throw new FormatException("仅接受本机或局域网地址（如 http://127.0.0.1:28080/ 或 192.168.x.x）");
+            throw new FormatException("仅接受本机或局域网 http/https 地址（如 http://127.0.0.1:28080/ 或 https://192.168.x.x:28443/）");
         }
 
         return endpoint;
@@ -201,11 +217,11 @@ internal sealed partial class GMApp
                 connection.Csrf = (string)result["csrf"];
                 connection.Mode = (string)result["mode"];
                 Post(id, delegate {
+                    connection.ClientReadOnlyLock = clientReadOnlyLock;
                     active = connection;
                     lab.Visible = connection.Practice;
                     lab.Enabled = true;
-                    gmBtn.Visible = connection.CanWrite;
-                    gmBtn.Enabled = connection.CanWrite;
+                    SyncWriteButtons();
                     login.Enabled = refresh.Enabled = true;
                     login.Text = "退出";
                     AcceptButton = refresh;
@@ -272,6 +288,7 @@ internal sealed partial class GMApp
         }
 
         lab.Visible = gmBtn.Visible = backupBtn.Visible = false;
+        gmBtn.Enabled = backupBtn.Enabled = false;
         info.Text = "已断开";
         refresh.Enabled = false;
         grid.Columns.Clear();
