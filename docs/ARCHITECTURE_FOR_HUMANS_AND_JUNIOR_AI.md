@@ -10,6 +10,7 @@
 | 金币/强化显示与服务端不一致 | [统一公式入口](../tools/kritika_ctl.py) → [多公式](../tools/formula_parity_five.py)、[万级向量](../tools/formula_parity_vectors.py) | `formula-parity fees|prices|five|vectors` 四选一；`five --strict-all` 不放行仍有差异的公式，`vectors --server-repo <服务端目录>` 才有实编 Java 对照。 |
 | 相机、屏幕中 64 个伤害数字 | [C 接口](../engine_physics_next/zenith_camera.cpp) → [布局](../native_runtime_bridge/camera_director/coulomb_damage_hud.hpp)；[双房实测](../engine_physics_next/camera_gallery.cpp) | 不剔掉第一帧；同时检查 288 帧时间、重叠与出界。浏览器 HUD 是另一道门。 |
 | 音频和倒带可视化 | [混音工具](../tools/p9_audio_mix.py)、[倒带页面](../model_viewer_upgrade/p18_replay_room/index.html) | 保留采样率/通道数和真实输入顺序；自动化页面或 PCM 指标不代表实体设备体验。 |
+| 发束、布料跨帧率数值是否相同 | [衣物 ABI](../engine_physics_next/zenith_fabric.cpp) → [逐帧原生读取](../tools/zenith_physics_tests/fabric_timing_witness.cpp) → [三轮成对对照](../tools/zenith_physics_tests/fabric_paired_timing.py)；[Win/Linux 运行方式](../engine_physics_next/FABRIC_TIMING.md) | 两套程序加载各自的 DLL，核对 30/60/120/144/240 FPS 的所有帧。帧速测试不替代实际 GPU 或整机游戏验收。 |
 
 ## 怎么验证
 

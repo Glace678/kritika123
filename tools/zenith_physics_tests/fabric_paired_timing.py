@@ -8,10 +8,12 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 
 
 RATES = (30, 60, 120, 144, 240)
@@ -26,27 +28,83 @@ def read_exact(stream, n):
     return data
 
 
-def capture(exe, pose_path, cpu):
-    with pose_path.open("rb") as source, subprocess.Popen(
-        ["taskset", "-c", str(cpu), str(exe)], stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+def cpu_mask(pid, cpus=None):
+    """Read or replace one owned process's affinity and return the kernel's actual mask."""
+    if os.name != "nt":
+        if cpus is not None:
+            os.sched_setaffinity(pid, cpus)
+        return set(os.sched_getaffinity(pid))
+
+    import ctypes as ct
+    from ctypes import wintypes
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.SetProcessAffinityMask.argtypes = (wintypes.HANDLE, ct.c_size_t)
+    kernel.GetProcessAffinityMask.argtypes = (
+        wintypes.HANDLE, ct.POINTER(ct.c_size_t), ct.POINTER(ct.c_size_t),
+    )
+    # PROCESS_QUERY_INFORMATION; request PROCESS_SET_INFORMATION only when setting affinity.
+    access = 0x0400 if cpus is None else 0x0600
+    handle = kernel.OpenProcess(access, False, pid)
+    if not handle:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        if cpus is not None and not kernel.SetProcessAffinityMask(handle, sum(1 << core for core in cpus)):
+            raise ct.WinError(ct.get_last_error())
+        actual, system = ct.c_size_t(), ct.c_size_t()
+        if not kernel.GetProcessAffinityMask(handle, ct.byref(actual), ct.byref(system)):
+            raise ct.WinError(ct.get_last_error())
+        return {core for core in range(actual.value.bit_length()) if actual.value & (1 << core)}
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def pin(pid, cpus):
+    if cpu_mask(pid, cpus) != cpus:
+        raise RuntimeError(f"OS did not grant CPU affinity {sorted(cpus)}")
+
+
+def capture(root, name, pose_path, cpu):
+    exe = root / name
+    if os.name == "nt":
+        exe = exe / "fabric_timing_witness.exe"
+    with pose_path.open("rb") as poses, tempfile.TemporaryFile() as errors, subprocess.Popen(
+        [str(exe.resolve(strict=True))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
     ) as proc:
-        result = run_rates(proc.stdout)
-        err = proc.stderr.read()
-        if proc.wait(timeout=30) or err:
-            raise RuntimeError(err.decode(errors="replace"))
-        return dict(pid=proc.pid, name=exe.name, core=cpu, samples=result)
+        try:
+            # No sample can begin until the child receives all 481 poses and EOF.
+            pin(proc.pid, {cpu})
+            with proc.stdin:
+                shutil.copyfileobj(poses, proc.stdin)
+            with proc.stdout:
+                result = run_rates(proc.stdout)
+            status = proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        errors.seek(0)
+        detail = errors.read()
+        if status or detail:
+            raise RuntimeError(f"{name} exit {status}: {detail.decode(errors='replace')}")
+        return dict(pid=proc.pid, name=name, core=cpu, samples=result)
 
 
 def run_rates(stream):
     size, count = struct.unpack("<2Q", read_exact(stream, 16))
-    assert count == len(RATES) and 4000 <= size <= 32768
+    if count != len(RATES) or not 4000 <= size <= 32768:
+        raise ValueError("Invalid fabric frame dimensions")
     out = {}
     for rate in RATES:
         observed, frames, startup = struct.unpack("<3Q", read_exact(stream, 24))
-        assert observed == rate and frames == 2 * rate
+        if observed != rate or frames != 2 * rate:
+            raise ValueError(f"Unexpected frame count or rate: {observed}, {frames}")
         out[rate] = read_rate(stream, size, frames)
         out[rate]["startup_ns"] = startup
-    assert not stream.read(1)
+    if stream.read(1):
+        raise ValueError("Unexpected trailing fabric sample data")
     return out
 
 
@@ -60,13 +118,15 @@ def read_rate(stream, size, frames):
         header = FRAME.unpack(read_exact(stream, FRAME.size))
         snapshot = read_exact(stream, size)
         tick, corrections, pins, rescues = struct.unpack_from("<4Q", snapshot)
-        assert header[0] == frame and tick > step and tick - step == header[1]
+        if header[0] != frame or tick <= step or tick - step != header[1]:
+            raise ValueError(f"Fabric step mismatch at frame {frame}")
         greatest = dict(corrections=corrections, pins=pins, rescues=rescues)
         step = tick
         raw.append(header)
         trace.update(snapshot)
         hashes.append(hashlib.sha256(snapshot).hexdigest())
-    assert step == 480
+    if step != 480:
+        raise ValueError(f"Expected 480 steps, received {step}")
     return dict(frames=raw, states=hashes, totals=greatest, trajectory=trace.hexdigest())
 
 
@@ -78,15 +138,15 @@ def distribution(samples):
 
 
 def disclosure(runs):
-    assert len({row["pid"] for row in runs}) == 6
+    if len(runs) != 6 or len({row["pid"] for row in runs}) != 6:
+        raise ValueError("Expected six independent native runs")
     expected = runs[0]["samples"]
     output = {}
     for run in runs:
         for rate in RATES:
             observed = run["samples"][rate]
-            assert observed["states"] == expected[rate]["states"]
-            assert observed["totals"] == expected[rate]["totals"]
-            assert observed["trajectory"] == expected[rate]["trajectory"]
+            if any(observed[key] != expected[rate][key] for key in ("states", "totals", "trajectory")):
+                raise ValueError(f"{run['name']}: numerical trajectory differs at {rate} FPS")
             frames = observed["frames"]
             measured = {name: distribution([row[index] for row in frames])
                         for index, name in enumerate(OUTSIDE, 2)}
@@ -101,18 +161,21 @@ def main():
         raise SystemExit("Usage: fabric_paired_timing.py <pose-stream> <cpu>")
     root = Path.cwd()
     poses = Path(sys.argv[1]).resolve(strict=True)
-    assert poses.is_file() and poses.stat().st_size == 481 * (20 * 3 + 3 + 1) * 8
+    if not poses.is_file() or poses.stat().st_size != 481 * (20 * 3 + 3 + 1) * 8:
+        raise ValueError("The witness needs exactly 481 complete owned poses")
     cpu = int(sys.argv[2])
-    affinity = set(os.sched_getaffinity(0))
-    assert cpu in affinity and len(affinity) >= 2
-    reader = min(affinity - {cpu})
-    # Pin the only streaming reader away from native computations and never overlap trials.
-    os.sched_setaffinity(0, {reader})
+    pid = os.getpid()
+    affinity = cpu_mask(pid)
+    if cpu not in affinity or len(affinity) < 2:
+        raise ValueError("Choose an allowed worker CPU and leave a separate CPU for the reader")
     result = []
-    for order in (("native", "candidate"), ("candidate", "native"), ("native", "candidate")):
-        for name in order:
-            row = capture(root / name, poses, cpu)
-            result.append(row)
+    try:
+        pin(pid, {min(affinity - {cpu})})
+        for order in (("native", "candidate"), ("candidate", "native"), ("native", "candidate")):
+            for name in order:
+                result.append(capture(root, name, poses, cpu))
+    finally:
+        pin(pid, affinity)
     summary = disclosure(result)
     with (root / "records.json").open("x") as file:
         json.dump(result, file, sort_keys=True)
