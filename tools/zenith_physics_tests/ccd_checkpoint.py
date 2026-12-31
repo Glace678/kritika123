@@ -13,7 +13,12 @@ from pathlib import Path
 import random
 import re
 import struct
+import sys
 import time
+
+TOOLS = Path(__file__).resolve().parents[1]
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
 
 from zenith_physics import bind
 from zenith_physics_sweep import Result, configure, prepare
@@ -93,14 +98,83 @@ def blast(library, path, count, run, challenge):
                 stream.write(collect(library, seed, kind))
 
 
+def check_record(raw_bytes, index):
+    seed, status, miss, _adv, _gjk, expected, _post, frac, lower, upper, nlen, _nx = RAW.unpack(raw_bytes)
+    kind = KINDS[index % len(KINDS)]
+    vals = (expected, frac, lower, upper, nlen)
+    if not all(math.isfinite(v) for v in vals):
+        return seed, kind, "nonfinite", f"values={vals}"
+    if status != 1:
+        return seed, kind, "bad_status", f"status={status} expected=1"
+    if miss != 0:
+        return seed, kind, "bad_miss", f"miss={miss} expected=0"
+    if not (0.0 <= frac <= 1.0 and 0.0 <= lower <= upper <= 1e-9):
+        return seed, kind, "bad_bounds", f"fraction={frac} lower={lower} upper={upper}"
+    if abs(frac - expected) > 1e-9:
+        return seed, kind, "bad_fraction", f"fraction={frac} expected={expected} diff={abs(frac - expected)}"
+    if abs(nlen - 1.0) > 1e-12:
+        return seed, kind, "bad_normal", f"normal_len={nlen} diff={abs(nlen - 1.0)}"
+    return seed, kind, None, (abs(frac - expected), abs(nlen - 1.0))
+
+
+def verify_checkpoint_file(path):
+    data = path.read_bytes()
+    if len(data) < HEADER.size:
+        raise ValueError("checkpoint file shorter than header")
+    magic, count, _run, kinds_count, _challenge = HEADER.unpack_from(data, 0)
+    if magic != b"KPCCD252" or kinds_count != len(KINDS):
+        raise ValueError(f"invalid checkpoint header: magic={magic!r} kinds={kinds_count}")
+    expected_records = count * kinds_count
+    expected_bytes = HEADER.size + expected_records * RAW.size
+    if len(data) != expected_bytes:
+        raise ValueError(f"checkpoint length mismatch: {len(data)} != {expected_bytes}")
+    counts = dict(bad_status=0, bad_miss=0, bad_bounds=0, bad_fraction=0, bad_normal=0, nonfinite=0)
+    max_frac_err = 0.0
+    max_norm_err = 0.0
+    first_failure = None
+    for idx in range(expected_records):
+        offset = HEADER.size + idx * RAW.size
+        seed, kind, reason, detail = check_record(data[offset:offset + RAW.size], idx)
+        if reason is not None:
+            counts[reason] += 1
+            if first_failure is None:
+                first_failure = f"seed={seed} kind={kind} reason={reason} {detail}"
+        else:
+            max_frac_err = max(max_frac_err, detail[0])
+            max_norm_err = max(max_norm_err, detail[1])
+    summary = dict(
+        records=expected_records,
+        bad_status=counts["bad_status"],
+        bad_miss=counts["bad_miss"],
+        bad_bounds=counts["bad_bounds"],
+        bad_fraction=counts["bad_fraction"],
+        bad_normal=counts["bad_normal"],
+        nonfinite=counts["nonfinite"],
+        max_fraction_error=max_frac_err,
+        max_normal_error=max_norm_err,
+    )
+    if first_failure is not None:
+        print(f"CCD checkpoint assertion failed: {first_failure}", file=sys.stderr)
+        return False, summary
+    return True, summary
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("library", type=Path)
-    cli.add_argument("out", type=Path)
-    cli.add_argument("run", type=int)
-    cli.add_argument("challenge")
+    cli.add_argument("library", type=Path, nargs="?")
+    cli.add_argument("out", type=Path, nargs="?")
+    cli.add_argument("run", type=int, nargs="?")
+    cli.add_argument("challenge", nargs="?")
     cli.add_argument("--count", type=int, default=10_000)
+    cli.add_argument("--verify", action="store_true", help="verify invariants on all generated records")
+    cli.add_argument("--verify-file", type=Path, help="verify an existing checkpoint binary file")
     args = cli.parse_args()
+    if args.verify_file is not None:
+        ok, summary = verify_checkpoint_file(args.verify_file)
+        print(json.dumps(dict(verified=ok, **summary)))
+        raise SystemExit(0 if ok else 1)
+    if any(v is None for v in (args.library, args.out, args.run, args.challenge)):
+        cli.error("library, out, run, and challenge are required unless --verify-file is given")
     if not 0 < args.count <= 10_000 or not 0 <= args.run < 10:
         cli.error("out of fixed domain")
     if not re.fullmatch(r"[0-9a-f]{64}", args.challenge):
@@ -110,8 +184,16 @@ def main():
     configure(loaded.library)
     start = time.monotonic_ns()
     blast(loaded.library, args.out, args.count, args.run, challenge)
-    print(json.dumps(dict(startNs=start, endNs=time.monotonic_ns(), pid=os.getpid(),
-                          sha256=sha256(args.out.read_bytes()).hexdigest(), challenge=args.challenge)))
+    receipt = dict(startNs=start, endNs=time.monotonic_ns(), pid=os.getpid(),
+                   sha256=sha256(args.out.read_bytes()).hexdigest(), challenge=args.challenge)
+    if args.verify:
+        ok, summary = verify_checkpoint_file(args.out)
+        receipt["verification"] = summary
+        print(json.dumps(receipt))
+        if not ok:
+            raise SystemExit(1)
+        return
+    print(json.dumps(receipt))
 
 
 if __name__ == "__main__":
