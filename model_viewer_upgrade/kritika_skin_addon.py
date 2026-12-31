@@ -65,24 +65,122 @@ else:
     )
 
 
-def partition(mesh):
-    """Partition actual triangles rather than truncate a native bone palette at 70."""
-    current, members = [], set()
+BONE_LIMIT = LIMIT
+DEFAULT_DRAWCALL_BUDGET = 16
+
+
+def _group_triangles_by_bones(mesh, limit):
     ix = mesh["indices"]
+    v_bones = [
+        frozenset(j for j, w in zip(jrow, wrow) if w > 0)
+        for jrow, wrow in zip(mesh["joints"], mesh["weights"])
+    ]
+    all_bones = set()
+    for v in set(ix):
+        all_bones.update(v_bones[v])
+    if len(all_bones) <= limit:
+        return None, sorted(all_bones)
+    groups = {}
     for i in range(0, len(ix), 3):
-        tri = ix[i : i + 3]
-        used = (
-            {j for v in tri for j, w in zip(mesh["joints"][v], mesh["weights"][v]) if w > 0}
-            if mesh["has_skin"]
-            else set()
+        a, b, c = ix[i : i + 3]
+        sig = v_bones[a] | v_bones[b] | v_bones[c]
+        require(len(sig) <= limit, f"single triangle exceeds bone limit {limit}")
+        groups.setdefault(sig, []).extend((a, b, c))
+    return groups, None
+
+
+def _absorb_signature(sid, sigs, tris_by_sig, bone_to_sigs, remaining, cost, bones, tris):
+    remaining.remove(sid)
+    tris.extend(tris_by_sig[sid])
+    new_bones = sigs[sid] - bones
+    bones.update(new_bones)
+    for bone in new_bones:
+        for other in bone_to_sigs[bone]:
+            if other in remaining:
+                cost[other] -= 1
+
+
+def _fill_bone_bucket(remaining, sigs, tris_by_sig, bone_to_sigs, limit):
+    bones, tris = set(), []
+    cost = {sid: len(sigs[sid]) for sid in remaining}
+    seed = min(remaining, key=lambda s: (min(sigs[s], default=-1), len(sigs[s]), s))
+    _absorb_signature(seed, sigs, tris_by_sig, bone_to_sigs, remaining, cost, bones, tris)
+    while remaining:
+        zeros = [s for s in remaining if cost[s] == 0]
+        for s in zeros:
+            remaining.remove(s)
+            tris.extend(tris_by_sig[s])
+        cap = limit - len(bones)
+        if not remaining or cap <= 0:
+            break
+        candidates = [s for s in remaining if cost[s] <= cap]
+        if not candidates:
+            break
+        nxt = min(candidates, key=lambda s: (cost[s], -len(sigs[s]), s))
+        _absorb_signature(nxt, sigs, tris_by_sig, bone_to_sigs, remaining, cost, bones, tris)
+    return tris, sorted(bones)
+
+
+def partition(mesh, limit=BONE_LIMIT):
+    """Partition triangles by bone locality without exceeding the native 70-bone palette."""
+    require(isinstance(limit, int) and 1 <= limit <= BONE_LIMIT, "bone limit must be in 1..70")
+    ix = mesh["indices"]
+    if not ix:
+        return
+    if not mesh["has_skin"]:
+        yield list(ix), []
+        return
+    groups, fast_palette = _group_triangles_by_bones(mesh, limit)
+    if fast_palette is not None:
+        yield list(ix), fast_palette
+        return
+    sigs = list(groups.keys())
+    tris_by_sig = [groups[s] for s in sigs]
+    bone_to_sigs = {}
+    for sid, sig in enumerate(sigs):
+        for bone in sig:
+            bone_to_sigs.setdefault(bone, []).append(sid)
+    remaining = set(range(len(sigs)))
+    while remaining:
+        yield _fill_bone_bucket(remaining, sigs, tris_by_sig, bone_to_sigs, limit)
+
+
+def partition_with_budget(
+    mesh,
+    limit=BONE_LIMIT,
+    max_drawcalls=DEFAULT_DRAWCALL_BUDGET,
+    strict=False,
+):
+    """Partition mesh triangles and enforce an explicit DrawCall hard budget gate."""
+    if max_drawcalls is not None:
+        require(
+            isinstance(max_drawcalls, int) and max_drawcalls >= 0,
+            "max_drawcalls must be a non-negative integer",
         )
-        if current and len(used | members) > LIMIT:
-            yield current, sorted(members)
-            current, members = [], set()
-        current.extend(tri)
-        members.update(used)
-    if current:
-        yield current, sorted(members)
+    parts = list(partition(mesh, limit=limit))
+    total_batches = len(parts)
+    exceeded = max_drawcalls is not None and total_batches > max_drawcalls
+    if exceeded and strict:
+        raise NativeLayoutError(f"drawcall budget exceeded: {total_batches} > {max_drawcalls}")
+    emitted = parts[:max_drawcalls] if exceeded else parts
+    truncated = total_batches - len(emitted)
+    warnings = (
+        [f"drawcall budget exceeded: {total_batches} > {max_drawcalls}, truncated {truncated} batch(es)"]
+        if exceeded
+        else []
+    )
+    return {
+        "batches": emitted,
+        "drawcalls": len(emitted),
+        "total_batches": total_batches,
+        "truncated_batches": truncated,
+        "budget": max_drawcalls,
+        "budget_exceeded": exceeded,
+        "total_triangles": len(mesh["indices"]) // 3,
+        "emitted_triangles": sum(len(tris) // 3 for tris, _ in emitted),
+        "max_bones_per_batch": max((len(pal) for _, pal in emitted), default=0),
+        "warnings": warnings,
+    }
 
 
 class GltfBuffers:
@@ -196,7 +294,11 @@ def attach_skin(doc, mesh, nodes, roots, buffers):
     return mapping
 
 
-def export_glb(mesh: dict, png_bytes: Optional[bytes] = None) -> bytes:
+def export_glb(
+    mesh: dict,
+    png_bytes: Optional[bytes] = None,
+    drawcall_budget: Optional[int] = None,
+) -> bytes:
     """Make a glTF 2.0 binary. Original byte offsets are never exported as editable engine data."""
     require(mesh.get("_p6_native_layout"), "pass a parsed FE126 mesh or install the legacy adapter")
     buf = GltfBuffers()
@@ -212,7 +314,20 @@ def export_glb(mesh: dict, png_bytes: Optional[bytes] = None) -> bytes:
     mapping = attach_skin(doc, mesh, nodes, roots, buf) if mesh["has_skin"] else {}
     zero = {i for i, n in enumerate(mesh["normals"]) if normal_len(n) <= 1e-8}
     derived = normal_replacements(mesh, zero) if zero else {}
-    primitives = [gltf_primitive(mesh, *p, mapping, buf, derived) for p in partition(mesh)]
+    budget_report = partition_with_budget(mesh, max_drawcalls=drawcall_budget)
+    primitives = [gltf_primitive(mesh, *p, mapping, buf, derived) for p in budget_report["batches"]]
+    doc["extras"]["drawcall_stats"] = {
+        k: budget_report[k]
+        for k in (
+            "drawcalls",
+            "total_batches",
+            "truncated_batches",
+            "budget",
+            "budget_exceeded",
+            "max_bones_per_batch",
+            "warnings",
+        )
+    }
     doc["meshes"] = [{"primitives": primitives}]
     if png_bytes is not None:
         require(

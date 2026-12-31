@@ -51,39 +51,223 @@ export function mesh(angle, offset, hasProp) {
   return new Float32Array(output);
 }
 
-function renderer(canvas) {
-  const gl = canvas.getContext('webgl2', {antialias: false});
-  if (!gl) {
-    throw new Error('此浏览器未启用 WebGL 2');
+export const DEFAULT_DRAWCALL_BUDGET = 16;
+export const INSTANCE_STRIDE_FLOATS = 16;
+
+export function identityMatrix() {
+  return new Float32Array([
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+  ]);
+}
+
+export function instanceMatrix(tx = 0, ty = 0, scale = 1, angle = 0) {
+  const c = Math.cos(angle) * scale;
+  const s = Math.sin(angle) * scale;
+  return new Float32Array([
+    c, s, 0, 0,
+    -s, c, 0, 0,
+    0, 0, 1, 0,
+    tx, ty, 0, 1,
+  ]);
+}
+
+function resolveMatrix(entry) {
+  if (entry && entry.matrix) {
+    if (entry.matrix.length !== INSTANCE_STRIDE_FLOATS) {
+      throw new RangeError('实例矩阵必须包含 16 个浮点元素');
+    }
+    return entry.matrix;
   }
-  const vertex = `#version 300 es
-layout(location = 0) in vec2 point;
-layout(location = 1) in vec3 color;
-out vec3 shaded;
-void main() {
-  gl_Position = vec4(point, 0, 1);
-  shaded = color;
-}`;
-  const fragment = `#version 300 es
-precision mediump float;
-in vec3 shaded;
-out vec4 color;
-void main() {
-  color = vec4(shaded, 1);
-}`;
-  const program = compileProgram(gl, vertex, fragment);
-  gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  if (entry && (entry.x !== undefined || entry.y !== undefined ||
+      entry.scale !== undefined || entry.angle !== undefined)) {
+    return instanceMatrix(entry.x || 0, entry.y || 0, entry.scale ?? 1, entry.angle || 0);
+  }
+  return identityMatrix();
+}
+
+function resolveSignature(entry) {
+  const material = (entry && entry.material) ? String(entry.material) : 'default';
+  let boneSig = 'bones:0,1';
+  if (entry && entry.boneSignature) {
+    boneSig = String(entry.boneSignature);
+  } else if (entry && Array.isArray(entry.bones)) {
+    boneSig = 'bones:' + entry.bones.join(',');
+  }
+  return {material, boneSignature: boneSig, key: `${material}|${boneSig}`};
+}
+
+export function groupInstances(instances, defaultVertices = null) {
+  if (!Array.isArray(instances)) {
+    throw new TypeError('instances 必须为数组');
+  }
+  const buckets = new Map();
+  for (const entry of instances) {
+    const {material, boneSignature, key} = resolveSignature(entry);
+    const vertices = (entry && entry.vertices) || defaultVertices;
+    if (!vertices || vertices.length === 0 || vertices.length % 5 !== 0) {
+      throw new RangeError('实例批次缺少有效顶点缓冲');
+    }
+    let group = buckets.get(key);
+    if (!group) {
+      group = {key, material, boneSignature, vertices, entries: []};
+      buckets.set(key, group);
+    }
+    group.entries.push(resolveMatrix(entry));
+  }
+  const batches = [];
+  for (const group of buckets.values()) {
+    const count = group.entries.length;
+    const matrices = new Float32Array(count * INSTANCE_STRIDE_FLOATS);
+    for (let i = 0; i < count; i++) {
+      matrices.set(group.entries[i], i * INSTANCE_STRIDE_FLOATS);
+    }
+    batches.push({
+      key: group.key,
+      material: group.material,
+      boneSignature: group.boneSignature,
+      vertices: group.vertices,
+      count,
+      matrices,
+    });
+  }
+  return batches;
+}
+
+export function enforceDrawCallBudget(batches, maxDrawCalls = DEFAULT_DRAWCALL_BUDGET) {
+  if (!Number.isInteger(maxDrawCalls) || maxDrawCalls < 0) {
+    throw new RangeError('maxDrawCalls 必须为非负整数');
+  }
+  const submitted = batches.slice(0, maxDrawCalls);
+  const dropped = batches.slice(maxDrawCalls);
+  const totalInstances = batches.reduce((sum, b) => sum + b.count, 0);
+  const renderedInstances = submitted.reduce((sum, b) => sum + b.count, 0);
+  const warnings = dropped.length > 0
+    ? [`DrawCall budget exceeded: ${batches.length} > ${maxDrawCalls}, truncated ${dropped.length} batch(es)`]
+    : [];
+  return {
+    submitted,
+    drawCalls: submitted.length,
+    totalBatches: batches.length,
+    truncatedBatches: dropped.length,
+    truncatedKeys: dropped.map(b => b.key),
+    totalInstances,
+    renderedInstances,
+    droppedInstances: totalInstances - renderedInstances,
+    budget: maxDrawCalls,
+    budgetExceeded: dropped.length > 0,
+    warnings,
+  };
+}
+
+function setupInstancedAttributes(gl, meshBuffer, instanceBuffer) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, meshBuffer);
   gl.enableVertexAttribArray(0);
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
   gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
-  return vertices => {
+  gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+  for (let col = 0; col < 4; col++) {
+    const loc = 2 + col;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 64, col * 16);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+}
+
+const INSTANCED_VERTEX = `#version 300 es
+layout(location = 0) in vec2 point;
+layout(location = 1) in vec3 color;
+layout(location = 2) in vec4 instCol0;
+layout(location = 3) in vec4 instCol1;
+layout(location = 4) in vec4 instCol2;
+layout(location = 5) in vec4 instCol3;
+out vec3 shaded;
+void main() {
+  mat4 model = mat4(instCol0, instCol1, instCol2, instCol3);
+  gl_Position = model * vec4(point, 0.0, 1.0);
+  shaded = color;
+}`;
+
+const INSTANCED_FRAGMENT = `#version 300 es
+precision mediump float;
+in vec3 shaded;
+out vec4 color;
+void main() {
+  color = vec4(shaded, 1.0);
+}`;
+
+function submitBatches(gl, meshBuffer, instanceBuffer, plan) {
+  for (const batch of plan.submitted) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, meshBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, batch.vertices, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, batch.matrices, gl.DYNAMIC_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, batch.vertices.length / 5, batch.count);
+  }
+}
+
+export function renderer(canvas, options = {}) {
+  const gl = canvas.getContext('webgl2', {antialias: false});
+  if (!gl) {
+    throw new Error('此浏览器未启用 WebGL 2');
+  }
+  const defaultBudget = options.maxDrawCalls ?? DEFAULT_DRAWCALL_BUDGET;
+  const program = compileProgram(gl, INSTANCED_VERTEX, INSTANCED_FRAGMENT);
+  gl.useProgram(program);
+  if (gl.createVertexArray) {
+    gl.bindVertexArray(gl.createVertexArray());
+  }
+  const meshBuffer = gl.createBuffer();
+  const instanceBuffer = gl.createBuffer();
+  setupInstancedAttributes(gl, meshBuffer, instanceBuffer);
+  const singleMatrix = identityMatrix();
+  const draw = (input, sharedVertices = null, frameOptions = {}) => {
+    const budget = frameOptions.maxDrawCalls ?? defaultBudget;
     gl.clearColor(.03, .06, .086, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
-    gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 5);
+    const batches = Array.isArray(input)
+      ? groupInstances(input, sharedVertices)
+      : [{
+          key: 'default|bones:0,1',
+          material: 'default',
+          boneSignature: 'bones:0,1',
+          vertices: input,
+          count: 1,
+          matrices: singleMatrix,
+        }];
+    const plan = enforceDrawCallBudget(batches, budget);
+    submitBatches(gl, meshBuffer, instanceBuffer, plan);
+    draw.lastStats = plan;
+    return plan;
   };
+  draw.lastStats = null;
+  return draw;
+}
+
+export function buildCrowdGrid(count, material = 'default', boneSignature = 'bones:0,1') {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+  const rows = Math.max(1, Math.ceil(count / cols));
+  const scale = Math.min(1, 1.7 / Math.max(cols, rows));
+  const items = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    const tx = cols === 1 ? 0 : -0.88 + (1.76 * c) / (cols - 1);
+    const ty = rows === 1 ? 0 : 0.88 - (1.76 * r) / (rows - 1);
+    items[i] = {material, boneSignature, matrix: instanceMatrix(tx, ty, scale, 0)};
+  }
+  return items;
+}
+
+function readIntInput(element, fallback, minimum) {
+  if (!element) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(element.value, 10);
+  return Number.isFinite(parsed) ? Math.max(minimum, parsed) : fallback;
 }
 
 function start() {
@@ -92,15 +276,20 @@ function start() {
   const draw = renderer(by('body'));
   let moving = 0;
   let stopped = null;
+  let cached = {count: 1, items: null};
   const labels = ['静止', '走动', '跑动'];
   const mode = () => {
-    status.value = labels[moving];
+    const s = draw.lastStats;
+    const suffix = s && (s.totalInstances > 1 || s.budgetExceeded)
+      ? ` · 实例 ${s.renderedInstances}/${s.totalInstances} · DrawCall ${s.drawCalls}/${s.budget}`
+      : '';
+    status.value = labels[moving] + suffix;
   };
-  function resume(next) {
+  const resume = next => {
     moving = next;
     stopped = null;
     mode();
-  }
+  };
   by('walk').onclick = () => resume(1);
   by('run').onclick = () => resume(2);
   by('stop').onclick = () => {
@@ -124,7 +313,18 @@ function start() {
         prop = spring(elapsed, stopped.speed * 3.5, 10, .32);
       }
     }
-    draw(mesh(lean, prop, by('prop').checked));
+    const verts = mesh(lean, prop, by('prop').checked);
+    const count = readIntInput(by('crowd'), 1, 1);
+    const maxDrawCalls = readIntInput(by('budget'), DEFAULT_DRAWCALL_BUDGET, 0);
+    if (count > 1) {
+      if (!cached.items || cached.count !== count) {
+        cached = {count, items: buildCrowdGrid(count)};
+      }
+      draw(cached.items, verts, {maxDrawCalls});
+      mode();
+    } else {
+      draw(verts, null, {maxDrawCalls});
+    }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
