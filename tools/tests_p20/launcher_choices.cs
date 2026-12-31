@@ -60,8 +60,9 @@ public static class P20LauncherChoicesRegression
         OptionalFiles(root);
         Power();
         FrameTails();
+        CliPathGuard(root);
         return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
-            + "game XML isolated, AC/thermal policy OK";
+            + "game XML isolated, AC/thermal policy OK, L153 path guard OK";
     }
 
     private static void OptionalFiles(string root)
@@ -137,6 +138,125 @@ public static class P20LauncherChoicesRegression
         Need(PacingPower.ForegroundPriority(false, 0) == ProcessPriorityClass.High, "cold AC");
         Need(PacingPower.ForegroundPriority(true, 0) == ProcessPriorityClass.AboveNormal, "battery");
         Need(PacingPower.ForegroundPriority(false, 2) == ProcessPriorityClass.AboveNormal, "hot AC");
+    }
+
+    private static void CliPathGuard(string root)
+    {
+        string guardRoot = Path.Combine(root, "l153-guard");
+        Directory.CreateDirectory(guardRoot);
+        string optionPath = Path.Combine(guardRoot, "option.xml");
+        byte[] originalOption = new byte[] { 0xFF, 0xFE, 0x3C, 0x00, 0x6F, 0x00, 0x3E, 0x00 };
+        File.WriteAllBytes(optionPath, originalOption);
+
+        AssertBlockedEntry(guardRoot, new string[] { "--self-test", "--self-test-out", @"..\..\evil.json" },
+                           L153PathGuard.FaultTraversalBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--self-test", "--self-test-out", "option.xml" },
+                           L153PathGuard.FaultOverwriteBlocked);
+        AssertBytesEqual(originalOption, File.ReadAllBytes(optionPath), "option.xml bytes mutated");
+
+        AssertBlockedEntry(guardRoot, new string[] { "--perf-diagnose-out", @"\\attacker\share\out.json" },
+                           L153PathGuard.FaultUncOrDeviceBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--perf-diagnose-out", @"C:\Windows\Temp\x.json" },
+                           L153PathGuard.FaultTraversalBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--compat-report-out", @"\\?\C:\Windows\Temp\x.json" },
+                           L153PathGuard.FaultUncOrDeviceBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--perf-trace", "CON.log" },
+                           L153PathGuard.FaultUncOrDeviceBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--self-test-out", "bad\0path.json" },
+                           L153PathGuard.FaultEmptyOrInvalid);
+        AssertBlockedEntry(guardRoot, new string[] { "--p9-frame-report", @"..\secret.txt", "out.json" },
+                           L153PathGuard.FaultTraversalBlocked);
+        AssertBlockedEntry(guardRoot, new string[] { "--p9-frame-report", "option.xml", "option.xml" },
+                           L153PathGuard.FaultOverwriteBlocked);
+
+        AssertConfinedAllowed(guardRoot);
+        AssertReparsePointBlocked(guardRoot);
+    }
+
+    private static void AssertBlockedEntry(string root, string[] args, string expectedFault)
+    {
+        StringWriter err = new StringWriter();
+        int exitCode = Program.RunEntry(root, args, err);
+        string output = err.ToString().Trim();
+        Need(exitCode == 9, "expected exit code 9 for " + expectedFault + ", got " + exitCode);
+        Need(output == expectedFault, "expected fault " + expectedFault + ", got " + output);
+    }
+
+    private static void AssertConfinedAllowed(string guardRoot)
+    {
+        string rel = L153PathGuard.ResolveConfinedPath(guardRoot, Path.Combine("reports", "self-test.json"), false);
+        string expectedRel = Path.GetFullPath(Path.Combine(guardRoot, Path.Combine("reports", "self-test.json")));
+        Need(string.Equals(rel, expectedRel, StringComparison.OrdinalIgnoreCase), "relative confined path mismatch");
+
+        string abs = L153PathGuard.ResolveConfinedPath(guardRoot, Path.Combine(guardRoot, "healthy.json"), false);
+        string expectedAbs = Path.GetFullPath(Path.Combine(guardRoot, "healthy.json"));
+        Need(string.Equals(abs, expectedAbs, StringComparison.OrdinalIgnoreCase), "absolute confined path mismatch");
+
+        string existingIn = L153PathGuard.ResolveConfinedPath(guardRoot, "option.xml", true);
+        Need(string.Equals(existingIn, Path.GetFullPath(Path.Combine(guardRoot, "option.xml")),
+             StringComparison.OrdinalIgnoreCase), "existing input path should be allowed");
+    }
+
+    private static void AssertReparsePointBlocked(string guardRoot)
+    {
+        string outside = Path.Combine(Path.GetTempPath(), "l153-outside-" + Guid.NewGuid().ToString("N"));
+        string linkDir = Path.Combine(guardRoot, "escape-link");
+        Directory.CreateDirectory(outside);
+        try
+        {
+            bool created = TryCreateDirectoryLink(linkDir, outside);
+            Need(created, "failed to create test directory link/junction for reparse-point verification");
+            AssertBlockedEntry(guardRoot, new string[] { "--self-test", "--self-test-out",
+                               Path.Combine("escape-link", "out.json") },
+                               L153PathGuard.FaultSymlinkBlocked);
+            Need(!File.Exists(Path.Combine(outside, "out.json")), "reparse-point target received write");
+        }
+        finally
+        {
+            if (Directory.Exists(linkDir))
+            {
+                Directory.Delete(linkDir);
+            }
+            if (Directory.Exists(outside))
+            {
+                Directory.Delete(outside, true);
+            }
+        }
+    }
+
+    private static bool TryCreateDirectoryLink(string linkPath, string targetPath)
+    {
+        bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+        ProcessStartInfo start = new ProcessStartInfo();
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        if (isWindows)
+        {
+            start.FileName = "cmd.exe";
+            start.Arguments = "/c mklink /J \"" + linkPath + "\" \"" + targetPath + "\"";
+        }
+        else
+        {
+            start.FileName = "/bin/ln";
+            start.Arguments = "-s \"" + targetPath + "\" \"" + linkPath + "\"";
+        }
+
+        using (Process proc = Process.Start(start))
+        {
+            proc.WaitForExit(10000);
+            return proc.ExitCode == 0;
+        }
+    }
+
+    private static void AssertBytesEqual(byte[] expected, byte[] actual, string message)
+    {
+        Need(expected.Length == actual.Length, message);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Need(expected[i] == actual[i], message);
+        }
     }
 }
 }
