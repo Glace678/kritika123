@@ -7,6 +7,7 @@ from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 import re
+import unicodedata
 from xml.parsers import expat
 
 from . import words_descriptions, words_fixtures, words_world
@@ -105,6 +106,14 @@ def numbers(value):
 
 
 PERCENTAGE = re.compile(r"(?<![0-9.])([+\-−]?[0-9]+(?:\.[0-9]+)?)\s*[%％]")
+QUESTION_RUN = re.compile(r"\?{3}")
+
+
+def _is_punctuation_only(value):
+    stripped = value.strip()
+    if not stripped:
+        return False
+    return all(unicodedata.category(ch)[0] in ("P", "S") for ch in stripped if not ch.isspace())
 
 
 def percentages(value):
@@ -113,9 +122,17 @@ def percentages(value):
 
 
 def pair(key, values):
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("Blank or empty direct translation key")
     digest = sha256(key.encode("utf-8")).hexdigest()
     text = values.get(digest)
-    if not text or HANGUL.search(text) or any(symbol in key + text for symbol in ('"', "\r", "\n", "\t", "\0")):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Blank or empty direct translation")
+    if QUESTION_RUN.search(text):
+        raise ValueError("Untranslated placeholder in direct translation")
+    if not _is_punctuation_only(key) and _is_punctuation_only(text):
+        raise ValueError("Punctuation-only degenerate direct translation")
+    if HANGUL.search(text) or any(symbol in key + text for symbol in ('"', "\r", "\n", "\t", "\0")):
         raise ValueError("Unsupported direct translation")
     if numbers(key) != numbers(text):
         raise ValueError("Numeric meaning drift")
@@ -166,10 +183,38 @@ class Direct:
             parser.StartElementHandler = self.element
             parser.Parse(data, True)
         if self.counts.total() != 918 or self.counts.keys() != FILES.keys():
-            raise ValueError("XML corpus field count changed")
+            report = self.diff_report()
+            raise ValueError(
+                f"XML corpus field count changed "
+                f"(fields={report['xml_fields_total']}, files={report['xml_files_count']}, "
+                f"missing={report['missing_count']}, orphan={report['orphan_count']})"
+            )
         if len(self.values) != len(self.translations):
-            raise ValueError("Direct key coverage changed")
+            report = self.diff_report()
+            raise ValueError(
+                f"Direct key coverage changed "
+                f"(missing={report['missing_count']}, orphan={report['orphan_count']}, "
+                f"missing_sample={report['missing_hashes'][:5]}, orphan_sample={report['orphan_hashes'][:5]})"
+            )
         return self.translations
+
+    def diff_report(self):
+        expected_hashes = set(self.values.keys())
+        translated_hashes = {sha256(key.encode("utf-8")).hexdigest() for key in self.translations}
+        missing_hashes = sorted(translated_hashes - expected_hashes)
+        orphan_hashes = sorted(expected_hashes - translated_hashes)
+        by_source = {name: self.counts[name] for name in sorted(self.counts)}
+        return {
+            "dictionary_total": len(self.values),
+            "translated_unique": len(self.translations),
+            "xml_fields_total": self.counts.total(),
+            "xml_files_count": len(self.counts),
+            "missing_count": len(missing_hashes),
+            "orphan_count": len(orphan_hashes),
+            "missing_hashes": missing_hashes,
+            "orphan_hashes": orphan_hashes,
+            "by_source": by_source,
+        }
 
     def evidence(self):
         return {
