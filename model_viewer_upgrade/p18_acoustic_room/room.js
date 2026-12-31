@@ -1,7 +1,7 @@
-// 【模块职责】呈现工坊同一真实音频、几何报告和后端计算的触觉时间轴。
-// 【上下游】只取本机已选静态场景；普通音频控件与可选手柄标准双马达出口。
-// 【不变量】零强度、停止、切换失焦都复位，不声称系统调度等于物理反馈。
-// 【修改指南】不要扩为系统 HID 或读取设备标识；没有手柄时仍提供可看的粗频谱。
+// 【模块职责】呈现工坊同一真实音频、几何报告和后端计算的触觉时间轴，并统一管理声学房音频生命周期与混响尾音回收。
+// 【上下游】只取本机已选静态场景；普通音频控件、常驻 AudioContext 与可选手柄标准双马达出口。
+// 【不变量】零强度、停止、切换、失焦与卸载都复位马达并归零 rAF 与音频节点；不声称系统调度等于物理反馈。
+// 【修改指南】不要扩为系统 HID 或读取设备标识；动态音频节点须经 trackNode() 注册，运行 `node --test tests/test_l179_audio_lifecycle.mjs` 验证。
 const el = (k) => document.getElementById(k);
 const audio = el("audio"),
   plot = el("plot"),
@@ -10,7 +10,19 @@ let record = null,
   version = 0,
   last = -1,
   raf = 0,
-  activeActuator = null;
+  activeActuator = null,
+  activeFetchController = null,
+  audioCtx = null,
+  tailMonitorTimer = 0,
+  tailQuietSince = 0,
+  tailStartedAt = 0;
+
+const TAIL_SILENCE_DBFS = -90;
+const TAIL_SILENCE_LINEAR = Math.pow(10, TAIL_SILENCE_DBFS / 20);
+const TAIL_HOLD_MS = 250;
+const TAIL_MAX_MS = 8000;
+const TAIL_POLL_MS = 50;
+const trackedNodes = new Set();
 
 function resetMotor() {
   if (activeActuator?.reset) {
@@ -21,11 +33,181 @@ function resetMotor() {
   activeActuator = null;
   last = -1;
 }
+function cancelFrameLoop() {
+  if (raf !== 0) {
+    cancelAnimationFrame(raf);
+    raf = 0;
+  }
+}
+function abortPendingFetch() {
+  if (activeFetchController) {
+    activeFetchController.abort();
+    activeFetchController = null;
+  }
+}
+function ensureAudioContext() {
+  if (audioCtx && audioCtx.state !== "closed") {
+    return audioCtx;
+  }
+  const AudioCtx =
+    globalThis.AudioContext || globalThis.webkitAudioContext || null;
+  if (typeof AudioCtx !== "function") {
+    return null;
+  }
+  audioCtx = new AudioCtx();
+  return audioCtx;
+}
+function clearTailMonitor() {
+  if (tailMonitorTimer !== 0) {
+    clearInterval(tailMonitorTimer);
+    tailMonitorTimer = 0;
+  }
+  tailQuietSince = 0;
+  tailStartedAt = 0;
+}
+function releaseNode(entry) {
+  if (!entry || !trackedNodes.has(entry)) {
+    return;
+  }
+  trackedNodes.delete(entry);
+  const { node, kind } = entry;
+  if (!node) {
+    return;
+  }
+  if ("onended" in node) {
+    node.onended = null;
+  }
+  if (kind === "source" && typeof node.stop === "function") {
+    try {
+      node.stop(0);
+    } catch (err) {
+      // Source node may already be stopped or not yet started.
+      void err;
+    }
+  }
+  if (typeof node.disconnect === "function") {
+    try {
+      node.disconnect();
+    } catch (err) {
+      // AudioNode may already be disconnected.
+      void err;
+    }
+  }
+  if (kind === "convolver") {
+    node.buffer = null;
+  }
+}
+function trackNode(node, kind = "node") {
+  if (!node) {
+    return null;
+  }
+  const entry = { node, kind };
+  trackedNodes.add(entry);
+  if (kind === "source") {
+    const prevOnEnded =
+      typeof node.onended === "function" ? node.onended : null;
+    node.onended = (...args) => {
+      node.onended = null;
+      releaseNode(entry);
+      if (prevOnEnded) {
+        prevOnEnded.apply(node, args);
+      }
+    };
+  }
+  return entry;
+}
+function reclaimAudioGraph() {
+  clearTailMonitor();
+  for (const entry of Array.from(trackedNodes)) {
+    releaseNode(entry);
+  }
+}
+function computeBufferRms(samples) {
+  if (!samples || samples.length === 0) {
+    return 0;
+  }
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const finite = Number.isFinite(s) ? s : 0;
+    sumSq += finite * finite;
+  }
+  return Math.sqrt(sumSq / samples.length);
+}
+function findTrackedAnalyser() {
+  for (const entry of trackedNodes) {
+    if (
+      entry.kind === "analyser" &&
+      entry.node &&
+      typeof entry.node.getFloatTimeDomainData === "function"
+    ) {
+      return entry.node;
+    }
+  }
+  return null;
+}
+function startTailDecayMonitor(analyser) {
+  clearTailMonitor();
+  if (!analyser || typeof analyser.getFloatTimeDomainData !== "function") {
+    reclaimAudioGraph();
+    return;
+  }
+  const size =
+    Number.isInteger(analyser.fftSize) && analyser.fftSize > 0
+      ? analyser.fftSize
+      : 256;
+  const buf = new Float32Array(size);
+  tailStartedAt = Date.now();
+  tailQuietSince = 0;
+  tailMonitorTimer = setInterval(() => {
+    if (trackedNodes.size === 0) {
+      clearTailMonitor();
+      return;
+    }
+    const now = Date.now();
+    if (now - tailStartedAt >= TAIL_MAX_MS) {
+      reclaimAudioGraph();
+      return;
+    }
+    analyser.getFloatTimeDomainData(buf);
+    const rms = computeBufferRms(buf);
+    if (rms <= TAIL_SILENCE_LINEAR) {
+      if (tailQuietSince === 0) {
+        tailQuietSince = now;
+      } else if (now - tailQuietSince >= TAIL_HOLD_MS) {
+        reclaimAudioGraph();
+      }
+    } else {
+      tailQuietSince = 0;
+    }
+  }, TAIL_POLL_MS);
+}
 function stop() {
+  cancelFrameLoop();
+  reclaimAudioGraph();
   audio.pause();
   audio.currentTime = 0;
   resetMotor();
-  cancelAnimationFrame(raf);
+}
+function clearMediaAndCanvasState() {
+  record = null;
+  if (typeof audio.removeAttribute === "function") {
+    audio.removeAttribute("src");
+    if (audio.src) {
+      audio.src = "";
+    }
+  } else {
+    audio.src = "";
+  }
+  if (typeof audio.load === "function") {
+    audio.load();
+  }
+  plot.dataset.case = "";
+  plot.dataset.playing = "no";
+  plot.dataset.seconds = "0.000";
+  plot.dataset.hapticFrames = "0";
+  draw(0);
+  el("play").disabled = true;
 }
 function draw(time) {
   const c = plot.getContext("2d"),
@@ -59,6 +241,7 @@ function draw(time) {
   c.fillRect(x, 6, 1.5, h - 12);
 }
 function frame() {
+  raf = 0;
   if (!record) {
     return;
   }
@@ -72,6 +255,8 @@ function frame() {
   }
   if (!audio.paused && !audio.ended) {
     raf = requestAnimationFrame(frame);
+  } else {
+    raf = 0;
   }
 }
 function pulse(i) {
@@ -103,44 +288,96 @@ function pulse(i) {
       el("device").textContent = "设备未接受这次双马达请求。";
     });
 }
+function renderLoadedRecord(key, r) {
+  record = r;
+  const g = r.geometry;
+  el("geometry").textContent =
+    "阻挡 " +
+    g.blocked +
+    "/" +
+    g.rays +
+    " 条探测线 · 直达 " +
+    g.distance.toFixed(2) +
+    " 米 · 绕行 " +
+    (g.detour ? g.detour.toFixed(2) + " 米" : "无") +
+    " · 早反射 " +
+    (g.echo_path ? g.echo_path.toFixed(2) + " 米" : "无");
+  audio.src = key + ".wav";
+  audio.load();
+  draw(0);
+  el("play").disabled = false;
+  el("status").textContent =
+    "48 kHz 立体声 · " + r.haptics.length + " 个频谱时刻 · 本机自制音源";
+  plot.dataset.case = key;
+  plot.dataset.hapticFrames = String(r.haptics.length);
+}
 async function choose() {
+  abortPendingFetch();
   stop();
   record = null;
   const n = ++version;
   el("play").disabled = true;
   const key = select.value;
+  const controller =
+    typeof AbortController === "function" ? new AbortController() : null;
+  activeFetchController = controller;
   try {
-    const res = await fetch(key + ".json");
+    const fetchOpts = controller ? { signal: controller.signal } : undefined;
+    const res = await fetch(key + ".json", fetchOpts);
     if (!res.ok) {
       throw new Error("请用 --p18-acoustics 指定本机已核对的声学库。");
     }
     const r = await res.json();
-    if (n !== version) {
+    if (n !== version || controller?.signal?.aborted) {
       return;
     }
-    record = r;
-    const g = r.geometry;
-    el("geometry").textContent =
-      "阻挡 " +
-      g.blocked +
-      "/" +
-      g.rays +
-      " 条探测线 · 直达 " +
-      g.distance.toFixed(2) +
-      " 米 · 绕行 " +
-      (g.detour ? g.detour.toFixed(2) + " 米" : "无") +
-      " · 早反射 " +
-      (g.echo_path ? g.echo_path.toFixed(2) + " 米" : "无");
-    audio.src = key + ".wav";
-    audio.load();
-    draw(0);
-    el("play").disabled = false;
-    el("status").textContent =
-      "48 kHz 立体声 · " + r.haptics.length + " 个频谱时刻 · 本机自制音源";
-    plot.dataset.case = key;
-    plot.dataset.hapticFrames = String(r.haptics.length);
+    if (activeFetchController === controller) {
+      activeFetchController = null;
+    }
+    renderLoadedRecord(key, r);
   } catch (e) {
-    el("status").textContent = e.message;
+    if (activeFetchController === controller) {
+      activeFetchController = null;
+    }
+    if (
+      n !== version ||
+      e?.name === "AbortError" ||
+      controller?.signal?.aborted
+    ) {
+      return;
+    }
+    clearMediaAndCanvasState();
+    el("status").textContent = e?.message || String(e);
+  }
+}
+function settleTailOrReclaim() {
+  const analyser = findTrackedAnalyser();
+  if (analyser) {
+    startTailDecayMonitor(analyser);
+    return;
+  }
+  if (trackedNodes.size > 0) {
+    reclaimAudioGraph();
+  }
+}
+function handlePlaybackPause() {
+  cancelFrameLoop();
+  resetMotor();
+  settleTailOrReclaim();
+}
+function handlePlaybackEnded() {
+  cancelFrameLoop();
+  resetMotor();
+  settleTailOrReclaim();
+}
+function teardownOnPageHide() {
+  abortPendingFetch();
+  stop();
+  reclaimAudioGraph();
+  const ctxToClose = audioCtx;
+  audioCtx = null;
+  if (ctxToClose && ctxToClose.state !== "closed" && typeof ctxToClose.close === "function") {
+    Promise.resolve(ctxToClose.close()).catch(() => undefined);
   }
 }
 el("strength").oninput = () => {
@@ -150,6 +387,10 @@ el("strength").oninput = () => {
   }
 };
 el("play").onclick = () => {
+  const ctx = ensureAudioContext();
+  if (ctx && ctx.state === "suspended" && typeof ctx.resume === "function") {
+    Promise.resolve(ctx.resume()).catch(() => undefined);
+  }
   audio.currentTime = 0;
   audio.play().catch((e) => {
     el("status").textContent = e.message;
@@ -158,15 +399,38 @@ el("play").onclick = () => {
 el("stop").onclick = stop;
 select.onchange = choose;
 audio.onplay = () => {
-  cancelAnimationFrame(raf);
+  cancelFrameLoop();
   frame();
 };
-audio.onpause = resetMotor;
-audio.onended = resetMotor;
+audio.onpause = handlePlaybackPause;
+audio.onended = handlePlaybackEnded;
 window.addEventListener("blur", resetMotor);
+window.addEventListener("pagehide", teardownOnPageHide);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     stop();
   }
+});
+globalThis.__P18_ACOUSTIC_LIFECYCLE__ = Object.freeze({
+  TAIL_SILENCE_DBFS,
+  TAIL_SILENCE_LINEAR,
+  TAIL_HOLD_MS,
+  TAIL_MAX_MS,
+  TAIL_POLL_MS,
+  ensureAudioContext,
+  trackNode,
+  startTailDecayMonitor,
+  reclaimAudioGraph,
+  getSnapshot() {
+    return {
+      raf,
+      version,
+      hasRecord: record !== null,
+      hasActiveFetch: activeFetchController !== null,
+      trackedNodeCount: trackedNodes.size,
+      hasTailMonitor: Boolean(tailMonitorTimer),
+      audioContextState: audioCtx ? audioCtx.state : null,
+    };
+  },
 });
 choose();
