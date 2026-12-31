@@ -14,8 +14,6 @@ import tarfile
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
-import zstandard
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import p18_npc_codex, p18_npc_rows, p18_npc_sources
 
@@ -59,6 +57,12 @@ def sources():
 
 
 def write_archive(output):
+    try:
+        import zstandard
+    except ModuleNotFoundError as exc:
+        raise ModuleNotFoundError(
+            "zstandard is required to write .tar.zst archives; install zstandard to use archive mode"
+        ) from exc
     content = io.BytesIO()
     with tarfile.open(fileobj=content, mode="w") as target:
         for name, data in sorted(sources().items()):
