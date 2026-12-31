@@ -291,6 +291,100 @@ void checkInvalid()
     require(impulse[0] == 1 && impulse[1] == 2 && impulse[2] == 3);
 }
 
+struct BoundaryProbe
+{
+    const char *name;
+    double impulse[3];
+    bool viaBridge;
+};
+
+void evaluateBoundary(const double (&in)[3], const double (&out)[3], double &ratio, double &error)
+{
+    const double input = std::hypot(in[0], in[1], in[2]);
+    if (input == 0.0)
+    {
+        error = std::hypot(out[0], out[1], out[2]);
+        ratio = (error == 0.0) ? 0.0 : std::numeric_limits<double>::quiet_NaN();
+        return;
+    }
+    const double u[3]{out[0] / input, out[1] / input, out[2] / input};
+    const double r[3]{(in[0] - out[0]) / input, (in[1] - out[1]) / input, (in[2] - out[2]) / input};
+    const double tangent = std::hypot(u[1], u[2]);
+    const double normality = u[0] * r[0] + u[1] * r[1] + u[2] * r[2];
+    error = std::max({0.0, tangent - u[0], r[0] + std::hypot(r[1], r[2]), std::abs(normality)});
+    if (u[0] > 0.0)
+    {
+        ratio = tangent / u[0];
+    }
+    else if (tangent == 0.0)
+    {
+        ratio = 0.0;
+    }
+}
+
+void writeJsonNumber(double value)
+{
+    if (std::isfinite(value))
+    {
+        std::cout << value;
+    }
+    else
+    {
+        std::cout << "null";
+    }
+}
+
+void checkBoundaryScales(bool strictSubnormal)
+{
+    constexpr BoundaryProbe probes[]{
+        {"small_normal_cone", {1.e-200, 1.e-180, 0.0}, true},
+        {"small_normal_polar", {-1.e-200, 2.e-200, 0.0}, true},
+        {"subnormal_impulse", {1.e-315, 2.e-315, 0.0}, true},
+        {"large_scale_1e150", {1.e150, 2.e150, 0.0}, false},
+        {"large_scale_1e200", {1.e200, 2.e200, 0.0}, false},
+        {"signed_zero_all", {-0.0, -0.0, -0.0}, true},
+        {"signed_zero_tangent", {1.0, -0.0, -0.0}, true},
+    };
+    const double zeroVel[3]{0.0, 0.0, 0.0};
+    std::cout << "\"boundary_probes\":[";
+    for (size_t i = 0; i < std::size(probes); ++i)
+    {
+        const auto &probe = probes[i];
+        double out[3]{probe.impulse[0], probe.impulse[1], probe.impulse[2]};
+        if (probe.viaBridge)
+        {
+            require(kpu_contact_step(zeroVel, 1.0, 1.0, out) == 1);
+            require(std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]));
+        }
+        else
+        {
+            require(kpu_contact_step(zeroVel, 1.0, 1.0, out) == 0);
+            const auto res = zenith::physics::contactSweep({0, 0, 0}, {out[0], out[1], out[2]}, 1.0, 1.0);
+            out[0] = res.normal;
+            out[1] = res.across;
+            out[2] = res.along;
+        }
+        const bool finite = std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+        double ratio = std::numeric_limits<double>::quiet_NaN();
+        double error = std::numeric_limits<double>::quiet_NaN();
+        if (finite)
+        {
+            evaluateBoundary(probe.impulse, out, ratio, error);
+        }
+        const bool within = finite && std::isfinite(error) && error < 1.e-12;
+        if (strictSubnormal)
+        {
+            require(within);
+        }
+        std::cout << (i ? "," : "") << "{\"name\":\"" << probe.name << "\",\"cone_ratio\":";
+        writeJsonNumber(ratio);
+        std::cout << ",\"relative_kkt\":";
+        writeJsonNumber(error);
+        std::cout << ",\"within_1e12\":" << (within ? "true" : "false") << "}";
+    }
+    std::cout << "],";
+}
+
 void addWalls(ultra::Solid &world, int body)
 {
     ultra::Solid::Hull hull;
@@ -379,8 +473,20 @@ void corner()
 }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    bool strictSubnormal = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--strict-subnormal") == 0)
+        {
+            strictSubnormal = true;
+        }
+        else
+        {
+            throw std::runtime_error("unknown argument");
+        }
+    }
     std::cout << std::setprecision(17) << "{";
     const double exact = directions("bridge", [](double angle) {
         return slide(angle, false);
@@ -414,6 +520,7 @@ int main()
     checkInvalid();
     std::cout << "\"seeds\":10000,\"worst_relative_kkt\":" << peak << ",";
     std::cout << "\"stick\":" << counts[0] << ",\"apart\":" << counts[1] << ",\"slip\":" << counts[2] << ",";
+    checkBoundaryScales(strictSubnormal);
     corner();
     std::cout << "}\n";
 }
