@@ -193,6 +193,12 @@ struct Layout
     }
 
     // 位移与力分列，保留逐对冲量和原序累加，不近似倒数或忽略远端序号。
+    // Sparse pair math needs four scratch arrays. Keep them off dense-grid call frames.
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+    __attribute__((noinline))
+#endif
     void compute(double radius2, double strength, double softness)
     {
         alignas(64) double x[limit];
