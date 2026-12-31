@@ -13,17 +13,21 @@ sampler2D WaterSampler1 : register(s0) = sampler_state {
 sampler2D WaterSampler2 : register(s1) = sampler_state {
     Texture=<water_tex2>; AddressU=Wrap; AddressV=Wrap; MinFilter=Linear; MagFilter=Linear; MipFilter=Linear;
 };
-struct WaterVarying {
+struct WaterVSOut {
     float4 clip : POSITION;
     float4 tint : COLOR0;
     float4 uv : TEXCOORD0;
     float4 viewDepth : TEXCOORD1;
-
+};
+struct WaterPSIn {
+    float4 tint : COLOR0;
+    float4 uv : TEXCOORD0;
+    float4 viewDepth : TEXCOORD1;
 };
 float2 flow(float2 uv, float4x4 m) { return uv.x*m[0].xy + uv.y*m[1].xy + frac(m[2].xy); }
 
-WaterVarying VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD0,float2 b:TEXCOORD1) {
-    WaterVarying o;
+WaterVSOut VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD0,float2 b:TEXCOORD1) {
+    WaterVSOut o = (WaterVSOut)0;
     o.uv=float4(flow(a,textureTransform1), flow(b,textureTransform2));
 
     float3 v=mul(float4(p,1),WorldView).xyz;
@@ -32,7 +36,7 @@ WaterVarying VertexNormal(float3 p:POSITION,float4 tint:COLOR0,float2 a:TEXCOORD
     o.viewDepth=float4(-v,v.z);
     return o;
 }
-float4 PixelNormal(WaterVarying i) : COLOR0 {
+float4 PixelNormal(WaterPSIn i) : COLOR0 {
     float4 a=tex2D(WaterSampler1,i.uv.xy);
     float4 b=tex2D(WaterSampler2,i.uv.zw);
     float3 base=a.rgb*b.rgb*i.tint.rgb;
