@@ -2,7 +2,7 @@
 // 【上游入口与下游输出】固定只读端点返回序列化原文行。
 // 【线程模型与不变量】异步保留最后一次选择，无传送或写接口。
 // 【安全修改指南】不擅自闭合点列，不把模糊引用当唯一。
-import { paint } from "./sky.js";
+import { GAME_MINUTE_MS, paint, sampleTownClock } from "./sky.js";
 const by = (id) => document.getElementById(id);
 const fields = {
   stage: by("stage"),
@@ -10,9 +10,12 @@ const fields = {
   filter: by("filter"),
   sky: by("sky"),
   clock: by("clock"),
+  clockMode: by("clockMode"),
 };
+const STEPS_PER_ALMANAC_ROW = 15;
 let rows = [],
   times = [],
+  anchorMs = null,
   version = 0;
 function say(t) {
   by("status").textContent = t;
@@ -176,18 +179,44 @@ async function chooseStage() {
 function fill(list) {
   options(fields.stage, list, tagged);
 }
+function isTableMode() {
+  return Boolean(fields.clockMode && fields.clockMode.checked);
+}
+function configureClock(preserveRatio) {
+  const tableMode = isTableMode();
+  const prevIdx = Number(fields.clock.value) || 0;
+  const maxIdx = tableMode
+    ? Math.max(0, times.length - 1)
+    : Math.max(0, times.length * STEPS_PER_ALMANAC_ROW - 1);
+  fields.clock.max = String(maxIdx);
+  if (preserveRatio) {
+    const mapped = tableMode
+      ? Math.floor(prevIdx / STEPS_PER_ALMANAC_ROW)
+      : prevIdx * STEPS_PER_ALMANAC_ROW;
+    fields.clock.value = String(Math.max(0, Math.min(maxIdx, mapped)));
+  } else if (prevIdx > maxIdx) {
+    fields.clock.value = String(maxIdx);
+  }
+}
 function tick() {
-  const idx = Number(fields.clock.value);
-  by("weather").textContent = paint(fields.sky, times[idx]);
+  const idx = Math.max(0, Math.trunc(Number(fields.clock.value) || 0));
+  if (isTableMode() || anchorMs === null) {
+    by("weather").textContent = paint(fields.sky, times[idx]);
+    return;
+  }
+  const epochMs = anchorMs + BigInt(idx) * BigInt(GAME_MINUTE_MS);
+  by("weather").textContent = paint(fields.sky, sampleTownClock(epochMs));
 }
 async function boot() {
   const [overview, list, table] = await Promise.all(
     ["summary", "stages", "sky"].map(load),
   );
   rows = list.rows;
-  times = table.rows;
+  times = Array.isArray(table.rows) ? table.rows : [];
+  const firstEpoch = times[0] && times[0][0];
+  anchorMs = Number.isFinite(firstEpoch) ? BigInt(Math.trunc(firstEpoch)) : null;
   fill(rows);
-  fields.clock.max = times.length - 1;
+  configureClock(false);
   by("totals").textContent =
     overview.registry_entries +
     " 条登记引用 · " +
@@ -198,6 +227,12 @@ async function boot() {
     overview.original_points +
     " 个原文点";
   fields.clock.oninput = tick;
+  if (fields.clockMode) {
+    fields.clockMode.onchange = () => {
+      configureClock(true);
+      tick();
+    };
+  }
   tick();
   fields.filter.oninput = () => {
     const q = fields.filter.value.toLowerCase();
