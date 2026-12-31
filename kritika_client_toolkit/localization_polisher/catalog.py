@@ -3,7 +3,18 @@
 # 【线程模型与不变量】每个键只改一次；校验包括原始行的 CRLF，源文件不同则拒绝套用。
 # 【安全修改指南（供人类与轻量 AI 阅读）】调整位置必须核对行哈希、标记顺序和kred/金币等单位，不改未知关卡数值。
 
+import re
+import unicodedata
+from collections.abc import Mapping
 from typing import NamedTuple
+
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+VALID_KINDS = frozenset({"translation", "escape", "bullet"})
+_HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
+_VALID_PLACEHOLDER = re.compile(r"%[A-Za-z][A-Za-z0-9_]*%")
+_BROKEN_PLACEHOLDER = re.compile(r"%[A-Za-z_]|%%")
+_VALID_TAG = re.compile(r"<[^<>]+>")
+_BAD_ESCAPE = re.compile(r"\\(?![ntr\\\"'])|\\\\n")
 
 
 class Edit(NamedTuple):
@@ -89,3 +100,67 @@ EDITS = {
         0, 25, "手续费 %rate%%（最低 %min% kred）", "translation",
     ),
 }
+
+
+def is_sha256_hex(value):
+    return isinstance(value, str) and bool(SHA256_HEX.fullmatch(value))
+
+
+def validate_clean_text(text, *, allow_empty=False, allow_quotes=True):
+    if not isinstance(text, str):
+        raise ValueError("Translation text must be a string")
+    if not allow_empty and not text.strip():
+        raise ValueError("Translation text must not be empty or blank")
+    if _HANGUL.search(text):
+        raise ValueError("Residual Hangul in translation text")
+    if not allow_quotes and '"' in text:
+        raise ValueError("Unescaped quote in translation text")
+    for ch in text:
+        if unicodedata.category(ch)[0] == "C" or ch in ("\ufffd", "\u25a1"):
+            raise ValueError(f"Encoding pollution character U+{ord(ch):04X}")
+
+
+def _validate_placeholders(text):
+    without_vars = _VALID_PLACEHOLDER.sub("", text)
+    if _BROKEN_PLACEHOLDER.search(without_vars):
+        raise ValueError("Malformed percent placeholder fragment")
+    without_tags = _VALID_TAG.sub("", text)
+    if "<" in without_tags or ">" in without_tags:
+        raise ValueError("Unclosed tag placeholder fragment")
+    if _BAD_ESCAPE.search(text):
+        raise ValueError("Invalid escape sequence in replacement")
+    depth = 0
+    for ch in text:
+        depth += (ch == "{") - (ch == "}")
+        if depth < 0:
+            raise ValueError("Unbalanced brace placeholder")
+    if depth != 0:
+        raise ValueError("Unbalanced brace placeholder")
+
+
+def validate_edits(edits=EDITS, source_sha256=None):
+    source_digest = SOURCE_SHA256 if source_sha256 is None else source_sha256
+    if not is_sha256_hex(source_digest):
+        raise ValueError("Invalid SOURCE_SHA256 digest")
+    if not isinstance(edits, Mapping):
+        raise ValueError("Edits table must be a mapping")
+    for key, edit in edits.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Invalid edit key")
+        if not isinstance(edit, Edit):
+            raise ValueError(f"Invalid Edit entry for {key}")
+        if not is_sha256_hex(edit.line_sha256):
+            raise ValueError(f"Invalid line_sha256 for {key}")
+        if (
+            isinstance(edit.start, bool)
+            or isinstance(edit.stop, bool)
+            or not isinstance(edit.start, int)
+            or not isinstance(edit.stop, int)
+            or not 0 <= edit.start < edit.stop
+        ):
+            raise ValueError(f"Invalid edit slice bounds for {key}")
+        if edit.kind not in VALID_KINDS:
+            raise ValueError(f"Unknown edit kind for {key}: {edit.kind}")
+        validate_clean_text(edit.replacement, allow_empty=True)
+        _validate_placeholders(edit.replacement)
+    return edits

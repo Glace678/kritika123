@@ -10,6 +10,7 @@ import re
 from xml.parsers import expat
 
 from . import words_descriptions, words_fixtures, words_world
+from .catalog import is_sha256_hex, validate_clean_text
 from .polish import HANGUL
 
 
@@ -89,11 +90,19 @@ FILES = {
 }
 
 
+def _validate_entry(key, value):
+    if not is_sha256_hex(key):
+        raise ValueError(f"Invalid SHA-256 dictionary key: {key!r}")
+    validate_clean_text(value, allow_empty=False, allow_quotes=False)
+
+
 def dictionary():
     result = {}
     for module in [words_world, words_fixtures, words_descriptions]:
         if result.keys() & module.WORDS.keys():
             raise ValueError("Overlapping translations")
+        for key, value in module.WORDS.items():
+            _validate_entry(key, value)
         result.update(module.WORDS)
     if len(result) != 688:
         raise ValueError("Missing translation review")
