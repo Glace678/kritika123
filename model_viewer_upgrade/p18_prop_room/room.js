@@ -1,10 +1,53 @@
-// 本机展板三角形由原生只读路由提供。爆炸位移仅供展示，不是物理或游戏结果。
+// 【模块职责】渲染本机自有双孔展板剖面，并协同 GPU 贴图预算账本完成切图与离页显存释放。
+// 【上游入口与下游输出】由 p18_prop_room/index.html 以 ES 模块加载，请求 /zenith/prop-section/view/* 并更新画布与状态栏。
+// 【线程模型与不变量】主线程按 serial 串行提交；每次切换剖面、失败回退或 pagehide/beforeunload 均先释放旧贴图句柄再更新视图。
+// 【验证方法】运行 node model_viewer_upgrade/p18_prop_room/test_l182_texture_budget.mjs 与无头 Chromium 页面冒烟。
+import { TextureBudgetLedger } from "./texture_budget.js";
+
 const el = (id) => document.getElementById(id);
 const view = el("view"),
   g = view.getContext("2d");
+const textureLedger = new TextureBudgetLedger();
+textureLedger.bindLifecycleRelease(window);
 let mesh = null,
   serial = 0,
   drag = null;
+
+function extractPayloadTextures(payload) {
+  if (!payload || typeof payload !== "object") {
+    return [];
+  }
+  const found = [];
+  if (Array.isArray(payload.textures)) {
+    found.push(...payload.textures);
+  }
+  if (Array.isArray(payload.pieces)) {
+    for (const piece of payload.pieces) {
+      if (piece?.texture) {
+        found.push(piece.texture);
+      }
+      if (Array.isArray(piece?.textures)) {
+        found.push(...piece.textures);
+      }
+    }
+  }
+  return found;
+}
+
+function updateBudgetReadout() {
+  const node = el("texture-budget");
+  if (!node) {
+    return;
+  }
+  node.textContent = textureLedger.formatSummary();
+  if (textureLedger.rejectedCount > 0) {
+    node.dataset.state = "error";
+  } else if (textureLedger.downsampledCount > 0) {
+    node.dataset.state = "warn";
+  } else {
+    node.dataset.state = "ok";
+  }
+}
 function project(p, n) {
   const x = p[0],
     y = p[1],
@@ -93,11 +136,16 @@ async function load() {
     if (request !== serial) {
       return;
     }
+    const budgetReport = textureLedger.loadBatch(extractPayloadTextures(next));
     mesh = next;
     paint();
+    updateBudgetReadout();
     const first = next.steps[0],
       last = next.steps.at(-1);
     const total = next.pieces.reduce((x, p) => x + p.volume, 0);
+    const budgetAlert = budgetReport.warnings.length
+      ? "｜贴图预算告警：" + budgetReport.warnings.join("；")
+      : "";
     el("status").textContent =
       next.pieces.length +
       " 个封闭实体｜首层 " +
@@ -108,9 +156,12 @@ async function load() {
       total.toFixed(4) +
       "｜最近一次原生网格耗时 " +
       (last.native_ns / 1e6).toFixed(3) +
-      " ms";
+      " ms" +
+      budgetAlert;
   } catch {
     if (request === serial) {
+      textureLedger.releaseAll();
+      updateBudgetReadout();
       mesh = null;
       g.clearRect(0, 0, view.width, view.height);
       el("status").textContent = "此剖面不可用或未启用；未显示旧结果。";
@@ -137,4 +188,5 @@ view.onpointerup = (e) => {
 view.onpointercancel = () => {
   drag = null;
 };
+updateBudgetReadout();
 load();

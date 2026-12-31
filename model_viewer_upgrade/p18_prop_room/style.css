@@ -68,3 +68,15 @@ output {
 #status {
   min-height: 2.4em;
 }
+.budget {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+  color: #a0b9c8;
+  font-variant-numeric: tabular-nums;
+}
+.budget[data-state="warn"] {
+  color: #f2c164;
+}
+.budget[data-state="error"] {
+  color: #f28464;
+}
