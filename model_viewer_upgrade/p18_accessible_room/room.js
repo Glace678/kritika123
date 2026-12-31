@@ -1,14 +1,35 @@
 import { readPrefs, writePrefs } from "./prefs.js";
 const el = (id) => document.getElementById(id),
+  COOLDOWN_MS = 700,
   p = readPrefs();
 let serial = 0;
+let cooling = false;
+let cooldownTimer = 0;
 el("mode").value = p.mode;
 el("strength").value = p.strength;
 el("reduce").checked = p.reduce;
 function label() {
-  el("percent").textContent = el("strength").value + "%";
+  const text = el("strength").value + "%";
+  el("percent").textContent = text;
+  el("strength").setAttribute("aria-valuetext", text);
+}
+function startCooldown() {
+  const applyBtn = el("apply");
+  cooling = true;
+  applyBtn.setAttribute("aria-disabled", "true");
+  if (cooldownTimer) {
+    clearTimeout(cooldownTimer);
+  }
+  cooldownTimer = setTimeout(() => {
+    cooldownTimer = 0;
+    cooling = false;
+    applyBtn.removeAttribute("aria-disabled");
+  }, COOLDOWN_MS);
 }
 function preview(save) {
+  if (save && cooling) {
+    return;
+  }
   label();
   const value = {
     mode: el("mode").value,
@@ -49,10 +70,7 @@ function preview(save) {
     (value.reduce ? "soft" : "ordinary") +
     ".png";
   if (save) {
-    el("apply").disabled = true;
-    setTimeout(() => {
-      el("apply").disabled = false;
-    }, 700);
+    startCooldown();
   }
 }
 el("apply").addEventListener("click", () => preview(true));
