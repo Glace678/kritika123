@@ -152,7 +152,9 @@ def slice_one(root, out, label, size, levels):
         tail_size = size - cut
         if len(chain) > levels + 1:
             ensure(inspect_header(head, start + tail_size)[1] == chain[levels:], "output layout")
-        original_hash, output_hash, prefix_hash = emit(native, size, cut, head, overlay, removed)
+        original_hash, output_hash, prefix_hash = emit(
+            native, size, cut, head, overlay, removed, original_header=raw[:start]
+        )
     return dict(path=label, headerBytes=start, sha256=original_hash,
                 resultSha256=output_hash, prefixSha256=prefix_hash, before=size - start,
                 after=tail_size, originalTopBytes=chain[0][2], outputTopBytes=chain[levels][2])

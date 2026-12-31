@@ -10,12 +10,15 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 from p10_assets_mipmap import mipmap_chain
 from p9_texture_budget_auditor import inspect
+import p9_texture_budget_auditor as budget
+from zenith_dds_streaming import pending
 from zenith_mips import MODE, bake, digest, inspect_top, invoke, level_bytes, levels, native
 
 
@@ -27,6 +30,60 @@ def fixture(width, height, codec):
     struct.pack_into("<I", header, 108, 0x1000)
     rng = np.random.default_rng(70508 + width)
     return bytes(header) + rng.bytes(size)
+
+
+class StreamingDdsChecks(unittest.TestCase):
+    def test_publish_does_not_replace_late_output(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            first, second = root / "first.dds", root / "second.dds"
+            with self.assertRaises(FileExistsError), pending((first, second)) as (a, b):
+                a.write_bytes(b"own overlay")
+                b.write_bytes(b"own prefix")
+                second.write_bytes(b"late independent output")
+            self.assertFalse(first.exists())
+            self.assertEqual(second.read_bytes(), b"late independent output")
+            self.assertEqual(list(root.iterdir()), [second])
+
+    def test_publish_retires_first_when_second_cannot_publish(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            first, second = root / "one.dds", root / "two.dds"
+            with self.assertRaises(OSError), pending((first, second)) as (a, b):
+                a.write_bytes(b"complete")
+                b.write_bytes(b"complete")
+                second.mkdir()
+            self.assertFalse(first.exists())
+            self.assertTrue(second.is_dir())
+            self.assertEqual(list(root.iterdir()), [second])
+
+    def test_slice_refuses_changed_consumed_header(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root / "source"
+            source.mkdir()
+            asset = source / "test.dds"
+            original = budget.fixture(64, 64, b"DXT5")
+            asset.write_bytes(original)
+            output = root / "result"
+            output.mkdir()
+            real_emit = budget.emit
+
+            def change_before_copy(stream, *args, **kwargs):
+                # The fixture changes after the caller parsed its header, using real file I/O.
+                with asset.open("r+b", buffering=0) as edit:
+                    edit.seek(32)
+                    edit.write(b"test")
+                stream.seek(0, 2)
+                stream.seek(0)
+                return real_emit(stream, *args, **kwargs)
+
+            with patch.object(budget, "emit", side_effect=change_before_copy), self.assertRaisesRegex(
+                ValueError, "DDS header changed"
+            ):
+                budget.slice_one(source, output, asset.name, len(original), 1)
+            self.assertEqual(asset.read_bytes()[32:36], b"test")
+            self.assertFalse(any(p.is_file() for p in output.rglob("*")))
 
 
 class MipChecks(unittest.TestCase):
