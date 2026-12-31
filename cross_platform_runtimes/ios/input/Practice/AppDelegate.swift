@@ -20,4 +20,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func applicationWillResignActive(_ application: UIApplication) {
         practice.releaseTouches()
     }
+
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        practice.handleDidEnterBackground()
+    }
+
+    func applicationDidReceiveMemoryWarning(_ application: UIApplication) {
+        practice.handleMemoryWarning()
+    }
 }
