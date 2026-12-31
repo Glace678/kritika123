@@ -1,19 +1,18 @@
-# 【模块职责】验证 l156_ui_overflow_glyph_audit_pr64.py 的严格栈式富文本安全解析器与纯文本提取逻辑。
+# 【模块职责】验证 rich_text.py 的严格栈式富文本安全解析器与纯文本提取逻辑。
 # 【上游入口与下游输出】通过 unittest 驱动纯内存富文本样本，核对缺陷定位、色码校验、实体转义与纯文本还原。
 # 【线程模型与不变量】无外部文件依赖；四类破坏性样本 100% 检出，合法富文本与自定义色码 0 误报。
 # 【安全修改指南（供人类与轻量 AI 阅读）】仅新增或完善 tests/test_l156_*.py，不修改既有 51 条单测或业务旧文件。
 
 import unittest
 
-from kritika_client_toolkit.localization_polisher.l156_ui_overflow_glyph_audit_pr64 import (
+from kritika_client_toolkit.localization_polisher.l156_ui_overflow_glyph_audit import audit_dictionary_rows, audit_richtext_entries
+from kritika_client_toolkit.localization_polisher.rich_text import (
     ERROR_INVALID_COLOR_HEX,
     ERROR_MALFORMED_TAG,
     ERROR_MISMATCHED_CLOSING_TAG,
     ERROR_UNCLOSED_TAG,
     ERROR_UNESCAPED_ENTITY,
     ERROR_UNEXPECTED_CLOSING_TAG,
-    audit_dictionary_rows,
-    audit_richtext_entries,
     parse_richtext,
 )
 
@@ -23,6 +22,17 @@ class StrictRichTextParserTests(unittest.TestCase):
         for defect in defects:
             end = defect.offset + len(defect.snippet)
             self.assertEqual(text[defect.offset : end], defect.snippet)
+
+    def test_greater_than_inside_quoted_font_attribute(self):
+        from kritika_client_toolkit.localization_polisher.asset_audit import audit_rich_text
+        from kritika_client_toolkit.localization_polisher.rich_text_markup import strip_tags
+        source = '<font face="HP > MP" color="#11AAEE">Ready</font>'
+        self.assertTrue(parse_richtext(source).is_valid)
+        self.assertEqual(parse_richtext(source).plain_text, "Ready")
+        self.assertEqual(strip_tags(source), "Ready")
+        invalid = source.replace("#11AAEE", "#QQ")
+        report = audit_rich_text({"ui": invalid}, [])
+        self.assertEqual(report["defects"], [{"kind": "invalid_color_code", "key": "ui", "color": "#QQ"}])
 
     def test_four_destructive_samples_100_percent_detected(self):
         samples = [

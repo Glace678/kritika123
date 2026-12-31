@@ -4,11 +4,9 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】仅修改本文件与 tests/test_l156_*.py，新增标签或色码规则须同步补充逆向单测。
 
 import re
-from collections import Counter
-from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from .polish import entry
+from .rich_text_markup import tag_end
 
 ERROR_UNCLOSED_TAG = "unclosed_tag"
 ERROR_MISMATCHED_CLOSING_TAG = "mismatched_closing_tag"
@@ -39,6 +37,7 @@ NAMED_ENTITIES = {
 }
 
 _HEX6_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_NEXT_MARKUP = re.compile(r"[<>&^]|\{#")
 _TAG_NAME_RE = re.compile(r"^[A-Za-z]+")
 _ATTR_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _ENTITY_RE = re.compile(r"&(?:(lt|gt|amp|quot|apos)|#([0-9]+)|#x([0-9a-fA-F]+));")
@@ -139,19 +138,6 @@ class _ParserState:
                 swf_symbol=self.swf_symbol,
             )
         )
-
-
-def _find_tag_close(text: str, start: int) -> int:
-    idx = start + 1
-    limit = len(text)
-    while idx < limit:
-        ch = text[idx]
-        if ch == ">":
-            return idx
-        if ch == "<":
-            return -1
-        idx += 1
-    return -1
 
 
 def _decode_entity(match: re.Match[str]) -> str | None:
@@ -333,7 +319,7 @@ def _scan_lt(state: _ParserState, pos: int) -> int:
         state.add_defect(ERROR_UNESCAPED_ENTITY, "<", pos, "Unescaped '<' in text")
         state.plain_parts.append("<")
         return pos + 1
-    close_idx = _find_tag_close(text, pos)
+    close_idx = tag_end(text, pos)
     if close_idx == -1:
         next_lt = text.find("<", pos + 1)
         end_idx = len(text) if next_lt == -1 else next_lt
@@ -373,7 +359,13 @@ def parse_richtext(text: str, key: str = "", swf_symbol: str | None = None) -> R
     pos = 0
     limit = len(text)
     while pos < limit:
-        pos = _step_scan(state, pos)
+        marker = _NEXT_MARKUP.search(text, pos)
+        if marker is None:
+            state.plain_parts.append(text[pos:])
+            break
+        if pos < marker.start():
+            state.plain_parts.append(text[pos:marker.start()])
+        pos = _step_scan(state, marker.start())
     for unclosed in state.stack:
         state.add_defect(
             ERROR_UNCLOSED_TAG,
@@ -390,58 +382,3 @@ def parse_richtext(text: str, key: str = "", swf_symbol: str | None = None) -> R
         defects=tuple(state.defects),
         swf_symbol=swf_symbol,
     )
-
-
-def _normalize_entries(
-    entries: Mapping[str, str] | Iterable[tuple[str, str] | tuple[str, str, str | None]],
-) -> list[tuple[str, str, str | None]]:
-    if isinstance(entries, Mapping):
-        return [(key, value, None) for key, value in entries.items()]
-    normalized: list[tuple[str, str, str | None]] = []
-    for item in entries:
-        if len(item) == 2:
-            normalized.append((item[0], item[1], None))
-        elif len(item) == 3:
-            normalized.append((item[0], item[1], item[2]))
-        else:
-            raise ValueError("Each entry must be (key, text) or (key, text, swf_symbol)")
-    return normalized
-
-
-def audit_richtext_entries(
-    entries: Mapping[str, str] | Iterable[tuple[str, str] | tuple[str, str, str | None]],
-) -> RichTextAuditReport:
-    results: list[RichTextParseResult] = []
-    all_defects: list[RichTextDefect] = []
-    counts: Counter[str] = Counter()
-    valid = 0
-    for key, text, swf_symbol in _normalize_entries(entries):
-        result = parse_richtext(text, key=key, swf_symbol=swf_symbol)
-        results.append(result)
-        if result.is_valid:
-            valid += 1
-        else:
-            all_defects.extend(result.defects)
-            for defect in result.defects:
-                counts[defect.error_type] += 1
-    total = len(results)
-    return RichTextAuditReport(
-        total_entries=total,
-        valid_entries=valid,
-        invalid_entries=total - valid,
-        defect_counts=dict(counts),
-        defects=tuple(all_defects),
-        results=tuple(results),
-    )
-
-
-def audit_dictionary_rows(
-    raw_rows: Iterable[bytes],
-    symbol_map: Mapping[str, str] | None = None,
-) -> RichTextAuditReport:
-    symbols = symbol_map or {}
-    parsed_entries: list[tuple[str, str, str | None]] = []
-    for raw in raw_rows:
-        key, text = entry(raw)
-        parsed_entries.append((key, text, symbols.get(key)))
-    return audit_richtext_entries(parsed_entries)

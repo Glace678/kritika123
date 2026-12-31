@@ -7,8 +7,10 @@ from collections.abc import Collection, Iterable, Mapping
 import re
 import unicodedata
 
+from collections import Counter
 from .outlines import spacing
 from .polish import entry
+from .rich_text import RichTextAuditReport, RichTextDefect, RichTextParseResult, parse_richtext
 
 BUCKETS = ("chinese", "korean", "english_ascii", "punctuation")
 
@@ -317,3 +319,53 @@ def audit_entries(
         "fullwidth_anomalies": anomalies,
         "anomaly_count": len(anomalies),
     }
+
+
+def _symbol_entries(entries):
+    if isinstance(entries, Mapping):
+        for key, text in entries.items():
+            yield key, text, None
+        return
+    for item in entries:
+        if len(item) == 2:
+            yield item[0], item[1], None
+        elif len(item) == 3:
+            yield item
+        else:
+            raise ValueError("Each entry must be (key, text) or (key, text, swf_symbol)")
+
+
+def audit_richtext_entries(
+    entries: Mapping[str, str] | Iterable[tuple[str, str] | tuple[str, str, str | None]],
+) -> RichTextAuditReport:
+    results: list[RichTextParseResult] = []
+    all_defects: list[RichTextDefect] = []
+    counts: Counter[str] = Counter()
+    valid = 0
+    for key, text, swf_symbol in _symbol_entries(entries):
+        result = parse_richtext(text, key=key, swf_symbol=swf_symbol)
+        results.append(result)
+        if result.is_valid:
+            valid += 1
+        else:
+            all_defects.extend(result.defects)
+            for defect in result.defects:
+                counts[defect.error_type] += 1
+    total = len(results)
+    return RichTextAuditReport(
+        total_entries=total,
+        valid_entries=valid,
+        invalid_entries=total - valid,
+        defect_counts=dict(counts),
+        defects=tuple(all_defects),
+        results=tuple(results),
+    )
+
+
+def audit_dictionary_rows(
+    raw_rows: Iterable[bytes],
+    symbol_map: Mapping[str, str] | None = None,
+) -> RichTextAuditReport:
+    symbols = symbol_map or {}
+    rows = (entry(raw) for raw in raw_rows)
+    return audit_richtext_entries((key, text, symbols.get(key)) for key, text in rows)

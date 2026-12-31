@@ -12,13 +12,13 @@ from pathlib import Path
 
 from .movie import Actions, Cursor, LIMIT, movie_tags
 from .outlines import read_rect_twips, spacing
+from .rich_text_markup import strip_tags, tag_spans
 from .polish import HANGUL, entry
 from .typefaces import Typeface, font
 
 DICT_LIMIT = 40 * 1024 * 1024
 SWF_MAGICS = (b"FWS", b"CWS", b"ZWS")
 TOFU_CODES = (0x25A1, 0xFFFD)
-HTML_TAG_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)([^>]*)>")
 COLOR_ATTR_RE = re.compile(r"""color\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
 VALID_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
 SELF_CLOSING_TAGS = frozenset({"br", "img", "hr"})
@@ -227,7 +227,7 @@ def _char_width_px(ch: str, font_px: float, advances: dict[int, int], em_square:
     return font_px if code > 0x7F else font_px * 0.55
 
 def _measure_box_lines(text: str, box: TextBoxSpec, advances: dict[int, int], em_square: float) -> tuple[float, int]:
-    plain = HTML_TAG_RE.sub("", text).replace("\\n", "\n")
+    plain = strip_tags(text).replace("\\n", "\n")
     max_width, wrapped_lines = 0.0, 0
     for line in plain.split("\n"):
         width = sum(_char_width_px(c, box.font_height_px, advances, em_square) for c in line)
@@ -251,7 +251,7 @@ def audit_text_overflow(boxes: list[TextBoxSpec], entries: dict[str, str], fonts
     defects = []
     for box in boxes:
         key, text = _resolve_box_text(box, entries)
-        plain = HTML_TAG_RE.sub("", text).replace("\\n", "\n")
+        plain = strip_tags(text).replace("\\n", "\n")
         advances, em_square = _advance_map(fonts, box.font_id)
         max_w, line_count = _measure_box_lines(text, box, advances, em_square)
         if not box.word_wrap and box.width_px > 0 and max_w > box.width_px:
@@ -271,8 +271,7 @@ def _check_color_attrs(key: str, attrs: str, defects: list[dict]) -> None:
 
 def _check_rich_text_entry(key: str, text: str, defects: list[dict]) -> None:
     stack: list[str] = []
-    for match in HTML_TAG_RE.finditer(text):
-        closing, tag_name, attrs = match.group(1), match.group(2).lower(), match.group(3)
+    for _, _, closing, tag_name, attrs in tag_spans(text):
         if not closing:
             _check_color_attrs(key, attrs, defects)
             if not attrs.rstrip().endswith("/") and tag_name not in SELF_CLOSING_TAGS:
