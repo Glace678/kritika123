@@ -75,6 +75,9 @@ struct EchoSpace {
     std::array<std::array<Voice, voice_slots>, 2> voices{};
 
     void trigger(const Control& input) noexcept {
+        if (input.lane < 2 || input.lane - 2 >= 2) {
+            return;
+        }
         const unsigned index = input.lane - 2;
         for (auto& voice : voices[index]) {
             if (!voice.active()) {
@@ -158,7 +161,12 @@ class Mixer {
             return;
         }
         if (item.type == Kind::strike_at && item.lane >= 2) {
-            echoes->trigger(item);
+            if (echoes && item.lane - 2 < 2) {
+                echoes->trigger(item);
+            }
+            return;
+        }
+        if (item.type == Kind::strike_at && (!seat_space || item.lane >= 2)) {
             return;
         }
         if (active >= slots) {

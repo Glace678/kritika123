@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 namespace zenith::audio {
@@ -58,16 +59,23 @@ struct PhaseTable {
 inline const PhaseTable phases;
 
 class FixedDelay {
-    unsigned floor{};
+    unsigned floor{lag_center};
     Kernel weights{};
 
 public:
+    constexpr FixedDelay() noexcept {
+        weights[lag_center] = 1.0;
+    }
+
     void prepare(double delay) noexcept {
         // 左侧最多读取 11 个更近的样本，右侧还要留出 12 个更旧的样本。
+        if (!std::isfinite(delay)) {
+            delay = double(lag_center);
+        }
         const auto safe = std::clamp(delay, double(lag_center), double(history_size - lag_points));
         floor = static_cast<unsigned>(safe);
         const auto scaled = (safe - floor) * phase_count;
-        const auto row = static_cast<unsigned>(scaled);
+        const auto row = std::min(static_cast<unsigned>(scaled), phase_count - 1U);
         const auto fraction = scaled - row;
         const auto& low = phases.rows[row];
         const auto& high = phases.rows[row + 1];
