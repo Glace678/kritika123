@@ -26,7 +26,16 @@ def encode_unorm(distance, scale):
 
 
 def decode_unorm(samples, scale):
+    if (
+        isinstance(scale, bool)
+        or not isinstance(scale, (int, float))
+        or not math.isfinite(scale)
+        or scale <= 0.0
+    ):
+        raise ValueError("Finite, positive common distance scale needed")
     values = np.asarray(samples, dtype=np.float64)
+    if not np.isfinite(values).all():
+        raise ValueError("Finite UNORM samples needed")
     return (values / UNORM_MAX - .5) * (2.0 * scale)
 
 

@@ -55,7 +55,12 @@ def triangle_directions(positions, faces):
     points = positions[faces]
     first = points[:, 1] - points[:, 0]
     second = points[:, 2] - points[:, 0]
-    area = np.cross(first, second)
+    scale = np.maximum(np.max(np.abs(first), axis=1), np.max(np.abs(second), axis=1))
+    area = np.zeros(first.shape, dtype=np.float64)
+    nonzero = (scale > 0.0) & np.isfinite(scale)
+    if np.any(nonzero):
+        divisor = scale[nonzero, None]
+        area[nonzero] = np.cross(first[nonzero] / divisor, second[nonzero] / divisor)
     good = np.linalg.norm(area, axis=1) > 0.0
     return points, area, good
 

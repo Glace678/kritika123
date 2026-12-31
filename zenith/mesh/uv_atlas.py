@@ -32,7 +32,12 @@ def scene_atlas(coords, faces, normals, size):
     vertices = np.asarray(coords, dtype=np.float64)
     normals = unit(normals)
     faces = np.asarray(faces)
-    shape_ok = type(size) is int and 16 <= size <= 512 and vertices.shape == (len(normals), 2)
+    shape_ok = (
+        type(size) is int
+        and 16 <= size <= 512
+        and normals.ndim == 2
+        and vertices.shape == (len(normals), 2)
+    )
     if not shape_ok or not np.isfinite(vertices).all():
         raise ValueError("Need real finite UV coordinates and one normal for each vertex")
     if faces.ndim != 2 or faces.shape[1] != 3 or not len(faces) or not np.issubdtype(faces.dtype, np.integer):
@@ -65,9 +70,6 @@ class NormalRaster:
             return
         lower = np.floor(np.clip(low * self.size - .5, 0, self.size - 1)).astype(int)
         upper = np.ceil(np.clip(high * self.size - .5, 0, self.size - 1)).astype(int)
-        if np.any(upper < lower):
-            self.outside += 1
-            return
         horizontal = np.arange(lower[0], upper[0] + 1)
         vertical = np.arange(lower[1], upper[1] + 1)
         xx, yy = np.meshgrid(horizontal, vertical)
