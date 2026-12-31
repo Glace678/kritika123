@@ -4,6 +4,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】不能仅按极角排序凹截面。变更谓词后重跑带孔环、多环和过顶点负对照。
 #pragma once
 #include "manifold.hpp"
+#include <algorithm>
 #include <limits>
 #include <vector>
 
@@ -44,6 +45,30 @@ inline bool crosses(Flat a, Flat b, Flat c, Flat d)
     return turn(a, b, c) * turn(a, b, d) <= 0 && turn(c, d, a) * turn(c, d, b) <= 0;
 }
 
+inline bool inSector(Flat prev, Flat vertex, Flat next, Flat target)
+{
+    const auto corner = turn(prev, vertex, next);
+    const auto leftIn = turn(prev, vertex, target);
+    const auto leftOut = turn(vertex, next, target);
+    if (corner > 0)
+    {
+        return leftIn > 0 && leftOut > 0;
+    }
+    if (corner < 0)
+    {
+        return leftIn > 0 || leftOut > 0;
+    }
+    const double dot = (prev.u - vertex.u) * (next.u - vertex.u)
+                     + (prev.v - vertex.v) * (next.v - vertex.v);
+    if (dot > 0)
+    {
+        const double along = (prev.u - vertex.u) * (target.u - vertex.u)
+                           + (prev.v - vertex.v) * (target.v - vertex.v);
+        return leftIn != 0 || along < 0;
+    }
+    return leftIn > 0 && leftOut > 0;
+}
+
 struct Contour
 {
     Loop ids;
@@ -81,7 +106,7 @@ struct Cover
             Index at = first;
             do
             {
-                if (at >= next.size() || next[at] == absent || ids.size() >= 4096)
+                if (at >= next.size() || next[at] == absent || ids.size() >= next.size())
                 {
                     return false;
                 }
@@ -181,20 +206,60 @@ struct Cover
         return true;
     }
 
+    bool rightBefore(Index a, Index b) const
+    {
+        return xy[a].u < xy[b].u || (xy[a].u == xy[b].u && xy[a].v < xy[b].v);
+    }
+
+    Loop::const_iterator rightmost(const Loop &hole) const
+    {
+        return std::max_element(hole.begin(), hole.end(), [&](Index a, Index b) {
+            return rightBefore(a, b);
+        });
+    }
+
+    std::vector<Index> orderedHoles(const Contour &domain) const
+    {
+        struct HoleRight
+        {
+            Index hole;
+            Index vertex;
+        };
+        std::vector<HoleRight> entries;
+        entries.reserve(domain.holes.size());
+        for (Index h : domain.holes)
+        {
+            entries.push_back({h, *rightmost(contours[h].ids)});
+        }
+        std::sort(entries.begin(), entries.end(), [&](HoleRight a, HoleRight b) {
+            return rightBefore(b.vertex, a.vertex);
+        });
+        std::vector<Index> result;
+        result.reserve(entries.size());
+        for (const auto &entry : entries)
+        {
+            result.push_back(entry.hole);
+        }
+        return result;
+    }
+
     bool join(Loop &merged, const Loop &hole, const Contour &domain) const
     {
-        const auto right = std::max_element(hole.begin(), hole.end(), [&](Index a, Index b) {
-            return xy[a].u < xy[b].u;
-        });
+        const auto right = rightmost(hole);
+        const auto n = static_cast<Index>(merged.size());
         Index anchor = absent;
         double best = std::numeric_limits<double>::infinity();
-        for (Index i = 0; i < merged.size(); ++i)
+        for (Index i = 0; i < n; ++i)
         {
-            const auto id = merged[i];
+            const Index prev = merged[(i + n - 1) % n];
+            const Index id = merged[i];
+            const Index next = merged[(i + 1) % n];
             const double u = xy[id].u - xy[*right].u;
             const double v = xy[id].v - xy[*right].v;
             const double distance = u * u + v * v;
-            if (distance < best && distance > 0 && visible(id, *right, merged, domain))
+            if (distance < best && distance > 0
+                && inSector(xy[prev], xy[id], xy[next], xy[*right])
+                && visible(id, *right, merged, domain))
             {
                 anchor = i;
                 best = distance;
@@ -208,6 +273,22 @@ struct Cover
         bridge.insert(bridge.end(), hole.begin(), right + 1);
         bridge.push_back(merged[anchor]);
         merged.insert(merged.begin() + anchor + 1, bridge.begin(), bridge.end());
+        return true;
+    }
+
+    bool joinHoles(Loop &ring, const Contour &domain) const
+    {
+        if (domain.holes.empty())
+        {
+            return true;
+        }
+        for (Index h : orderedHoles(domain))
+        {
+            if (!join(ring, contours[h].ids, domain))
+            {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -309,14 +390,7 @@ struct Cover
                 continue;
             }
             Loop ring = domain.ids;
-            for (Index h : domain.holes)
-            {
-                if (!join(ring, contours[h].ids, domain))
-                {
-                    return false;
-                }
-            }
-            if (!triangulate(std::move(ring)))
+            if (!joinHoles(ring, domain) || !triangulate(std::move(ring)))
             {
                 return false;
             }
