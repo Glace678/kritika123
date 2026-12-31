@@ -15,15 +15,34 @@ struct Queue {
     alignas(64) std::atomic<uint32_t> tail{};
     std::array<P18Pulse, 256> data{};
     std::atomic<uint64_t> drops{};
+    std::atomic<void*> witness{nullptr};
 };
 }  // namespace
+void* p18_queue_get_witness(void* p) {
+    if (!p) {
+        return nullptr;
+    }
+    return static_cast<Queue*>(p)->witness.load(std::memory_order_acquire);
+}
 extern "C" void* p18_pulse_create() { return new (std::nothrow) Queue(); }
 extern "C" void p18_pulse_destroy(void* p) { delete static_cast<Queue*>(p); }
+extern "C" int p18_witness_attach_queue(void* p, void* witness) {
+    if (!p) {
+        return 0;
+    }
+    static_cast<Queue*>(p)->witness.store(witness, std::memory_order_release);
+    return 1;
+}
 extern "C" int p18_pulse_push(void* p, P18Pulse x) {
     if (!p || x.action < 1 || x.action > 4 || !x.at_ns) {
       return 0;
     }
     auto& q = *static_cast<Queue*>(p);
+    if (void* w = q.witness.load(std::memory_order_acquire)) {
+        const uint32_t slot = (x.action <= 2u) ? 0u : 1u;
+        const uint8_t is_press = ((x.action & 1u) != 0u) ? 1u : 0u;
+        p18_witness_record_action(w, slot, is_press, x.at_ns);
+    }
     auto w = q.tail.load(std::memory_order_relaxed);
     if (w - q.head.load(std::memory_order_acquire) >= 256) {
         q.drops.fetch_add(1, std::memory_order_relaxed);
