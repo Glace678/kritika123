@@ -84,12 +84,21 @@ internal sealed partial class GMApp
             }
         }
         public Connection(Uri root)
-            : this(root, null)
+            : this(root, null, CircuitOpenDurationMs)
         {
         }
         public Connection(Uri root, Func<DateTime> utcNow)
+            : this(root, utcNow, CircuitOpenDurationMs)
+        {
+        }
+        internal Connection(Uri root, int openDurationMs)
+            : this(root, null, openDurationMs)
+        {
+        }
+        internal Connection(Uri root, Func<DateTime> utcNow, int openDurationMs)
         {
             Root = root;
+            circuitOpenDurationMs = openDurationMs;
             UtcNow = utcNow ?? DefaultUtcNow;
             DateTime now = CurrentUtc();
             IssuedUtc = now;
@@ -166,16 +175,11 @@ internal sealed partial class GMApp
         public HttpWebRequest Request(string suffix)
         {
             EnsureNotExpired();
-
-        public Connection(Uri root) : this(root, CircuitOpenDurationMs) { }
-        internal Connection(Uri root, int openDurationMs) { Root = root; circuitOpenDurationMs = openDurationMs; }
+            return CreateRequest(suffix, IsEventStream(suffix) ? EventStreamTimeoutMs : ViewTimeoutMs);
+        }
         static bool IsEventStream(string suffix) { return string.Equals(suffix, "events", StringComparison.Ordinal); }
         static bool IsViewPath(string path) { return path != null && path.StartsWith("view?", StringComparison.Ordinal); }
         static long NowMs() { return (long)(Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency); }
-        public HttpWebRequest Request(string suffix)
-        {
-            return CreateRequest(suffix, IsEventStream(suffix) ? EventStreamTimeoutMs : ViewTimeoutMs);
-        }
         HttpWebRequest CreateRequest(string suffix, int timeoutMs)
         {
             var request = (HttpWebRequest)WebRequest.Create(new Uri(Root, "api/" + suffix));
@@ -264,6 +268,7 @@ internal sealed partial class GMApp
         }
         void WriteFormBody(HttpWebRequest request, string form)
         {
+            if (form == null) return;
             request.Method = "POST";
             request.ContentType = "application/x-www-form-urlencoded";
             string csrf = Csrf;
@@ -271,17 +276,6 @@ internal sealed partial class GMApp
             {
                 request.Headers.Add("X-P9-CSRF", csrf);
             }
-
-            var payload = Encoding.UTF8.GetBytes(form);
-            request.ContentLength = payload.Length;
-            using (Stream uploadStream = request.GetRequestStream())
-            {
-                uploadStream.Write(payload, 0, payload.Length);
-
-            if (form == null) return;
-            request.Method = "POST";
-            request.ContentType = "application/x-www-form-urlencoded";
-            if (Csrf != null) request.Headers.Add("X-P9-CSRF", Csrf);
             var payload = Encoding.UTF8.GetBytes(form);
             request.ContentLength = payload.Length;
             using (Stream uploadStream = request.GetRequestStream())
