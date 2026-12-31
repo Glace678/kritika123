@@ -1,21 +1,23 @@
 {
   "desktop-gpu-balanced-144hz": {
     "background": 20,
-    "cacheMiB": 188,
+    "cacheMiB": 416,
     "foreground": 144,
     "renderTarget": "keep valid mode",
-    "shaders": "gpu-max"
+    "shaders": "gpu-max",
+    "warmupMiB": 128
   },
   "desktop-gpu-max-144hz": {
     "background": 20,
-    "cacheMiB": 256,
+    "cacheMiB": 512,
     "foreground": 144,
     "renderTarget": "keep valid mode",
-    "shaders": "gpu-max"
+    "shaders": "gpu-max",
+    "warmupMiB": 256
   },
   "desktop-high-144hz": {
     "background": 20,
-    "cacheMiB": 212,
+    "cacheMiB": 468,
     "faceBudget": 1.0,
     "foreground": 144,
     "largeTextureCandidates": 0,
@@ -28,7 +30,7 @@
   },
   "desktop-mid-120fps": {
     "background": 20,
-    "cacheMiB": 176,
+    "cacheMiB": 416,
     "faceBudget": 1.0,
     "foreground": 120,
     "largeTextureCandidates": 0,
@@ -41,7 +43,7 @@
   },
   "desktop-ultra-240hz": {
     "background": 20,
-    "cacheMiB": 256,
+    "cacheMiB": 512,
     "faceBudget": 1.0,
     "foreground": 240,
     "largeTextureCandidates": 0,
@@ -50,11 +52,11 @@
     "renderTarget": "keep valid mode",
     "shaderModel": "ps_3_0",
     "shaders": "gpu-max",
-    "warmupMiB": 1024
+    "warmupMiB": 512
   },
   "legacy-1gb-gtx650-hd7750-60fps": {
     "background": 15,
-    "cacheMiB": 96,
+    "cacheMiB": 208,
     "faceBudget": 0.25,
     "foreground": 60,
     "largeTextureCandidates": 569,
@@ -67,7 +69,7 @@
   },
   "legacy-2gb-gtx750ti-rx550-60fps": {
     "background": 15,
-    "cacheMiB": 128,
+    "cacheMiB": 284,
     "faceBudget": 0.5,
     "foreground": 60,
     "largeTextureCandidates": 569,
@@ -80,7 +82,7 @@
   },
   "potato-512mb-720p-30fps": {
     "background": 10,
-    "cacheMiB": 80,
+    "cacheMiB": 156,
     "faceBudget": 0.12,
     "foreground": 30,
     "largeTextureCandidates": 2000,
@@ -93,7 +95,7 @@
   },
   "ultrabook-igpu-60fps": {
     "background": 15,
-    "cacheMiB": 104,
+    "cacheMiB": 284,
     "faceBudget": 0.5,
     "foreground": 60,
     "largeTextureCandidates": 569,
@@ -106,7 +108,7 @@
   },
   "ultrabook-igpu-cool-45fps": {
     "background": 10,
-    "cacheMiB": 80,
+    "cacheMiB": 208,
     "faceBudget": 0.25,
     "foreground": 45,
     "largeTextureCandidates": 569,
@@ -119,16 +121,18 @@
   },
   "ultrabook-intel-60fps": {
     "background": 15,
-    "cacheMiB": 96,
+    "cacheMiB": 284,
     "foreground": 60,
     "renderTarget": "keep valid mode",
-    "shaders": "intel-eco"
+    "shaders": "intel-eco",
+    "warmupMiB": 64
   },
   "ultrabook-intel-cool-45fps": {
     "background": 10,
-    "cacheMiB": 64,
+    "cacheMiB": 208,
     "foreground": 45,
     "renderTarget": "1280x720 or 1366x768 if enumerated",
-    "shaders": "intel-eco"
+    "shaders": "intel-eco",
+    "warmupMiB": 48
   }
 }
