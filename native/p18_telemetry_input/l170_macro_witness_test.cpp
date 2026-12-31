@@ -11,6 +11,7 @@
 #include <cstring>
 #include <new>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include "l170_sha256.h"
@@ -121,34 +122,21 @@ bool test_rfc4231_hmac_vectors() {
 }
 
 bool check_tamper_rejected(const P18WitnessEpoch& ep, const uint8_t prev[32]) {
-    auto flip_fail = [&](P18WitnessEpoch mod) {
+    auto flip_fail = [&](auto mutate) {
+        P18WitnessEpoch mod = ep;
+        mutate(mod);
         return p18_witness_verify_epoch(&mod, prev, kTestKey) == 0;
     };
-    P18WitnessEpoch m = ep;
-    m.version ^= 1u;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.risk_flags ^= 1u;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.seq ^= 1u;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.nonce[3] ^= 0x80u;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.action_samples ^= 1u;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.dir_entropy_bits += 0.001;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.prev_digest[0] ^= 1u;
-    if (!flip_fail(m)) return false;
-    m = ep;
-    m.digest[31] ^= 1u;
-    if (!flip_fail(m)) return false;
-
+    const bool rejected =
+        flip_fail([](auto& m) { m.version ^= 1u; }) &&
+        flip_fail([](auto& m) { m.risk_flags ^= 1u; }) &&
+        flip_fail([](auto& m) { m.seq ^= 1u; }) &&
+        flip_fail([](auto& m) { m.nonce[3] ^= 0x80u; }) &&
+        flip_fail([](auto& m) { m.action_samples ^= 1u; }) &&
+        flip_fail([](auto& m) { m.dir_entropy_bits += 0.001; }) &&
+        flip_fail([](auto& m) { m.prev_digest[0] ^= 1u; }) &&
+        flip_fail([](auto& m) { m.digest[31] ^= 1u; });
+    if (!rejected) return false;
     uint8_t wrong_key[32]{};
     std::memcpy(wrong_key, kTestKey, 32);
     wrong_key[0] ^= 1u;
@@ -346,6 +334,61 @@ PerfReport test_zero_alloc_hot_path() {
     return {allocs, total_ns / static_cast<double>(kIters * 2)};
 }
 
+bool verify_epoch_chain(const std::vector<P18WitnessEpoch>& chain, uint64_t expected_samples) {
+    uint8_t prev[32]{};
+    uint64_t actions = 0, motions = 0;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        const auto& ep = chain[i];
+        const bool fin = std::isfinite(ep.min_ipi_std_us) && std::isfinite(ep.min_dwell_std_us) &&
+                         std::isfinite(ep.periodic_stability_ratio) &&
+                         std::isfinite(ep.dir_entropy_bits) && std::isfinite(ep.step_entropy_bits);
+        if (ep.seq != i + 1 || !fin || p18_witness_verify_epoch(&ep, prev, kTestKey) != 1) {
+            return false;
+        }
+        actions += ep.action_samples;
+        motions += ep.motion_samples;
+        std::memcpy(prev, ep.digest, 32);
+    }
+    return actions == expected_samples && motions == expected_samples;
+}
+
+bool test_concurrent_seal_stress() {
+    void* w = p18_witness_create(kTestNonce, kTestKey);
+    if (!w) return false;
+    constexpr size_t kSeals = 1500u;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> stop{false};
+    uint64_t produced = 0;
+    std::vector<P18WitnessEpoch> chain;
+    chain.reserve(kSeals + 1u);
+    std::thread producer([&]() {
+        ready.store(true, std::memory_order_release);
+        uint64_t ts = 1'000'000'000ull;
+        while (!stop.load(std::memory_order_relaxed) || produced < 10'000u) {
+            const uint32_t i = static_cast<uint32_t>(produced);
+            p18_witness_record_action(w, i & 7u, static_cast<uint8_t>(i & 1u), ts);
+            p18_witness_record_mouse_delta(w, static_cast<int32_t>(i % 7u) + 1,
+                                           static_cast<int32_t>(i % 5u) - 2, ts);
+            ts += 500'000ull;
+            ++produced;
+        }
+    });
+    while (!ready.load(std::memory_order_acquire)) {}
+    bool ok = true;
+    for (size_t i = 0; i < kSeals && ok; ++i) {
+        P18WitnessEpoch ep{};
+        ok = (p18_witness_seal_epoch(w, &ep) == 1);
+        if (ok) chain.push_back(ep);
+    }
+    stop.store(true, std::memory_order_release);
+    producer.join();
+    P18WitnessEpoch tail{};
+    ok = ok && (p18_witness_seal_epoch(w, &tail) == 1);
+    if (ok) chain.push_back(tail);
+    p18_witness_destroy(w);
+    return ok && chain.size() == kSeals + 1u && verify_epoch_chain(chain, produced);
+}
+
 }  // namespace
 
 int main() {
@@ -354,37 +397,27 @@ int main() {
     const bool chain_ok = test_hmac_chain_and_tamper();
     const bool mono_ok = test_monotonic_regression();
     const bool queue_ok = test_queue_integration();
+    const bool conc_ok = test_concurrent_seal_stress();
 
     std::mt19937_64 rng(0x170C0FFEE2026ull);
     constexpr double kPeriods[5] = {10.0, 16.0, 33.0, 50.0, 100.0};
-    int macro_total = 0;
-    int macro_detected = 0;
+    int macro_total = 0, macro_detected = 0;
     for (int i = 0; i < 750; ++i) {
         ++macro_total;
-        if (run_macro_key_sample(rng, kPeriods[i % 5], static_cast<uint32_t>(i % 8))) {
-            ++macro_detected;
-        }
+        if (run_macro_key_sample(rng, kPeriods[i % 5], static_cast<uint32_t>(i % 8))) ++macro_detected;
     }
     for (int i = 0; i < 250; ++i) {
         ++macro_total;
-        if (run_macro_mouse_sample(rng)) {
-            ++macro_detected;
-        }
+        if (run_macro_mouse_sample(rng)) ++macro_detected;
     }
-
-    int human_total = 0;
-    int human_fp = 0;
+    int human_total = 0, human_fp = 0;
     for (int i = 0; i < 750; ++i) {
         ++human_total;
-        if (run_human_combo_sample(rng)) {
-            ++human_fp;
-        }
+        if (run_human_combo_sample(rng)) ++human_fp;
     }
     for (int i = 0; i < 250; ++i) {
         ++human_total;
-        if (run_human_mouse_sample(rng)) {
-            ++human_fp;
-        }
+        if (run_human_mouse_sample(rng)) ++human_fp;
     }
 
     const PerfReport perf = test_zero_alloc_hot_path();
@@ -393,16 +426,21 @@ int main() {
 
     std::printf(
         "{\"sha256_vectors\":%s,\"rfc4231_hmac_vectors\":%s,\"hmac_chain_tamper\":%s,"
-        "\"monotonic_regression\":%s,\"queue_integration\":%s,"
+        "\"monotonic_regression\":%s,\"queue_integration\":%s,\"concurrent_seal_stress\":%s,"
         "\"macro_detected\":%d,\"macro_total\":%d,\"macro_detection_pct\":%.2f,"
         "\"human_false_positives\":%d,\"human_total\":%d,\"human_fp_pct\":%.2f,"
         "\"hot_path_allocs\":%llu,\"hot_path_avg_ns\":%.2f}\n",
         sha_ok ? "true" : "false", hmac_ok ? "true" : "false", chain_ok ? "true" : "false",
-        mono_ok ? "true" : "false", queue_ok ? "true" : "false", macro_detected, macro_total,
-        tp_rate, human_fp, human_total, fp_rate, static_cast<unsigned long long>(perf.allocs),
-        perf.avg_ns);
+        mono_ok ? "true" : "false", queue_ok ? "true" : "false", conc_ok ? "true" : "false",
+        macro_detected, macro_total, tp_rate, human_fp, human_total, fp_rate,
+        static_cast<unsigned long long>(perf.allocs), perf.avg_ns);
 
-    const bool pass = sha_ok && hmac_ok && chain_ok && mono_ok && queue_ok && tp_rate >= 99.0 &&
-                      human_fp == 0 && perf.allocs == 0 && perf.avg_ns < 500.0;
+#if defined(__SANITIZE_THREAD__)
+    const bool perf_ok = (perf.allocs == 0);
+#else
+    const bool perf_ok = (perf.allocs == 0 && perf.avg_ns < 500.0);
+#endif
+    const bool pass = sha_ok && hmac_ok && chain_ok && mono_ok && queue_ok && conc_ok &&
+                      tp_rate >= 99.0 && human_fp == 0 && perf_ok;
     return pass ? 0 : 1;
 }
