@@ -5,6 +5,7 @@
 """
 
 from dataclasses import dataclass
+import struct
 
 import numpy as np
 from kritika_skin_addon import parse_mesh_bytes
@@ -13,6 +14,21 @@ from .oct import unit
 
 MAX_PREVIEW_VERTICES = 65535
 MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_SKIN_MATRIX_ENTRIES = 8_000_000
+FE126_MAGIC = 0x000FE126
+FE126_NAME_OFFSET = 0x38
+
+
+def _peek_fe126_vertex_count(data):
+    if not isinstance(data, (bytes, bytearray, memoryview)) or len(data) < FE126_NAME_OFFSET + 4:
+        return None
+    if struct.unpack_from("<I", data, 0)[0] != FE126_MAGIC:
+        return None
+    (name_len,) = struct.unpack_from("<I", data, FE126_NAME_OFFSET)
+    count_offset = FE126_NAME_OFFSET + 4 + name_len
+    if name_len == 0 or name_len > 65536 or name_len % 2 != 0 or count_offset + 4 > len(data):
+        return None
+    return struct.unpack_from("<I", data, count_offset)[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,12 +48,18 @@ class Surface:
         return self.positions, self.faces, self.uv, self.weights
 
 
-def read_surface(data):
+def read_surface(data, max_vertices=MAX_PREVIEW_VERTICES):
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("Mesh exceeds offline processing limit")
+    if isinstance(max_vertices, bool) or not isinstance(max_vertices, int) or max_vertices < 3:
+        raise ValueError("Invalid max_vertices bound")
+    limit = min(max_vertices, MAX_PREVIEW_VERTICES)
+    header_vertices = _peek_fe126_vertex_count(data)
+    if header_vertices is not None and not 3 <= header_vertices <= limit:
+        raise ValueError("Missing usable normals, UV1, or 16-bit vertex bound")
     source = parse_mesh_bytes(data)
     count = source["vertex_count"]
-    if not 3 <= count <= MAX_PREVIEW_VERTICES or not source["normals"] or not source["uvs"]:
+    if not 3 <= count <= limit or not source["normals"] or not source["uvs"]:
         raise ValueError("Missing usable normals, UV1, or 16-bit vertex bound")
     slots, weights = skin_arrays(source, count)
     positions = np.asarray(source["positions"], dtype=np.float64)
@@ -57,6 +79,8 @@ def skin_arrays(source, count):
                    for joint, weight in zip(joints, values) if weight > 0})
     if not used or len(used) > 512:
         raise ValueError("Unusable bone palette")
+    if count * len(used) > MAX_SKIN_MATRIX_ENTRIES:
+        raise ValueError("Skin weight matrix exceeds memory budget")
     table = {joint: index for index, joint in enumerate(used)}
     weights = np.zeros((count, len(used)), dtype=np.float64)
     for row, (joints, values) in enumerate(zip(source["joints"], source["weights"])):
@@ -66,4 +90,5 @@ def skin_arrays(source, count):
     total = weights.sum(axis=1, keepdims=True)
     if not np.isfinite(weights).all() or np.any(total < .999) or np.any(total > 1.001):
         raise ValueError("Source skin weights are not normalized")
-    return np.asarray(used, dtype=np.int64), weights / total
+    weights /= total
+    return np.asarray(used, dtype=np.int64), weights
