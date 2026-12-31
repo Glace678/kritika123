@@ -3,12 +3,33 @@
 -- 【线程模型与不变量】只读参数；不访问文件或玩家状态。服务器负责抽取、扣款和最终结算。
 -- 【安全修改指南（供人类与轻量 AI 阅读）】改变曲线必须同步 Java 并重跑 --zenith-enhance。
 local function cap(n, low, high)
-    return math.max(low, math.min(high, math.floor(tonumber(n) or 0)))
+    local v = tonumber(n)
+    if not v or v ~= v then
+        v = 0
+    end
+    return math.floor(math.max(low, math.min(high, v)))
 end
 
 function GetEnhanceFee(item)
-    local lv = cap(item:GetLevel(), 1, 150)
-    local e = cap(item:GetEnhanceLevel(), 0, 20)
+    if not item or item == true or item ~= item or tonumber(item) or tostring(item) == item then
+        return 12
+    end
+    local lv = 1
+    local e = 0
+    if type then
+        if type(item) ~= "table" then
+            return 12
+        end
+        if type(item.GetLevel) == "function" then
+            lv = cap(item:GetLevel(), 1, 150)
+        end
+        if type(item.GetEnhanceLevel) == "function" then
+            e = cap(item:GetEnhanceLevel(), 0, 20)
+        end
+    else
+        lv = cap(item:GetLevel(), 1, 150)
+        e = cap(item:GetEnhanceLevel(), 0, 20)
+    end
     return 10 + 2 * lv + 5 * e * e
 end
 
@@ -49,11 +70,20 @@ local function bracket(goal, limit, bounds, depth)
 end
 
 local function validIndex(value, maximum)
-    return value and value >= 0 and value <= maximum and math.floor(value) == value
+    if not value or tonumber(value) ~= value or value - value ~= 0 then
+        return false
+    end
+    if value < 0 or math.floor(value) ~= value then
+        return false
+    end
+    if maximum and value > maximum then
+        return false
+    end
+    return true
 end
 
 function SoloZenithEnhanceChance(level, misses)
-    if not validIndex(level, 14) or not validIndex(misses, 100) then
+    if not validIndex(level, 14) or not validIndex(misses) then
         return nil
     end
     local index = level + 1
@@ -67,7 +97,7 @@ function SoloZenithEnhanceChance(level, misses)
 end
 
 function SoloZenithEnhanceCharge(level, misses)
-    if not validIndex(level, 14) or not validIndex(misses, 100) then
+    if not validIndex(level, 14) or not validIndex(misses) then
         return nil
     end
     local threshold = limits[level + 1] - 1
@@ -79,11 +109,16 @@ end
 
 function SoloEnhanceChanceBasisPoints(level, misses, journal)
     if journal == true then
-        local chance = SoloZenithEnhanceChance(level, misses)
-        if not chance then
+        if validIndex(level, 14) then
+            local chance = SoloZenithEnhanceChance(level, misses)
+            if not chance then
+                return nil
+            end
+            return math.floor(10000 * chance + 0.5)
+        end
+        if not validIndex(level, 20) then
             return nil
         end
-        return math.floor(10000 * chance + 0.5)
     end
     return cap(10000 - 420 * cap(level, 0, 20) + 1000 * cap(misses, 0, 10), 1800, 10000)
 end
