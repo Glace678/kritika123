@@ -16,7 +16,7 @@ float4 Caption(float2 uv : TEXCOORD0) : SV_TARGET
     float3 distances = Digits.Sample(LinearClamp, uv);
     float middle = max(min(distances.r, distances.g), min(max(distances.r, distances.g), distances.b));
     float signedDistance = (middle - .5) * 8.0;
-    float footprint = max(fwidth(signedDistance), .001);
+    float footprint = clamp(fwidth(signedDistance), .001, 2.5);
     float interior = saturate(.5 + signedDistance / footprint);
     float shape = saturate(.5 + (signedDistance + 1.4) / footprint);
     float4 fill = lerp(Top, Bottom, saturate(uv.y));

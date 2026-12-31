@@ -119,7 +119,8 @@ def controls(native):
         for digit in digits:
             glyph = output[cursor]
             require(glyph.glyph == digit and glyph.serial == item.serial, "wrong glyph")
-            require(glyph.uv[0] == digit / 11 and glyph.uv[2] == (digit + 1) / 11, "bad atlas coords")
+            require(glyph.uv[0] == (digit * 32 + .5) / WIDTH
+                    and glyph.uv[2] == ((digit + 1) * 32 - .5) / WIDTH, "bad atlas coords")
             cursor += 1
     require(count == cursor, "batch overflow")
     return dict(negative_controls=4, glyphs=count, min_value=0, max_value=2**64 - 1)
@@ -155,8 +156,8 @@ def geometry_reference(atlas):
     # 以切平面不等式重算每个数字的中心覆盖，不读 C++ 轮廓点或掩码。
     digits = ("012345", "12", "01346", "01236", "1256", "02356", "023456", "012", "0123456", "012356", "789")
     endpoints = (
-        (5, 5, 27, 5), (27, 6, 27, 23), (27, 25, 27, 42), (5, 43, 27, 43),
-        (5, 25, 5, 42), (5, 6, 5, 23), (5, 24, 27, 24),
+        (6, 5, 26, 5), (26, 6, 26, 23), (26, 25, 26, 42), (6, 43, 26, 43),
+        (6, 25, 6, 42), (6, 6, 6, 23), (6, 24, 26, 24),
         (23, 4, 8, 24), (7, 24, 25, 24), (24, 24, 9, 44),
     )
     y, x = np.mgrid[0:48, 0:32] + .5
@@ -184,7 +185,7 @@ def expected(atlas):
     distance = (middle / 255. - .5) * 8.
     dx = np.abs(distance[:, 1::2] - distance[:, ::2])
     dy = np.abs(distance[1::2, :] - distance[::2, :])
-    footprint = np.maximum(np.repeat(dx, 2, axis=1) + np.repeat(dy, 2, axis=0), .001)
+    footprint = np.clip(np.repeat(dx, 2, axis=1) + np.repeat(dy, 2, axis=0), .001, 2.5)
     body = np.clip(.5 + distance / footprint, 0., 1.)
     shape = np.clip(.5 + (distance + 1.4) / footprint, 0., 1.)
     weight = ((np.arange(HEIGHT) + .5) / HEIGHT)[:, None]
