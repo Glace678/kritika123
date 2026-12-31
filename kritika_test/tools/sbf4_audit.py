@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, mus
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
 from sbf4_manifest import publish_new_json
 from sbf4_schema import plain_document
-from sbf4_work_queue import ordered_records
+from sbf4_work_queue import apply_chunk
 from sbf4_numeric_source import SourceReview
 
 
@@ -64,18 +64,36 @@ def inspect_one(request):
     return record
 
 
+def audit_rows(files, workers):
+    """Refill either free process immediately; keep final rows in original source order."""
+    rows = [None] * len(files)
+    next_index = 0
+    pending = {}
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        while pending or next_index < len(files):
+            while next_index < len(files) and len(pending) < workers * 2:
+                batch = files[next_index:next_index + 2]
+                future = pool.submit(apply_chunk, inspect_one, batch)
+                pending[future] = next_index
+                next_index += len(batch)
+            ready, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in ready:
+                start = pending.pop(future)
+                records = future.result()
+                rows[start:start + len(records)] = records
+    return rows
+
+
 def audit(root, workers):
     root = root.resolve(strict=True)
     files = [(root, path.relative_to(root)) for path in xml_paths(root)]
+    rows = audit_rows(files, workers)
     groups = defaultdict(Counter)
     totals = Counter()
-    rows = []
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        for _, record in ordered_records(pool, inspect_one, files, workers):
-            rows.append(record)
-            directory = Path(record["path"]).parent.as_posix()
-            groups[directory][record["status"]] += 1
-            totals[record["status"]] += 1
+    for record in rows:
+        directory = Path(record["path"]).parent.as_posix()
+        groups[directory][record["status"]] += 1
+        totals[record["status"]] += 1
     return {"input_count": len(files), "totals": totals, "directories": groups, "entries": rows}
 
 

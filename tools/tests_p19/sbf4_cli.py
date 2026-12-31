@@ -176,6 +176,11 @@ def bounded_work_queue(root):
         report = audit(source, 2)
     assert pending == 0 and peak <= 4, f"unconsumed audit chunks: {peak}"
     assert report["input_count"] == 17 and report["totals"] == {"verified": 17}
+    assert [entry["path"] for entry in report["entries"]] == [f"owned{i:02}.xml" for i in range(17)]
+    empty = root / "empty-audit"
+    empty.mkdir()
+    empty_report = audit(empty, 2)
+    assert empty_report["input_count"] == 0 and empty_report["entries"] == []
     for entry in report["entries"]:
         assert sha256((output / entry["path"]).read_bytes()).hexdigest() == entry["binary_sha256"]
     print(f"actual bounded pool: 17 files, compile peak={compile_peak}, audit peak={peak}")
