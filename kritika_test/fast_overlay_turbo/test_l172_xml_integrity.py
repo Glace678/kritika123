@@ -50,12 +50,43 @@ class TestL172XmlIntegrityGate(unittest.TestCase):
                 build_lists(root)
             self.assertEqual(manifest.read_bytes(), original)
             self.assertFalse((root / "ActionCommandList_Turbo.xml").exists())
-            config.write_text('<allm><ActionCommandListFilePath value="old"/>'
-                              '<OverrideCommandListFilePath value="old"/></allm>', encoding="utf-8")
+            config.write_bytes((
+                '<?xml version="1.0" encoding="UTF-16"?><allm><!--<ActionCommandListFilePath value="example"/>-->'
+                '<note><![CDATA[<OverrideCommandListFilePath value="example"/>]]></note>'
+                '<ActionCommandListFilePath value="old"/><OverrideCommandListFilePath value="old"/></allm>'
+            ).encode("utf-16"))
             stats = build_lists(root)
             self.assertEqual((stats["action_list_orig"], stats["action_command_files"], stats["override_command_files"]), (2, 0, 1))
+            routes = ET.parse(config)
+            self.assertEqual(routes.find("ActionCommandListFilePath").get("value"), "/Database/ActionCommandList_Turbo.xml")
+            self.assertEqual(routes.find("note").text, '<OverrideCommandListFilePath value="example"/>')
             items = ET.parse(root / "OverrideCommandList_Turbo.xml").findall("./ActionList/item")
             self.assertEqual([item.attrib["value"] for item in items], ["real.xml"])
+
+    def test_gpu_table_inserts_real_vendor_keys_without_overwriting_existing_scores(self) -> None:
+        tools = TURBO_DIR.parent / "tools"
+        with patch.object(sys, "path", [str(tools), *sys.path]):
+            build_table = runpy.run_path(str(tools / "build-turbo-overlay.py"))["build_gpu_table"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "PerformanceStateReferenceTable.xml"
+            out = root / "output.xml"
+            source.write_bytes((
+                '<allm><PerformanceStateReferenceTable><AMD><!--"amd radeon(tm) graphics"--></AMD>'
+                '<Etc><item><key value="GAMEVIEWER VIRTUAL DISPLAY ADAPTER"/>'
+                '<value value="4030"/></item></Etc></PerformanceStateReferenceTable></allm>'
+            ).encode("utf-16"))
+            with patch.dict(build_table.__globals__, {"FAST_OV_P4": root}):
+                build_table(out)
+                table = ET.parse(out)
+                self.assertEqual(table.find(".//AMD/item/key").get("value"), "amd radeon(tm) graphics")
+                self.assertEqual(table.find(".//AMD/item/value").get("value"), "5501")
+                self.assertEqual([v.get("value") for v in table.findall(".//Etc/item/value")], ["4030"])
+                before = out.read_bytes()
+                source.write_text("<allm><PerformanceStateReferenceTable/></allm>", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "AMD"):
+                    build_table(out)
+                self.assertEqual(out.read_bytes(), before)
 
     def test_real_directory_baseline_lock_passes_with_exact_10_anomalies(self) -> None:
         findings = gate.audit_directory(TURBO_DIR)

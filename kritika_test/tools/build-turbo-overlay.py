@@ -27,7 +27,6 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
-import re
 import shutil
 import sys
 import time
@@ -47,35 +46,27 @@ FAST_OV_P4 = GAME_ROOT / "kritika_test" / "fast_overlay_p4"
 OUT_ROOT = GAME_ROOT / "kritika_test" / "fast_overlay_turbo"
 
 def build_gpu_table(dst_path: Path) -> tuple[int, int]:
-    src = FAST_OV_P4 / "PerformanceStateReferenceTable.xml"
-    raw = src.read_bytes()
-    txt = decode_xml_bytes(raw)
+    raw = (FAST_OV_P4 / "PerformanceStateReferenceTable.xml").read_bytes()
+    root = ET.fromstring(raw)
+    for vendor, name in (("AMD", "amd radeon(tm) graphics"), ("Etc", "gameviewer virtual display adapter")):
+        groups = root.findall(f"./PerformanceStateReferenceTable/{vendor}")
+        if len(groups) != 1:
+            raise ValueError(f"GPU table must contain exactly one {vendor} group")
+        group = groups[0]
+        if any(key.get("value", "").casefold() == name for key in group.iterfind("item/key")):
+            continue
+        item = ET.SubElement(group, "item", type="pair")
+        ET.SubElement(item, "key", type="string", value=name)
+        ET.SubElement(item, "value", type="int32", value="5501")
 
-    # Ensure local GPUs are present so PerformanceStateReference hits in <1ms without 5.9s benchmark
-    low = txt.lower()
-    for gpu_name, closing_tag in (
-        ("amd radeon(tm) graphics", "</AMD>"),
-        ("gameviewer virtual display adapter", "</Etc>"),
-    ):
-        if f'"{gpu_name}"' not in low:
-            entry = (
-                '            <item type="pair">\n'
-                f'                <key type="string" value="{gpu_name}" />\n'
-                '                <value type="int32" value="5501" />\n'
-                "            </item>\n"
-                f"        {closing_tag}"
-            )
-            txt = txt.replace(f"        {closing_tag}", entry, 1)
-
-    orig_sig = semantic_signature(txt, normalize_types=True)
-    assert orig_sig is not None, "PerformanceStateReferenceTable.xml became invalid!"
-    txt_clean = strip_leading_prolog(txt)
-    minified = minify_xml_lossless(txt_clean)
-    assert semantic_signature(minified, normalize_types=True) == orig_sig, "GPU table minification mismatch!"
-    out_bytes = minified.encode("utf-8")
+    text = ET.tostring(root, encoding="unicode")
+    compact = minify_xml_lossless(text)
+    if semantic_signature(compact, normalize_types=True) != semantic_signature(text, normalize_types=True):
+        raise ValueError("GPU table changed during minification")
+    output = compact.encode("utf-8")
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    dst_path.write_bytes(out_bytes)
-    return (len(raw), len(out_bytes))
+    dst_path.write_bytes(output)
+    return len(raw), len(output)
 
 
 def _command_sections(path: Path) -> set[str]:
@@ -122,23 +113,18 @@ def _action_list_xml(items: list[str]) -> bytes:
 
 
 def _route_command_lists(text: str) -> str:
-    expected = ET.fromstring(text)
+    # Work on the authored nodes, never on examples in comments, CDATA or other attributes.
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+    root = ET.fromstring(text, parser=parser)
     for tag, filename in (
         ("ActionCommandListFilePath", "ActionCommandList_Turbo.xml"),
         ("OverrideCommandListFilePath", "OverrideCommandList_Turbo.xml"),
     ):
-        nodes = list(expected.iter(tag))
+        nodes = list(root.iter(tag))
         if len(nodes) != 1 or "value" not in nodes[0].attrib:
             raise ValueError(f"DBList.xml must declare exactly one {tag} value")
-        route = f"/Database/{filename}"
-        if nodes[0].get("value") == route:
-            continue
-        nodes[0].set("value", route)
-        pattern = rf"""(<{tag}\b[^>]*?\svalue\s*=\s*)(["'])(.*?)\2"""
-        text = re.sub(pattern, lambda m: m[1] + m[2] + route + m[2], text, count=1, flags=re.S)
-    if semantic_signature(text) != semantic_signature(ET.tostring(expected, encoding="unicode")):
-        raise ValueError("DBList.xml command routing did not change exactly the two declared fields")
-    return text
+        nodes[0].set("value", f"/Database/{filename}")
+    return ET.tostring(root, encoding="unicode")
 
 
 def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
