@@ -8,8 +8,8 @@ import unicodedata
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from .l155_encoding_audit_pr65 import audit_catalog_edit, extract_placeholder_signature
-from .l155_encoding_audit_pr62 import check_text_cleanliness
+from .placeholders import extract_placeholder_signature
+from .text_encoding import check_text_cleanliness
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 VALID_KINDS = frozenset({"translation", "escape", "bullet"})
 _HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
@@ -171,6 +171,18 @@ def inspect_edit(key, edit):
         issues.append(("invalid_edit_text", str(problem)))
     issues.extend(("invalid_placeholder", issue) for issue in signature.errors)
     return issues, signature
+
+
+def audit_catalog_edit(key: str, edit) -> dict:
+    findings, sig = inspect_edit(key, edit)
+    issues = [description for _, description in findings]
+    return {
+        "key": key,
+        "kind": getattr(edit, "kind", ""),
+        "status": "CRITICAL" if issues else "OK",
+        "issues": issues,
+        "signature": sig.to_dict(),
+    }
 
 
 def validate_edits(edits: Mapping[str, Edit] = EDITS, source_sha256=None) -> Mapping[str, Edit]:

@@ -8,13 +8,10 @@ import json
 import unittest
 
 from kritika_client_toolkit.localization_polisher import catalog, direct
-from kritika_client_toolkit.localization_polisher.l155_encoding_audit_pr65 import (
-    assert_placeholder_parity,
-    audit_catalog_edit,
-    audit_fontconfig_line,
-    audit_static_corpus,
-    audit_trilingual_placeholders,
-    extract_placeholder_signature,
+from kritika_client_toolkit.localization_polisher.catalog import audit_catalog_edit
+from kritika_client_toolkit.localization_polisher.placeholders import assert_placeholder_parity, extract_placeholder_signature
+from kritika_client_toolkit.localization_polisher.l155_encoding_audit import (
+    audit_fontconfig_line, audit_static_corpus, audit_trilingual_placeholders,
 )
 
 

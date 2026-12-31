@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from kritika_client_toolkit.localization_polisher import catalog, direct
-from kritika_client_toolkit.localization_polisher.l155_encoding_audit_pr62 import (
+from kritika_client_toolkit.localization_polisher.text_encoding import (
     audit_raw_bytes,
     check_text_cleanliness,
 )

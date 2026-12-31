@@ -1,14 +1,11 @@
-# 【模块职责】单遍词法解析 printf、C# 复合格式与命名变量占位符签名，提供一致性校验与三语/静态审计。
-# 【上游入口与下游输出】供 direct.pair、catalog.validate_edits 及离线审计调用，输出结构化签名或 JSON 差异报告。
+# 【模块职责】单遍词法解析 printf、C# 复合格式与命名变量占位符签名，比较已解析签名与调用顺序。
+# 【上游入口与下游输出】供 direct.pair、catalog.validate_edits 及离线审计调用，输出结构化签名或参数差异。
 # 【线程模型与不变量】纯函数无共享可变状态；不修改原版资源或写锁外模块；日常数值百分号零误报。
 # 【安全修改指南（供人类与轻量 AI 阅读）】变更词法或类型映射后必跑 localization_polisher 既有 51 项及 test_l155_* 全量单测。
-# 后续解锁 polish.py 时，可在 polish.signature/replace 中直接一行复用 extract_placeholder_signature/assert_placeholder_parity。
 
 from collections import Counter
 from dataclasses import asdict, dataclass, field
-import json
 import re
-import sys
 
 NAMED_RE = re.compile(r"%[A-Za-z][A-Za-z0-9_]*%")
 PRINTF_RE = re.compile(
@@ -22,8 +19,6 @@ PRINTF_RE = re.compile(
 CSHARP_RE = re.compile(r"\{(?P<index>\d+)(?:,(?P<align>-?\d+))?(?::(?P<fmt>[^}{}]+))?\}")
 PERCENT_FOLLOW_NON_SPEC = re.compile(r"^(?:$|\s|[^A-Za-z0-9_.*+\-#$%])")
 PRECEDING_DIGIT = re.compile(r"[0-9][ \t]*$")
-HANGUL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
-MARKUP_AND_ESCAPE_RE = re.compile(r"<[^>]+>|\\[ntr\\\"']|\"")
 
 PRINTF_TYPE_MAP = {
     "d": "int", "i": "int",
@@ -275,14 +270,8 @@ def _compare_named_and_escapes(
     return issues
 
 
-def collect_placeholder_parity_issues(
-    source_text: str,
-    target_text: str,
-    *,
-    allow_positional_reorder: bool = True,
-) -> tuple[list[str], PlaceholderSignature, PlaceholderSignature]:
-    src = extract_placeholder_signature(source_text)
-    tgt = extract_placeholder_signature(target_text)
+def compare_signatures(src: PlaceholderSignature, tgt: PlaceholderSignature,
+                       allow_positional_reorder: bool = True) -> list[str]:
     issues: list[str] = []
     for err in src.errors:
         issues.append(f"Source placeholder syntax error: {err}")
@@ -291,7 +280,18 @@ def collect_placeholder_parity_issues(
     issues.extend(_compare_printf(src, tgt, allow_positional_reorder))
     issues.extend(_compare_csharp(src, tgt, allow_positional_reorder))
     issues.extend(_compare_named_and_escapes(src, tgt, allow_positional_reorder))
-    return issues, src, tgt
+    return issues
+
+
+def collect_placeholder_parity_issues(
+    source_text: str,
+    target_text: str,
+    *,
+    allow_positional_reorder: bool = True,
+) -> tuple[list[str], PlaceholderSignature, PlaceholderSignature]:
+    src = extract_placeholder_signature(source_text)
+    tgt = extract_placeholder_signature(target_text)
+    return compare_signatures(src, tgt, allow_positional_reorder), src, tgt
 
 
 def assert_placeholder_parity(
@@ -305,117 +305,3 @@ def assert_placeholder_parity(
     )
     if issues:
         raise ValueError("Placeholder signature mismatch: " + "; ".join(issues))
-
-
-def audit_trilingual_placeholders(
-    ko_text: str,
-    en_text: str,
-    zh_text: str,
-    *,
-    entry_id: str = "",
-    allow_positional_reorder: bool = True,
-) -> dict:
-    ko_zh_issues, ko_sig, zh_sig = collect_placeholder_parity_issues(
-        ko_text, zh_text, allow_positional_reorder=allow_positional_reorder
-    )
-    en_zh_issues, en_sig, _ = collect_placeholder_parity_issues(
-        en_text, zh_text, allow_positional_reorder=allow_positional_reorder
-    )
-    ko_en_issues, _, _ = collect_placeholder_parity_issues(
-        ko_text, en_text, allow_positional_reorder=allow_positional_reorder
-    )
-    all_issues = [f"[ko->zh] {msg}" for msg in ko_zh_issues]
-    all_issues.extend(f"[en->zh] {msg}" for msg in en_zh_issues)
-    all_issues.extend(f"[ko->en] {msg}" for msg in ko_en_issues)
-    return {
-        "entry_id": entry_id,
-        "status": "CRITICAL" if all_issues else "OK",
-        "issues": all_issues,
-        "ko_vs_zh": ko_zh_issues,
-        "en_vs_zh": en_zh_issues,
-        "ko_vs_en": ko_en_issues,
-        "signatures": {
-            "ko": ko_sig.to_dict(),
-            "en": en_sig.to_dict(),
-            "zh": zh_sig.to_dict(),
-        },
-    }
-
-
-def audit_fontconfig_line(
-    source_text: str,
-    target_text: str,
-    *,
-    key: str = "",
-    kind: str = "translation",
-    allow_positional_reorder: bool = True,
-) -> dict:
-    control = source_text
-    issues: list[str] = []
-    if kind == "escape":
-        if source_text.count(r"\\n") != 1:
-            issues.append("Expected exactly one redundant escape in source")
-        control = source_text.replace(r"\\n", r"\n")
-    if HANGUL_RE.search(target_text):
-        issues.append("Target contains residual Hangul characters")
-    if "\r" in target_text or "\n" in target_text:
-        issues.append("Target contains raw CR/LF line breaks")
-    if MARKUP_AND_ESCAPE_RE.findall(control) != MARKUP_AND_ESCAPE_RE.findall(target_text):
-        issues.append("Markup or escape sequence mismatch")
-    parity_issues, src_sig, tgt_sig = collect_placeholder_parity_issues(
-        control, target_text, allow_positional_reorder=allow_positional_reorder
-    )
-    issues.extend(parity_issues)
-    return {
-        "key": key,
-        "kind": kind,
-        "status": "CRITICAL" if issues else "OK",
-        "issues": issues,
-        "source_signature": src_sig.to_dict(),
-        "target_signature": tgt_sig.to_dict(),
-    }
-
-
-def audit_catalog_edit(key: str, edit) -> dict:
-    from .catalog import inspect_edit
-
-    findings, sig = inspect_edit(key, edit)
-    issues = [description for _, description in findings]
-    return {
-        "key": key,
-        "kind": getattr(edit, "kind", ""),
-        "status": "CRITICAL" if issues else "OK",
-        "issues": issues,
-        "signature": sig.to_dict(),
-    }
-
-
-def audit_static_corpus() -> dict:
-    from . import catalog, direct
-
-    catalog_reports = [audit_catalog_edit(key, edit) for key, edit in sorted(catalog.EDITS.items())]
-    direct_failures = []
-    entries = direct.dictionary()
-    for digest, text in sorted(entries.items()):
-        sig = extract_placeholder_signature(text)
-        if sig.errors:
-            direct_failures.append({"digest": digest, "text": text, "errors": sig.errors})
-    catalog_failures = [report for report in catalog_reports if report["status"] != "OK"]
-    status = "CRITICAL" if (catalog_failures or direct_failures) else "OK"
-    return {
-        "status": status,
-        "catalog_checked": len(catalog_reports),
-        "catalog_failures": catalog_failures,
-        "direct_checked": len(entries),
-        "direct_failures": direct_failures,
-    }
-
-
-def main() -> int:
-    report = audit_static_corpus()
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report["status"] == "OK" else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

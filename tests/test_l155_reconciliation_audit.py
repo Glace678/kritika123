@@ -28,7 +28,7 @@ def _pair_single(key, value):
 class CatalogPreflightParityTests(unittest.TestCase):
     def test_three_published_entry_points_classify_the_same_edit(self):
         from kritika_client_toolkit.localization_polisher import catalog
-        from kritika_client_toolkit.localization_polisher.l155_encoding_audit_pr65 import audit_catalog_edit
+        from kritika_client_toolkit.localization_polisher.catalog import audit_catalog_edit
 
         good = Edit("a" * 64, 0, 3, "剩余 %count% 个", "translation")
         dirty = {

@@ -4,6 +4,7 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】调整规则后须运行 localization_polisher 全量单测与 test_l155_*.py。
 
 import codecs
+import unicodedata
 import re
 
 UTF8_BOM = b"\xef\xbb\xbf"
@@ -248,3 +249,33 @@ def audit_raw_bytes(raw_bytes, expected_encoding="utf-8", *, allow_leading_utf8_
         "reversible": reversible and not bom_mismatch,
         "issues": issues,
     }
+
+
+def is_punctuation_only(value):
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if not stripped:
+        return False
+    return all(unicodedata.category(ch)[0] in ("P", "S") for ch in stripped if not ch.isspace())
+
+
+def find_encoding_violations(value, *, forbid_quote=False):
+    if not isinstance(value, str):
+        return ["non_string_value"]
+    reasons = []
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        reasons.append("invalid_utf8_surrogate")
+    if "\ufffd" in value:
+        reasons.append("replacement_char")
+    if "\u25a1" in value:
+        reasons.append("tofu_box")
+    if "\ufeff" in value:
+        reasons.append("embedded_bom")
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value):
+        reasons.append("control_character")
+    if forbid_quote and '"' in value:
+        reasons.append("unescaped_quote")
+    return reasons

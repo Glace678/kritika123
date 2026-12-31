@@ -8,7 +8,7 @@ from hashlib import sha256
 import re
 
 from .catalog import EDITS, SOURCE_SHA256
-from .l155_encoding_audit_pr65 import assert_placeholder_parity
+from .placeholders import assert_placeholder_parity
 
 HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 PROTECTED = re.compile(r"%[a-zA-Z][a-zA-Z0-9_]*%|%|<[^>]+>|\{|\}|\\[ntr\\\"']|\"")

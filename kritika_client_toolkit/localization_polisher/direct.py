@@ -7,13 +7,12 @@ from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 import re
-import unicodedata
 from xml.parsers import expat
 
 from . import words_descriptions, words_fixtures, words_world
 from .catalog import is_sha256_hex, validate_clean_text
-from .l155_encoding_audit_pr62 import audit_raw_bytes, check_text_cleanliness
-from .l155_encoding_audit_pr65 import assert_placeholder_parity
+from .text_encoding import audit_raw_bytes, check_text_cleanliness, is_punctuation_only
+from .placeholders import assert_placeholder_parity
 from .polish import HANGUL
 
 
@@ -120,13 +119,6 @@ PERCENTAGE = re.compile(r"(?<![0-9.])([+\-−]?[0-9]+(?:\.[0-9]+)?)\s*[%％]")
 QUESTION_RUN = re.compile(r"\?{3}")
 
 
-def _is_punctuation_only(value):
-    stripped = value.strip()
-    if not stripped:
-        return False
-    return all(unicodedata.category(ch)[0] in ("P", "S") for ch in stripped if not ch.isspace())
-
-
 def percentages(value):
     # Keep decimal precision and a negative sign; accept typographic equivalents across locales.
     return [token.replace("−", "-").removeprefix("+") for token in PERCENTAGE.findall(value)]
@@ -142,7 +134,7 @@ def pair(key, values):
         raise ValueError("Blank or empty direct translation")
     if QUESTION_RUN.search(text):
         raise ValueError("Untranslated placeholder in direct translation")
-    if not _is_punctuation_only(key) and _is_punctuation_only(text):
+    if not is_punctuation_only(key) and is_punctuation_only(text):
         raise ValueError("Punctuation-only degenerate direct translation")
     if HANGUL.search(text) or any(symbol in key + text for symbol in ('"', "\r", "\n", "\t", "\0")):
         raise ValueError("Unsupported direct translation")

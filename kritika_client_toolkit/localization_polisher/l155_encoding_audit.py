@@ -4,7 +4,7 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】修改规则后须运行 test_*.py 与 tests/test_l155_*.py，保持 688 词表零误报。
 
 import re
-import unicodedata
+import json
 
 from . import (
     catalog,
@@ -14,8 +14,12 @@ from . import (
     words_fixture_teams,
     words_world,
 )
-from .l155_encoding_audit_pr65 import collect_placeholder_parity_issues
+from .placeholders import collect_placeholder_parity_issues, compare_signatures, extract_placeholder_signature
+from .text_encoding import find_encoding_violations, is_punctuation_only
 from .polish import HANGUL
+
+HANGUL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
+MARKUP_AND_ESCAPE_RE = re.compile(r"<[^>]+>|\\[ntr\\\"']|\"")
 
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 QUESTION_RUN = re.compile(r"\?{3}")
@@ -41,40 +45,10 @@ def _is_blank(value):
     return not isinstance(value, str) or not value.strip()
 
 
-def _is_punctuation_only(value):
-    if not isinstance(value, str):
-        return False
-    stripped = value.strip()
-    if not stripped:
-        return False
-    return all(unicodedata.category(ch)[0] in ("P", "S") for ch in stripped if not ch.isspace())
-
-
 def placeholder_signature(text):
     if not isinstance(text, str):
         return []
     return sorted(PLACEHOLDER_TOKEN.findall(text))
-
-
-def find_encoding_violations(value, *, forbid_quote=False):
-    if not isinstance(value, str):
-        return ["non_string_value"]
-    reasons = []
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        reasons.append("invalid_utf8_surrogate")
-    if "\ufffd" in value:
-        reasons.append("replacement_char")
-    if "\u25a1" in value:
-        reasons.append("tofu_box")
-    if "\ufeff" in value:
-        reasons.append("embedded_bom")
-    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value):
-        reasons.append("control_character")
-    if forbid_quote and '"' in value:
-        reasons.append("unescaped_quote")
-    return reasons
 
 
 def _has_untranslated_placeholder(value):
@@ -120,7 +94,7 @@ def _scan_word_module(module_name, words, seen_by_key, findings):
             findings["encoding_violations"].append({"module": module_name, "key": key, "reasons": enc_issues})
         if _has_untranslated_placeholder(value):
             findings["untranslated_placeholders"].append({"module": module_name, "key": key})
-        elif _is_punctuation_only(value):
+        elif is_punctuation_only(value):
             findings["punctuation_only_values"].append({"module": module_name, "key": key})
 
 
@@ -332,3 +306,100 @@ def reconcile_trilingual(ko_map, en_map, zh_map):
     }
     issue_count, summary = _build_trilingual_summary(ko_map, en_map, zh_map, reference_keys, parts)
     return {"summary": summary, "issue_count": issue_count, **parts}
+
+
+def audit_trilingual_placeholders(
+    ko_text: str,
+    en_text: str,
+    zh_text: str,
+    *,
+    entry_id: str = "",
+    allow_positional_reorder: bool = True,
+) -> dict:
+    ko_sig = extract_placeholder_signature(ko_text)
+    en_sig = extract_placeholder_signature(en_text)
+    zh_sig = extract_placeholder_signature(zh_text)
+    ko_zh_issues = compare_signatures(ko_sig, zh_sig, allow_positional_reorder)
+    en_zh_issues = compare_signatures(en_sig, zh_sig, allow_positional_reorder)
+    ko_en_issues = compare_signatures(ko_sig, en_sig, allow_positional_reorder)
+    all_issues = [f"[ko->zh] {msg}" for msg in ko_zh_issues]
+    all_issues.extend(f"[en->zh] {msg}" for msg in en_zh_issues)
+    all_issues.extend(f"[ko->en] {msg}" for msg in ko_en_issues)
+    return {
+        "entry_id": entry_id,
+        "status": "CRITICAL" if all_issues else "OK",
+        "issues": all_issues,
+        "ko_vs_zh": ko_zh_issues,
+        "en_vs_zh": en_zh_issues,
+        "ko_vs_en": ko_en_issues,
+        "signatures": {
+            "ko": ko_sig.to_dict(),
+            "en": en_sig.to_dict(),
+            "zh": zh_sig.to_dict(),
+        },
+    }
+
+
+def audit_fontconfig_line(
+    source_text: str,
+    target_text: str,
+    *,
+    key: str = "",
+    kind: str = "translation",
+    allow_positional_reorder: bool = True,
+) -> dict:
+    control = source_text
+    issues: list[str] = []
+    if kind == "escape":
+        if source_text.count(r"\\n") != 1:
+            issues.append("Expected exactly one redundant escape in source")
+        control = source_text.replace(r"\\n", r"\n")
+    if HANGUL_RE.search(target_text):
+        issues.append("Target contains residual Hangul characters")
+    if "\r" in target_text or "\n" in target_text:
+        issues.append("Target contains raw CR/LF line breaks")
+    if MARKUP_AND_ESCAPE_RE.findall(control) != MARKUP_AND_ESCAPE_RE.findall(target_text):
+        issues.append("Markup or escape sequence mismatch")
+    parity_issues, src_sig, tgt_sig = collect_placeholder_parity_issues(
+        control, target_text, allow_positional_reorder=allow_positional_reorder
+    )
+    issues.extend(parity_issues)
+    return {
+        "key": key,
+        "kind": kind,
+        "status": "CRITICAL" if issues else "OK",
+        "issues": issues,
+        "source_signature": src_sig.to_dict(),
+        "target_signature": tgt_sig.to_dict(),
+    }
+
+
+def audit_static_corpus() -> dict:
+    from . import direct
+
+    catalog_reports = [catalog.audit_catalog_edit(key, edit) for key, edit in sorted(catalog.EDITS.items())]
+    direct_failures = []
+    entries = direct.dictionary()
+    for digest, text in sorted(entries.items()):
+        sig = extract_placeholder_signature(text)
+        if sig.errors:
+            direct_failures.append({"digest": digest, "text": text, "errors": sig.errors})
+    catalog_failures = [report for report in catalog_reports if report["status"] != "OK"]
+    status = "CRITICAL" if (catalog_failures or direct_failures) else "OK"
+    return {
+        "status": status,
+        "catalog_checked": len(catalog_reports),
+        "catalog_failures": catalog_failures,
+        "direct_checked": len(entries),
+        "direct_failures": direct_failures,
+    }
+
+
+def main() -> int:
+    report = audit_static_corpus()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["status"] == "OK" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
