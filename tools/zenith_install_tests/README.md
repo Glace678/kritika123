@@ -45,3 +45,22 @@ python3 -B tools/zenith_install_tests/test_zenith_rehearsal.py \
 
 此处为单发行目录、无并发外部写入的模拟，不注册启动项、不激活正式游戏。
 真实原版 22 项、资源树与存档零漂移另按服务端 `server-source/docs/ZENITH_REHEARSAL.md` 复核。
+
+## L154 `overlay.sha256` 全链路校验与故障注入套件
+
+在严守并发写入锁的前提下，本目录新增以下加固与验收能力：
+
+- `L154_verify_overlay_sha256.ps1`（兼容 Windows PowerShell 5.1 与 PowerShell 7）：逐行校验 `overlay.sha256` 的路径规范（禁止 `..` 穿越与重解析点）、重复条目及逐文件 SHA-256，支持 `-CheckExtraFiles` 检测未登记文件，并输出机器可读 JSON 摘要。
+- `ONE_CLICK_INSTALL_WIN11.ps1` / `ONE_CLICK_ROLLBACK_WIN11.ps1`：已启用 `Set-StrictMode -Version Latest`，支持可选 `-OverlaySha256Path`（及 `-OverlayRootDir`、`-CheckExtraOverlayFiles`）在演练前执行全量清单校验，并支持可选 `-Idempotent` 幂等模式（默认保持 `test_zenith_rehearsal.py` 负对照契约）。
+- `zenith-rehearsal.ps1`：新增隔离目录内只读属性预检清理（`Clear-ReadOnlyTree`）、`-Idempotent` 幂等判断及移动后校验失败自动移回原位（支持 `-SimulatePostMoveFailure` 故障注入演练）。
+- `L154_test_win11_deploy_suite.py`：在临时隔离沙盒中执行 124/124 全量校验、1 字节篡改拦截、缺失/额外/穿越路径拦截、含空格路径、只读文件锁、重复安装/回滚幂等与移动后校验失败自动回退测试，并断言逐文件 SHA-256 差集为 0。
+
+```sh
+pwsh -NoProfile -NonInteractive -File tools/zenith_install_tests/L154_verify_overlay_sha256.ps1
+python3 -B tools/zenith_install_tests/L154_test_win11_deploy_suite.py --engine pwsh
+```
+
+> **锁外后续项说明**：根目录 `apply-to-local.ps1`、`rollback-local.ps1`、`tools/overlay-common.ps1` 与 `tools/WIN11_ONECLICK_VERIFY.ps1` 位于 L154 并发写入锁之外，本次未作修改。建议对应锁持有者在后续独立 PR 中：
+> 1. 为 `tools/overlay-common.ps1` 的 `Install-Bytes` 及 `rollback-local.ps1` 增加只读属性清理（仅限受管目标文件），避免只读文件触发 `UnauthorizedAccessException`；
+> 2. 为 `apply-to-local.ps1` 增加拷贝中途失败时的自动回滚分支；
+> 3. 在 `tools/WIN11_ONECLICK_VERIFY.ps1` 接入 `overlay.sha256` 前置校验。
