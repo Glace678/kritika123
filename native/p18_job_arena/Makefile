@@ -43,3 +43,14 @@ l169-stress: $(OUT)/l169-stress
 l169-stress-tsan: $(OUT)/l169-stress-tsan
 l169-stress-asan: $(OUT)/l169-stress-asan
 endif
+
+
+.PHONY: test-asan test-debug-poison
+test-asan: $(OUT)/l169-arena-uaf-asan
+	"$(OUT)/l169-arena-uaf-asan"
+test-debug-poison: $(OUT)/l169-arena-uaf-debug
+	"$(OUT)/l169-arena-uaf-debug"
+$(OUT)/l169-arena-uaf-asan: $(SRC) $(HEAD) l169_arena_uaf_test.cpp
+	$(CXX) $(FLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SRC) l169_arena_uaf_test.cpp -o "$@"
+$(OUT)/l169-arena-uaf-debug: $(SRC) $(HEAD) l169_arena_uaf_test.cpp
+	$(CXX) $(FLAGS) -O1 -g -DP18_ARENA_DEBUG_POISON $(SRC) l169_arena_uaf_test.cpp -o "$@"

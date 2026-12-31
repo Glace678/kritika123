@@ -16,12 +16,21 @@ typedef struct {
     uint32_t bytes, owner, stolen, lockfree;
     uint64_t arena_water, frame, ray_visits;
 } P18JobFacts;
+typedef enum {
+    P18_JOBS_OK = 0,
+    P18_JOBS_ERR_INVALID_ARG = 1,
+    P18_JOBS_ERR_NOT_READY = 2,
+    P18_JOBS_ERR_ARENA_OOM = 3,
+    P18_JOBS_ERR_OVERFLOW = 4,
+    P18_JOBS_ERR_LANE_FAILED = 5
+} P18JobsError;
 P18_JOB_API void* p18_jobs_create(unsigned lanes);
 P18_JOB_API void p18_jobs_destroy(void* handle);
 P18_JOB_API int p18_jobs_scene(void* handle, const double* xyz, unsigned vertices, const uint32_t* faces,
                                unsigned triangles);
 P18_JOB_API int p18_jobs_rays(void* handle, const double* rays, unsigned count, unsigned grain,
                               uint32_t* masks, P18JobFacts* facts);
+P18_JOB_API int p18_jobs_last_error(const void* handle);
 #ifdef __cplusplus
 }
 #endif
