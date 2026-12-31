@@ -33,11 +33,53 @@ function layer(p, color) {
     g.stroke();
   });
 }
+const MAX_ROWS = 1e6;
+const MAX_RATE_HZ = 1e4;
 let revision = 0;
+function roomError(message) {
+  const err = new Error(message);
+  err.isRoomMessage = true;
+  return err;
+}
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function setControlsEnabled(enabled) {
+  const disabled = !enabled;
+  one("row").disabled = disabled;
+  one("mode").disabled = disabled;
+}
+function parseMetaSection(section) {
+  if (!isPlainObject(section)) {
+    throw roomError("元信息格式或数值范围无效");
+  }
+  const { rows, rate_hz } = section;
+  if (!Number.isSafeInteger(rows) || rows < 0 || rows > MAX_ROWS) {
+    throw roomError("元信息格式或数值范围无效");
+  }
+  if (
+    typeof rate_hz !== "number" ||
+    !Number.isFinite(rate_hz) ||
+    rate_hz <= 0 ||
+    rate_hz > MAX_RATE_HZ
+  ) {
+    throw roomError("元信息格式或数值范围无效");
+  }
+  return { rows: rows === 0 ? 0 : rows, rate_hz };
+}
+function parseMeta(m) {
+  if (!isPlainObject(m)) {
+    throw roomError("元信息格式或数值范围无效");
+  }
+  return {
+    train: parseMetaSection(m.train),
+    holdout: parseMetaSection(m.holdout),
+  };
+}
 async function request(key) {
   const r = await fetch(key);
   if (!r.ok) {
-    throw Error(`无法读取所选步态（HTTP ${r.status}）`);
+    throw roomError(`无法读取所选步态（HTTP ${r.status}）`);
   }
   return r.json();
 }
@@ -79,14 +121,28 @@ async function draw() {
   }
 }
 async function start() {
+  setControlsEnabled(false);
   try {
-    const m = await request("meta");
-    one("row").max = m.holdout.rows - 1;
+    const meta = parseMeta(await request("meta"));
     one("scope").textContent =
-      `索引 ${m.train.rows} 个有效窗 @ ${m.train.rate_hz} Hz；独立观测 ${m.holdout.rows} 窗 @ ${m.holdout.rate_hz} Hz。`;
+      `索引 ${meta.train.rows} 个有效窗 @ ${meta.train.rate_hz} Hz；独立观测 ${meta.holdout.rows} 窗 @ ${meta.holdout.rate_hz} Hz。`;
+    if (meta.holdout.rows === 0) {
+      one("row").max = "0";
+      one("row").value = "0";
+      setControlsEnabled(false);
+      one("status").textContent = "当前无独立观测窗可对照";
+      return;
+    }
+    one("row").max = String(meta.holdout.rows - 1);
+    one("row").value = "0";
+    setControlsEnabled(true);
     await draw();
   } catch (e) {
-    one("status").textContent = e.message;
+    setControlsEnabled(false);
+    one("row").max = "0";
+    one("row").value = "0";
+    one("status").textContent =
+      e && e.isRoomMessage ? e.message : "无法初始化步迹对照数据";
   }
 }
 one("row").addEventListener("input", draw);
