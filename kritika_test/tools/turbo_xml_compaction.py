@@ -104,32 +104,28 @@ def strip_xml_comments_safe(text: str) -> str:
     in_tag = False
     quote = ""
     while i < n:
-        if not in_tag:
-            if text.startswith("<!--", i):
-                end = text.find("-->", i + 4)
-                if end == -1:
-                    out.append(text[i:])
-                    break
-                i = end + 3
-                continue
-            if text.startswith("<![CDATA[", i):
-                end = text.find("]]>", i + 9)
-                if end == -1:
-                    out.append(text[i:])
-                    break
-                out.append(text[i : end + 3])
-                i = end + 3
-                continue
-            ch = text[i]
-            if ch == "<":
-                in_tag = True
-            out.append(ch)
-            i += 1
-        else:
-            ch = text[i]
+        if not in_tag and text.startswith("<!--", i):
+            end = text.find("-->", i + 4)
+            if end == -1:
+                out.append(text[i:])
+                break
+            i = end + 3
+            continue
+        if not in_tag and text.startswith("<![CDATA[", i):
+            end = text.find("]]>", i + 9)
+            if end == -1:
+                out.append(text[i:])
+                break
+            out.append(text[i : end + 3])
+            i = end + 3
+            continue
+        ch = text[i]
+        if in_tag:
             quote, in_tag = update_xml_quote_state(ch, quote, in_tag)
-            out.append(ch)
-            i += 1
+        elif ch == "<":
+            in_tag = True
+        out.append(ch)
+        i += 1
     return "".join(out)
 
 
