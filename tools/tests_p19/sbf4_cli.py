@@ -168,7 +168,17 @@ def bounded_work_queue(root):
     assert pending == 0
     assert peak <= 4, f"unconsumed process chunks grew with the entire source tree: peak={peak}"
     assert len(list(output.glob("*.xml"))) == 17
-    print(f"actual bounded pool: 17 files, peak={peak}")
+    compile_peak = peak
+    from sbf4_audit import audit
+
+    pending = peak = 0
+    with patch.object(ProcessPoolExecutor, "submit", watched):
+        report = audit(source, 2)
+    assert pending == 0 and peak <= 4, f"unconsumed audit chunks: {peak}"
+    assert report["input_count"] == 17 and report["totals"] == {"verified": 17}
+    for entry in report["entries"]:
+        assert sha256((output / entry["path"]).read_bytes()).hexdigest() == entry["binary_sha256"]
+    print(f"actual bounded pool: 17 files, compile peak={compile_peak}, audit peak={peak}")
 
 
 def native_change_hp_string_types(root):

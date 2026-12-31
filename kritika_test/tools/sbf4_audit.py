@@ -18,6 +18,7 @@ from xml.etree.ElementTree import ParseError
 from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, must_keep_xml, xml_paths
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
 from sbf4_schema import plain_document
+from sbf4_work_queue import ordered_records
 from sbf4_numeric_source import SourceReview
 
 
@@ -70,7 +71,7 @@ def audit(root, workers):
     totals = Counter()
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for record in pool.map(inspect_one, files, chunksize=1):
+        for _, record in ordered_records(pool, inspect_one, files, workers):
             rows.append(record)
             directory = Path(record["path"]).parent.as_posix()
             groups[directory][record["status"]] += 1

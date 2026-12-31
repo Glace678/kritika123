@@ -26,3 +26,7 @@
 ### CP027：Windows x86 实测与计时器寿命
 
 FramePacingGovernor 在没有目标、目标退出及已经释放时不再申请高精度计时；实际最小化仍切换后台优先级。在 x86 Native Tools 下用 mingw32-make msvc-win32-queue-witness OUT=D:/已有空目录 构建独立队列。MSVC 调试 CRT 计数与原 GNU 路线分开，不代表系统或 GPU 分配。
+
+### CP028：SBF4 全量审计的排队边界
+
+编译与只读审计共用 sbf4_work_queue.ordered_records，每个批次两份源文件，每个进程最多预排两批，按原路径顺序交付。审计的进程内回读不等于写盘验证；失败状态和退出码不能抹掉。

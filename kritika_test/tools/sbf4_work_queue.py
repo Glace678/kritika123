@@ -4,32 +4,34 @@
 # 【复核】真实进程池注册回归必须测到未消费提交上限，并独立回读原产物。
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from itertools import islice
 import sys
 
 
-def compile_chunk(worker, chunk, root):
-    return [worker(job, catalog=root) for job in chunk]
+def apply_chunk(worker, chunk):
+    return [worker(job) for job in chunk]
 
 
-def ordered_records(pool, worker, jobs, workers, root):
+def ordered_records(pool, worker, jobs, workers):
     chunks = iter(jobs[index:index + 2] for index in range(0, len(jobs), 2))
     pending = deque()
     for chunk in islice(chunks, workers * 2):
-        pending.append((chunk, pool.submit(compile_chunk, worker, chunk, root)))
+        pending.append((chunk, pool.submit(apply_chunk, worker, chunk)))
     while pending:
         chunk, future = pending.popleft()
         records = future.result()
         following = next(chunks, None)
         if following is not None:
-            pending.append((following, pool.submit(compile_chunk, worker, following, root)))
+            pending.append((following, pool.submit(apply_chunk, worker, following)))
         yield from zip(chunk, records, strict=True)
 
 
 def run_jobs(worker, jobs, workers: int, root=None, rows=None) -> int:
     ok = fail = raw_bytes = result_bytes = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        for (src, _), record in ordered_records(pool, worker, jobs, workers, root):
+        compile_one = partial(worker, catalog=root)
+        for (src, _), record in ordered_records(pool, compile_one, jobs, workers):
             if record["status"] == "failed":
                 print(f"{src}: {record['reason']}", file=sys.stderr)
                 fail += 1
