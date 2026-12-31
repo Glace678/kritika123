@@ -35,7 +35,10 @@ def get(h):
         name, mime = ASSETS[key]
         h.reply((ROOT / name).read_bytes(), mime)
     elif key == "frame" and getattr(h.server, "p18_shore", None):
-        send(h, h.server.p18_shore.view(True))
+        try:
+            send(h, h.server.p18_shore.view(True))
+        except (ValueError, OSError) as exc:
+            send(h, {"error": str(exc)}, 422)
     else:
         h.send_error(404, "independent shore world not bound")
     return True

@@ -7,9 +7,11 @@
 import hashlib
 from pathlib import Path
 import struct
+import tempfile
 
 BASE = "/zenith/volumetric/"
 ROOT = Path(__file__).resolve().parent / "p18_volumetric"
+MAX_ATLAS_BYTES = 12 + 128 * 128 * 9
 ASSETS = {
     "": ("index.html", "text/html; charset=utf-8"),
     "viewer.js": ("viewer.js", "application/javascript"),
@@ -23,13 +25,66 @@ def options(parser):
     )
 
 
-def configure(option):
+def _ancestor_stop_root(candidate, allowed_root):
+    if allowed_root is not None:
+        root_raw = Path(allowed_root)
+        try:
+            root = root_raw.resolve(strict=True)
+        except OSError as exc:
+            raise ValueError("invalid bounded six-way atlas") from exc
+        if not root.is_dir():
+            raise ValueError("invalid bounded six-way atlas")
+        if not candidate.is_absolute():
+            return root / candidate, root, root
+        if candidate.is_relative_to(root):
+            return candidate, root, root
+        if candidate.is_relative_to(root_raw):
+            return candidate, root_raw, root
+        raise ValueError("invalid bounded six-way atlas")
+    if not candidate.is_absolute():
+        return candidate, None, None
+    cwd, tmp = Path.cwd(), Path(tempfile.gettempdir())
+    roots = (cwd, cwd.resolve(), tmp, tmp.resolve())
+    bases = [base for base in roots if candidate.is_relative_to(base)]
+    stop_at = max(bases, key=lambda base: len(base.parts)) if bases else None
+    return candidate, stop_at, None
+
+
+def _has_symlink_component(candidate, stop_at):
+    for node in (candidate, *candidate.parents):
+        if stop_at is not None and node == stop_at:
+            break
+        if node.is_symlink():
+            return True
+    return False
+
+
+def _resolve_atlas_path(path, allowed_root=None):
+    if not path or not str(path):
+        raise ValueError("invalid bounded six-way atlas")
+    raw_path = Path(path)
+    if ".." in raw_path.parts:
+        raise ValueError("invalid bounded six-way atlas")
+    candidate, stop_at, enforced_root = _ancestor_stop_root(raw_path, allowed_root)
+    if _has_symlink_component(candidate, stop_at):
+        raise ValueError("invalid bounded six-way atlas")
+    try:
+        resolved = candidate.resolve(strict=True)
+        size = resolved.stat().st_size
+    except OSError as exc:
+        raise ValueError("invalid bounded six-way atlas") from exc
+    if enforced_root is not None and not resolved.is_relative_to(enforced_root):
+        raise ValueError("invalid bounded six-way atlas")
+    if not resolved.is_file() or size > MAX_ATLAS_BYTES:
+        raise ValueError("invalid bounded six-way atlas")
+    return resolved
+
+
+def configure(option, allowed_root=None):
     if not option:
         return None
     path, digest = option
-    p = Path(path)
-    if p.is_symlink() or not p.is_file() or p.stat().st_size > 12 + 128 * 128 * 9:
-        raise ValueError("invalid bounded six-way atlas")
+    p = _resolve_atlas_path(path, allowed_root=allowed_root)
     data = p.read_bytes()
     if len(data) < 12 or data[:8] != b"P18SWAY1" or hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("six-way atlas format or independent SHA-256 differs")
