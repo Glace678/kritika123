@@ -42,9 +42,26 @@
       }
       this.attack();
     }
+    reclaimOwner(key, time) {
+      const ownerId = this.owners.get(key);
+      if (ownerId === undefined) {
+        return false;
+      }
+      const entry = this.active.get(ownerId);
+      if (!entry) {
+        this.owners.delete(key);
+        return true;
+      }
+      this.end(ownerId, entry.last, time, true);
+      return true;
+    }
     begin(id, point, time) {
+      if (this.active.has(id)) {
+        const old = this.active.get(id);
+        this.end(id, old.last, time, true);
+      }
       const key = L.pick(this.layout, point);
-      if (key === "edge" || this.active.has(id) || this.owners.has(key)) {
+      if (key === "edge" || this.owners.has(key)) {
         return false;
       }
       const entry = { key, start: point, last: point, time, aim: null };

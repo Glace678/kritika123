@@ -4,37 +4,14 @@
  * 【修改指南】300ms 是本练习室自行设定的示范节拍，不是游戏冷却；不可套入正式战斗。 */
 "use strict";
 {
-  const $ = id => document.getElementById(id),
-    svg = $("pad"),
-    L = window.P18Layout,
-    P = window.P18Paint;
-  const model = { pos: { x: 0, y: 0 }, axis: { x: 0, y: 0 }, yaw: 0, pitch: 0 },
-    touches = new Map(),
-    custom = {};
+  const $ = id => document.getElementById(id), svg = $("pad"), L = window.P18Layout, P = window.P18Paint;
+  const model = { pos: { x: 0, y: 0 }, axis: { x: 0, y: 0 }, yaw: 0, pitch: 0 }, touches = new Map(), custom = {};
   const text = {
-    attack: "普攻请求",
-    dodge: "闪避请求",
-    "guard-on": "开始格挡",
-    "guard-off": "结束格挡",
-    "skill-cancel": "已取消技能",
-    skill: "技能请求",
-    ex: "觉醒请求",
-    lock: "锁敌"
+    attack: "普攻请求", dodge: "闪避请求", "guard-on": "开始格挡", "guard-off": "结束格挡",
+    "skill-cancel": "已取消技能", skill: "技能请求", ex: "觉醒请求", lock: "锁敌"
   };
-  let c,
-    raf = 0,
-    last = 0,
-    motionAt = null,
-    drawDelay = 0,
-    frameCap = 0,
-    timer = 0,
-    editing = false,
-    port = null,
-    gyro = false,
-    gyroRequest = 0,
-    gyroPending = false,
-    gyroAt = 0,
-    serial = 0;
+  let c, raf = 0, last = 0, motionAt = null, drawDelay = 0, frameCap = 0, timer = 0, editing = false;
+  let port = null, gyro = false, gyroRequest = 0, gyroPending = false, gyroAt = 0, serial = 0;
   const now = () => performance.now();
   function templateKey() {
     return $("fingers").value + (svg.clientWidth > svg.clientHeight ? "h" : "v");
@@ -54,12 +31,7 @@
     }
   }
   function layout() {
-    const l = L.make(
-      svg.clientWidth,
-      svg.clientHeight,
-      Number($("fingers").value),
-      $("left").checked
-    );
+    const l = L.make(svg.clientWidth, svg.clientHeight, Number($("fingers").value), $("left").checked);
     L.restoreButtons(l, custom[templateKey()] || {});
     return l;
   }
@@ -187,20 +159,39 @@
     haptic(e.kind);
     schedule();
   }
+  function clearAttackTimer() {
+    clearTimeout(timer);
+    timer = 0;
+  }
+  function hasCapture(id) {
+    try {
+      return Boolean(svg.hasPointerCapture && svg.hasPointerCapture(id));
+    } catch (error) {
+      return false;
+    }
+  }
+  function releaseCapture(id) {
+    try {
+      if (svg.hasPointerCapture && svg.hasPointerCapture(id)) {
+        svg.releasePointerCapture(id);
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
   function reset() {
-    const held = c ? [...c.active.keys(), ...touches.keys()] : [];
+    const held = c ? [...new Set([...c.active.keys(), ...touches.keys()])] : [];
     if (c) {
       c.reset(now());
     }
     touches.clear();
+    clearAttackTimer();
     if (window.PointerEvent) {
       for (const id of held) {
-        if (svg.hasPointerCapture(id)) {
-          svg.releasePointerCapture(id);
-        }
+        releaseCapture(id);
       }
     }
-    clearTimeout(timer);
     if (c) {
       schedule();
     }
@@ -229,11 +220,17 @@
   }
   function begin(id, p) {
     if (!editing) {
+      const key = L.pick(c.layout, p);
+      const ownerId = c.owners.get(key);
+      if (window.PointerEvent && ownerId !== undefined && ownerId !== id && !hasCapture(ownerId)) {
+        c.reclaimOwner(key, now());
+      }
       return c.begin(id, p, now());
     }
+    touches.delete(id);
     const k = L.pick(c.layout, p);
     if (!Object.prototype.hasOwnProperty.call(c.layout.buttons, k)
-        || touches.has(id) || Array.from(touches.values()).includes(k)) {
+        || Array.from(touches.values()).includes(k)) {
       return false;
     }
     touches.set(id, k);
@@ -265,6 +262,8 @@
       const ok = begin(id, p);
       if (ok) {
         schedule();
+      } else if (!c.owners.has("attack")) {
+        clearAttackTimer();
       }
       return ok;
     }
@@ -282,6 +281,9 @@
       c.move(id, p);
     } else {
       c.end(id, p, now(), phase === "cancel");
+      if (!c.owners.has("attack")) {
+        clearAttackTimer();
+      }
     }
     schedule();
     return true;
@@ -292,57 +294,50 @@
       return;
     }
     const events = { touchstart: "down", touchmove: "move", touchend: "up", touchcancel: "cancel" };
-    Object.keys(events).forEach(name =>
-      svg.addEventListener(
-        name,
-        e => {
-          let owned = false;
-          for (let i = 0; i < e.changedTouches.length; i++) {
-            const t = e.changedTouches[i];
-            if (input(events[name], t.identifier, t.clientX, t.clientY)) {
-              owned = true;
-            }
-          }
-          if (owned && e.cancelable) {
-            e.preventDefault();
-          }
-        },
-        { passive: false }
-      )
-    );
+    Object.keys(events).forEach(name => svg.addEventListener(name, e => {
+      let owned = false;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (input(events[name], t.identifier, t.clientX, t.clientY)) {
+          owned = true;
+        }
+      }
+      if (owned && e.cancelable) {
+        e.preventDefault();
+      }
+    }, { passive: false }));
+  }
+  function handlePointer(phase, e) {
+    if (phase === "down" && e.button !== 0) {
+      return;
+    }
+    if (!input(phase, e.pointerId, e.clientX, e.clientY) || phase !== "down") {
+      return;
+    }
+    try {
+      svg.setPointerCapture(e.pointerId);
+    } catch (error) {
+      if (!hasCapture(e.pointerId)) {
+        input("cancel", e.pointerId, e.clientX, e.clientY);
+      }
+    }
   }
   function bindPointer() {
     const phases = {
-      pointerdown: "down",
-      pointermove: "move",
-      pointerup: "up",
-      pointercancel: "cancel",
-      lostpointercapture: "cancel"
+      pointerdown: "down", pointermove: "move", pointerup: "up",
+      pointercancel: "cancel", lostpointercapture: "cancel"
     };
-    Object.keys(phases).forEach(name =>
-      svg.addEventListener(name, e => {
-        const phase = phases[name];
-        if (phase === "down" && e.button !== 0) {
-          return;
-        }
-        if (!input(phase, e.pointerId, e.clientX, e.clientY)) {
-          return;
-        }
-        if (phase === "down") {
-          svg.setPointerCapture(e.pointerId);
-        }
-      })
-    );
+    Object.keys(phases).forEach(name => svg.addEventListener(name, e => handlePointer(phases[name], e)));
+    window.addEventListener("pointerup", e => handlePointer("up", e));
+    window.addEventListener("pointercancel", e => handlePointer("cancel", e));
   }
   function motion(e) {
     if (!gyro || document.hidden || !e.rotationRate) {
       return;
     }
-    const t = now(),
-      dt = Math.min(50, t - gyroAt) / 1000;
+    const t = now(), dt = Math.min(50, t - gyroAt) / 1000;
     gyroAt = t;
-    const x = e.rotationRate.alpha,
-      y = e.rotationRate.beta;
+    const x = e.rotationRate.alpha, y = e.rotationRate.beta;
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return;
     }
@@ -418,6 +413,8 @@
     };
     window.addEventListener("resize", resizePad);
     window.addEventListener("blur", background);
+    window.addEventListener("pagehide", background);
+    svg.addEventListener("contextmenu", e => e.preventDefault());
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         background();
