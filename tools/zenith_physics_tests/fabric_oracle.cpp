@@ -18,31 +18,40 @@ struct Point
     double y;
     double z;
 
-    Point operator+(Point other) const
-    {
-        return {x + other.x, y + other.y, z + other.z};
-    }
-    Point operator-(Point other) const
-    {
-        return {x - other.x, y - other.y, z - other.z};
-    }
-    Point times(double scale) const
-    {
-        return {x * scale, y * scale, z * scale};
-    }
-    Point resize(Point r) const
-    {
-        return {x * r.x, y * r.y, z * r.z};
-    }
-    double dot(Point v) const
-    {
-        return x * v.x + y * v.y + z * v.z;
-    }
+    Point operator+(Point o) const { return {x + o.x, y + o.y, z + o.z}; }
+    Point operator-(Point o) const { return {x - o.x, y - o.y, z - o.z}; }
+    Point times(double s) const { return {x * s, y * s, z * s}; }
+    Point resize(Point r) const { return {x * r.x, y * r.y, z * r.z}; }
+    double dot(Point v) const { return x * v.x + y * v.y + z * v.z; }
 };
 
-Point point(const double *v)
+Point point(const double *v) { return {v[0], v[1], v[2]}; }
+bool finitePoint(Point p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
+Point cross(Point a, Point b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+bool samePoint(Point a, Point b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+bool finiteValues(const double *values, int count)
 {
-    return {v[0], v[1], v[2]};
+    for (int i = 0; i < count; ++i)
+    {
+        if (!std::isfinite(values[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sameValues(const double *a, const double *b, int count)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        if (a[i] != b[i])
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 Point local(const KpuFabricFrame &frame, const double *xyz)
@@ -51,10 +60,7 @@ Point local(const KpuFabricFrame &frame, const double *xyz)
     return {d.dot(point(frame.basis[0])), d.dot(point(frame.basis[1])), d.dot(point(frame.basis[2]))};
 }
 
-double square(Point v)
-{
-    return v.dot(v);
-}
+double square(Point v) { return v.dot(v); }
 
 struct Segment
 {
@@ -73,23 +79,16 @@ struct Segment
         return square(first + line.times(s));
     }
 
-    Segment midpoint(const Segment &next) const
-    {
-        return {(first + next.first).times(.5), (second + next.second).times(.5)};
-    }
+    Segment midpoint(const Segment &next) const { return {(first + next.first).times(.5), (second + next.second).times(.5)}; }
+    Segment lerp(const Segment &next, double u) const { return {first.times(1. - u) + next.first.times(u), second.times(1. - u) + next.second.times(u)}; }
 };
+
+bool finiteSegment(const Segment &s) { return finitePoint(s.first) && finitePoint(s.second); }
 
 struct Report
 {
-    std::uint64_t queries;
-    std::uint64_t discarded;
-    std::uint64_t polynomial;
-    std::uint64_t splits;
-    std::uint64_t intersections;
-    std::uint64_t undecided;
-    double minimum;
-    double landmarks;
-    double rotation;
+    std::uint64_t queries, discarded, polynomial, splits, intersections, undecided;
+    double minimum, landmarks, rotation;
 };
 
 bool separated(double a, double b, double c, double d)
@@ -98,18 +97,15 @@ bool separated(double a, double b, double c, double d)
 }
 
 using Quadratic = std::array<double, 3>;
-Quadratic product(Point a, Point b, Point c, Point d)
-{
-    return {a.dot(c), (a.dot(d) + b.dot(c)) * .5, b.dot(d)};
-}
-
-bool nonpositive(const Quadratic &value)
-{
-    return std::max({value[0], value[1], value[2]}) <= 0;
-}
+Quadratic product(Point a, Point b, Point c, Point d) { return {a.dot(c), (a.dot(d) + b.dot(c)) * .5, b.dot(d)}; }
+bool nonpositive(const Quadratic &v) { return finiteValues(v.data(), 3) && std::max({v[0], v[1], v[2]}) <= 0; }
 
 bool certified(const Segment &start, const Segment &end)
 {
+    if (!finiteSegment(start) || !finiteSegment(end))
+    {
+        return false;
+    }
     // X 为顶点减线段首端，D 为轴向。内点最近距离条件是 (X·X−1)(D·D)−(X·D)² ≥ 0。
     const Point a = start.first;
     const Point b = end.first;
@@ -138,7 +134,43 @@ bool certified(const Segment &start, const Segment &end)
             terms[i + j] += factors[i] * factors[j] * value;
         }
     }
-    return *std::min_element(terms, terms + 5) >= 0;
+    for (double term : terms)
+    {
+        if (!std::isfinite(term) || term < 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool leafHits(const Segment &start, const Segment &end)
+{
+    constexpr double phi = 0.6180339887498948482;
+    double lo = 0., hi = 1.;
+    double x1 = hi - phi, x2 = lo + phi;
+    double f1 = start.lerp(end, x1).closest();
+    double f2 = start.lerp(end, x2).closest();
+    for (int iter = 0; iter < 32 && f1 >= bound && f2 >= bound; ++iter)
+    {
+        if (f1 < f2)
+        {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - phi * (hi - lo);
+            f1 = start.lerp(end, x1).closest();
+        }
+        else
+        {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + phi * (hi - lo);
+            f2 = start.lerp(end, x2).closest();
+        }
+    }
+    return f1 < bound || f2 < bound || start.lerp(end, .5 * (lo + hi)).closest() < bound;
 }
 
 int inspect(const Segment &start, const Segment &end, Report &result, int depth)
@@ -166,7 +198,7 @@ int inspect(const Segment &start, const Segment &end, Report &result, int depth)
     }
     if (depth == 28)
     {
-        return -1;
+        return leafHits(start, end) ? 0 : -1;
     }
     ++result.splits;
     const int left = inspect(start, middle, result, depth + 1);
@@ -175,6 +207,10 @@ int inspect(const Segment &start, const Segment &end, Report &result, int depth)
 
 int verify(const Segment &start, const Segment &end, Report &result)
 {
+    if (!finiteSegment(start) || !finiteSegment(end))
+    {
+        return -2;
+    }
     ++result.queries;
     const Point a = start.first;
     const Point b = start.second;
@@ -186,7 +222,13 @@ int verify(const Segment &start, const Segment &end, Report &result)
         return 1;
     }
     ++result.polynomial;
-    const double closest = std::min(start.closest(), end.closest());
+    const double firstClosest = start.closest();
+    const double lastClosest = end.closest();
+    if (!std::isfinite(firstClosest) || !std::isfinite(lastClosest))
+    {
+        return -2;
+    }
+    const double closest = std::min(firstClosest, lastClosest);
     result.minimum = std::min(result.minimum, closest);
     if (closest < bound || Segment{a, c}.closest() < bound || Segment{b, d}.closest() < bound)
     {
@@ -195,16 +237,29 @@ int verify(const Segment &start, const Segment &end, Report &result)
     return inspect(start, end, result, 0);
 }
 
-bool markers(const KpuFabricFrame &now, const KpuFabricPose &source, Report &result)
+bool finiteFrame(const KpuFabricFrame &frame)
+{
+    return finiteValues(frame.origin, 3) && finiteValues(&frame.basis[0][0], 9)
+           && finiteValues(&frame.tubes[0][0], KPU_FABRIC_CAGES * 9)
+           && finiteValues(&frame.xyz[0][0], KPU_FABRIC_NODES * 3)
+           && finiteValues(&frame.directors[0][0], KPU_FABRIC_RODS * 4);
+}
+
+bool finitePose(const KpuFabricPose &pose) { return finiteValues(&pose.landmarks[0][0], KPU_FABRIC_MARKERS * 3); }
+
+bool markers(const KpuFabricFrame &now, const KpuFabricPose &source, Report &result, bool strict)
 {
     constexpr int from[]{5, 4, 3, 2, 0, 14, 7, 8, 11, 12, 14, 15, 17, 18};
     constexpr int to[]{5, 5, 4, 3, 2, 17, 8, 9, 12, 13, 15, 16, 18, 19};
+    const double frameLimit = strict ? 4. * std::numeric_limits<double>::epsilon() : 1.e-14;
     for (int j = 0; j < 14; ++j)
     {
         const auto a = local(now, source.landmarks[from[j]]);
         const auto b = local(now, source.landmarks[to[j]]);
-        const double e = std::max(square(a - point(now.tubes[j])), square(b - point(now.tubes[j] + 3)));
-        if (!(e < 1.e-20))
+        const Point ta = point(now.tubes[j]);
+        const Point tb = point(now.tubes[j] + 3);
+        const double e = std::max(square(a - ta), square(b - tb));
+        if (strict ? (!samePoint(a, ta) || !samePoint(b, tb)) : !(e < 1.e-26))
         {
             return false;
         }
@@ -214,7 +269,7 @@ bool markers(const KpuFabricFrame &now, const KpuFabricPose &source, Report &res
     {
         const Point axis = point(now.basis[i]);
         const Point next = point(now.basis[(i + 1) % 3]);
-        if (!(std::abs(axis.dot(axis) - 1.) < 1.e-12 && std::abs(axis.dot(next)) < 1.e-12))
+        if (!(std::abs(axis.dot(axis) - 1.) < frameLimit && std::abs(axis.dot(next)) < frameLimit))
         {
             return false;
         }
@@ -222,11 +277,59 @@ bool markers(const KpuFabricFrame &now, const KpuFabricPose &source, Report &res
     for (const auto &q : now.directors)
     {
         const double error = std::abs(q[0] * q[0] + square(point(q + 1)) - 1.);
-        if (!(error < 1.e-12))
+        if (!(error < frameLimit))
         {
             return false;
         }
         result.rotation = std::max(result.rotation, error);
+    }
+    return true;
+}
+
+bool strictOriginAndBasis(const KpuFabricFrame &now, const KpuFabricPose &source)
+{
+    const Point origin = point(source.landmarks[0]);
+    const Point upRaw = point(source.landmarks[4]) - origin;
+    const double upNorm = std::sqrt(square(upRaw));
+    if (!(upNorm > .05 && upNorm <= 3.))
+    {
+        return false;
+    }
+    const Point up = upRaw.times(1. / upNorm);
+    const Point rightRaw = point(source.landmarks[11]) - point(source.landmarks[7]);
+    const Point rightOrtho = rightRaw - up.times(up.dot(rightRaw));
+    const double rightNorm = std::sqrt(square(rightOrtho));
+    if (!(rightNorm > .02 && rightNorm <= 3.))
+    {
+        return false;
+    }
+    const Point right = rightOrtho.times(1. / rightNorm);
+    const Point front = cross(right, up);
+    return samePoint(point(now.origin), origin) && samePoint(point(now.basis[0]), right)
+           && samePoint(point(now.basis[1]), up) && samePoint(point(now.basis[2]), front);
+}
+
+bool matchesReference(const KpuFabricFrame &now, const KpuFabricFrame &ref)
+{
+    return sameValues(now.origin, ref.origin, 3)
+           && sameValues(&now.basis[0][0], &ref.basis[0][0], 9)
+           && sameValues(&now.tubes[0][0], &ref.tubes[0][0], KPU_FABRIC_CAGES * 9)
+           && sameValues(&now.xyz[0][0], &ref.xyz[0][0], KPU_FABRIC_NODES * 3)
+           && sameValues(&now.directors[0][0], &ref.directors[0][0], KPU_FABRIC_RODS * 4);
+}
+
+bool validRadii(const KpuFabricFrame &old, const KpuFabricFrame &now)
+{
+    for (int j = 0; j < 14; ++j)
+    {
+        for (int axis = 6; axis < 9; ++axis)
+        {
+            const auto radius = now.tubes[j][axis];
+            if (!(radius > 0 && std::isfinite(radius) && radius == old.tubes[j][axis]))
+            {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -259,35 +362,46 @@ void compare(const KpuFabricFrame &old, const KpuFabricFrame &now, Report &repor
         }
     }
 }
+int auditImpl(const KpuFabricFrame *old, const KpuFabricFrame *now,
+              const KpuFabricPose *source, const KpuFabricFrame *reference,
+              Report *report, bool strict)
+{
+    if (!old || !now || !source || !report)
+    {
+        return -1;
+    }
+    if (!finiteFrame(*old) || !finiteFrame(*now) || !finitePose(*source) || (reference && !finiteFrame(*reference)))
+    {
+        return -2;
+    }
+    if (!markers(*now, *source, *report, strict) || (strict && !strictOriginAndBasis(*now, *source)))
+    {
+        return strict ? -4 : -1;
+    }
+    if (reference && !matchesReference(*now, *reference))
+    {
+        return -5;
+    }
+    if (!validRadii(*old, *now))
+    {
+        return -3;
+    }
+    compare(*old, *now, *report);
+    return 1;
+}
 } // namespace
 
 extern "C" int fabric_audit(const KpuFabricFrame *old, const KpuFabricFrame *now,
                             const KpuFabricPose *source, Report *report)
 {
-    if (!old || !now || !source || !report || !markers(*now, *source, *report))
-    {
-        return -1;
-    }
-    for (int i = 0; i < KPU_FABRIC_NODES; ++i)
-    {
-        if (!std::isfinite(square(point(now->xyz[i])) + square(point(old->xyz[i]))))
-        {
-            return -2;
-        }
-    }
-    for (int j = 0; j < 14; ++j)
-    {
-        for (int axis = 6; axis < 9; ++axis)
-        {
-            const auto radius = now->tubes[j][axis];
-            if (!(radius > 0 && std::isfinite(radius) && radius == old->tubes[j][axis]))
-            {
-                return -3;
-            }
-        }
-    }
-    compare(*old, *now, *report);
-    return 1;
+    return auditImpl(old, now, source, nullptr, report, false);
+}
+
+extern "C" int fabric_audit_strict(const KpuFabricFrame *old, const KpuFabricFrame *now,
+                                   const KpuFabricPose *source, const KpuFabricFrame *reference,
+                                   Report *report)
+{
+    return auditImpl(old, now, source, reference, report, true);
 }
 
 extern "C" int fabric_control(std::uint32_t seed)
@@ -320,7 +434,7 @@ extern "C" int fabric_control(std::uint32_t seed)
 
 extern "C" int fabric_relative_check(const double *values)
 {
-    if (!values)
+    if (!values || !finiteValues(values, 12))
     {
         return -2;
     }
