@@ -1,0 +1,87 @@
+{
+  "schema": "kritika-turbo-sha256-lock.v1",
+  "files": {
+    "Database/ActionCommandList_Turbo.xml": {
+      "sha256": "03d71be9f7ca125a688679b52da0ef5e33690892da108f5f575b33312bd94464",
+      "bytes": 17234
+    },
+    "Database/DBList.xml": {
+      "sha256": "d2d5c5d1d5f5f5efd9c0705d1e1ad21d8b42bd045bff2688e0510a6b9d7dab6f",
+      "bytes": 19634
+    },
+    "Database/OverrideCommandList_Turbo.xml": {
+      "sha256": "66116184d7780b3b96e98454ef1d3c8ac556298abc52f87acf00dbd652afa943",
+      "bytes": 226
+    },
+    "DefaultHigh.xml": {
+      "sha256": "3df2b1971ebed87fb47d2272702b1be471e2028fc23edf128b6a2e6d6ea6b50c",
+      "bytes": 1940
+    },
+    "DefaultLow.xml": {
+      "sha256": "40b65e6b7952aeffe8c650ef1f3a131ea42715905b4699f552c2665788a2a56b",
+      "bytes": 1939
+    },
+    "DefaultMedium.xml": {
+      "sha256": "4bb344e5a1f578304b1a7664b75d66bb5e82ebf92b4d6aa02e656516cf8ac18c",
+      "bytes": 1940
+    },
+    "PerformanceStateReferenceTable.xml": {
+      "sha256": "a98a6f8393124515a7c523c3f3306d4330890dc0c8726b2c24d148e9a2847a80",
+      "bytes": 130358
+    },
+    "turbo_manifest.json": {
+      "sha256": "856bc9afbacc6c2bb94dec546de0ad746c1251e40387e200416b2d9c371315a0",
+      "bytes": 962
+    }
+  },
+  "allow_extra_patterns": [
+    "l172_*.py",
+    "test_l172_*.py",
+    "turbo_sha256_lock.json",
+    "__pycache__/"
+  ],
+  "known_manifest_drift": {
+    "upstream_manifest": "turbo_manifest.json",
+    "upstream_schema": "kritika-turbo-overlay.v3",
+    "drift_count": 5,
+    "items": [
+      {
+        "id": "missing_extra_drop_rule_infos",
+        "field": "extras",
+        "path": "Database/DropRuleInfos.xml",
+        "kind": "declared_but_missing_on_disk",
+        "detail": "Listed in turbo_manifest.json extras but absent from fast_overlay_turbo/"
+      },
+      {
+        "id": "missing_extra_ui2_intro_bik",
+        "field": "extras",
+        "path": "UI2/Movie/Intro.bik",
+        "kind": "declared_but_missing_on_disk",
+        "detail": "Listed in turbo_manifest.json extras but absent from fast_overlay_turbo/"
+      },
+      {
+        "id": "missing_extra_movie_intro_bik",
+        "field": "extras",
+        "path": "Movie/Intro.bik",
+        "kind": "declared_but_missing_on_disk",
+        "detail": "Listed in turbo_manifest.json extras but absent from fast_overlay_turbo/"
+      },
+      {
+        "id": "unlisted_disk_dblist_xml",
+        "field": "extras",
+        "path": "Database/DBList.xml",
+        "kind": "present_on_disk_but_omitted_from_extras",
+        "detail": "Present on disk (19634 bytes) and anchored in overlay.sha256, but omitted from turbo_manifest.json extras"
+      },
+      {
+        "id": "gpu_table_bytes_after_mismatch",
+        "field": "gpu_table_bytes.after",
+        "path": "PerformanceStateReferenceTable.xml",
+        "kind": "byte_size_mismatch",
+        "declared_bytes": 99317,
+        "actual_bytes": 130358,
+        "detail": "turbo_manifest.json declares gpu_table_bytes.after=99317, actual PerformanceStateReferenceTable.xml size is 130358 bytes"
+      }
+    ]
+  }
+}
