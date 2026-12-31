@@ -1,8 +1,8 @@
 # Standalone, foreground-only application APIs. Build with -j2 at most.
 CXX ?= g++
 OUT ?= .
-SOURCES = telemetry.cpp foreground_mouse.cpp l170_macro_witness.cpp
-HEADERS = telemetry.h l170_macro_witness.h l170_sha256.h
+SOURCES = telemetry.cpp foreground_mouse.cpp l170_macro_witness.cpp l170_focus_guard.cpp
+HEADERS = telemetry.h l170_macro_witness.h l170_sha256.h l170_focus_guard.h
 FLAGS = -std=c++20 -O2 -Wall -Wextra -Werror -pthread
 .PHONY: all
 all: $(OUT)/libp18_telemetry_input.so $(OUT)/p18_telemetry_i686.dll $(OUT)/p18_telemetry_x64.dll $(OUT)/pacing-witness $(OUT)/l170-macro-witness-test
@@ -16,3 +16,5 @@ $(OUT)/pacing-witness: $(SOURCES) $(HEADERS) pacing_witness.cpp
 	$(CXX) $(FLAGS) $(SOURCES) pacing_witness.cpp -o "$@"
 $(OUT)/l170-macro-witness-test: $(SOURCES) $(HEADERS) l170_macro_witness_test.cpp
 	$(CXX) $(FLAGS) $(SOURCES) l170_macro_witness_test.cpp -o "$@"
+$(OUT)/l170-focus-probe: $(SOURCES) $(HEADERS) l170_focus_probe.cpp
+	$(CXX) $(FLAGS) $(SOURCES) l170_focus_probe.cpp -o "$@"

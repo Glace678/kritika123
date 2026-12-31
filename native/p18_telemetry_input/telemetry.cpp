@@ -2,21 +2,35 @@
 // 【上下游】采集/展示各有一个所有者，接收后立即发布结果，不读任何外部窗口。
 // 【不变量】定长、发布/消费成对 acquire-release；只用原子读写，不在热路分配。
 // 【修改指南】把服务端、浏览器、原生输入和真实扫描分别标示，时间不能混用。
-#include "telemetry.h"
+#include "l170_focus_guard.h"
 
 #include <algorithm>
-#include <array>
-#include <atomic>
 #include <cmath>
 #include <new>
 namespace {
-struct Queue {
-    alignas(64) std::atomic<uint32_t> head{};
-    alignas(64) std::atomic<uint32_t> tail{};
-    std::array<P18Pulse, 256> data{};
-    std::atomic<uint64_t> drops{};
-    std::atomic<void*> witness{nullptr};
-};
+using p18_internal::Queue;
+
+int pop_pending_up(Queue& q, P18Pulse* x) {
+    uint64_t mask = q.pending_up_mask.load(std::memory_order_acquire);
+    while (mask != 0u) {
+        const uint64_t bit = mask & (~mask + 1u);
+        if (!q.pending_up_mask.compare_exchange_weak(
+                mask, mask & ~bit, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            continue;
+        }
+        const uint64_t at_ns = q.pending_up_at_ns.load(std::memory_order_acquire);
+        if (bit == (uint64_t{1} << 0)) {
+            *x = P18Pulse{at_ns, 0u, 2u};
+            return 1;
+        }
+        if (bit == (uint64_t{1} << 1)) {
+            *x = P18Pulse{at_ns, 0u, 4u};
+            return 1;
+        }
+        mask &= ~bit;
+    }
+    return 0;
+}
 }  // namespace
 void* p18_queue_get_witness(void* p) {
     if (!p) {
@@ -42,10 +56,21 @@ extern "C" int p18_pulse_push(void* p, P18Pulse x) {
         const uint32_t slot = (x.action <= 2u) ? 0u : 1u;
         const uint8_t is_press = ((x.action & 1u) != 0u) ? 1u : 0u;
         p18_witness_record_action(w, slot, is_press, x.at_ns);
+    const uint64_t bit = (x.action <= 2u) ? (uint64_t{1} << 0) : (uint64_t{1} << 1);
+    const bool is_up = (x.action == 2u || x.action == 4u);
+    if (is_up) {
+        q.active_mask.fetch_and(~bit, std::memory_order_release);
+    } else {
+        q.pending_up_mask.fetch_and(~bit, std::memory_order_release);
+        q.active_mask.fetch_or(bit, std::memory_order_release);
     }
     auto w = q.tail.load(std::memory_order_relaxed);
     if (w - q.head.load(std::memory_order_acquire) >= 256) {
         q.drops.fetch_add(1, std::memory_order_relaxed);
+        if (is_up) {
+            q.pending_up_at_ns.store(x.at_ns, std::memory_order_release);
+            q.pending_up_mask.fetch_or(bit, std::memory_order_release);
+        }
         return 0;
     }
     q.data[w % 256u] = x;
@@ -57,13 +82,19 @@ extern "C" int p18_pulse_pop(void* p, P18Pulse* x) {
       return 0;
     }
     auto& q = *static_cast<Queue*>(p);
-    auto r = q.head.load(std::memory_order_relaxed);
-    if (r == q.tail.load(std::memory_order_acquire)) {
-      return 0;
+    if (q.pending_reset.exchange(0u, std::memory_order_acq_rel) != 0u) {
+        const uint64_t at_ns = q.reset_at_ns.load(std::memory_order_acquire);
+        const uint64_t epoch = q.focus_epoch.load(std::memory_order_acquire);
+        *x = P18Pulse{at_ns, static_cast<uint32_t>(epoch), P18_ACTION_FOCUS_RESET};
+        return 1;
     }
-    *x = q.data[r % 256u];
-    q.head.store(r + 1, std::memory_order_release);
-    return 1;
+    auto r = q.head.load(std::memory_order_relaxed);
+    if (r != q.tail.load(std::memory_order_acquire)) {
+        *x = q.data[r % 256u];
+        q.head.store(r + 1, std::memory_order_release);
+        return 1;
+    }
+    return pop_pending_up(q, x);
 }
 extern "C" uint64_t p18_pulse_drops(void* p) {
     if (!p) {
