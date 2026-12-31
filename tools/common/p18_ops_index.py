@@ -4,6 +4,8 @@
 【安全修改指南】只登记一一核对过的归档；不能为达到蓝图的数字而重分类或删除实际工具。
 """
 
+import ast
+from hashlib import sha256
 from pathlib import PurePosixPath
 import subprocess
 
@@ -38,22 +40,93 @@ def counts(paths):
     }
 
 
+PRIMARY = (
+    "switch-lang", "rollback", "build-turbo", "bake-shaders",
+    "install", "tune-hardware", "lint-all", "verify-all",
+)
+
+
+def tracked_source(root, path):
+    return subprocess.check_output(["git", "-C", str(root), "show", "HEAD:" + path])
+
+
+def operator_registry(root):
+    raw = tracked_source(root, "tools/kritika_ctl.py")
+    tree = ast.parse(raw)
+    assignments = [
+        node.value for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "FAMILIES" for target in node.targets)
+    ]
+    if len(assignments) != 1:
+        raise ValueError("operator family catalogue is not one explicit declaration")
+    families = ast.literal_eval(assignments[0])
+    entries = []
+    for names, module, entry in families:
+        for name in names.split():
+            entries.append({"name": name, "module": module, "entry": entry})
+    ordered = tuple(row["name"] for row in entries)
+    if ordered[:len(PRIMARY)] != PRIMARY or len(set(ordered)) != len(ordered):
+        raise ValueError("operator catalogue has duplicate or changed primary names")
+    return {
+        "registry_sha256": sha256(raw).hexdigest(),
+        "primary": list(PRIMARY),
+        "optional_workshop": entries[len(PRIMARY):],
+        "registered_name_count": len(entries),
+        "scope": "exact tracked CLI declarations; not claims of command execution",
+    }
+
+
+def matches_forwarder(raw, name):
+    target = PurePosixPath(name).stem
+    expected = (
+        "from importlib import import_module as _load\n"
+        "_impl = _load((__package__ + '.' if __package__ else '') + "
+        + repr("archive_legacy." + target) + ")\n"
+        "globals().update({key: val for key, val in vars(_impl).items() if not key.startswith('_')})\n"
+        "if __name__ == '__main__':\n"
+        "    _impl.main()\n"
+    )
+    return ast.dump(ast.parse(raw)) == ast.dump(ast.parse(expected))
+
+
+def verified_forwarder(root, paths, name):
+    if not archived(paths, name):
+        return None
+    wrapper = "tools/" + name
+    implementation = "tools/archive_legacy/" + name
+    public = tracked_source(root, wrapper)
+    archived_raw = tracked_source(root, implementation)
+    target = ast.parse(archived_raw)
+    if not matches_forwarder(public, name) or not any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "main"
+        for node in target.body
+    ):
+        return None
+    return {"name": name, "forwarder_sha256": sha256(public).hexdigest(),
+            "implementation_sha256": sha256(archived_raw).hexdigest(),
+            "target": implementation, "scope": "exact static delegation and target main present"}
+
+
 def inventory(roots, bases):
     data = {}
     for side, root in roots.items():
         before = grouped_names(root, bases[side])
         current = grouped_names(root, "HEAD")
-        pairs = [name for name in ARCHIVE[side] if archived(current, name)]
+        verified = [verified_forwarder(root, current, name) for name in ARCHIVE[side]]
+        pairs = [row for row in verified if row is not None]
         data[side] = {
             "baseline": counts(before),
             "feature_head": counts(current),
-            "verified_forwarder_names_present": pairs,
+            "verified_forwarder_names_present": [row["name"] for row in pairs],
+            "verified_forwarders": pairs,
         }
     return {
         "scope": "tracked .py/.ps1 below any directory named tools; not the number of operating commands",
         "mode": "inventory only; no repository script was executed and no acceptance gate was run",
         "baseline_total": sum(row["baseline"]["any_tools_directory"] for row in data.values()),
         "repos": data,
+        "operator_registry": operator_registry(roots["client"]),
     }
 
 
