@@ -44,11 +44,17 @@ public:
 };
 
 class Binaural {
+    static constexpr unsigned gain_ramp_samples = 192;
     std::array<double, history_size + lag_points - 1> history{};
     unsigned step{};
     Ear left{};
     Ear right{};
     Spatial scene{};
+    double current_gain_{1.0};
+    double target_gain_{1.0};
+    double gain_step_{0.0};
+    unsigned gain_ramp_remaining_{0};
+    bool primed_{false};
 
     void advance() noexcept {
         // 到达时间 t 对应的发声时刻为 (c*t-r0)/(c+v)；只沿当前径向外插。
@@ -69,6 +75,12 @@ class Binaural {
         }
         scene.air = 1.0 - scene.air_keep;
         scene.distance_gain = 1.0 / std::max(1.0, distance);
+        target_gain_ = scene.distance_gain;
+        if (gain_ramp_remaining_ == 0) {
+            current_gain_ = target_gain_;
+        } else {
+            gain_step_ = (target_gain_ - current_gain_) / static_cast<double>(gain_ramp_remaining_);
+        }
         retime();
     }
 
@@ -80,17 +92,35 @@ class Binaural {
 public:
     void set(const Spatial& value) noexcept {
         scene = value;
+        target_gain_ = value.distance_gain;
+        if (!primed_ || std::abs(target_gain_ - current_gain_) <= 1e-9) {
+            current_gain_ = target_gain_;
+            gain_step_ = 0.0;
+            gain_ramp_remaining_ = 0;
+        } else {
+            gain_ramp_remaining_ = gain_ramp_samples;
+            gain_step_ = (target_gain_ - current_gain_) / static_cast<double>(gain_ramp_samples);
+        }
         retime();
     }
 
     Stereo push(double mono) noexcept {
+        primed_ = true;
         history[step] = mono;
         if (step < lag_points - 1) {
             history[step + history_size] = mono;
         }
         const auto a = left.render(history.data(), step, scene.left, scene.air);
         const auto b = right.render(history.data(), step, scene.right, scene.air);
-        const double gain = scene.distance_gain;
+        if (gain_ramp_remaining_ > 0) {
+            current_gain_ += gain_step_;
+            --gain_ramp_remaining_;
+            if (gain_ramp_remaining_ == 0) {
+                current_gain_ = target_gain_;
+                gain_step_ = 0.0;
+            }
+        }
+        const double gain = current_gain_;
         step = (step - 1U) & history_mask;
         if (scene.radial != 0.0) {
             advance();
