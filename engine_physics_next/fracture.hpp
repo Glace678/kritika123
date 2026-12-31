@@ -224,7 +224,8 @@ struct Shard
         {
             throw "invalid poly face count";
         }
-        std::array<Site, 64> unique;
+        *this = Shard{};
+        std::array<Site, 64> unique{};
         rest = {float(center.x), float(center.y), float(center.z)};
         for (int i = 0; i < poly.n; ++i)
         {
@@ -315,6 +316,72 @@ struct Fracture
         {
             throw "cannot reuse an active fracture";
         }
+        if (!validBounds(bounds))
+        {
+            throw "invalid fracture bounds";
+        }
+        resetWork();
+        try
+        {
+            splitWork(random, bounds);
+        }
+        catch (...)
+        {
+            resetWork();
+            throw;
+        }
+        broken = true;
+    }
+
+    void checkGraph()
+    {
+        for (int i = 0; i < F; ++i)
+        {
+            for (int j = i + 1; j < F; ++j)
+            {
+                const bool first = pieces[i].neighbors & (1u << j);
+                const bool second = pieces[j].neighbors & (1u << i);
+                if (first != second)
+                {
+                    throw "asymmetric fracture graph";
+                }
+                if (first)
+                {
+                    bonds++;
+                }
+            }
+        }
+    }
+
+  private:
+    static bool validExtent(double half, double inner)
+    {
+        return std::isfinite(half) && std::isfinite(inner) && half > 0.0 && inner > 0.0 && inner <= half;
+    }
+
+    static bool validBounds(const FractureBox &bounds)
+    {
+        return validExtent(bounds.half.x, bounds.inner.x) && validExtent(bounds.half.y, bounds.inner.y) &&
+               validExtent(bounds.half.z, bounds.inner.z) && std::isfinite(bounds.volume()) && bounds.volume() > 0.0;
+    }
+
+    void resetWork()
+    {
+        for (auto &piece : pieces)
+        {
+            piece = Shard{};
+        }
+        total = 0;
+        for (double &entry : residual)
+        {
+            entry = 0;
+        }
+        bonds = 0;
+        broken = false;
+    }
+
+    void splitWork(Random &random, const FractureBox &bounds)
+    {
         std::array<Site, F> seeds;
         for (auto &q : seeds)
         {
@@ -343,27 +410,6 @@ struct Fracture
         if (std::abs(total - volume) >= 1.e-5 * volume)
         {
             throw "fragment volume lost";
-        }
-        broken = true;
-    }
-
-    void checkGraph()
-    {
-        for (int i = 0; i < F; ++i)
-        {
-            for (int j = i + 1; j < F; ++j)
-            {
-                const bool first = pieces[i].neighbors & (1u << j);
-                const bool second = pieces[j].neighbors & (1u << i);
-                if (first != second)
-                {
-                    throw "asymmetric fracture graph";
-                }
-                if (first)
-                {
-                    bonds++;
-                }
-            }
         }
     }
 };
