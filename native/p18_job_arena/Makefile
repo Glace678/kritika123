@@ -15,11 +15,16 @@ $(OUT)/p18_fiber_arena_x64.dll: $(SRC) $(HEAD)
 	"$(MINGW_BIN)/x86_64-w64-mingw32-g++-posix" $(FLAGS) -static -shared -Wl,--no-insert-timestamp $(SRC) -lpsapi -o "$@"
 
 WRAP = -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=aligned_alloc,--wrap=posix_memalign
-.PHONY: measure
-measure: $(OUT)/job-witness $(OUT)/job-tsan $(OUT)/address32-linux
+.PHONY: measure sanitize
+measure: $(OUT)/job-witness $(OUT)/job-tsan $(OUT)/job-asan-ubsan $(OUT)/l169_abi_laa_test $(OUT)/address32-linux
+sanitize: $(OUT)/job-asan-ubsan $(OUT)/l169_abi_laa_test
 $(OUT)/job-witness: $(SRC) $(HEAD) witness.cpp malloc_witness.cpp
 	$(CXX) $(FLAGS) -Wno-mismatched-new-delete $(SRC) witness.cpp malloc_witness.cpp $(WRAP) -o "$@"
 $(OUT)/job-tsan: $(SRC) $(HEAD) witness.cpp
 	$(CXX) $(FLAGS) -Wno-error=tsan -DP18_NO_METER -O1 -g -fsanitize=thread -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
+$(OUT)/job-asan-ubsan: $(SRC) $(HEAD) witness.cpp
+	$(CXX) $(FLAGS) -DP18_NO_METER -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
+$(OUT)/l169_abi_laa_test: address.cpp address_api.h arena_api.h l169_abi_laa_test.cpp
+	$(CXX) $(FLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer address.cpp l169_abi_laa_test.cpp -o "$@"
 $(OUT)/address32-linux: address32_linux.c build32_probe.sh
 	OUT="$(OUT)" ./build32_probe.sh

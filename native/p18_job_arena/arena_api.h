@@ -3,6 +3,7 @@
  * 【不变量】每帧资源回收后 run 才返回，句柄不能跨并发命令共用。
  * 【修改指南】字段加在新版本，不增加可能触碰账号、输入钩子或进程访问的入口。 */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #if defined(_WIN32)
 #define P18_JOB_API __declspec(dllexport)
@@ -24,4 +25,11 @@ P18_JOB_API int p18_jobs_rays(void* handle, const double* rays, unsigned count, 
                               uint32_t* masks, P18JobFacts* facts);
 #ifdef __cplusplus
 }
+static_assert(sizeof(P18JobFacts) == 40, "P18JobFacts ABI size mismatch");
+static_assert(offsetof(P18JobFacts, arena_water) == 16 && offsetof(P18JobFacts, arena_water) % 8 == 0,
+              "P18JobFacts::arena_water ABI offset mismatch");
+static_assert(offsetof(P18JobFacts, frame) == 24 && offsetof(P18JobFacts, frame) % 8 == 0,
+              "P18JobFacts::frame ABI offset mismatch");
+static_assert(offsetof(P18JobFacts, ray_visits) == 32 && offsetof(P18JobFacts, ray_visits) % 8 == 0,
+              "P18JobFacts::ray_visits ABI offset mismatch");
 #endif
