@@ -8,13 +8,44 @@ const $ = (id) => document.getElementById(id),
   cv = $("stage"),
   ctx = cv.getContext("2d"),
   W = 960,
-  H = 540;
+  H = 540,
+  NEAR_Z = 0.04,
+  FAR_Z = 1000,
+  FOV_MIN = 0.35,
+  FOV_MAX = 2.5,
+  CLIP_EPS = 1e-12,
+  CANVAS_LIMIT = 1e6;
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
+function isFiniteVec3(p) {
+  return (
+    Array.isArray(p) &&
+    p.length >= 3 &&
+    Number.isFinite(p[0]) &&
+    Number.isFinite(p[1]) &&
+    Number.isFinite(p[2])
+  );
+}
+function isFinitePoint2(pt) {
+  return (
+    Array.isArray(pt) &&
+    pt.length >= 2 &&
+    Number.isFinite(pt[0]) &&
+    Number.isFinite(pt[1]) &&
+    Math.abs(pt[0]) <= CANVAS_LIMIT &&
+    Math.abs(pt[1]) <= CANVAS_LIMIT
+  );
+}
+function sanitizeFov(fov) {
+  if (typeof fov !== "number" || !Number.isFinite(fov) || fov <= 0 || fov >= Math.PI) {
+    return null;
+  }
+  return Math.min(FOV_MAX, Math.max(FOV_MIN, fov));
+}
 function camera(f) {
   const raw = cross([0, 1, 0], f.forward),
     d = Math.hypot(...raw),
@@ -26,27 +57,74 @@ function camera(f) {
   };
 }
 function projection(v, f) {
-  const k = W / (2 * Math.tan(f.fov * 0.5));
-  return [W * 0.5 + (k * v[0]) / v[2], H * 0.5 - (k * v[1]) / v[2]];
+  if (!isFiniteVec3(v) || v[2] < NEAR_Z || v[2] > FAR_Z) {
+    return null;
+  }
+  const fov = f && typeof f === "object" ? sanitizeFov(f.fov) : null;
+  if (fov === null) {
+    return null;
+  }
+  const halfTan = Math.tan(fov * 0.5);
+  if (!Number.isFinite(halfTan) || halfTan <= 0) {
+    return null;
+  }
+  const k = W / (2 * halfTan);
+  const pt = [W * 0.5 + (k * v[0]) / v[2], H * 0.5 - (k * v[1]) / v[2]];
+  return isFinitePoint2(pt) ? pt : null;
 }
-function near(points) {
-  const p = points.slice(),
-    out = [],
-    z = 0.04;
-  for (let i = 0; i < p.length; i++) {
-    const a = p[i],
-      b = p[(i + 1) % p.length],
-      va = a[2] >= z,
-      vb = b[2] >= z;
+function intersectZ(a, b, planeZ) {
+  const dz = b[2] - a[2];
+  if (Math.abs(dz) < CLIP_EPS) {
+    return null;
+  }
+  const t = (planeZ - a[2]) / dz;
+  const pt = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), planeZ];
+  return isFiniteVec3(pt) ? pt : null;
+}
+function clipPlaneZ(points, planeZ, keepGreater) {
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i],
+      b = points[(i + 1) % points.length],
+      va = keepGreater ? a[2] >= planeZ : a[2] <= planeZ,
+      vb = keepGreater ? b[2] >= planeZ : b[2] <= planeZ;
     if (va) {
       out.push(a);
     }
     if (va !== vb) {
-      const t = (z - a[2]) / (b[2] - a[2]);
-      out.push(a.map((v, k) => v + t * (b[k] - v)));
+      const hit = intersectZ(a, b, planeZ);
+      if (hit) {
+        out.push(hit);
+      }
     }
   }
   return out;
+}
+function clipZ(points, nearZ = NEAR_Z, farZ = FAR_Z) {
+  if (
+    !Array.isArray(points) ||
+    points.length < 3 ||
+    !Number.isFinite(nearZ) ||
+    !Number.isFinite(farZ) ||
+    nearZ <= 0 ||
+    nearZ >= farZ
+  ) {
+    return [];
+  }
+  for (let i = 0; i < points.length; i++) {
+    if (!isFiniteVec3(points[i])) {
+      return [];
+    }
+  }
+  const nearClipped = clipPlaneZ(points, nearZ, true);
+  if (nearClipped.length < 3) {
+    return [];
+  }
+  const bothClipped = clipPlaneZ(nearClipped, farZ, false);
+  return bothClipped.length >= 3 ? bothClipped : [];
+}
+function near(points) {
+  return clipZ(points, NEAR_Z, FAR_Z);
 }
 const faces = [
   [0, 2, 3, 1],
@@ -56,31 +134,69 @@ const faces = [
   [0, 4, 6, 2],
   [1, 3, 7, 5],
 ];
+function isValidBox(box) {
+  if (!Array.isArray(box) || box.length !== 6) {
+    return false;
+  }
+  for (let i = 0; i < 6; i++) {
+    if (!Number.isFinite(box[i])) {
+      return false;
+    }
+  }
+  return box[0] < box[1] && box[2] < box[3] && box[4] < box[5];
+}
 function solid(box, cam, f, index) {
+  if (!isValidBox(box) || typeof cam !== "function" || !f || typeof f !== "object") {
+    return [];
+  }
+  if (sanitizeFov(f.fov) === null) {
+    return [];
+  }
   const corners = Array.from({ length: 8 }, (_, i) =>
     cam([0, 1, 2].map((k) => box[2 * k + ((i >> k) & 1)])),
   );
   return faces.flatMap((ids, j) => {
-    const pts = near(ids.map((i) => corners[i]));
+    const pts = clipZ(ids.map((i) => corners[i]), NEAR_Z, FAR_Z);
     if (pts.length < 3) {
+      return [];
+    }
+    const projected = [];
+    let depthSum = 0;
+    for (let k = 0; k < pts.length; k++) {
+      const p2 = projection(pts[k], f);
+      if (p2 === null) {
+        return [];
+      }
+      projected.push(p2);
+      depthSum += pts[k][2];
+    }
+    const depth = depthSum / pts.length;
+    if (!Number.isFinite(depth)) {
       return [];
     }
     return [
       {
-        points: pts.map((p) => projection(p, f)),
-        depth: pts.reduce((n, p) => n + p[2], 0) / pts.length,
+        points: projected,
+        depth,
         shade: 22 + ((index * 3 + j) % 7) * 4,
       },
     ];
   });
 }
 function drawWall(s) {
+  if (!s || !Array.isArray(s.points) || s.points.length < 3) {
+    return;
+  }
+  for (let i = 0; i < s.points.length; i++) {
+    if (!isFinitePoint2(s.points[i])) {
+      return;
+    }
+  }
   ctx.beginPath();
   s.points.forEach(([x, y], i) => {
     if (i === 0) {
       ctx.moveTo(x, y);
-    }
-    else {
+    } else {
       ctx.lineTo(x, y);
     }
   });
