@@ -42,6 +42,12 @@ def batch(native, active, values):
     return [fields(item) for item in output[:size]]
 
 
+DUEL_CAPTION_LIFETIME = .6
+
+def duel_caption_age(tick, created):
+    return (tick - created) / 60.
+
+
 class DuelHud:
     """只从双人时间轴的 HP 差量生成普通白字，不据请求次数猜测结果。"""
 
@@ -78,8 +84,8 @@ class DuelHud:
         sizes = []
         values = []
         for created, seat, amount, saved in live:
-            age = (tick - created) / 60.
-            if age >= .6:
+            age = duel_caption_age(tick, created)
+            if age >= DUEL_CAPTION_LIFETIME:
                 continue
             label = Label.from_buffer_copy(saved)
             label.age = age
@@ -113,7 +119,7 @@ class DuelHud:
                 continue
             label = Label()
             label.serial = 2 * tick + seat
-            label.lifetime = .6
+            label.lifetime = DUEL_CAPTION_LIFETIME
             label.size = Pair(17. * len(str(loss)), 26.)
             live.append((tick, seat, loss, bytes(label)))
         replay = self.visible(tick, live, frame)

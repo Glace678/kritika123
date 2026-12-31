@@ -797,3 +797,8 @@ CP340正式旧冻结原矩阵23步22 exit0历史W07 4123/6/524缺消费1、G54�
 
  原01–10、30、G01–G60/W01–W10四级证据保持，未达硬门照实留，原版W10未运行，无最终结项。
 正式冻结CP344（dd8fd4008788 / 4b2dc313ad5c），原WIN11_ONECLICK_VERIFY quick=false完整23步骤22 exit0，总exit2；同目录environment/verification实际绑定，W10未运行，逐文件D持久SHA已验证。原W状态W01=partial, W02=passed, W03=partial, W04=partial, W05=not_run, W06=partial, W07=failed, W08=partial, W09=failed, W10=not_run。 原独立前/消费/后逐文件同=True，实消费带源SHA4653份/2186356632B，持久4125/明文6/拒收522；W07仍按原控制器。相对CP341真实完整W07定向，新增持久['Skill/MagicGunner.xml']，既有通过回归[]。固定AST客户端279→278。 原真实Edge稳态20秒/90样本 P95 0.140000ms，≤.080门=False。 原G19 CP343真实8×2未过0/288，真实独立经济完整CPI、实体手机与原3D未过。完整阶段报告、JSON与4张实际自有组件PNG在D交付目录，累计包验后交付，未结案。
+
+### CP346 实际普通生产修复与真实原静态查询
+
+ 原CP345全矩阵22/23、W07 4125/6/522、Edge P95 .140ms仍不达；W10明示未运行，原版/母本/main未动，不结项。
+普通自有练习房/画面重放：同一真实Windows MinGW64 native C ABI 1200帧、2851精灵、80完整权威命中收据逐字节一致，活动命中查找峰值80→3，过期原生精灵负控旧错误接受→新拒绝，原生HUD生命周期共享；仅组件，不是原版/G19计时。原Village 25文件逐份绑定，8个 malformed float2三分量的所属地图均缺Native对应行，不猜坐标、不降低W07拒收。 原冻结真实Windows注册G19执行8次原双房288帧，每份完整几何合格，总尖峰9，P95中位 5.600µs，全部0/288=False。
