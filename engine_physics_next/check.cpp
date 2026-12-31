@@ -2,15 +2,115 @@
 // 【上游入口与下游输出】测试 main 直接调用 rigid.hpp，向本机测试控制台输出结果。
 // 【线程模型与不变量】单进程夹具按固定顺序执行；不得跳过碰撞及有限性断言。
 // 【安全修改指南（供人类与轻量 AI 阅读）】调整刚体算法后重编并运行 check 测试，不以编译代替执行。
+#include "kpu_authored_scene_v1.h"
 #include "rigid.hpp"
-#include <cassert>
+#include <array>
 #include <bit>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <vector>
-#include <array>
 #include <limits>
+#include <stddef.h>
+#include <type_traits>
+#include <vector>
+
+extern "C"
+{
+#include "ultra_declarations.h"
+}
+
+namespace
+{
+static_assert(sizeof(KpuAuthoredGeometry) == 144);
+static_assert(alignof(KpuAuthoredGeometry) == 8);
+static_assert(std::is_standard_layout_v<KpuAuthoredGeometry>);
+static_assert(std::is_trivially_copyable_v<KpuAuthoredGeometry>);
+static_assert(offsetof(KpuAuthoredGeometry, center) == 0);
+static_assert(offsetof(KpuAuthoredGeometry, attitude) == 24);
+static_assert(offsetof(KpuAuthoredGeometry, half) == 56);
+static_assert(offsetof(KpuAuthoredGeometry, rig_origin) == 80);
+static_assert(offsetof(KpuAuthoredGeometry, rig_attitude) == 104);
+static_assert(offsetof(KpuAuthoredGeometry, seed) == 136);
+static_assert(offsetof(KpuAuthoredGeometry, padding) == 140);
+
+static_assert(sizeof(KpuAuthoredJoint) == 48);
+static_assert(alignof(KpuAuthoredJoint) == 8);
+static_assert(std::is_standard_layout_v<KpuAuthoredJoint>);
+static_assert(std::is_trivially_copyable_v<KpuAuthoredJoint>);
+static_assert(offsetof(KpuAuthoredJoint, parent) == 0);
+static_assert(offsetof(KpuAuthoredJoint, padding) == 4);
+static_assert(offsetof(KpuAuthoredJoint, local_point) == 8);
+static_assert(offsetof(KpuAuthoredJoint, radius) == 32);
+static_assert(offsetof(KpuAuthoredJoint, inverse_inertia) == 40);
+
+static_assert(sizeof(KpuAuthoredControl) == 64);
+static_assert(alignof(KpuAuthoredControl) == 8);
+static_assert(std::is_standard_layout_v<KpuAuthoredControl>);
+static_assert(std::is_trivially_copyable_v<KpuAuthoredControl>);
+static_assert(offsetof(KpuAuthoredControl, tick) == 0);
+static_assert(offsetof(KpuAuthoredControl, padding) == 4);
+static_assert(offsetof(KpuAuthoredControl, from) == 8);
+static_assert(offsetof(KpuAuthoredControl, to) == 32);
+static_assert(offsetof(KpuAuthoredControl, impulse) == 56);
+
+static_assert(sizeof(KpuAuthoredHit) == 144);
+static_assert(alignof(KpuAuthoredHit) == 8);
+static_assert(std::is_standard_layout_v<KpuAuthoredHit>);
+static_assert(std::is_trivially_copyable_v<KpuAuthoredHit>);
+static_assert(offsetof(KpuAuthoredHit, tick) == 0);
+static_assert(offsetof(KpuAuthoredHit, kind) == 4);
+static_assert(offsetof(KpuAuthoredHit, joint) == 8);
+static_assert(offsetof(KpuAuthoredHit, shard_count) == 12);
+static_assert(offsetof(KpuAuthoredHit, fraction) == 16);
+static_assert(offsetof(KpuAuthoredHit, point) == 24);
+static_assert(offsetof(KpuAuthoredHit, impulse) == 48);
+static_assert(offsetof(KpuAuthoredHit, anchor) == 72);
+static_assert(offsetof(KpuAuthoredHit, torque) == 96);
+static_assert(offsetof(KpuAuthoredHit, angular_delta) == 120);
+
+static_assert(sizeof(KpuAuthoredShard) == 1928);
+static_assert(alignof(KpuAuthoredShard) == 8);
+static_assert(std::is_standard_layout_v<KpuAuthoredShard>);
+static_assert(std::is_trivially_copyable_v<KpuAuthoredShard>);
+static_assert(offsetof(KpuAuthoredShard, vertices) == 0);
+static_assert(offsetof(KpuAuthoredShard, triangles) == 4);
+static_assert(offsetof(KpuAuthoredShard, xyz) == 8);
+static_assert(offsetof(KpuAuthoredShard, faces) == 1544);
+
+static_assert(sizeof(KpuShardView) == 3176);
+static_assert(alignof(KpuShardView) == 8);
+static_assert(std::is_standard_layout_v<KpuShardView>);
+static_assert(std::is_trivially_copyable_v<KpuShardView>);
+static_assert(offsetof(KpuShardView, vertices) == 0);
+static_assert(offsetof(KpuShardView, faces) == 4);
+static_assert(offsetof(KpuShardView, neighbors) == 8);
+static_assert(offsetof(KpuShardView, volume) == 12);
+static_assert(offsetof(KpuShardView, position) == 16);
+static_assert(offsetof(KpuShardView, quaternion) == 40);
+static_assert(offsetof(KpuShardView, residual) == 72);
+static_assert(offsetof(KpuShardView, xyz) == 104);
+static_assert(offsetof(KpuShardView, tri) == 1640);
+
+static_assert(sizeof(KpuSwingFrame) == 184);
+static_assert(alignof(KpuSwingFrame) == 8);
+static_assert(std::is_standard_layout_v<KpuSwingFrame>);
+static_assert(std::is_trivially_copyable_v<KpuSwingFrame>);
+static_assert(offsetof(KpuSwingFrame, tick) == 0);
+static_assert(offsetof(KpuSwingFrame, kind) == 4);
+static_assert(offsetof(KpuSwingFrame, doll) == 8);
+static_assert(offsetof(KpuSwingFrame, joint) == 12);
+static_assert(offsetof(KpuSwingFrame, pieces) == 16);
+static_assert(offsetof(KpuSwingFrame, reserved) == 20);
+static_assert(offsetof(KpuSwingFrame, fraction) == 24);
+static_assert(offsetof(KpuSwingFrame, point) == 32);
+static_assert(offsetof(KpuSwingFrame, impulse) == 56);
+static_assert(offsetof(KpuSwingFrame, anchor) == 80);
+static_assert(offsetof(KpuSwingFrame, angularImpulse) == 104);
+static_assert(offsetof(KpuSwingFrame, omega) == 128);
+static_assert(offsetof(KpuSwingFrame, rotation) == 152);
+} // namespace
 static void checkBroadphase()
 {
     body::Rigid room(true);
