@@ -14,6 +14,7 @@ from . import (
     words_fixture_teams,
     words_world,
 )
+from .l155_encoding_audit_pr65 import collect_placeholder_parity_issues
 from .polish import HANGUL
 
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -82,9 +83,13 @@ def _has_untranslated_placeholder(value):
     return bool(QUESTION_RUN.search(value) or UNRESOLVED_UI.search(value))
 
 
+def _audit_key_order(key):
+    return type(key).__name__, str(key)
+
+
 def _audit_catalog_edits(edits, source_sha256):
     issues = []
-    for key, edit in sorted(edits.items(), key=lambda item: (type(item[0]).__name__, str(item[0]))):
+    for key, edit in sorted(edits.items(), key=lambda item: _audit_key_order(item[0])):
         findings, _ = catalog.inspect_edit(key, edit)
         reasons = dict.fromkeys(code for code, _ in findings)
         if isinstance(edit, catalog.Edit) and isinstance(edit.replacement, str):
@@ -100,7 +105,7 @@ def _audit_catalog_edits(edits, source_sha256):
 
 
 def _scan_word_module(module_name, words, seen_by_key, findings):
-    for key in sorted(words):
+    for key in sorted(words, key=_audit_key_order):
         value = words[key]
         seen_by_key.setdefault(key, []).append(module_name)
         if not isinstance(key, str) or not SHA256_HEX.fullmatch(key):
@@ -140,7 +145,7 @@ def audit_static_words_corpus(modules=None, edits=None, source_sha256=None):
 
     duplicate_keys = [
         {"key": key, "modules": mods}
-        for key, mods in sorted(seen_by_key.items())
+        for key, mods in sorted(seen_by_key.items(), key=lambda item: _audit_key_order(item[0]))
         if len(mods) > 1
     ]
     source_sha256_valid, catalog_issues = _audit_catalog_edits(edit_map, src_sha)
@@ -185,6 +190,25 @@ def _scan_target_values(target_map):
     return empty_or_whitespace, hangul_residual, encoding_issues, untranslated_placeholders
 
 
+def _placeholder_mismatch(texts):
+    # Preserve markup and literal marker reports, then validate typed arguments in calling order.
+    signatures = {locale: placeholder_signature(value) for locale, value in texts.items()}
+    values = iter(signatures.values())
+    first = next(values)
+    if any(tokens != first for tokens in values):
+        return signatures
+    reference, *translations = texts.values()
+    if not isinstance(reference, str):
+        return None
+    for value in translations:
+        if not isinstance(value, str) or value == reference:
+            continue
+        issues, _, _ = collect_placeholder_parity_issues(reference, value)
+        if issues:
+            return {**signatures, "reasons": issues}
+    return None
+
+
 def reconcile_dictionaries(source_map, target_map):
     source_keys = set(source_map.keys())
     target_keys = set(target_map.keys())
@@ -195,11 +219,11 @@ def reconcile_dictionaries(source_map, target_map):
     empty_or_whitespace, hangul_residual, encoding_issues, untranslated_placeholders = (
         _scan_target_values(target_map)
     )
-    placeholder_mismatch = [
-        {"key": key, "source": placeholder_signature(source_map[key]), "target": placeholder_signature(target_map[key])}
-        for key in common_keys
-        if placeholder_signature(source_map[key]) != placeholder_signature(target_map[key])
-    ]
+    placeholder_mismatch = []
+    for key in common_keys:
+        mismatch = _placeholder_mismatch({"source": source_map[key], "target": target_map[key]})
+        if mismatch is not None:
+            placeholder_mismatch.append({"key": key, **mismatch})
     issue_count = (
         len(missing_in_target) + len(orphan_in_target) + len(empty_or_whitespace)
         + len(hangul_residual) + len(placeholder_mismatch)
@@ -229,26 +253,15 @@ def reconcile_dictionaries(source_map, target_map):
 
 
 def _collect_trilingual_placeholder_mismatches(ko_map, en_map, zh_map):
-    all_keys = sorted(set(ko_map) | set(en_map) | set(zh_map))
+    locales = (("ko", ko_map), ("en", en_map), ("zh", zh_map))
     mismatches = []
-    for key in all_keys:
-        present = {}
-        if key in ko_map:
-            present["ko"] = placeholder_signature(ko_map[key])
-        if key in en_map:
-            present["en"] = placeholder_signature(en_map[key])
-        if key in zh_map:
-            present["zh"] = placeholder_signature(zh_map[key])
+    for key in sorted(set(ko_map) | set(en_map) | set(zh_map)):
+        present = {locale: mapping[key] for locale, mapping in locales if key in mapping}
         if len(present) < 2:
             continue
-        signatures = list(present.values())
-        if any(sig != signatures[0] for sig in signatures[1:]):
-            mismatches.append({
-                "key": key,
-                "ko": present.get("ko"),
-                "en": present.get("en"),
-                "zh": present.get("zh"),
-            })
+        mismatch = _placeholder_mismatch(present)
+        if mismatch is not None:
+            mismatches.append({"key": key, "ko": None, "en": None, "zh": None, **mismatch})
     return mismatches
 
 

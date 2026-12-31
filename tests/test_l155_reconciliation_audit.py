@@ -130,6 +130,15 @@ class DirectDiffReportTests(unittest.TestCase):
 
 
 class ReconciliationAuditTests(unittest.TestCase):
+    def test_two_and_three_languages_check_the_actual_argument_layout(self):
+        source = {"order": "%d %s", "width": "%lld", "decimal": "{0:N2}", "numbered": "%1$d %2$s"}
+        target = {"order": "%s %d", "width": "%hd", "decimal": "{0:N1}", "numbered": "%2$s %1$d"}
+        pair = reconcile_dictionaries(source, target)["placeholder_mismatch"]
+        triple = reconcile_trilingual(source, source, target)["placeholder_mismatches"]
+        for mismatches in [pair, triple]:
+            self.assertEqual([row["key"] for row in mismatches], ["decimal", "order", "width"])
+            self.assertTrue(all(row["reasons"] for row in mismatches))
+
     def test_reconcile_dictionaries_clean_has_zero_false_positives(self):
         source = {
             "k1": "공격력 %rate%% 증가 (최소 %min% 골드)",
@@ -243,6 +252,12 @@ class ReconciliationAuditTests(unittest.TestCase):
 
 
 class StaticCorpusAuditTests(unittest.TestCase):
+    def test_invalid_typed_hash_keys_do_not_hide_other_diagnostics(self):
+        modules = [("one", {"a" * 64: "正常", 8: "八"}), ("two", {8: "八"})]
+        report = audit_static_words_corpus(modules)
+        self.assertEqual([row["key"] for row in report["invalid_sha256_keys"]], [8, 8])
+        self.assertEqual(report["duplicate_keys"], [{"key": 8, "modules": ["one", "two"]}])
+
     def test_real_688_static_corpus_has_zero_issues(self):
         report = audit_static_words_corpus()
         self.assertEqual(report["total_entries"], 688)
