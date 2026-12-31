@@ -22,3 +22,7 @@
 3. [Windows 原核验入口](../tools/WIN11_ONECLICK_VERIFY.ps1) 的退出码要连同分项证据一起看。只保存自有窗口截图、实测日志与允许提交的汇总，不把资源、数据库或用户文件打进仓库。
 
 [展开完整职责索引](ARCHITECTURE_MAP.md) · [原五分钟手册与截至 CP017 的逐项故障/证据，完整保留](ENGINEERING_NOTES_THROUGH_P23_CP017.md)
+
+### CP027：Windows x86 实测与计时器寿命
+
+FramePacingGovernor 在没有目标、目标退出及已经释放时不再申请高精度计时；实际最小化仍切换后台优先级。在 x86 Native Tools 下用 mingw32-make msvc-win32-queue-witness OUT=D:/已有空目录 构建独立队列。MSVC 调试 CRT 计数与原 GNU 路线分开，不代表系统或 GPU 分配。

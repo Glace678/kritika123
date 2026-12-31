@@ -16,6 +16,7 @@ internal sealed class FramePacingGovernor : IDisposable
     private readonly LaunchTrace trace;
     private bool timer1msActive;
     private bool ntTimerActive;
+    private bool disposed;
     private int lastState = -1; // -1=init, 1=foreground, 0=background
     private int lastThermal = -1;
 
@@ -57,7 +58,7 @@ internal sealed class FramePacingGovernor : IDisposable
 
     public void Update(int thermalLevel)
     {
-        if (gameProc == null)
+        if (disposed || gameProc == null)
         {
             return;
         }
@@ -66,6 +67,7 @@ internal sealed class FramePacingGovernor : IDisposable
         {
             if (gameProc.HasExited)
             {
+                Dispose();
                 return;
             }
 
@@ -112,17 +114,6 @@ internal sealed class FramePacingGovernor : IDisposable
 
     private void ApplyState(bool foreground, int thermalLevel)
     {
-        lastState = foreground ? 1 : 0;
-        lastThermal = thermalLevel;
-        if (foreground)
-        {
-            AcquireHighResTimer();
-        }
-        else
-        {
-            ReleaseHighResTimer();
-        }
-
         if (gameProc == null)
         {
             return;
@@ -131,14 +122,20 @@ internal sealed class FramePacingGovernor : IDisposable
         {
             if (gameProc.HasExited)
             {
+                Dispose();
                 return;
             }
+
+            lastState = foreground ? 1 : 0;
+            lastThermal = thermalLevel;
             if (foreground)
             {
+                AcquireHighResTimer();
                 ApplyForegroundPolicy(thermalLevel);
             }
             else
             {
+                ReleaseHighResTimer();
                 ApplyBackgroundPolicy();
             }
         }
@@ -252,6 +249,7 @@ internal sealed class FramePacingGovernor : IDisposable
 
     public void Dispose()
     {
+        disposed = true;
         ReleaseHighResTimer();
     }
 }

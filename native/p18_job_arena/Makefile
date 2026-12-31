@@ -22,6 +22,15 @@ win32-queue-witness: $(OUT)/job-witness-i686.exe
 $(OUT)/job-witness-i686.exe: $(SRC) $(HEAD) witness.cpp malloc_witness.cpp
 	"$(WIN32_CXX)" $(FLAGS) -static $(SRC) witness.cpp malloc_witness.cpp $(WIN32_WRAP) -lpsapi -o "$@"
 
+# x86 Native Tools Command Prompt: mingw32-make msvc-win32-queue-witness OUT=D:/path/to/empty/dir
+# /MTd observes this executable's own debug CRT. C4324 describes intentional alignas(64) padding.
+.PHONY: msvc-win32-queue-witness
+msvc-win32-queue-witness: $(OUT)/job-witness-msvc-x86.exe
+# Git-for-Windows sh must pass slash-prefixed Microsoft flags through literally.
+$(OUT)/job-witness-msvc-x86.exe: export MSYS2_ARG_CONV_EXCL := *
+$(OUT)/job-witness-msvc-x86.exe: $(SRC) $(HEAD) witness.cpp malloc_witness_msvc.cpp
+	cl /nologo /std:c++20 /utf-8 /EHsc /O2 /MTd /D_DEBUG /W4 /WX /wd4324 /Fo"$(abspath $(OUT))/" /Fe:"$(abspath $@)" $(SRC) witness.cpp malloc_witness_msvc.cpp /link /MACHINE:X86 psapi.lib
+
 WRAP = -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=aligned_alloc,--wrap=posix_memalign
 .PHONY: measure stress sanitize contract-test
 measure: $(OUT)/job-witness $(OUT)/job-tsan $(OUT)/job-asan-ubsan $(OUT)/l169_abi_laa_test $(OUT)/l169-contract-test $(OUT)/address32-linux

@@ -116,18 +116,18 @@ class Mesh {
         }
         edges[edgeCount++] = {a, b, t.solid, 1, t.normal, false};
     }
-    unsigned node(unsigned start, unsigned count) noexcept {
+    unsigned node(unsigned start, unsigned triangle_count) noexcept {
         unsigned id = used++;
         Node& n = nodes[id];
         n = Node{};
         n.start = start;
-        n.count = count;
-        for (unsigned j = start; j < start + count; ++j) {
+        n.count = triangle_count;
+        for (unsigned j = start; j < start + triangle_count; ++j) {
             for (auto v : tri[order[j]].v) {
                 n.volume.add(vert[v]);
             }
         }
-        if (count <= 4) {
+        if (triangle_count <= 4) {
             return id;
         }
         V span = n.volume.hi - n.volume.lo;
@@ -138,14 +138,14 @@ class Mesh {
         if (span.z > span.at(axis)) {
             axis = 2;
         }
-        unsigned mid = start + count / 2;
-        std::nth_element(order.begin() + start, order.begin() + mid, order.begin() + start + count,
+        unsigned mid = start + triangle_count / 2;
+        std::nth_element(order.begin() + start, order.begin() + mid, order.begin() + start + triangle_count,
                          [&](unsigned a, unsigned b) {
                              return tri[a].center.at(axis) < tri[b].center.at(axis);
                          });
         n.count = 0;
-        n.left = node(start, count / 2);
-        n.right = node(mid, count - count / 2);
+        n.left = node(start, triangle_count / 2);
+        n.right = node(mid, triangle_count - triangle_count / 2);
         return id;
     }
     bool hits(const Tri& t, V p, V d) const noexcept {

@@ -3,6 +3,7 @@
 // 【不变量】不访问其他进程或受保护程序；Windows 的 LAA 始终只读当前进程的 PE 标志。
 // 【修改指南】不可把普通 x64 虚拟地址空洞、工作集或页表留空当作 32 位实体机器结果。
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -126,7 +127,7 @@ extern "C" int p18_jobs_topology(P18Topology* o) {
             ++o->efficiency_classes;
         }
         for (unsigned g = 0; g < x->Processor.GroupCount; g++) {
-          o->logical += __builtin_popcountll(x->Processor.GroupMask[g].Mask);
+          o->logical += std::popcount(x->Processor.GroupMask[g].Mask);
         }
         i += x->Size;
     }
