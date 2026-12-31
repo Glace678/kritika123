@@ -204,8 +204,8 @@ internal sealed partial class GMApp
         tokenBox.ContextMenu = new ContextMenu();
         tokenBox.KeyDown += (sender, eventArgs) =>
         {
-            bool isPaste = (eventArgs.Control && eventArgs.KeyCode == Keys.V) ||
-                           (eventArgs.Shift && eventArgs.KeyCode == Keys.Insert);
+            bool isPaste = (eventArgs.Control && eventArgs.KeyCode == System.Windows.Forms.Keys.V) ||
+                           (eventArgs.Shift && eventArgs.KeyCode == System.Windows.Forms.Keys.Insert);
             if (isPaste)
             {
                 eventArgs.SuppressKeyPress = true;

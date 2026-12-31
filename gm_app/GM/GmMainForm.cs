@@ -224,6 +224,16 @@ internal sealed partial class GMApp
             }
         };
     }
+    internal GmBatchPreviewReport PreviewActiveCommandBatch(IEnumerable<GmBatchCommandRequest> batch)
+    {
+        string role = active != null ? active.Role : string.Empty;
+        GmBatchPreviewReport report = GmBatchAuditExporter.PreviewBatch(role, batch);
+        info.Text = report.AllPassed
+            ? "批量书签预演通过：" + report.AcceptedCount + "/" + report.TotalCount + " 条合法，未发送网络请求。"
+            : "批量书签预演拦截：" + report.RejectedCount + "/" + report.TotalCount + " 条异常，已阻断发送。";
+        return report;
+    }
+
     string SelectedCell(string col)
     {
         if (grid.CurrentRow == null || !grid.Columns.Contains(col))

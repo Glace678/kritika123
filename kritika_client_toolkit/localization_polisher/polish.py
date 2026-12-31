@@ -12,6 +12,9 @@ from .placeholders import assert_placeholder_parity
 
 HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 PROTECTED = re.compile(r"%[a-zA-Z][a-zA-Z0-9_]*%|%|<[^>]+>|\{|\}|\\[ntr\\\"']|\"")
+# In reviewed FontConfig item descriptions these braces display localised item labels, not format arguments.
+# Keep the general placeholder grammar strict; percent codes, digits and nested braces are never label text.
+FONT_ITEM_LABEL = re.compile(r"\{(?:\[[\u3400-\u9fff]+\])*[\u3400-\u9fff\uac00-\ud7a3]+[.\u00b7\u3400-\u9fff\uac00-\ud7a3]*\}")
 MARKERS = {
     "hangul": HANGUL,
     "questionRun": re.compile(r"\?{3}"),
@@ -49,7 +52,11 @@ def replace(raw, text, edit):
         if text.count(r"\\n") != 1:
             raise ValueError("Expected exactly one redundant escape")
         control = text.replace(r"\\n", r"\n")
-    assert_placeholder_parity(control, result, allow_positional_reorder=False)
+    source_format, target_format = control, result
+    if edit.font_item_labels:
+        source_format = FONT_ITEM_LABEL.sub(r"{\g<0>}", control)
+        target_format = FONT_ITEM_LABEL.sub(r"{\g<0>}", result)
+    assert_placeholder_parity(source_format, target_format, allow_positional_reorder=False)
     if signature(control) != signature(result):
         raise ValueError("Markup or parameter mismatch")
     if HANGUL.search(result) or "\r" in result or "\n" in result or text == result:
@@ -62,11 +69,15 @@ class Inventory:
         self.counts = Counter({mark: 0 for mark in MARKERS})
         self.units = set()
 
-    def observe(self, text):
+    def observe(self, text, mirror=None):
+        self.units.update(text)
+        if mirror is not None:
+            mirror.units.update(text)
         for mark, pattern in MARKERS.items():
             if pattern.search(text):
                 self.counts[mark] += 1
-        self.units.update(text)
+                if mirror is not None:
+                    mirror.counts[mark] += 1
 
 
 class Polish:
@@ -85,21 +96,23 @@ class Polish:
         if key in self.seen:
             raise ValueError("Duplicate translation key")
         self.seen.add(key)
+        if key not in self.control and key not in EDITS:
+            self.before.observe(text, self.after)
+            return raw
+
         self.before.observe(text)
         if key in self.control:
             if text != "???":
                 raise ValueError("Changed question-run meaning")
             text = self.control[key]
             self.matches["explicitUnknown"] += 1
-        elif key in EDITS:
+        else:
             edit = EDITS[key]
             text = replace(raw, text, edit)
             self.matches[edit.kind] += 1
-        if key in EDITS or key in self.control:
-            self.changed[key] = sha256(text.replace(r"\n", "\n").encode()).hexdigest()
-            raw = b'tr "' + key.encode() + b'" = "' + text.encode() + b'"\r\n'
+        self.changed[key] = sha256(text.replace(r"\n", "\n").encode()).hexdigest()
         self.after.observe(text)
-        return raw
+        return b'tr "' + key.encode() + b'" = "' + text.encode() + b'"\r\n'
 
     def append(self, direct, output):
         for key, text in sorted(direct.items()):

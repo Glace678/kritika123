@@ -444,20 +444,5 @@ internal static class GmBatchDryRunEngine
         return executed;
     }
 
-    internal static GmBatchPreviewReport PreviewCommandBookmarkBatch(string operatorRole,
-        IEnumerable<GmBatchCommandRequest> batch)
-    {
-        return GmBatchAuditExporter.PreviewBatch(operatorRole, batch);
-    }
-
-    internal GmBatchPreviewReport PreviewActiveCommandBatch(IEnumerable<GmBatchCommandRequest> batch)
-    {
-        string role = active != null ? active.Role : string.Empty;
-        GmBatchPreviewReport report = PreviewCommandBookmarkBatch(role, batch);
-        info.Text = report.AllPassed
-            ? "批量书签预演通过：" + report.AcceptedCount + "/" + report.TotalCount + " 条合法，未发送网络请求。"
-            : "批量书签预演拦截：" + report.RejectedCount + "/" + report.TotalCount + " 条异常，已阻断发送。";
-        return report;
-    }
 }
 }

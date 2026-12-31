@@ -25,6 +25,7 @@ class Edit(NamedTuple):
     stop: int
     replacement: str
     kind: str
+    font_item_labels: bool = False
 
 
 SOURCE_SHA256 = "9f1dc8c1c6980110180caaf0334969329fd8964a6ca3dd43f439c024f8516a07"
@@ -39,11 +40,11 @@ EDITS = {
     ),
     "Item.Consume_Essence.Essence_HE_MY_BF_03.Desc": Edit(
         "f0c151ed0f3c90772f28606d14e55038902618527ddad9baf312cd88927b1fc2",
-        58, 60, "·术", "translation",
+        58, 60, "·术", "translation", True,
     ),
     "Item.Consume_Essence.Essence_HE_MY_BF_03_Bind.Desc": Edit(
         "ae5fb3e41a66a3dd1709d1e8ec2a93098edeee06f870fd2beec87f145bcc7894",
-        58, 60, "·术", "translation",
+        58, 60, "·术", "translation", True,
     ),
     "Quest.Quest.Overcome_001_DARKSTALKER.BeginDesc": Edit(
         "b9e202db8ca01d27568569c07ec77ecbb9d290754cc17065f1b34de23d01958d",

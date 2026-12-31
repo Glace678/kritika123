@@ -59,6 +59,23 @@ class PolishTest(unittest.TestCase):
                     change(source, changed)
                 self.assertEqual("新" + source, change(source, "新" + source))
 
+    def test_reviewed_item_labels_are_literal_but_parameters_still_match(self):
+        def labeled(source, target):
+            record = line(source)
+            edit = Edit(sha256(record).hexdigest(), 0, len(source), target, "translation", True)
+            return replace(record, source, edit)
+
+        source = "{已有素材} {[头部]神木.술} × {0} %player%"
+        target = "{已有素材} {[头部]神木·术} × {0} %player%"
+        self.assertEqual(labeled(source, target), target)
+        with self.assertRaises(ValueError):
+            change(source, target)
+        for broken in (target.replace("{0}", "{1}"), target.replace("%player%", "%other%"),
+                       target.replace("·术}", "·术"), target.replace("{已有素材}", "{0坏}"),
+                       target.replace("{已有素材}", "已有素材")):
+            with self.subTest(broken=broken), self.assertRaises(ValueError):
+                labeled(source, broken)
+
     def test_only_reviewed_newline_may_change(self):
         self.assertEqual(r"甲\n乙", change(r"甲\\n乙", r"甲\n乙", "escape"))
         with self.assertRaises(ValueError):
