@@ -5,6 +5,8 @@
 
 from typing import NamedTuple
 
+from .l155_encoding_audit import audit_catalog_edit
+
 
 class Edit(NamedTuple):
     line_sha256: str
@@ -89,3 +91,13 @@ EDITS = {
         0, 25, "手续费 %rate%%（最低 %min% kred）", "translation",
     ),
 }
+
+
+def validate_edits(edits=None):
+    target = EDITS if edits is None else edits
+    reports = [audit_catalog_edit(key, edit) for key, edit in sorted(target.items())]
+    failures = [report for report in reports if report["status"] != "OK"]
+    if failures:
+        summary = "; ".join(f"{item['key']}: {', '.join(item['issues'])}" for item in failures)
+        raise ValueError(f"Invalid catalog edit placeholders: {summary}")
+    return reports

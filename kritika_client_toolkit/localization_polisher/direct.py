@@ -10,6 +10,7 @@ import re
 from xml.parsers import expat
 
 from . import words_descriptions, words_fixtures, words_world
+from .l155_encoding_audit import assert_placeholder_parity
 from .polish import HANGUL
 
 
@@ -123,6 +124,7 @@ def pair(key, values):
     translated = percentages(text)
     if original != translated:
         raise ValueError("Changed percentage")
+    assert_placeholder_parity(key, text)
     return text
 
 
