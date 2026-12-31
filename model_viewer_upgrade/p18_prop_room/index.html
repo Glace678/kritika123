@@ -41,8 +41,22 @@
       ><label
         >显示时间 <output id="cool-read">0.5 s</output
         ><input id="cool" type="range" min="0" max="5" step=".1" value=".5"
+      /></label
+      ><label
+        >观察视距 <output id="distance-read">1.00×</output
+        ><input
+          id="distance"
+          type="range"
+          min="0.6"
+          max="3.6"
+          step="0.05"
+          value="1"
       /></label>
     </section>
+    <div class="telemetry" aria-live="polite">
+      <span>当前档位 <output id="lod-read">LOD0</output></span>
+      <span>投影占比 <output id="lod-coverage">--</output></span>
+    </div>
     <p id="status" role="status">等待已绑定的本机截面库。</p>
     <p class="sub">
       拖动视图调整倾角，或使用键盘滑块。橙色网纹取自盖面自身
