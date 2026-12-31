@@ -4,18 +4,75 @@
  * 【安全修改指南（供人类与轻量 AI 阅读）】保持32位靶图、全像素正负对照和后端实际运行等级。
  */
 
+bool isFiniteScalar(float value) {
+    return !isnan(value) && !isinf(value);
+}
+
+bool isFinite2(float2 value) {
+    return !(any(isnan(value)) || any(isinf(value)));
+}
+
+bool isFinite3(float3 value) {
+    return !(any(isnan(value)) || any(isinf(value)));
+}
+
+float sanitizeHdrChannel(float value) {
+    if (!isFiniteScalar(value)) {
+        return 0.0;
+    }
+    return clamp(value, 0.0, 65504.0);
+}
+
+float3 sanitizeHdrColor(float3 value) {
+    return float3(
+        sanitizeHdrChannel(value.x),
+        sanitizeHdrChannel(value.y),
+        sanitizeHdrChannel(value.z)
+    );
+}
+
+float sanitizeExtentChannel(float value) {
+    if (!isFiniteScalar(value)) {
+        return 0.0;
+    }
+    return max(value, 0.0);
+}
+
 float axisReach(float delta, float extent) {
-    float deltaLen = abs(delta);
-    if (deltaLen <= extent || deltaLen == 0.0) {
+    if (!isFiniteScalar(delta)) {
+        return 0.0;
+    }
+    float safeExtent = sanitizeExtentChannel(extent);
+    float distance = abs(delta);
+    if (distance <= safeExtent || distance == 0.0) {
         return 1.0;
     }
-    return extent / deltaLen;
+    return safeExtent / distance;
 }
 
 float4 centerRay(float3 center, float3 history, float3 extent) {
+    if (!isFinite3(center)) {
+        float3 safeCenter = float3(
+            isFiniteScalar(center.x) ? center.x : 0.0,
+            isFiniteScalar(center.y) ? center.y : 0.0,
+            isFiniteScalar(center.z) ? center.z : 0.0
+        );
+        return float4(safeCenter, 0.0);
+    }
+    if (!isFinite3(history)) {
+        return float4(center, 0.0);
+    }
+    float3 safeExtent = float3(
+        sanitizeExtentChannel(extent.x),
+        sanitizeExtentChannel(extent.y),
+        sanitizeExtentChannel(extent.z)
+    );
     float3 direction = history - center;
-    float ray = min(axisReach(direction.x, extent.x), axisReach(direction.y, extent.y));
-    ray = min(ray, axisReach(direction.z, extent.z));
+    if (!isFinite3(direction)) {
+        return float4(center, 0.0);
+    }
+    float ray = min(axisReach(direction.x, safeExtent.x), axisReach(direction.y, safeExtent.y));
+    ray = min(ray, axisReach(direction.z, safeExtent.z));
     return float4(center + ray * direction, ray);
 }
 

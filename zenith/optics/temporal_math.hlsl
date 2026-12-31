@@ -5,7 +5,15 @@
  */
 
 float fastFraction(float2 motionPixels, float fastAt) {
-    return clamp(length(motionPixels) / fastAt, 0.0, 1.0);
+    if (!isFinite2(motionPixels)) {
+        return 1.0;
+    }
+    float safeFastAt = isFiniteScalar(fastAt) ? max(fastAt, 1e-5) : 1e-5;
+    float speed = length(motionPixels) / safeFastAt;
+    if (!isFiniteScalar(speed)) {
+        return 1.0;
+    }
+    return clamp(speed, 0.0, 1.0);
 }
 
 float2 reproject(float2 current, float2 motionPixels) {
@@ -21,13 +29,18 @@ bool historicalAllowed(float2 previous, float2 size, float depth, float priorDep
 
 float4 resolveTemporal(float3 current, float3 prior, float3 average, float3 deviation,
                        float2 motion, float fastAt, float stableAlpha, bool allowed) {
-    if (!allowed) {
+    current = sanitizeHdrColor(current);
+    if (!allowed || !isFinite3(prior) || !isFinite3(average) || !isFinite3(deviation)) {
         return float4(current, 0.0);
     }
+    prior = sanitizeHdrColor(prior);
+    deviation = max(deviation, float3(0.0, 0.0, 0.0));
+    float safeAlpha = isFiniteScalar(stableAlpha) ? clamp(stableAlpha, 0.0, 1.0) : 0.0;
     float speed = fastFraction(motion, fastAt);
     float gamma = 1.25 - 0.5 * speed;
-    float historyWeight = stableAlpha + (0.15 - stableAlpha) * speed;
+    float historyWeight = clamp(safeAlpha + (0.15 - safeAlpha) * speed, 0.0, 1.0);
     float4 box = centerRay(average, toYCoCg(prior), deviation * gamma);
-    float3 color = current + historyWeight * (fromYCoCg(box.xyz) - current);
+    float3 clippedPrior = sanitizeHdrColor(fromYCoCg(box.xyz));
+    float3 color = sanitizeHdrColor(current + historyWeight * (clippedPrior - current));
     return float4(color, historyWeight);
 }
