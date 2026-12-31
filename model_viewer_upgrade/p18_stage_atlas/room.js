@@ -2,7 +2,7 @@
 // 【上游入口与下游输出】固定只读端点返回序列化原文行。
 // 【线程模型与不变量】异步保留最后一次选择，无传送或写接口。
 // 【安全修改指南】不擅自闭合点列，不把模糊引用当唯一。
-import { paint } from "./sky.js";
+import { createSkyRenderer, RENDERER_STATES } from "./sky.js";
 const by = (id) => document.getElementById(id);
 const fields = {
   stage: by("stage"),
@@ -13,9 +13,25 @@ const fields = {
 };
 let rows = [],
   times = [],
-  version = 0;
+  version = 0,
+  skyRenderer = null;
 function say(t) {
   by("status").textContent = t;
+}
+function onSkyStatus(state, detail) {
+  if (state === RENDERER_STATES.LOST) {
+    say("天色 WebGL 上下文已丢失，已暂停绘制并等待驱动恢复。");
+    return;
+  }
+  if (state === RENDERER_STATES.READY && detail && detail.restored) {
+    say("天色 WebGL 上下文已恢复，已重绘最新天象。");
+  }
+}
+function ensureSkyRenderer() {
+  if (!skyRenderer || skyRenderer.getState() === RENDERER_STATES.DISPOSED) {
+    skyRenderer = createSkyRenderer(fields.sky, { onStatusChange: onSkyStatus });
+  }
+  return skyRenderer;
 }
 async function load(part) {
   const res = await fetch(part, { cache: "no-store" });
@@ -178,8 +194,14 @@ function fill(list) {
 }
 function tick() {
   const idx = Number(fields.clock.value);
-  by("weather").textContent = paint(fields.sky, times[idx]);
+  by("weather").textContent = ensureSkyRenderer().render(times[idx]);
 }
+window.addEventListener("pagehide", () => {
+  if (skyRenderer) {
+    skyRenderer.dispose();
+    skyRenderer = null;
+  }
+});
 async function boot() {
   const [overview, list, table] = await Promise.all(
     ["summary", "stages", "sky"].map(load),
