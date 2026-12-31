@@ -68,3 +68,15 @@ output {
 #status {
   min-height: 2.4em;
 }
+.telemetry {
+  display: flex;
+  gap: 1.4rem;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  font-size: 0.92rem;
+  color: #b1c3c9;
+}
+.telemetry output {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
