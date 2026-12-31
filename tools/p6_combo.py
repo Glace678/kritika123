@@ -1,4 +1,7 @@
-"""One user operation for previously verified, disjoint overlays and a named physics profile."""
+"""【模块职责】组合自有独立资源差异包和具名配置，处理应用及正常还原。
+【上下游】用户指定的独立安装副本、P6包、视觉包及配置；保持其余选项不变。
+【不变量】未完成或缺失必要备份不能被误认为还原成功；原有内容必须由既有摘要证明。
+【修改指南】用普通私有文件真实应用、重试、中断、还原；原版可执行程序不运行。"""
 
 import argparse, json
 from pathlib import Path
@@ -50,6 +53,36 @@ def restore_combo(game, root, vfx, vbackup, cbackup, pref, snapshot, prior):
     return
 
 
+def check_missing_backups(game, root, vfx_rows, combat_rows, vbackup, cbackup, prior):
+    if not prior:
+        return
+    # Intent is recorded before backup creation. A missing backup is harmless only
+    # when that entire layer still has its original bytes.
+    if prior.get("vfx") and not vbackup.is_dir():
+        for row in vfx_rows:
+            current = combat.checked(root, row["path"]).read_bytes()
+            if digest(current) != row["before"]:
+                raise ValueError("missing VFX backup for changed resource: " + row["path"])
+    if prior.get("combat") and not cbackup.is_dir():
+        combat.check_destination(game, combat_rows)
+
+
+def begin_combo(game, root, vfx_rows, combat_rows, identifier, pref, snapshot):
+    for row in vfx_rows:
+        if digest(combat.checked(root, row["path"]).read_bytes()) != row["before"]:
+            raise ValueError("cannot adopt a pre-installed unrelated VFX overlay")
+    combat.check_destination(game, combat_rows)
+    prior = {
+        "id": identifier,
+        "existed": pref.is_file(),
+        "prior": pref.read_bytes().hex() if pref.is_file() else "",
+        "vfx": False,
+        "combat": False,
+    }
+    combat.atomic_write(snapshot, js(prior))
+    return prior
+
+
 def combo(game, prepared, profile, restore):
     game = combat.root(game)
     prepared = combat.root(prepared)
@@ -62,7 +95,8 @@ def combo(game, prepared, profile, restore):
     vfx = prepared / PROFILES[profile]
     # Guard independently hashed stores. Skeleton QA is inspect-only unless a reviewer applies a verified native patch separately.
     bundle = prepared / "combat"
-    m, _ = combat.manifest_at(bundle)
+    m, combat_spec = combat.manifest_at(bundle)
+    combat_rows = combat_spec["files"]
     vf = inspect_package(vfx)
     vhash = digest((vfx / "manifest.json").read_bytes())
     cbackup = home / "combat_feel_backups" / digest(m)
@@ -80,6 +114,7 @@ def combo(game, prepared, profile, restore):
         ):
             raise ValueError("local launcher preference changed; preserve it before continuing")
         if restore:
+            check_missing_backups(game, root, vf, combat_rows, vbackup, cbackup, prior)
             restore_combo(game, root, vfx, vbackup, cbackup, pref, snapshot, prior)
             return
         if not (home / "profiles/p6" / (profile + ".xml")).is_file():
@@ -87,18 +122,7 @@ def combo(game, prepared, profile, restore):
         if pref.exists() and pref.stat().st_size > 256:
             raise ValueError("unexpected local preferences")
         if prior is None:
-            for row in vf:
-                if digest(combat.checked(root, row["path"]).read_bytes()) != row["before"]:
-                    raise ValueError("cannot adopt a pre-installed unrelated VFX overlay")
-            combat.check_destination(game, combat.manifest_at(bundle)[1]["files"])
-            prior = {
-                "id": identifier,
-                "existed": pref.is_file(),
-                "prior": pref.read_bytes().hex() if pref.is_file() else "",
-                "vfx": False,
-                "combat": False,
-            }
-            combat.atomic_write(snapshot, js(prior))
+            prior = begin_combo(game, root, vf, combat_rows, identifier, pref, snapshot)
         apply_combo(game, root, vfx, vbackup, bundle, cbackup, snapshot, prior, pref, chosen)
 
 

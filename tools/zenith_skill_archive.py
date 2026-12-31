@@ -169,7 +169,7 @@ class ActionLookup:
             reference = signed_key(group + name)
             data = (name + "\0").encode("utf-16le")
             prefix = UINT.pack(len(data) // 2) + data
-            query = "SELECT substr(SerializedBinary,1,?) FROM ActionList WHERE Hash=?"
+            query = "SELECT ClassId,substr(SerializedBinary,1,?) FROM ActionList WHERE Hash=?"
             hits = self.db.execute(query, (len(prefix), reference)).fetchmany(2)
-            self.found[key] = len(hits) == 1 and hits[0][0] == prefix
+            self.found[key] = hits == [(group, prefix)]
         return self.found[key]

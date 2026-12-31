@@ -73,10 +73,13 @@ def check_origin(record, proof, root):
 def open_maps(folder, expected, inventory, manifest):
     require(folder.resolve(strict=True) == folder.absolute() and folder.is_dir(), "map folder alias")
     chosen = checked_table(folder, expected)
+    before = inventory.stat()
     require(sha(inventory) == manifest, "archive identity mismatch")
     results = {}
+    consumed = sha256()
     with inventory.open("rb") as stream:
         for number, line in enumerate(stream):
+            consumed.update(line)
             require(number < 500000 and 0 < len(line) <= 16384, "invalid inventory length")
             row = json.loads(line, object_pairs_hook=unique)
             whole = resource_key(row["path"])
@@ -88,7 +91,11 @@ def open_maps(folder, expected, inventory, manifest):
             path = check_origin(row, proof, folder.absolute())
             results[key] = MapSource(path, proof["stored"], proof["bytes"], proof["storage_sha256"],
                                        proof["sha256"])
-    require(results.keys() == chosen.keys() and sha(inventory) == manifest, "map inventory changed")
+    after = inventory.stat()
+    stable = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) == (
+        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+    require(results.keys() == chosen.keys() and stable and consumed.hexdigest() == manifest,
+            "map inventory changed")
     return results
 
 

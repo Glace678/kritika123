@@ -138,6 +138,26 @@ def enable_practice_buttons(devices, descriptor):
             seat.parry_enabled = True
 
 
+def restart_frame(batches, restart, devices, window, descriptor, branch, index, complete):
+    """Return controls and an explicitly accepted restart, never a partially read one."""
+    if restart is None:
+        return batches, None
+    batches, fresh = restart.filter(batches)
+    if start_branch(descriptor, branch, fresh, index):
+        return batches, "branch"
+    if branch or not fresh or not index or not window.focused() or "stopped" in descriptor:
+        return batches, None
+
+    samples = focused_snapshots(devices, window, descriptor)
+    if samples is not None:
+        controls, _ = restart.filter(samples)
+        return controls, "current"
+    if complete:
+        raise ValueError("local practice interrupted: no tape or score")
+    controls, _ = restart.filter(neutral_seats(devices))
+    return controls, None
+
+
 def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
     devices = (device, opponent) if opponent is not None else (device,)
     mount_switch = getattr(window, "mount_switch", None)
@@ -164,22 +184,14 @@ def live(device, ticks, window, descriptor, arena=False, *, opponent=None):
             if batches is None:
                 continue
             handoff = False
-        if restart is not None:
-            batches, fresh = restart.filter(batches)
-            if start_branch(descriptor, branch, fresh, index):
-                handoff = True
-                yield RESTART, 0
-                continue
-            if not branch and fresh and index and window.focused() and "stopped" not in descriptor:
-                samples = focused_snapshots(devices, window, descriptor)
-                if samples is None:
-                    if complete:
-                        raise ValueError("local practice interrupted: no tape or score")
-                    batches, _ = restart.filter(neutral_seats(devices))
-                else:
-                    batches, _ = restart.filter(samples)
-                    reset_display(window, mount_switch)
-                    yield RESTART, 0
+        batches, accepted = restart_frame(batches, restart, devices, window, descriptor, branch, index, complete)
+        if accepted == "branch":
+            handoff = True
+            yield RESTART, 0
+            continue
+        if accepted == "current":
+            reset_display(window, mount_switch)
+            yield RESTART, 0
         other = batches[1] if opponent is not None else 0
         if descriptor.get("defenseCourse"):
             other = course_neutral_epoch(device, window, descriptor)

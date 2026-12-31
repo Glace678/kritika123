@@ -151,6 +151,17 @@ static void checkBroadphase()
                 static_cast<unsigned long long>(topology));
 }
 
+static std::uint64_t snapshotDigest(const std::vector<char> &snapshot)
+{
+    std::uint64_t digest = 1469598103934665603ULL;
+    for (unsigned char byte : snapshot)
+    {
+        digest ^= byte;
+        digest *= 1099511628211ULL;
+    }
+    return digest;
+}
+
 static void checkWaterNormals(const kp_world *world)
 {
     constexpr int side = KP_N, cells = side * side;
@@ -278,6 +289,8 @@ int main()
     kp_snapshot(a, sa.data(), sa.size());
     kp_snapshot(b, sb.data(), sb.size());
     assert(sa == sb);
+    std::printf("snapshot_300 bytes=%zu digest=%llu\n", sa.size(),
+                static_cast<unsigned long long>(snapshotDigest(sa)));
     checkWaterNormals(b);
     std::vector<char> shortBuffer(sa.size() - 1, static_cast<char>(0x5a));
     const auto beforeQuery = shortBuffer;

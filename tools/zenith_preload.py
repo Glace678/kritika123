@@ -5,8 +5,10 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
+from combat_feel_install import atomic_write
 from zenith_preload_graph import catalog, graph_bytes
 from zenith_preload_sdb import decode_stage, encode_stage, joined, require, split_by_entry, stage_hash
 from zenith_preload_sdb import verify_class
@@ -119,8 +121,8 @@ def compile_layers(source, stages, target, inventory=None):
     before = bindings(source, stages, inventory)
     produce(source, target, index_data(stages))
     report = validate(source, stages, target, inventory, before)
-    with (target / READY).open("x", encoding="utf-8") as out:
-        json.dump(report, out, indent=2, ensure_ascii=False)
+    manifest = json.dumps(report, indent=2, ensure_ascii=False)
+    atomic_write(target / READY, manifest.replace("\n", os.linesep).encode("utf-8"))
     return report
 
 

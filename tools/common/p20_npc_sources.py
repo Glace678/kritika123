@@ -125,6 +125,9 @@ def inspect(args):
     regular = {local_path(n) for n, _ in registry["NpcList"]}
     aliases = {local_path(n) for n, _ in registry["NamedNpcList"]}
     path = args.database.resolve(strict=True)
+    wal = path.with_name(path.name + "-wal")
+    if wal.is_file() and wal.stat().st_size:
+        raise ValueError("请使用已稳定关闭或导出的静态快照，不读取活跃 WAL")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA temp_store=MEMORY")

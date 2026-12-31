@@ -1,3 +1,7 @@
+/* 【职责】独立本机双席练习的键盘、触摸和时间轴画面。
+ * 【上下游】本机练习状态、真实手势 → 按序控制；返回时间房画布与足底观察。
+ * 【不变量】不合并或丢弃用户动作，释放不得被早先按下请求反超；过期读不能覆盖新分叉。
+ * 【复核】真实 Edge 的延迟请求、指针捕获丢失和倒带回包，以及原600帧真实入口。 */
 const by = (id) => document.getElementById(id),
   arena = by("arena"),
   rig = by("rig");
@@ -5,7 +9,9 @@ const g = arena.getContext("2d"),
   p = rig.getContext("2d");
 let running = false,
   serial = 0,
-  latest = null;
+  controlVersion = 0,
+  pendingControls = 0,
+  controlTail = Promise.resolve();
 function backdrop(ctx, w, h) {
   ctx.fillStyle = "#111f31";
   ctx.fillRect(0, 0, w, h);
@@ -46,7 +52,6 @@ function dots(v, dashed) {
   g.restore();
 }
 function render(s) {
-  latest = s;
   backdrop(g, 580, 300);
   dots(s.self, false);
   if (s.ghost) {
@@ -66,23 +71,38 @@ function render(s) {
     ghost;
 }
 async function refresh() {
-  if (running || document.hidden) {
+  if (running || pendingControls || document.hidden) {
     return;
   }
+  const version = controlVersion;
   running = true;
   try {
     const r = await fetch("state");
     if (!r.ok) {
       throw Error();
     }
-    render(await r.json());
+    const state = await r.json();
+    if (version === controlVersion && !document.hidden) {
+      render(state);
+    }
   } catch {
-    by("clock").textContent = "未绑定本机 60 Hz 所有者。";
+    if (version === controlVersion && !document.hidden) {
+      by("clock").textContent = "未绑定本机 60 Hz 所有者。";
+    }
   } finally {
     running = false;
   }
 }
-async function action(event) {
+// The local owner executes arrival order. Keep commands and input changes in
+// dispatch order so a later release cannot be overtaken by an older press.
+function action(event) {
+  controlVersion++;
+  pendingControls++;
+  controlTail = controlTail.then(() => performAction(event)).finally(() => {
+    pendingControls--;
+  });
+}
+async function performAction(event) {
   try {
     const r = await fetch("control", {
       method: "POST",
@@ -134,10 +154,12 @@ for (const b of document.querySelectorAll("[data-move]")) {
     pending.set(e.pointerId, b.dataset.move.split(",").map(Number));
     sendMove();
   };
-  b.onpointerup = b.onpointercancel = (e) => {
-    pending.delete(e.pointerId);
-    sendMove();
+  const release = (event) => {
+    if (pending.delete(event.pointerId)) {
+      sendMove();
+    }
   };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = release;
 }
 for (const b of document.querySelectorAll("[data-action]")) {
   b.onclick = () => action({ op: "action", kind: b.dataset.action });
@@ -155,10 +177,16 @@ document.addEventListener("keyup", (e) => {
     sendMove();
   }
 });
-window.addEventListener("blur", () => {
+function releaseAll() {
   if (pending.size) {
     pending.clear();
     sendMove();
+  }
+}
+window.addEventListener("blur", releaseAll);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    releaseAll();
   }
 });
 function faceCue(c) {

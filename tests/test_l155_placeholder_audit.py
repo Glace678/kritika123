@@ -142,9 +142,11 @@ class PlaceholderSignatureParserTests(unittest.TestCase):
         self.assertEqual(bad_hangul["status"], "CRITICAL")
 
     def test_catalog_validate_edits_and_static_corpus_zero_false_positives(self):
-        reports = catalog.validate_edits()
-        self.assertEqual(len(reports), 18)
-        self.assertTrue(all(report["status"] == "OK" for report in reports))
+        validated = catalog.validate_edits()
+        self.assertEqual(len(validated), 18)
+        for key, edit in validated.items():
+            with self.subTest(key=key):
+                self.assertEqual(audit_catalog_edit(key, edit)["status"], "OK")
 
         corpus_report = audit_static_corpus()
         self.assertEqual(corpus_report["status"], "OK")

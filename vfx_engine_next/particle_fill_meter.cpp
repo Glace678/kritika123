@@ -11,8 +11,13 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace
 {
@@ -52,14 +57,33 @@ unsigned stable(unsigned i)
     i *= 0x846ca68b;
     return i ^ (i >> 16);
 }
-Quad project(Point p, int kind, unsigned id, float angle)
+struct ParticleStyle
 {
-    float u = p.x * std::cos(angle) + p.y * std::sin(angle),
-          v = p.y * std::cos(angle) - p.x * std::sin(angle);
+    int kind;
+    unsigned key;
+    float radius;
+};
+
+std::vector<ParticleStyle> particleStyles(unsigned count)
+{
+    std::vector<ParticleStyle> styles;
+    styles.reserve(count);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        styles.push_back({int(i % 4), stable(i + 73) % 10000, 5.f + float(stable(i + 69081) % 17)});
+    }
+    return styles;
+}
+
+Quad project(Point p, const ParticleStyle &style, float cosine, float sine)
+{
+    const int kind = style.kind;
+    float u = p.x * cosine + p.y * sine;
+    float v = p.y * cosine - p.x * sine;
     float scale = 1.f / (1.28f + .18f * v);
     float x = (kind + .5f) * 480.f + 233.f * u * scale;
     float y = 532.f - (p.z + .08f * v) * 335.f * scale;
-    float r = (5.f + float(stable(id + 69081) % 17)) * scale;
+    float r = style.radius * scale;
     return {x,
             y,
             r,
@@ -104,9 +128,9 @@ void deposit(std::vector<float> &field, Quad q)
         }
     }
 }
-void display(const std::vector<float> &field, const std::vector<Color> &bg)
+void display(const std::vector<float> &field, const std::vector<Color> &bg,
+             std::vector<std::uint8_t> &rgb)
 {
-    std::vector<std::uint8_t> rgb(W * H * 3);
     for (int i = 0; i < W * H; i++)
     {
         float e = field[i];
@@ -123,8 +147,69 @@ void display(const std::vector<float> &field, const std::vector<Color> &bg)
         throw std::runtime_error("output");
     }
 }
+void framePass(const std::vector<Point> &cloud, const std::vector<ParticleStyle> &styles,
+               unsigned frame, std::vector<float> &field, std::array<Meter, 3> &measurements)
+{
+    const float angle = .55f * std::sin(.024f * frame);
+    const float cosine = std::cos(angle);
+    const float sine = std::sin(angle);
+    for (unsigned i = 0; i < cloud.size(); ++i)
+    {
+        const auto p = cloud[i];
+        if (!(std::abs(p.x) < 3 && std::abs(p.y) < 3 && std::abs(p.z) < 3))
+        {
+            throw std::runtime_error("coordinate");
+        }
+        const auto &style = styles[i];
+        const auto q = project(p, style, cosine, sine);
+        const int pixels = q.pixels();
+        measurements[0].add(style.kind, pixels);
+        if (style.key < 2950)
+        {
+            measurements[1].add(style.kind, pixels);
+        }
+        if (style.key < 1750)
+        {
+            measurements[2].add(style.kind, pixels);
+        }
+        if (!field.empty())
+        {
+            deposit(field, q);
+        }
+    }
+}
+
+std::array<double, 3> reductions(const std::array<Meter, 3> &m)
+{
+    if (m[0].sum == 0)
+    {
+        throw std::runtime_error("no visible reference coverage");
+    }
+    std::array<double, 3> savings{};
+    for (int index = 0; index < 3; ++index)
+    {
+        savings[index] = 1. - double(m[index].sum) / m[0].sum;
+    }
+    if (savings[1] < .65 || savings[2] < .80)
+    {
+        throw std::runtime_error("fill budget");
+    }
+    return savings;
+}
+
+void binaryVideoOutput()
+{
+#ifdef _WIN32
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1)
+    {
+        throw std::runtime_error("binary RGB output");
+    }
+#endif
+}
+
 void report(const std::array<Meter, 3> &m, unsigned frames, unsigned points, const std::string &path)
 {
+    const auto savings = reductions(m);
     std::ofstream out(path);
     out << "{\n  \"metric\":\"clipped CPU ambient quads, including overlaps; not measured GPU throughput\","
         << "\n  \"resolution\":[1920,1080],\"frames\":" << frames << ",\"particles\":" << points
@@ -147,13 +232,7 @@ void report(const std::array<Meter, 3> &m, unsigned frames, unsigned points, con
 
             out << m[n].pixels[k];
         }
-        double saved = 1. - double(m[n].sum) / m[0].sum;
-        if ((n == 1 && saved < .65) || (n == 2 && saved < .80))
-        {
-            throw std::runtime_error("fill budget");
-        }
-
-        out << "],\"reduction\":" << saved << "}";
+        out << "],\"reduction\":" << savings[n] << "}";
     }
     out << "\n  ]\n}\n";
     if (!out)
@@ -185,9 +264,18 @@ try
         throw std::runtime_error("shape");
     }
 
-    auto bg = video ? backdrop() : std::vector<Color>{};
+    std::vector<Color> bg;
+    std::vector<float> field;
+    std::vector<std::uint8_t> rgb;
+    if (video)
+    {
+        binaryVideoOutput();
+        bg = backdrop();
+        field.resize(W * H);
+        rgb.resize(W * H * 3);
+    }
     std::vector<Point> cloud(n);
-    std::vector<float> field(video ? W * H : 0);
+    const auto styles = particleStyles(n);
     std::array<Meter, 3> measurements{};
     for (unsigned f = 0; f < frames; f++)
     {
@@ -201,36 +289,10 @@ try
             std::fill(field.begin(), field.end(), 0);
         }
 
-        for (unsigned i = 0; i < n; i++)
-        {
-            auto p = cloud[i];
-            int kind = i % 4;
-            if (!(std::abs(p.x) < 3 && std::abs(p.y) < 3 && std::abs(p.z) < 3))
-            {
-                throw std::runtime_error("coordinate");
-            }
-
-            auto q = project(p, kind, i, .55f * std::sin(.024f * f));
-            unsigned key = stable(i + 73) % 10000;
-            measurements[0].add(kind, q.pixels());
-            if (key < 2950)
-            {
-                measurements[1].add(kind, q.pixels());
-            }
-
-            if (key < 1750)
-            {
-                measurements[2].add(kind, q.pixels());
-            }
-
-            if (video)
-            {
-                deposit(field, q);
-            }
-        }
+        framePass(cloud, styles, f, field, measurements);
         if (video)
         {
-            display(field, bg);
+            display(field, bg, rgb);
         }
     }
     if (in.peek() != EOF)

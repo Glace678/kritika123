@@ -3,7 +3,7 @@
 【账本】固定时序独立结算强化与拆解；每笔只能从当前余额扣除一次。
 【复核】逐日余额守恒、单笔可支付、超额不能透支，以及压力场景独立统计。"""
 
-from math import ceil, sqrt
+from math import ceil, isfinite, sqrt
 
 BASKET = ((25, "MIDDLE"), (55, "HIGH"), (70, "LEGENDARY"))
 QUEST_DAYS = (3, 9, 28, 49, 83, 120)
@@ -25,7 +25,9 @@ def order_book(wallets, stock, day, good, catalog):
             bid = min(money, round(catalog * (0.50 + pulse + 0.69 * wealth)))
             if bid > 0:
                 buy.append((bid, i))
-    return sorted(sell), sorted(buy, reverse=True)
+    sell.sort()
+    buy.sort(reverse=True)
+    return sell, buy
 
 
 def trade(wallets, stock, day, good, catalog, net, before_match=None):
@@ -107,12 +109,36 @@ def initial_wallets():
     return [INITIAL + 1000 * (actor % 4) for actor in range(AGENTS)]
 
 
-def simulate(table, quest_gold, payout=1, *, days=365, on_fills=None):
-    """原计价和下单次序不变；逐日独立核对每位合成角色再汇总，物价不钳位。"""
+def registered_amount(value):
+    if type(value) is int:
+        return value >= 0
+    return type(value) is float and isfinite(value) and value >= 0
+
+
+def check_simulation_inputs(table, quest_gold, payout, days):
     if len(quest_gold) != len(QUEST_DAYS):
         raise ValueError("本情景需要六条已核验的任务金币记录")
+    if any(type(gold) is not int or gold < 0 for gold in quest_gold):
+        raise ValueError("任务金币必须是非负整数")
+    if type(payout) is not int or payout < 0:
+        raise ValueError("掉落倍率必须是非负整数")
     if days not in (365, 730):
         raise ValueError("经济实验天数须为 365 或 730")
+    for level, grade in BASKET:
+        for step in (0, 7, 15):
+            key = level, grade, step
+            check_registered_quote(key, table[key])
+
+
+def check_registered_quote(key, row):
+    for field in ("common", "equip", "monster", "enhance", "dismantle"):
+        if not registered_amount(row[field]):
+            raise ValueError(f"经济报价 {key} 的 {field} 不是非负有限数值")
+
+
+def simulate(table, quest_gold, payout=1, *, days=365, on_fills=None):
+    """原计价和下单次序不变；逐日独立核对每位合成角色再汇总，物价不钳位。"""
+    check_simulation_inputs(table, quest_gold, payout, days)
     rewards = dict(zip(QUEST_DAYS, quest_gold, strict=True))
     anchor = [max(1, table[(lv, g, 0)]["common"]) for lv, g in BASKET]
     wallets = initial_wallets()

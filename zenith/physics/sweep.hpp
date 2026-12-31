@@ -97,33 +97,6 @@ inline bool computeSweepBounds(const Travel &a, const Travel &b, double skin, Sw
            std::isfinite(scale) && std::isfinite(out.epsilon);
 }
 
-inline bool advanceSweepStep(const SweepBounds &bounds, Vector normal, double skin,
-                             unsigned step, Sweep &result)
-{
-    const double remaining = 1 - result.fraction;
-    const double closure = std::max(0., -bounds.relative.dot(normal)) + bounds.angular;
-    const double gap = result.lower - skin;
-    if (!std::isfinite(closure) || !std::isfinite(gap))
-    {
-        result.status = -1;
-        return false;
-    }
-    if (gap > remaining * closure || bounds.speed == 0)
-    {
-        result.status = 0;
-        result.fraction = 1;
-        return false;
-    }
-    const double dt = step < 12 ? gap / bounds.speed : gap / closure;
-    if (!(dt > 0 && result.fraction + dt > result.fraction))
-    {
-        return false;
-    }
-    result.fraction = std::min(1., result.fraction + dt);
-    return true;
-}
-
-
 // 计算凸体绕自身转轴的最大垂直支撑臂长；刚体绕定轴旋转时该臂长全程不变。
 inline double spinArm(const Travel &body)
 {
@@ -206,12 +179,6 @@ inline double envelopeStep(const Travel &a, const Travel &b, double fraction, Ve
     return 0.;
 }
 
-inline double sweepEpsilon(const Travel &a, const Travel &b, double speed)
-{
-    const double scale = 1. + a.center.maxAbs() + b.center.maxAbs() + a.radius + b.radius + speed;
-    return std::max(1.e-12, 128 * std::numeric_limits<double>::epsilon() * scale);
-}
-
 // A、B 两点的相对平移与沿当前分离法线的旋转闭合界之和是间距下降速率的保守上界。
 // 当几何近乎擦边时，再用当前支撑平面或绕轴旋转包络界证明剩余区间不可能相交或安全推进更多。
 inline Sweep sweep(const Travel &a, const Travel &b, double skin)
@@ -225,16 +192,6 @@ inline Sweep sweep(const Travel &a, const Travel &b, double skin)
     const double armB = spinArm(b);
     const bool hasSpin = armA > 0. || armB > 0.;
     Sweep result{};
-    if (!std::isfinite(skin) || skin < 0. || a.local.empty() || b.local.empty())
-    {
-        return result;
-    }
-    const Vector relative = a.delta - b.delta;
-    const double armA = spinArm(a);
-    const double armB = spinArm(b);
-    const bool hasSpin = armA > 0. || armB > 0.;
-    const double speed = relative.norm() + a.turn.norm() * armA + b.turn.norm() * armB;
-    const double epsilon = sweepEpsilon(a, b, speed);
     for (unsigned i = 0; i < 256; ++i)
     {
         const auto d = distance(a.at(result.fraction), b.at(result.fraction), bounds.epsilon);
@@ -257,7 +214,7 @@ inline Sweep sweep(const Travel &a, const Travel &b, double skin)
             result.status = 1;
             return result;
         }
-        if (result.lower <= skin || !advanceSweepStep(bounds, d.normal, skin, i, result))
+        if (result.lower <= skin)
         {
             return result;
         }

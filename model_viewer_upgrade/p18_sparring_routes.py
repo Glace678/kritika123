@@ -19,6 +19,7 @@ ASSETS = {
     "perf_hud.js": ("perf_hud.js", "application/javascript"),
     "perf_meter.js": ("perf_meter.js", "application/javascript"),
     "held_delivery.js": ("held_delivery.js", "application/javascript"),
+    "held_input.js": ("held_input.js", "application/javascript"),
 }
 LEVELS = {10, 40, 70}
 MODES = {"stock-observe", "authored-practice"}

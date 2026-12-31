@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.p18_economy_ledger import BASKET, reconcile, simulate, service_cost
+from economy_inputs import check_all_inputs
 
 
 class Chart(HTMLParser):
@@ -40,6 +41,7 @@ def check_full_chart():
 
 
 def check_actor_count():
+    check_all_inputs()
     balances = [10, 20]
     rows = [(0, 0, 0, 0), (0, 0, 0, 0)]
     for slot in range(4):
@@ -304,6 +306,50 @@ def check_opening_product_price(days, damage=True):
         raise AssertionError("published a wrong starting quote with zero recorded fills")
 
 
+def check_participant_capacity(days, mode):
+    from types import SimpleNamespace
+    from common.p18_economy_lab import view
+
+    with TemporaryDirectory() as tmp:
+        path, chart = Path(tmp) / "owned.sqlite", Path(tmp) / "chart.html"
+        product_carry_fixture(path, days)
+        args = SimpleNamespace(database=path, level=70, grade="LEGENDARY", step=7,
+                               scenario="reference", rule_group=None, html=chart)
+        assert view(args)["opening_cash"]["actors"] == 24
+        chart.unlink()
+        with closing(sqlite3.connect(path)) as db, db:
+            # Legitimate boundary: at most 12 buyers/sellers can fill one product.
+            if mode == "aggregate":
+                db.execute("DROP TABLE daily_good")
+                db.execute("UPDATE daily SET trades=24,turnover=360 WHERE day=1 AND scenario='reference'")
+            else:
+                db.execute("UPDATE daily_good SET trades=12,turnover=120 WHERE day=1 AND good=0 AND scenario='reference'")
+                db.execute("UPDATE daily SET trades=13,turnover=140 WHERE day=1 AND scenario='reference'")
+        assert view(args)["opening_cash"]["actors"] == 24 and chart.is_file()
+        chart.unlink()
+        damage_participant_capacity(path, mode)
+        try:
+            view(args)
+        except ValueError as refused:
+            assert "参与人数" in str(refused) and not chart.exists(), str(refused)
+        else:
+            raise AssertionError("accepted impossible registered participant fill count: " + mode)
+        # Old books without registered participants remain explicitly unknown, not assigned a guessed cap.
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE initial_wallet")
+        assert view(args)["opening_cash"]["actors"] is None and chart.is_file()
+        print(f"PARTICIPANT_CAP {days} {mode}: valid boundary, impossible known count refused, legacy unknown")
+
+
+def damage_participant_capacity(path, mode):
+    with closing(sqlite3.connect(path)) as db, db:
+        if mode == "aggregate":
+            db.execute("UPDATE daily SET trades=25,turnover=370 WHERE day=1 AND scenario='reference'")
+        else:
+            db.execute("UPDATE daily_good SET trades=13,turnover=130 WHERE day=1 AND good=0 AND scenario='reference'")
+            db.execute("UPDATE daily SET trades=14,turnover=150 WHERE day=1 AND scenario='reference'")
+
+
 def verify_single_study_revision():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -340,6 +386,9 @@ def verify_single_study_revision():
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--participant-cap":
+        check_participant_capacity(int(sys.argv[2]), sys.argv[3])
+        return
     if sys.argv[1:] == ["--grid"]:
         check_economy_grid()
         print("STOCK_GRID legal 4500, four malformed rows rejected and duplicate refused")
@@ -360,6 +409,8 @@ def main():
         check_opening_product_price(days)
         check_opening_product_price(days, False)
         check_carried_price_by_product(days)
+        for mode in ("per-good", "aggregate"):
+            check_participant_capacity(days, mode)
     check_price_carry()
     check_actual_product_receipts()
     saved_market_cases()

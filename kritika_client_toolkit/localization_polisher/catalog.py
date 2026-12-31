@@ -140,7 +140,8 @@ def _validate_placeholders(text):
         raise ValueError("Unbalanced brace placeholder")
 
 
-def validate_edits(edits=EDITS, source_sha256=None):
+def validate_edits(edits: Mapping[str, Edit] = EDITS, source_sha256=None) -> Mapping[str, Edit]:
+    """校验全部词条后返回原键到 Edit 的映射；数量用 len，逐条报告用 audit_catalog_edit。"""
     source_digest = SOURCE_SHA256 if source_sha256 is None else source_sha256
     if not is_sha256_hex(source_digest):
         raise ValueError("Invalid SOURCE_SHA256 digest")

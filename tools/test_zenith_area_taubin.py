@@ -40,6 +40,17 @@ class TaubinGeometry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "degenerate"):
             cotangent(points, np.asarray([[0, 1, 1]]))
 
+    def test_finite_coordinates_can_overflow_cotangent_arithmetic(self):
+        faces = np.asarray([[0, 1, 2]])
+        coordinates = (
+            [(0., 0., 0.), (1.e200, 1.e200, 0.), (1.e200, 1.e200, 1.e200)],
+            [(0., 0., 0.), (1.e80, 0., 0.), (0., 1.e80, 0.)],
+        )
+        for points in coordinates:
+            with self.subTest(points=points):
+                with self.assertRaisesRegex(ValueError, "finite cotangent arithmetic"):
+                    cotangent(np.asarray(points), faces)
+
     def test_removes_real_detail_without_post_scale(self):
         points, faces, _ = sphere(10, 20, azimuth_bias=1.)
         changes = .035 * (2 * (np.arange(len(points)) % 2) - 1)

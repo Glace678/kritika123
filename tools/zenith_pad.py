@@ -215,21 +215,21 @@ class Pad:
         return self._press(key)
 
     def _press(self, key):
-        if key == "r3":
-            self.view.toggled = not self.view.toggled
-            action, slot, skill = "lock", 0, 0
-        elif self.latched["lt"] and self.latched["rt"]:
+        if key != "r3" and self.latched["lt"] and self.latched["rt"]:
             # 双扳机重叠不裁决成某侧。该物理键须抬起才可能再次分配。
             self.conflicts += 1
             return ()
+        if key == "r3":
+            self.view.toggled = not self.view.toggled
+            action, slot, skill = "lock", 0, 0
         elif self.latched["lt"] or self.latched["rt"]:
             slot = 1 + CHORD.index(key) + 8 * int(self.latched["rt"])
             action, skill = "skill", self.skills[slot - 1]
-            if skill is None:
-                self.unbound += 1
-                return ()
         else:
             action, slot, skill = NORMAL[CHORD.index(key)], 0, 0
+        if skill is None:
+            self.unbound += 1
+            return ()
         self.serial += 1
         edge = Edge(self.serial, key, action, slot, skill, "down")
         self.owner[key] = edge

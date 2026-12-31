@@ -14,6 +14,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .p18_economy_ledger import AGENTS, INITIAL, QUEST_DAYS, WEIGHTS, reconcile, trade
+from .p20_market_supply import (
+    INITIAL_STOCK_UNITS, SHOP_RESALE_INTERVAL, npc_purchase_gold, stage_clear_gold,
+)
 from .p20_trade_coverage import (
     book_coverage, coverage, observe_book, verify_ledger_evidence,
     verify_persisted_ledger, write_books, write_prices)
@@ -72,12 +75,12 @@ def service(balance, gear, weapon, day, actor, wear, materials):
 def npc_shop(balance, bag, lots, day, actor):
     kind = (day + actor) % len(lots)
     lot = lots[kind]
-    spent = sold = bought_units = sold_units = 0
-    if (day + actor) % 4 == 0 and lot["gold"] <= balance:
-        spent = lot["gold"]
+    spent = npc_purchase_gold(lot, day + actor, balance)
+    sold = bought_units = sold_units = 0
+    if spent:
         bought_units = lot["stack"]
         bag[kind] += bought_units
-    if (day + actor) % 13 == 0 and bag[kind]:
+    if (day + actor) % SHOP_RESALE_INTERVAL == 0 and bag[kind]:
         sold = lot["vendor"]
         sold_units = 1
         bag[kind] -= 1
@@ -91,9 +94,8 @@ def daily_postings(state, day):
     details = []
     for actor, start in enumerate(opening):
         w = cfg["weapons"][actor % len(cfg["weapons"])]
-        low, high = w["clear_gold"]
         # 一次合成 A 评定通关，区间端点来自同级原表；不从怪物再虚构金币。
-        clear = low + (high - low) * ((day + actor) % 7) // 6
+        clear = stage_clear_gold(w, day, actor)
         quest = quests.get(day, 0)
         available = start + quest + clear
         buy, sale, kind, count = npc_shop(available, bags[actor], lots, day, actor)
@@ -204,7 +206,7 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
     if actors not in (AGENTS, 500):
         raise ValueError("人数应为登记的 24 人基线或 500 人压力情景")
     wallets = [INITIAL + 1000 * (i % 4) for i in range(actors)]
-    bags = [[3] * len(WEIGHTS) for _ in wallets]
+    bags = [[INITIAL_STOCK_UNITS] * len(WEIGHTS) for _ in wallets]
     gear = [Gear(cfg["weapons"][i % len(cfg["weapons"])]["max_durability"]) for i in range(actors)]
     mats = [Counter() for _ in wallets]
     quests = dict(zip(QUEST_DAYS, cfg["quest_rewards"], strict=True))
@@ -220,9 +222,10 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
         reconcile(opening, wallets, [cash_entry(row) for row in detail], net)
         if totals(bags) != tuple(a + b for a, b in zip(inventory, stock_delta, strict=True)):
             raise ValueError("商品在玩家间换手后不守恒")
+        material_units = [sum(material.values()) for material in mats]
         for i, amounts in enumerate(detail):
             actor_out.writerow(
-                (day, i, opening[i], *amounts, net[i], wallets[i], sum(mats[i].values()))
+                (day, i, opening[i], *amounts, net[i], wallets[i], material_units[i])
             )
         cost = sum(w * p for w, p in zip(WEIGHTS, prices, strict=True))
         if base is None:
@@ -237,7 +240,7 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
                 sum(volumes),
                 sum(not n for n in volumes),
                 *volumes,
-                sum(sum(m.values()) for m in mats),
+                sum(material_units),
             )
         )
         previous = prices
@@ -246,15 +249,24 @@ def run_market(cfg, days, actor_out, observed, actors=AGENTS, before_match=None)
 
 def report(rows, observed, actors=AGENTS, books=()):
     cpi = [r[10] for r in rows]
+    prices = coverage(observed, WEIGHTS)
+    outside = sum(not 88 <= p <= 112 for p in cpi)
+    if len(prices["every_day_traded_goods"]) != len(WEIGHTS):
+        gate = "incomplete_observations"
+    elif outside:
+        gate = "outside_band"
+    else:
+        gate = "passed_offline_scenario"
     return dict(
         days=len(rows),
-        price_coverage=coverage(observed, WEIGHTS),
+        price_coverage=prices,
+        full_basket_cpi_gate=gate,
         order_book_coverage=book_coverage(books),
         actors=actors,
         actor_days=len(rows) * actors,
         cpi_low=min(cpi),
         cpi_high=max(cpi),
-        outside_12pct_days=sum(not 88 <= p <= 112 for p in cpi),
+        outside_12pct_days=outside,
         trades=sum(r[11] for r in rows),
         carried_commodity_days=sum(r[12] for r in rows),
         trades_per_commodity=[sum(r[col] for r in rows) for col in (13, 14, 15)],
@@ -300,7 +312,7 @@ def publish_ledger(staged, target):
 
 
 def ledger_report(raw, rows, observed, actors, books, anchors, expected_days):
-    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors, expected_days)
+    verify_ledger_evidence(rows, observed, books, WEIGHTS, anchors, expected_days, actors)
     first_books = [row for row in books if row.day <= 365]
     return {
         "inputs_sha256": hashlib.sha256(raw).hexdigest(),
@@ -326,7 +338,9 @@ def command_run(args):
         anchors = [lot["gold"] / lot["stack"] for lot in cfg["shop_lots"]]
         result = ledger_report(raw, rows, observed, actors, books, anchors, args.days)
         starting = [INITIAL + 1000 * (actor % 4) for actor in range(actors)]
-        verify_persisted_ledger(staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER)
+        result["stock_supply"] = verify_persisted_ledger(
+            staged, rows, observed, books, starting, ACTOR_HEADER, DAILY_HEADER, cfg
+        )
         publish_ledger(staged, args.output)
     return result
 

@@ -1,3 +1,7 @@
+# 【模块职责】解释离线公式的有限声明、表达式以及条件语句。
+# 【上下游】读取自有公式字符串，供既有经济公式对照验证调用。
+# 【不变量】只执行有限公式语法；未知调用拒绝，条件语句作用域和返回规则不变。
+# 【验证】运行 verify-overlay-parity.py --self-test 及分支、作用域、语法拒绝对照。
 """Small non-executing-host interpreter for the straight-line game formula dialect.
 
 Only declarations, assignments, if/return, literal tables and allowlisted scalar
@@ -295,16 +299,7 @@ class Parser:
                 self.define_function()
                 continue
             if self.accept("if"):
-                arms = []
-                while True:
-                    cond = self.expr()
-                    self.expect("then")
-                    arms.append((cond, self.block({"else", "elseif", "end"})))
-                    if not self.accept("elseif"):
-                        break
-                tail = self.block({"end"}) if self.accept("else") else []
-                self.expect("end")
-                out.append(branch(arms, tail))
+                out.append(self.conditional_statement())
                 continue
             if self.accept("return"):
                 val = self.expr()
@@ -330,6 +325,18 @@ class Parser:
             else:
                 out.append(lambda f, k=key, v=value: f.set(k, v(f)))
         return out
+
+    def conditional_statement(self):
+        arms = []
+        while True:
+            condition = self.expr()
+            self.expect("then")
+            arms.append((condition, self.block({"else", "elseif", "end"})))
+            if not self.accept("elseif"):
+                break
+        tail = self.block({"end"}) if self.accept("else") else []
+        self.expect("end")
+        return branch(arms, tail)
 
     def table_expression(self):
         fields = []

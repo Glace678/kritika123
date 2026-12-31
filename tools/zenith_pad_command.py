@@ -3,9 +3,10 @@
 # 【线程模型与不变量】独立进程单线程，每个事件按序投递。热拔出、错误设备、超限或失步时退出，不猜下一席。
 # 【安全修改指南（供人类与轻量 AI 阅读）】不要注入系统按键。记录动作不代表游戏授权，练习反馈不控制硬件。
 
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from hashlib import sha256
 import json
+from os import fstat
 import sys
 
 from common.new_output import new_output_path
@@ -45,12 +46,15 @@ def invalid(_):
 
 
 def read(path, limit, digest=None):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+    if path.is_symlink() or not path.is_file():
         raise ValueError("use a bounded regular input file")
     with path.open("rb") as stream:
-        raw = stream.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError("input grew during reading")
+        size = fstat(stream.fileno()).st_size
+        if size > limit:
+            raise ValueError("use a bounded regular input file")
+        raw = stream.read(size + 1)
+    if len(raw) != size:
+        raise ValueError("input size changed during reading")
     if digest is not None and digest != sha256(raw).hexdigest():
         raise ValueError("catalog digest mismatch")
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
@@ -105,7 +109,8 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
         target = rumble_output(device, window) if wants_rumble else nullcontext(None)
         display = arena_output(window) if wants_arena else nullcontext(None)
         audio = live_audio(lib, audio_options, descriptor) if audio_options else nullcontext(None)
-        with second as opponent, target as rumble, display as view, audio as sound:
+        with (second as opponent, target as rumble, display as view, audio as sound,
+              ExitStack() as camera_lifetime):
             set_overlays(args, view, window, descriptor)
             observer = view.draw if view is not None else None
             if opponent is not None:
@@ -119,13 +124,13 @@ def select(args, feedback=None, audio_options=None, native=None, ghost=None):
             hit_spring = getattr(args, "camera_hit_spring", False)
             camera_scope = (live_camera(view, native, camera, ticks, wire, hit_spring)
                             if camera else nullcontext(None))
-            with camera_scope as mounted:
-                if mounted is not None:
-                    camera_metadata(descriptor, camera, wire, hit_spring)
-                    observer = None
-                style_view = view if getattr(args, "live_style", False) else None
-                bot = attach_practice_bot(args, window, view, native, descriptor, mounted)
-                yield events, descriptor, rumble, observer, sound, mounted, style_view, bot
+            mounted = camera_lifetime.enter_context(camera_scope)
+            if mounted is not None:
+                camera_metadata(descriptor, camera, wire, hit_spring)
+                observer = None
+            style_view = view if getattr(args, "live_style", False) else None
+            bot = attach_practice_bot(args, window, view, native, descriptor, mounted)
+            yield events, descriptor, rumble, observer, sound, mounted, style_view, bot
         if wants_arena:
             descriptor["display"] = "SDL2 software local arena"
         if rumble is not None:

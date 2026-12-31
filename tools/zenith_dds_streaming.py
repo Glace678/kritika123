@@ -5,6 +5,7 @@
 """
 from contextlib import contextmanager
 import hashlib
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -31,11 +32,24 @@ def pending(destinations):
     with TemporaryDirectory(prefix=".dds-", dir=destinations[0].parent) as staging:
         copies = tuple(Path(staging) / str(index) for index in range(len(destinations)))
         yield copies
+        publish_completed(copies, destinations)
+
+
+def publish_completed(copies, destinations):
+    published = []
+    try:
         for temporary, target in zip(copies, destinations, strict=True):
-            temporary.replace(target)
+            # Linking a completed file publishes it without ever replacing an existing name.
+            os.link(temporary, target)
+            published.append((temporary, target))
+    except OSError:
+        for temporary, target in reversed(published):
+            if target.exists() and target.samefile(temporary):
+                target.unlink()
+        raise
 
 
-def emit(source, size, cut, header, overlay, removed):
+def emit(source, size, cut, header, overlay, removed, *, original_header):
     original_hash = hashlib.sha256()
     kept_hash = hashlib.sha256(header)
     removed_hash = hashlib.sha256()
@@ -45,7 +59,13 @@ def emit(source, size, cut, header, overlay, removed):
     with pending(targets) as (new, prefix):
         with prefix.open("xb") as prefix_out, new.open("xb") as tail_out:
             source.seek(0)
-            copy_exact(source, prefix_out, cut, original_hash, removed_hash)
+            consumed_header = source.read(len(original_header))
+            if consumed_header != original_header:
+                raise ValueError("DDS header changed while reading")
+            prefix_out.write(consumed_header)
+            original_hash.update(consumed_header)
+            removed_hash.update(consumed_header)
+            copy_exact(source, prefix_out, cut - len(consumed_header), original_hash, removed_hash)
             tail_out.write(header)
             copy_exact(source, tail_out, size - cut, original_hash, kept_hash)
             if source.read(1):

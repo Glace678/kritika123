@@ -1,3 +1,7 @@
+# 【模块职责】处理自有散装视觉输入及可恢复的素材覆盖包。
+# 【上下游】通过导出包、清单和备份交换自有文件；失败时不覆盖之后的本地修改。
+# 【不变量】只改清单内明确资源，原始与目标内容均按 SHA 校验。
+# 【复核】普通构建/应用/还原、写入故障和用户后来编辑保留测试。
 """Bounded input views and reversible source-only overlays (no protected-index decoding)."""
 
 from contextlib import contextmanager
@@ -203,39 +207,70 @@ def snapshot_assets(root, backup, restore, rows, manifest):
     if backup.exists():
         if checked(backup, "manifest.json").read_bytes() != manifest:
             raise ValueError("different backup")
-    else:
-        if restore:
-            raise ValueError("missing original backup")
-        with tempfile.TemporaryDirectory(dir=backup.parent) as t:
-            stage = Path(t) / "snapshot"
-            stage.mkdir()
-            for r in rows:
-                p = checked(root, r["path"])
-                raw = p.read_bytes()
-                if digest(raw) != r["before"]:
-                    raise ValueError("original drift: " + r["path"])
-                atomic_write(checked(stage, "Resource/" + r["path"]), raw)
-            atomic_write(stage / "manifest.json", manifest)
-            stage.rename(backup)
+        return
+    if restore:
+        raise ValueError("missing original backup")
+    with tempfile.TemporaryDirectory(dir=backup.parent) as folder:
+        stage = Path(folder) / "snapshot"
+        stage.mkdir()
+        for row in rows:
+            raw = checked(root, row["path"]).read_bytes()
+            if digest(raw) != row["before"]:
+                raise ValueError("original drift: " + row["path"])
+            atomic_write(checked(stage, "Resource/" + row["path"]), raw)
+        atomic_write(stage / "manifest.json", manifest)
+        stage.rename(backup)
 
 
 def asset_switch_plan(root, pack, backup, rows, restore):
     plan = []
-    for r in rows:
-        old = checked(backup, "Resource/" + r["path"])
-        new = checked(pack, "Resource/" + r["path"])
-        if digest(old.read_bytes()) != r["before"]:
+    want, prior = ("before", "after") if restore else ("after", "before")
+    for row in rows:
+        old = checked(backup, "Resource/" + row["path"])
+        new = checked(pack, "Resource/" + row["path"])
+        if digest(old.read_bytes()) != row["before"]:
             raise ValueError("damaged backup")
-        p = checked(root, r["path"])
-        current = digest(p.read_bytes())
-        want = "before" if restore else "after"
-        if current == r[want]:
+        path = checked(root, row["path"])
+        current = digest(path.read_bytes())
+        if current == row[want]:
             continue
-        if current != r["after" if restore else "before"]:
-            raise ValueError("user changed " + r["path"])
+        if current != row[prior]:
+            raise ValueError("user changed " + row["path"])
         target, previous = (old, new) if restore else (new, old)
-        plan.append((p, target, previous))
+        plan.append((path, target, previous, row[want], row[prior]))
     return plan
+
+
+def rollback_assets(done, failure):
+    for dest, undo, applied_sha, prior_sha in reversed(done):
+        try:
+            if digest(dest.read_bytes()) != applied_sha:
+                failure.add_note("Rollback preserved later local edit: " + str(dest))
+                continue
+            previous = undo.read_bytes()
+            if digest(previous) != prior_sha:
+                failure.add_note("Rollback preserved file because its backup changed: " + str(dest))
+                continue
+            atomic_write(dest, previous)
+        except OSError as error:
+            failure.add_note("Rollback could not restore " + str(dest) + ": " + str(error))
+
+
+def transfer_assets(plan):
+    done = []
+    try:
+        for dest, wanted, undo, applied_sha, prior_sha in plan:
+            if digest(dest.read_bytes()) != prior_sha:
+                raise ValueError("resource changed while switching: " + str(dest))
+            payload = wanted.read_bytes()
+            if digest(payload) != applied_sha:
+                raise ValueError("overlay changed while switching: " + str(wanted))
+            atomic_write(dest, payload)
+            done.append((dest, undo, applied_sha, prior_sha))
+    except BaseException as failure:
+        rollback_assets(done, failure)
+        raise
+    return len(plan)
 
 
 def switch(resource, bundle, backup, restore=False):
@@ -262,13 +297,4 @@ def switch(resource, bundle, backup, restore=False):
         manifest = checked(pack, "manifest.json").read_bytes()
         snapshot_assets(root, backup, restore, rows, manifest)
         plan = asset_switch_plan(root, pack, backup, rows, restore)
-        done = []
-        try:
-            for dest, wanted, undo in plan:
-                atomic_write(dest, wanted.read_bytes())
-                done.append((dest, undo))
-        except BaseException:
-            for dest, undo in reversed(done):
-                atomic_write(dest, undo.read_bytes())
-            raise
-        return len(plan)
+        return transfer_assets(plan)

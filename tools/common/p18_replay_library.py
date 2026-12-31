@@ -85,6 +85,7 @@ def catalogue(path):
 
 def pin(path, key, flag=True):
     with opened(path, True) as db:
+        changes = db.total_changes
         row = db.execute(
             "UPDATE p18_match_replays SET pinned=? WHERE match_id=?", (int(flag), check_id(key))
         )
@@ -93,6 +94,8 @@ def pin(path, key, flag=True):
         stored = db.execute("SELECT pinned FROM p18_match_replays WHERE match_id=?", (key,)).fetchone()
         if stored is None or stored[0] != int(flag):
             raise sqlite3.IntegrityError("replay pin was not stored")
+        if db.total_changes != changes + 1:
+            raise sqlite3.IntegrityError("replay pin modified unrelated rows")
         if not flag:
             trim_history(db)
         return {"match_id": key, "pinned": bool(flag)}
@@ -105,7 +108,8 @@ def copy_checked(src, dst, n):
         chunk = src.read(min(n - count, 262144))
         if not chunk:
             raise ValueError("incomplete source replay")
-        dst.write(chunk)
+        if dst is not None:
+            dst.write(chunk)
         sha.update(chunk)
         count += len(chunk)
     return sha.hexdigest()
@@ -122,14 +126,41 @@ def add(path, key, file, expected, finished_ms=None):
             return store_in(db, key, replay, info, expected, finished_ms)
 
 
+def stored_replay(db, key):
+    return db.execute(
+        "SELECT rowid," + COLUMNS + ",length(kd2) AS blob_bytes FROM p18_match_replays WHERE match_id=?",
+        (key,),
+    ).fetchone()
+
+
+def verified_metadata(row, info):
+    fields = ("sha256", "bytes", "source", "rate_hz", "tracks", "frames")
+    if row is None or any(row[field] != info[field] for field in fields):
+        raise sqlite3.IntegrityError("replay metadata does not match verified source")
+    if row["blob_bytes"] != info["bytes"]:
+        raise sqlite3.IntegrityError("replay payload length does not match verified source")
+
+
+def verified_duplicate(db, key, previous, info, expected):
+    if previous["sha256"] != expected:
+        raise ValueError("match ID already refers to a different file")
+    verified_metadata(previous, info)
+    with db.blobopen(TABLE, "kd2", previous["rowid"], readonly=True) as stored:
+        if copy_checked(stored, None, info["bytes"]) != expected:
+            raise sqlite3.IntegrityError("stored duplicate replay differs from verified source")
+    return {"match_id": key, "inserted": False}
+
+
 def store_in(db, key, replay, info, expected, finished_ms):
-    prior = db.execute("SELECT sha256 FROM p18_match_replays WHERE match_id=?", (key,)).fetchone()
+    prior = stored_replay(db, key)
     if prior:
-        if prior[0] != expected:
-            raise ValueError("match ID already refers to a different file")
-        return {"match_id": key, "inserted": False}
+        return verified_duplicate(db, key, prior, info, expected)
     stamp = time_ns() // 1_000_000 if finished_ms is None else int(finished_ms)
     row = insert_row(db, key, info, stamp)
+    stored = stored_replay(db, key)
+    verified_metadata(stored, info)
+    if stored["rowid"] != row or stored["finished_ms"] != stamp or stored["pinned"] != 0:
+        raise sqlite3.IntegrityError("new replay row does not match verified source")
     with db.blobopen(TABLE, "kd2", row) as dest:
         if copy_checked(replay.file, dest, info["bytes"]) != expected:
             raise ValueError("replay changed during import")
@@ -138,9 +169,12 @@ def store_in(db, key, replay, info, expected, finished_ms):
 
 def trim_history(db):
     """The unpinned window changes on import and on unpin, in the same transaction."""
+    changes = db.total_changes
     removed = db.execute("""DELETE FROM p18_match_replays WHERE rowid IN(
         SELECT rowid FROM p18_match_replays WHERE pinned=0
         ORDER BY finished_ms DESC,match_id DESC LIMIT -1 OFFSET 50)""").rowcount
+    if db.total_changes != changes + removed:
+        raise sqlite3.IntegrityError("replay rotation modified unrelated rows")
     extra = db.execute("SELECT 1 FROM p18_match_replays WHERE pinned=0 LIMIT 1 OFFSET 50").fetchone()
     if extra is not None:
         raise sqlite3.IntegrityError("replay rotation did not retain exactly the newest window")
@@ -150,7 +184,8 @@ def trim_history(db):
 def insert_row(db, k, o, stamp):
     sql = """INSERT INTO p18_match_replays(match_id,finished_ms,sha256,bytes,source,rate_hz,tracks,frames,kd2)
               VALUES(?,?,?,?,?,?,?,?,zeroblob(?))"""
-    return db.execute(
+    changes = db.total_changes
+    cursor = db.execute(
         sql,
         (
             k,
@@ -163,7 +198,17 @@ def insert_row(db, k, o, stamp):
             o["frames"],
             o["bytes"],
         ),
-    ).lastrowid
+    )
+    if cursor.rowcount != 1 or db.total_changes != changes + 1:
+        raise sqlite3.IntegrityError("new replay row was not stored alone")
+    return cursor.lastrowid
+
+
+def copy_saved_replay(db, row, stage):
+    with db.blobopen(TABLE, "kd2", row[0], readonly=True) as blob, stage.open("xb") as output:
+        if len(blob) != row[1]:
+            raise ValueError("stored replay length differs from recorded bytes")
+        return copy_checked(blob, output, row[1])
 
 
 def extract(path, key, target):
@@ -178,8 +223,7 @@ def extract(path, key, target):
             raise ValueError("unknown local match")
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             stage = Path(tmp) / "replay.kd2"
-            with db.blobopen(TABLE, "kd2", row[0], readonly=True) as blob, stage.open("xb") as output:
-                hashed = copy_checked(blob, output, row[1])
+            hashed = copy_saved_replay(db, row, stage)
             if hashed != row[2]:
                 raise ValueError("stored replay does not match recorded bytes")
             os.link(stage, dest)

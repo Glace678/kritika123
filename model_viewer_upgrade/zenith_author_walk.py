@@ -4,6 +4,7 @@
 【安全修改指南】客户端不能选择路径；边必须经 verified_graph/stride 判定。
 """
 from hashlib import sha256
+from array import array
 import json
 from pathlib import Path
 import re
@@ -59,14 +60,17 @@ def selection(data, expected, stage, sector, origin):
 
 
 def topology_marks(floor, graph, source):
-    marks = []
-    for edge, (_, role) in sorted(wall_map(floor, source["walls"]).items()):
-        marks.append(dict(edge=edge, role=role, opened=edge[1] in graph[edge[0]]))
+    marks = [dict(edge=edge, role=role, opened=edge[1] in graph[edge[0]])
+             for edge, (_, role) in sorted(wall_map(floor, source["walls"]).items())]
     for cell, height in floor.floors.items():
-        for other in floor.forward(cell):
-            if other in floor.floors and floor.floors[other] != height:
-                marks.append(dict(edge=(cell, other), role="drop", opened=False))
+        marks.extend(drop_marks(floor, cell, height))
     return marks
+
+
+def drop_marks(floor, cell, height):
+    for other in floor.forward(cell):
+        if other in floor.floors and floor.floors[other] != height:
+            yield dict(edge=(cell, other), role="drop", opened=False)
 
 
 def basin_forest(floor, graph):
@@ -101,22 +105,44 @@ def descent(start, following):
     return path
 
 
+def route_extent(start, following, root_ids, lengths):
+    cell, steps = start, 0
+    while cell in following and not lengths[cell]:
+        cell = following[cell]
+        steps += 1
+    length = steps + (lengths[cell] or 1)
+    root = root_ids[cell] if lengths[cell] else cell
+    cell, remaining = start, length
+    # 每个已验证格只需两次整数遍历；零长度表示还未计算，不创建分支列表。
+    for _ in range(steps):
+        root_ids[cell] = root
+        lengths[cell] = remaining
+        cell = following[cell]
+        remaining -= 1
+    return root, length
+
+
 def separatrices(saddles, following, roots, graph):
     visible = []
     count = 0
     points = 0
+    # Floor has at most 64×64 indexed cells and basin analysis at most 1024 vertices.
+    extent = max(graph, default=0) + 1
+    root_ids = array('H', [0]) * extent
+    lengths = array('H', [0]) * extent
     for left, right in saddles:
         if right not in graph[left]:
             raise ValueError("Critical edge leaves the verified walk graph")
-        branches = descent(left, following), descent(right, following)
-        first, second = (path[-1] for path in branches)
+        first, first_length = route_extent(left, following, root_ids, lengths)
+        second, second_length = route_extent(right, following, root_ids, lengths)
         if first not in roots or second not in roots:
             raise ValueError("Discrete gradient did not reach a critical vertex")
         if first == second:
             continue
         count += 1
-        take = sum(map(len, branches))
+        take = first_length + second_length
         if len(visible) < 16 and points + take <= 3072:
+            branches = descent(left, following), descent(right, following)
             visible.append(dict(edge=(left, right), branches=branches, roots=(first, second)))
             points += take
     return dict(edges=visible, total=count)
@@ -182,15 +208,18 @@ def get(handler):
     selected = modes.get(mode) if modes else None
     if selected is None:
         handler.send_error(404)
-    elif move:
+        return True
+    if move:
         step(handler, selected, move)
-    elif route:
+        return True
+    if route:
         basin(handler, selected, route)
-    elif asset:
+        return True
+    if asset:
         name, kind = asset
         handler.reply((ROOT / name).read_bytes(), kind)
-    else:
-        respond(handler, selected[2])
+        return True
+    respond(handler, selected[2])
     return True
 
 

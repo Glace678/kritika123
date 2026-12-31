@@ -3,7 +3,12 @@
 # 【不变量】不跨文档、不依值猜类型；缺证据、异型容器和版本差异保留原失败。
 # 【修改指南】须同时跑同路、异路、异型、单例、容器混型和源 SHA 不变的夹具。
 from collections import defaultdict
+from hashlib import sha256
 import re
+
+from sbf4_native_buff_values import restore_native_buff_values
+from sbf4_native_catalog_keys import restore_native_catalog_keys
+from sbf4_native_action_values import restore_native_action_gauge_types
 
 SCALARS = frozenset("""
     bool boolean string wstring resource locale float float2 float3 float4 floatquat double int int2 int16
@@ -404,3 +409,38 @@ def restore_declared_peers(root, preserved_labels=()):
             node.set("type", kind)
         count += len(nodes)
     return count
+
+# Original 14 complete StarEngraveInfo native SQLite records confirm all 42
+# omitted level RequiredGold types at structural offsets, with typed piece controls.
+STAR_ENGRAVE_SOURCE = "ce5b536a4433fa87b1b36900f3b797811ea2794de2d977cb1526adcfa8bbc0b4"
+STAR_ENGRAVE_LEVELS = (
+    ("StarEngraveInfo", ""), ("item", "Apple::Sdb::StarEngraveInfo"),
+    ("LevelInfos", "assortive_array"), ("item", "Apple::Sdb::StarEngraveInfo::EngraveLevelInfo"),
+)
+
+
+def restore_native_star_engrave(root, raw, counts=None):
+    if root.tag != "allm" or root.attrib != {"version": "(0,0)"} or root.find("StarEngraveInfo") is None:
+        return
+    if sha256(raw).hexdigest() != STAR_ENGRAVE_SOURCE:
+        return
+    levels = owners_at(root, STAR_ENGRAVE_LEVELS)
+    fields = []
+    for level in levels:
+        fields.extend(level.findall("RequiredGold"))
+    if len(levels) != 56 or len(fields) != 42:
+        raise ValueError("Proven StarEngraveInfo level shape changed")
+    for field in fields:
+        if len(field) or set(field.attrib) != {"value"} or not re.fullmatch(r"[0-9]+", field.get("value")):
+            raise ValueError("Proven StarEngraveInfo RequiredGold shape changed")
+    for field in fields:
+        field.set("type", "int")
+    if counts is not None:
+        counts["native_star_engrave_level_gold_i32"] += len(fields)
+
+
+def restore_native_exact_catalog_types(root, raw, counts=None):
+    restore_native_star_engrave(root, raw, counts)
+    restore_native_buff_values(root, raw, counts)
+    restore_native_catalog_keys(root, raw, counts)
+    restore_native_action_gauge_types(root, raw, counts)

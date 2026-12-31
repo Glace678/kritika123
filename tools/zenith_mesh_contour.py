@@ -16,7 +16,14 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_fill_holes, gaussian_filter1d
 
-SIDES = ((0, 1), (1, 2), (2, 3), (3, 0))
+# Edge pair order matches marching squares. Diagonally touching occupied corners
+# (masks 5 and 10) remain separate; graph insertion order is stable.
+CELL_SEGMENTS = (
+    (), ((0, 3),), ((0, 1),), ((1, 3),),
+    ((1, 2),), ((0, 3), (2, 1)), ((0, 2),), ((2, 3),),
+    ((2, 3),), ((0, 2),), ((1, 0), (3, 2)), ((1, 2),),
+    ((1, 3),), ((0, 1),), ((0, 3),), (),
+)
 
 
 def triangles(path):
@@ -48,19 +55,11 @@ def line_segments(mask):
     key = data[:-1, :-1] | (data[:-1, 1:] << 1) | (data[1:, 1:] << 2) | (data[1:, :-1] << 3)
     graph = defaultdict(list)
     for row, column in np.argwhere((key != 0) & (key != 15)).tolist():
-        shape = int(key[row, column])
-        bits = [int((shape >> position) & 1) for position in range(4)]
-        edges = [i for i, (left, right) in enumerate(SIDES) if bits[left] != bits[right]]
         row2, column2 = 2 * row, 2 * column
         points = ((row2, column2 + 1), (row2 + 1, column2 + 2),
                   (row2 + 2, column2 + 1), (row2 + 1, column2))
-        if len(edges) == 2:
-            connect(graph, points[edges[0]], points[edges[1]])
-        elif len(edges) == 4:
-            for corner in (i for i, bit in enumerate(bits) if bit):
-                connect(graph, points[corner], points[(corner - 1) % 4])
-        else:
-            raise ValueError("Invalid marching-squares edge count")
+        for first, second in CELL_SEGMENTS[int(key[row, column])]:
+            connect(graph, points[first], points[second])
     return graph
 
 

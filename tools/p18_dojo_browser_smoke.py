@@ -23,6 +23,8 @@ from p18_dojo_input_cases import (
     room_after_ticks, shortcut_ownership, stalled_held_delivery, superseded_stalled_control,
 )
 
+from p18_dojo_queued_retry import known_reply_status, superseded_queued_retry
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -330,6 +332,14 @@ def proof(args, origin):
             b.close()
 
 
+def verified_movement(page, origin):
+    moves = movement_ownership(page, origin)
+    assert moves["alias_opposites_stopped"] and moves["fresh_room_stayed_still"], moves
+    assert moves["actual_direction_changes"] == [[-1, 0], [0, 0], [1, 0], [0, 0]], moves
+    assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
+    return moves
+
+
 def held_release_cases(page, origin):
     recovered = held_delivery_recovery(page, origin)
     stalled = stalled_held_delivery(page, origin)
@@ -359,13 +369,13 @@ def drive(browser, args, origin):
     first = live_signals(page, args)
     inputs = input_sources(page, origin)
     assert all(value is True for name, value in inputs.items() if name != "authoritative_x_after_release"), inputs
-    moves = movement_ownership(page, origin)
-    assert moves["alias_opposites_stopped"] and moves["fresh_room_stayed_still"], moves
-    assert moves["actual_direction_changes"] == [[-1, 0], [0, 0], [1, 0], [0, 0]], moves
-    assert moves["old_key_walks"] == [] and moves["old_pointer_walks"] == [], moves
+    moves = verified_movement(page, origin)
     key_buttons = button_keyboard(page, origin)
     assert all(key_buttons.values()), key_buttons
+    statuses = known_reply_status(page, origin)
     recovered, stalled, switched_after_stall, state_after_stall = held_release_cases(page, origin)
+    queued = superseded_queued_retry(page, origin)
+    assert queued["obsolete_release_not_sent"] and queued["newer_pressed"] and queued["final_released"], queued
     report_switch = superseded_owner_report(page, origin)
     assert all(report_switch.values()), report_switch
     shortcuts = shortcut_ownership(page, origin)
@@ -379,7 +389,8 @@ def drive(browser, args, origin):
         "scope": "real loopback Chromium and Java; no physical audio or game",
         **first,
         "input_sources": inputs, "dropped_held_control": recovered,
-        "stalled_held_control": stalled,
+        "known_http_status_with_null_body": statuses,
+        "stalled_held_control": stalled, "superseded_queued_retry": queued,
         "superseded_stalled_control": switched_after_stall,
         "superseded_stalled_state": state_after_stall,
         "superseded_owner_report": report_switch,

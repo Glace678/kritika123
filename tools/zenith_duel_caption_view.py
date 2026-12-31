@@ -6,12 +6,14 @@
 from argparse import ArgumentParser
 from hashlib import sha256
 import json
+from os import fstat
 from pathlib import Path
 import sys
 
 from zenith_awakening_captions import SIZE, render_caption
 from zenith_physics import bind, integer, number
 from zenith_physics_camera import DuelCamera
+from zenith_physics_hud import DUEL_CAPTION_LIFETIME, duel_caption_age
 from zenith_physics_duel import SIZE as SNAPSHOT_BYTES, configure, decode
 from zenith_physics_replay import LIMIT, play, setup
 
@@ -27,8 +29,10 @@ def demand(check, note):
 def pinned(path, limit, expected):
     demand(path.is_file() and not path.is_symlink(), "expected an explicit regular local input")
     with path.open("rb") as source:
-        payload = source.read(limit + 1)
-    demand(0 < len(payload) <= limit and sha256(payload).hexdigest() == expected, "local input digest")
+        size = fstat(source.fileno()).st_size
+        demand(0 < size <= limit, "local input digest")
+        payload = source.read(size + 1)
+    demand(len(payload) == size and sha256(payload).hexdigest() == expected, "local input digest")
     return payload
 
 
@@ -89,18 +93,33 @@ def verified_digits(sprites, live):
     return [dict(serial=serial, **live[serial]) for serial in observed]
 
 
+def expire_hits(live, tick):
+    # Sequential replay inserts serials in tick/seat order. The oldest live
+    # entry is therefore enough; keep the complete authoritative receipt separately.
+    while live:
+        oldest = next(iter(live))
+        if duel_caption_age(tick, oldest // 2) < DUEL_CAPTION_LIFETIME:
+            return
+        del live[oldest]
+
+
+def append_hits(before, snapshot, digest, local, live, all_hits):
+    for seat, amount in score_changes(before, snapshot):
+        hit = dict(tick=snapshot["tick"], targetSeat=seat, amount=amount, rawSha256=digest)
+        live[2 * local + seat] = hit
+        all_hits.append(hit)
+
+
 def run_camera(native, view, decoded):
     camera = DuelCamera(native, view, None, len(decoded))
     before, live, results, all_hits = None, {}, [], []
     try:
         for local, (snapshot, digest) in enumerate(decoded, 1):
+            expire_hits(live, local)
             if before is None:
                 camera.hud.history[0] = (0, health(snapshot), ())
             else:
-                for seat, amount in score_changes(before, snapshot):
-                    hit = dict(tick=snapshot["tick"], targetSeat=seat, amount=amount, rawSha256=digest)
-                    live[2 * local + seat] = hit
-                    all_hits.append(hit)
+                append_hits(before, snapshot, digest, local, live, all_hits)
             camera.submit(local, dict(snapshot, tick=local))
             frame = camera.frames[local - 1]
             frame["tick"] = snapshot["tick"]

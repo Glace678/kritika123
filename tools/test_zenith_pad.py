@@ -265,5 +265,35 @@ class ArenaCaptionCases(TestCase):
         self.assertIsNone(view.pending_present)
 
 
+class FrameTrackCases(TestCase):
+    def test_tracks_preserve_exact_pixels_and_coalesce_long_runs(self):
+        from types import SimpleNamespace
+        from zenith_pad_frame_data import FrameData, COLORS, STEPS
+
+        data = FrameData()
+        for count in (0, 1, STEPS):
+            data.rows.clear()
+            expected = set()
+            for index in range(count):
+                row = tuple(tuple((index // (lane + 1) + seat + lane) % 3 != 0
+                                  for lane in range(5)) for seat in range(2))
+                data.rows.append(row)
+                for seat, start in enumerate((32, 488)):
+                    expected.update((start + index * 2, 45 + lane * 8, COLORS[lane])
+                                    for lane, active in enumerate(row[seat]) if active)
+            painted, calls = set(), []
+            def fill(x, y, width, height, color):
+                if color not in COLORS:
+                    return
+                self.assertEqual(height, 6)
+                self.assertEqual(width % 2, 0)
+                calls.append((x, y, width, height, color))
+                painted.update((px, y, color) for px in range(x, x + width, 2))
+            data.draw(SimpleNamespace(box=fill))
+            self.assertEqual(painted, expected)
+            if count == STEPS:
+                self.assertLess(len(calls), len(expected) // 2)
+
+
 if __name__ == "__main__":
     main()

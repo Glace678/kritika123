@@ -126,7 +126,9 @@ class L155EncodingAuditTests(unittest.TestCase):
                 self.assertEqual(direct.checked(root, xml_name), good_bytes)
 
     def test_catalog_validate_edits_blocks_pollution_and_passes_existing(self):
-        self.assertEqual(catalog.validate_edits(), 18)
+        validated = catalog.validate_edits()
+        self.assertEqual(len(validated), 18)
+        self.assertEqual(set(validated), set(catalog.EDITS))
         bad_edit = catalog.Edit("0" * 64, 0, 1, "异常\u200b文本", "translation")
         with self.assertRaisesRegex(ValueError, "zero_width_format"):
             catalog.validate_edits({"Sample.Key": bad_edit})

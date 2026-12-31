@@ -62,12 +62,14 @@ globalThis.Path2D = class {
 };
 const pen = {
   canvas: new EventTarget(), draws: 0, points: [],
-  beginPath() {},
+  beginPath() { this.points = []; },
   clearRect() { this.points = []; },
   moveTo(x, y) { this.points.push([x, y]); },
   lineTo(x, y) { this.points.push([x, y]); },
   stroke(path) {
-    this.points = path.points;
+    if (path) {
+      this.points = path.points;
+    }
     this.draws++;
   }
 };
@@ -141,8 +143,36 @@ function checkRestore() {
   graph.draw(ring);
   assert.equal(pen.draws, drawn + 1, "steady restored data is not drawn twice");
 }
+function checkProjectedFrameHistory() {
+  const observed = new Meter(), raw = new Ring(120);
+  for (let index = 0; index < 480; index++) {
+    const at = index * 350;
+    let value = 12 + index % 45 / 10;
+    if (index % 19 === 0) {
+      value = NaN;
+    } else if (index % 29 === 0) {
+      value = Infinity;
+    }
+    observed.raf.push(value, at);
+    raw.push(value, at);
+    if (index % 13 === 0) {
+      const cutoff = at - 9000;
+      assert.equal(observed.raf.expire(cutoff), raw.expire(cutoff));
+    }
+    assert.deepEqual(observed.raf.chronological(), raw.chronological());
+    assert.equal(observed.raf.quantile(.99), raw.quantile(.99));
+    assert.equal(observed.raf.total, raw.total);
+    graph.draw(observed.raf);
+    checkTrace(pen.points, raw.chronological());
+  }
+  observed.raf.expire(200000);
+  graph.draw(observed.raf);
+  assert.deepEqual(pen.points, []);
+}
 checkFrameClockEpochs();
 checkRestore();
+checkProjectedFrameHistory();
+console.log("projected graph preserves raw samples, wrapping, expiry, and every graph coordinate");
 console.log("visible stalls, hidden epochs and restored frame-graph pixels are accounted for");
 
 function visibleHudFixture() {

@@ -175,18 +175,24 @@ def check_directory_table(path, name, table, group, klass, found, blanks, skill)
         parent = row.getparent()
         if parent is None or parent.tag != group or parent.getparent() is None or parent.getparent().tag != "allm":
             continue
-        if row.get("type") in allowed:
-            keys = row.xpath("Id/@value")
-            if keys and keys[0]:
-                found[table].append((keys[0], name))
-                if table == "skill" and keys[0] == "HandShot":
-                    for key in ("AttackPowerRate", "Cooldown", "AttackNum"):
-                        skill[key] = float(singleton(row.xpath("SkillDetailInfo/" + key + "/@value")))
-            else:
-                blanks[table] += 1
+        record_directory_row(row, name, table, allowed, found, blanks, skill)
         row.clear()
         while row.getprevious() is not None:
             del parent[0]
+
+
+def record_directory_row(row, name, table, allowed, found, blanks, skill):
+    if row.get("type") not in allowed:
+        return
+    keys = row.xpath("Id/@value")
+    if not keys or not keys[0]:
+        blanks[table] += 1
+        return
+    found[table].append((keys[0], name))
+    if table != "skill" or keys[0] != "HandShot":
+        return
+    for key in ("AttackPowerRate", "Cooldown", "AttackNum"):
+        skill[key] = float(singleton(row.xpath("SkillDetailInfo/" + key + "/@value")))
 
 
 def native_curve(path):

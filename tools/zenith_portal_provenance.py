@@ -6,6 +6,7 @@ import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
@@ -71,22 +72,27 @@ class Inspector(PortalBook):
             self.unbound_models[stage, sector] = sorted(need.keys & actors.unbound)
 
 
-def read_xml(path):
+def read_xml(path, consumed=None):
     require(path.is_file() and not path.is_symlink(), "not an XML record")
-    require(0 < path.stat().st_size <= 64 << 20, "invalid XML length")
-    raw = path.read_bytes()
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        require(0 < size <= 64 << 20, "invalid XML length")
+        raw = stream.read(size + 1)
+    require(len(raw) == size, "XML length changed")
+    if consumed is not None:
+        consumed[path] = sha256(raw).hexdigest()
     plain = raw.replace(b"\0", b"").upper()
     if b"<!DTD" in plain or b"<!DOCTYPE" in plain or b"<!ENTITY" in plain:
         raise ValueError("unexpected XML declarations")
     return ET.fromstring(raw)
 
 
-def xml_index(paths, tag, wanted):
+def xml_index(paths, tag, wanted, consumed=None):
     matches = defaultdict(dict)
     unreadable = []
-    for path in sorted(paths):
+    for path in sorted(paths, key=lambda item: item.as_posix()):
         try:
-            root = read_xml(path)
+            root = read_xml(path, consumed)
         except (ET.ParseError, ValueError, OSError):
             unreadable.append(path)
             continue
@@ -117,20 +123,28 @@ def index_records(records_to_match, wanted):
     return rows
 
 
+def authored_stage(stores, graph, entry, requested):
+    from zenith_preload_schedule import layers
+
+    name = entry["id"]
+    result = {}
+    for sector in layers(stores, graph, entry):
+        identity = name, sector.name
+        if identity in requested:
+            result[identity] = {path for path in sector.resources() if path}
+    return result
+
+
 def authored_sets(pair, handoff, wanted, preview):
     # Independent read of original source-bound preview/later lists, not graph-derived path spelling.
-    from zenith_preload_schedule import layers
     from zenith_preload import HEAD, TAIL
     from zenith_preload_store import reader, PRELOAD, STAGES
     out = {}
     with reader(preview / HEAD, PRELOAD) as head, reader(preview / TAIL, (STAGES,)) as tail:
         for item in pair:
             name = item["id"]
-            if name not in wanted:
-                continue
-            for sector in layers((head, tail), handoff[name], item):
-                if (name, sector.name) in wanted[name]:
-                    out[name, sector.name] = {path for path in sector.resources() if path}
+            if name in wanted:
+                out.update(authored_stage((head, tail), handoff[name], item, wanted[name]))
     return out
 
 
@@ -180,8 +194,8 @@ def pending(book, graph):
 def reported_actor(key, digest, count, lookup):
     stage, _ = key
     npc, authored, sizes, stage_xml, actor_xml, root = lookup
-    matches = [p.relative_to(root).as_posix() for p in sorted(actor_xml[digest])]
-    scenes = [p.relative_to(root).as_posix() for p in sorted(stage_xml[digest]) if p.stem == stage]
+    matches = sorted(p.relative_to(root).as_posix() for p in actor_xml[digest])
+    scenes = sorted(p.relative_to(root).as_posix() for p in stage_xml[digest] if p.stem == stage)
     event = dict(spawn_sha256=digest, count=count, exact_xml_ids=matches, stage_xml=scenes)
     if digest not in npc:
         event["source"] = "unproven_npc_definition"
@@ -203,15 +217,17 @@ def reported_actor(key, digest, count, lookup):
 def scope_files(root, path):
     folder = root / path
     require(folder.is_dir() and not folder.is_symlink(), "missing XML input directory")
-    files = sorted(folder.rglob("*.xml"))
+    files = sorted(folder.rglob("*.xml"), key=lambda file: file.relative_to(root).as_posix())
     require(0 < len(files) <= 10000, "unsupported XML input count")
     require(all(f.resolve() == f.absolute() and f.is_file() for f in files), "XML input alias")
     return files
 
 
-def inventory_fingerprint(root, files):
+def inventory_fingerprint(root, files, consumed=None):
     from zenith_portal_identity import digest
-    return digest((file.relative_to(root).as_posix(), sha(file)) for file in files)
+    hashes = {file: sha(file) for file in files} if consumed is None else consumed
+    require(hashes.keys() == set(files), "XML snapshot incomplete")
+    return digest((file.relative_to(root).as_posix(), hashes[file]) for file in files)
 
 
 def mesh_evidence(model, path):
@@ -263,9 +279,10 @@ def run(opts):
     npc = find_records(sdb / "NpcList.db", tokens)
     stages = scope_files(xml, "Stage")
     definitions = scope_files(xml, "NpcList")
-    tree = inventory_fingerprint(xml, stages + definitions)
-    xstage, xstage_bad = xml_index(stages, "NpcId", tokens)
-    xnpc, xnpc_bad = xml_index(definitions, "Id", tokens)
+    consumed = {}
+    xstage, xstage_bad = xml_index(stages, "NpcId", tokens, consumed)
+    xnpc, xnpc_bad = xml_index(definitions, "Id", tokens, consumed)
+    tree = inventory_fingerprint(xml, stages + definitions, consumed)
     authored = authored_sets(pair, graph, places, preview)
     lookup = npc, authored, sizes, xstage, xnpc, xml
     out = direction_reports(book, rows, actors, graph, lookup)

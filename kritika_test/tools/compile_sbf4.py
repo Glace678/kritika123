@@ -8,11 +8,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
-from functools import partial
 from hashlib import sha256
 from itertools import chain
-import json
 import os
 from pathlib import Path
 import struct
@@ -21,6 +18,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from sbf4_decimal import InvalidVectorSpelling
+from sbf4_work_queue import run_jobs
+from sbf4_manifest import consumed_source_tree, publish_verified_overlay, save_batch_receipt
 from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
@@ -40,13 +39,12 @@ class Node:
     __slots__ = ("fields", "children")
 
     def __init__(self):
-        self.fields: dict[int, tuple[list[int], list[int]]] = {}
+        self.fields: dict[int, list[int]] = {}
         self.children: list[Node] = []
 
     def add(self, label: str, offset: int, copies: int = 1) -> None:
-        offsets, children = self.fields.setdefault(sbf4_hash(label), ([], []))
-        offsets.extend([offset] * copies)
-        children.extend([len(self.children)] * copies)
+        positions = self.fields.setdefault(sbf4_hash(label), [])
+        positions.extend((offset, len(self.children)) * copies)
 
 
 class InvalidSourceField(ValueError):
@@ -114,9 +112,13 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
 
 def write_index(node: Node, data: bytearray) -> None:
     data.extend(struct.pack("<I", len(node.fields)))
-    for label, (offsets, children) in node.fields.items():
-        count = len(offsets)
-        data.extend(struct.pack(f"<III{count}I{count}I", label, count, count, *offsets, *children))
+    for label, positions in node.fields.items():
+        count = len(positions) // 2
+        if count == 1:
+            data.extend(struct.pack("<IIIII", label, 1, 1, positions[0], positions[1]))
+        else:
+            data.extend(struct.pack(f"<III{count}I{count}I", label, count, count,
+                                    *positions[::2], *positions[1::2]))
     data.extend(struct.pack("<I", len(node.children)))
     for child in node.children:
         write_index(child, data)
@@ -164,8 +166,8 @@ def write_and_verify(path, expected, validate):
 def plain_receipt(src, root):
     row = {"path": src.relative_to(root).as_posix()}
     try:
-        raw = src.read_bytes()
-    except OSError as error:
+        raw = contained_source(src, root).read_bytes()
+    except (OSError, ValueError) as error:
         return {**row, "status": "failed", "reason": str(error), "source_read_error": type(error).__name__}
     row.update(source_identity(raw))
     try:
@@ -178,53 +180,26 @@ def plain_receipt(src, root):
     return row
 
 
-def consumed_source_tree(rows):
-    """Identify bytes actually processed, not an instantaneous snapshot of a live directory."""
-    fields = [(row["path"], row["source_bytes"], row["source_sha256"])
-              for row in rows if "source_sha256" in row]
-    missing = len(rows) - len(fields)
-    digest = None
-    if not missing:
-        canonical = json.dumps(sorted(fields), ensure_ascii=False, separators=(",", ":"))
-        digest = sha256(canonical.encode("utf8")).hexdigest()
-    return {"format": "relative-path,source-bytes,source-sha256/v1",
-            "files": len(rows), "unreadable": missing, "sha256": digest}
+def contained_source(path, catalog=None):
+    resolved = path.resolve()
+    if catalog is not None and not resolved.is_relative_to(catalog):
+        raise ValueError("source XML escapes the database directory")
+    return resolved
 
 
-def save_batch_receipt(path, rows, published, final_errors=()):
-    if path is None:
-        return
-    totals = Counter(row["status"] for row in rows)
-    report = {
-        "schema": "sbf4-persisted-batch-v1",
-        "scope": "Reopened flushed staging file; independent typed readback; not a power-loss or cold-disk proof.",
-        "published_complete_overlay": published,
-        "consumed_source_tree": consumed_source_tree(rows),
-        "counts": dict(totals),
-        "entries": sorted(rows, key=lambda row: row["path"]),
-    }
-    if final_errors:
-        report["final_readback_errors"] = list(final_errors)
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline="\n",
-                                         dir=path.parent, prefix=".proof-", delete=False) as out:
-            temp = Path(out.name)
-            json.dump(report, out, ensure_ascii=False, separators=(",", ":"))
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.link(temp, path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
+def unredirected_output(path):
+    resolved = path.resolve()
+    if path.is_symlink() or resolved != Path(os.path.abspath(path)):
+        raise ValueError("output path is redirected")
+    return resolved
 
 
 def read_input(src: Path, dst: Path, catalog=None):
-    resolved = src.resolve()
-    if resolved == dst.resolve() or (dst.exists() and src.samefile(dst)):
+    resolved = contained_source(src, catalog)
+    target = unredirected_output(dst)
+    if resolved == target or (dst.exists() and resolved.samefile(target)):
         raise ValueError("source and output must be distinct")
-    return src.read_bytes(), action_path(src, catalog)
+    return resolved.read_bytes(), action_path(src, catalog)
 
 
 def compile_input(raw, dst, is_action, identity):
@@ -262,7 +237,7 @@ def compile_file(src: Path, dst: Path) -> tuple[int, int]:
 
 
 def distinct_roots(source: Path, destination: Path) -> tuple[Path, Path]:
-    source, destination = source.resolve(), destination.resolve()
+    source, destination = source.resolve(), unredirected_output(destination)
     if not source.is_dir():
         raise ValueError(f"source database directory not found: {source}")
     if source == destination or source in destination.parents or destination in source.parents:
@@ -271,7 +246,8 @@ def distinct_roots(source: Path, destination: Path) -> tuple[Path, Path]:
 
 
 def xml_paths(source: Path) -> list[Path]:
-    return sorted(path for path in source.rglob("*") if path.suffix.casefold() == ".xml" and path.is_file())
+    return sorted(path for path in source.rglob("*")
+                  if path.suffix.casefold() == ".xml" and (path.is_file() or path.is_symlink()))
 
 
 def must_keep_xml(relative: Path) -> bool:
@@ -284,10 +260,14 @@ def selected_inputs(source, destination, complete, sources):
         relative = path.relative_to(source)
         output = destination / relative
         if must_keep_xml(relative):
-            if output.exists():
+            if output.exists() or output.is_symlink():
                 raise ValueError(f"plain XML must remain active; move the previous override: {relative}")
             continue
         if complete or relative.parts[0].casefold() == "action" or path.stat().st_size >= 32768:
+            # Hot overlays may already contain Windows junctions or other aliases.
+            # Validate all selected destinations once before starting workers.
+            if not complete and output.resolve() != output:
+                raise ValueError(f"batch output path is redirected: {relative}")
             result.append((path, output))
     return result
 
@@ -319,6 +299,8 @@ def compile_job(paths, *, catalog=None):
 def full_receipt_root(source, destination, target):
     if target is None:
         return None
+    if target.is_symlink():
+        raise ValueError("supply a new receipt file inside an existing directory")
     target = target.resolve()
     if target.exists() or not target.parent.is_dir():
         raise ValueError("supply a new receipt file inside an existing directory")
@@ -352,11 +334,13 @@ def staged_generation_errors(staged_rows, readback):
 
 
 def run_batch(source: Path, destination: Path, workers: int, complete: bool = False, receipt=None) -> int:
+    if complete and destination.is_symlink():
+        raise ValueError("full XML mode requires a new, separate overlay directory")
     source, destination = distinct_roots(source, destination)
     sources = xml_paths(source)
     jobs = selected_inputs(source, destination, complete, sources)
     if not complete:
-        return run_jobs(jobs, workers, root=source)
+        return run_jobs(compile_job, jobs, workers, root=source)
     from sbf4_roundtrip_verify import verify_tree
     if destination.exists():
         raise ValueError("full XML mode requires a new, separate overlay directory")
@@ -368,7 +352,12 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".sbf4-batch-") as work:
         staged = Path(work)
         staging_jobs = [(xml, staged / out.relative_to(destination)) for xml, out in jobs]
-        failed = run_jobs(staging_jobs, workers, root=source, rows=rows)
+        # Windows non-strict realpath can return a transiently wrong path when a sibling
+        # process creates a missing parent. Prepare the new private directories before
+        # dispatch; workers still validate every destination and every source.
+        for parent in sorted({output.parent for _, output in staging_jobs}):
+            unredirected_output(parent).mkdir(parents=True, exist_ok=True)
+        failed = run_jobs(compile_job, staging_jobs, workers, root=source, rows=rows)
         if failed or bad_plain:
             save_batch_receipt(receipt, rows, False)
             print("No full overlay published: a file failed to compile.", file=sys.stderr)
@@ -383,30 +372,8 @@ def run_batch(source: Path, destination: Path, workers: int, complete: bool = Fa
             save_batch_receipt(receipt, rows, False, report["errors"])
             print("No full overlay published: readback failed.", file=sys.stderr)
             return 1
-        if destination.exists():
-            raise ValueError("overlay destination appeared during staging")
-        os.replace(staged, destination)
-    save_batch_receipt(receipt, rows, True)
+        publish_verified_overlay(staged, destination, receipt, rows)
     return 0
-
-
-def run_jobs(jobs, workers: int, root=None, rows=None) -> int:
-    ok = fail = raw_bytes = result_bytes = 0
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        worker = partial(compile_job, catalog=root)
-        for (src, _), record in zip(jobs, pool.map(worker, jobs, chunksize=2)):
-            if record["status"] == "failed":
-                print(f"{src}: {record['reason']}", file=sys.stderr)
-                fail += 1
-            else:
-                ok += 1
-                raw_bytes += record["source_bytes"]
-                result_bytes += record["binary_bytes"]
-            if rows is not None:
-                record["path"] = src.relative_to(root).as_posix()
-                rows.append(record)
-    print(f"Batch SBF4: ok={ok}, errors={fail}, {raw_bytes} -> {result_bytes} bytes")
-    return int(fail != 0)
 
 
 def main() -> int:

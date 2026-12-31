@@ -205,14 +205,75 @@ Path('owned-stopped').write_text('EOF')
     print("OWNED_FAILURE_CONTRACT", case, "ok")
 
 
+def static_npc_snapshot(folder):
+    import sqlite3
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+    from common import p20_npc_sources
+
+    with TemporaryDirectory(dir=folder) as private:
+        root = Path(private)
+        registry = ET.Element("allm")
+        index = ET.SubElement(registry, "DatabaseList")
+        for group, rows in (("NpcList", ["/Database/NpcList/Owned.xml"]),
+                            ("NamedNpcList", []), ("ActionList", ["/Database/Action/OwnedAction.xml"])):
+            ET.SubElement(index, group + "FilePath", value="/Database/" + group + ".xml")
+            table = ET.Element("allm")
+            entries = ET.SubElement(table, group)
+            for row in rows:
+                ET.SubElement(entries, "item", type="resource", value=row)
+            (root / (group + ".xml")).write_bytes(ET.tostring(table))
+        (root / "DBList.xml").write_bytes(ET.tostring(registry))
+        path = root / "owned-static.db"
+        cli = argparse.ArgumentParser()
+        p20_npc_sources.command(cli.add_subparsers(required=True))
+        request = cli.parse_args(["npc-static-intents", "--xml", str(root), "--database", str(path)])
+        with closing(sqlite3.connect(path)) as writer:
+            assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.executescript("""
+                CREATE TABLE Npc(src_file TEXT,row_id INTEGER,Id TEXT,Rank TEXT,ActionListId TEXT,_parent_table TEXT);
+                CREATE TABLE NamedNpc(src_file TEXT,Id TEXT,BaseNpcId TEXT,_parent_table TEXT);
+                CREATE TABLE ActionInfo(src_file TEXT,Id TEXT,PlayTime TEXT,_parent_table TEXT);
+                CREATE TABLE ActionCondition(src_file TEXT,row_id INTEGER,_parent_row_id TEXT,Distance TEXT,_parent_table TEXT);
+                CREATE TABLE ProbabilityTable(src_file TEXT,_parent_row_id TEXT,ActionId TEXT,Probability TEXT,_parent_table TEXT);
+            """)
+            insert = "INSERT INTO Npc VALUES('NpcList/Owned.xml',?,?, 'NORMAL','OwnedAction',NULL)"
+            writer.execute(insert, (1, "OwnedFirst"))
+            writer.commit()
+            assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+            assert request.run(request)["regular"]["rows"] == 1
+            writer.execute(insert, (2, "OwnedSecond"))
+            writer.commit()
+            assert path.with_name(path.name + "-wal").stat().st_size > 0
+            try:
+                stale = request.run(request)
+            except ValueError as error:
+                assert "WAL" in str(error), str(error)
+            else:
+                raise AssertionError(f"accepted nonempty WAL with stale count: {stale['regular']['rows']}")
+            assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+        result = request.run(request)
+        assert result["regular"]["rows"] == result["regular"]["distinct_ids"] == 2
+        assert result["registry"] == {"NpcList": 1, "NamedNpcList": 0, "ActionList": 1}
+        print(
+            "STATIC_NPC_SNAPSHOT: old checkpoint one row; "
+            "active committed WAL refused; stopped snapshot two rows"
+        )
+
+
 def main():
     cli = argparse.ArgumentParser(description="Original synthetic NPC fixture for the F9 UI regression only.")
     cli.add_argument("folder", type=Path)
     cli.add_argument("--child-output", choices=("busy", "silent"), help="check the owned F9 launcher only")
     cli.add_argument("--output-folder", choices=("complete", "partial", "interrupted", "concurrent", "fresh"))
     cli.add_argument("--preserve-failure", choices=("both", "cleanup"))
+    cli.add_argument("--static-npc-snapshot", action="store_true")
     args = cli.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
+    if args.static_npc_snapshot:
+        static_npc_snapshot(args.folder)
+        return
     if args.output_folder:
         output_contract(args.folder, args.output_folder)
         return

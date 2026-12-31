@@ -17,7 +17,8 @@ def checked_faces(faces):
         raise ValueError("Expected nonempty indexed triangles")
     if not np.issubdtype(indices.dtype, np.integer) or indices.min() < 0:
         raise ValueError("Invalid cache input")
-    if np.any(np.sort(indices, axis=1)[:, :2] == np.sort(indices, axis=1)[:, 1:]):
+    ordered = np.sort(indices, axis=1)
+    if np.any(ordered[:, :2] == ordered[:, 1:]):
         raise ValueError("Cache ordering refuses degenerate triangles")
     return indices
 

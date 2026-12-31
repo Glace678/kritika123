@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
+# 【模块职责】审查并生成自有视觉资源配置覆盖，不更改源目录。
+# 【上游入口与下游输出】明确的本地输入、散装候选清单、现有配置与可恢复覆盖包。
+# 【线程模型与不变量】单文件出版；候选列举不等于批准，原字段保护仍在 inventory/scan。
+# 【安全修改指南（供人类与轻量 AI 阅读）】原CLI核对构建、还原、缺上下文、失败出版和已有候选不覆盖。
 """Audit and stage approved cosmetic changes without rewriting the source Resource tree."""
 
 import argparse
 from collections import Counter, defaultdict
 from decimal import Decimal as D, ROUND_HALF_UP
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
+import tempfile
 from xml.parsers.expat import ExpatError
 
 from combat_feel_overlay import XmlSource
@@ -376,6 +382,23 @@ def compile_at(src, approvals, preset, cfg):
     return edits, report
 
 
+def write_candidate_scan(parser, source, out):
+    if source.meta["format"] != "loose":
+        parser.error("candidate scan requires a loose Resource directory")
+    raw = js(scan(source))
+    if out is None:
+        sys.stdout.buffer.write(raw)
+        return
+    # Publish an intact new file, never a partially written approval candidate.
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".p6-scan-") as temporary:
+        staged = Path(temporary) / out.name
+        with staged.open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(staged, out)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["--scan-candidates"]:
@@ -407,14 +430,7 @@ def main(argv=None):
     src = Source(a.source, select)
     try:
         if a.operation == "scan-candidates":
-            if src.meta["format"] != "loose":
-                p.error("candidate scan requires a loose Resource directory")
-            raw = js(scan(src))
-            if a.out:
-                with a.out.open("xb") as f:
-                    f.write(raw)
-            else:
-                sys.stdout.buffer.write(raw)
+            write_candidate_scan(p, src, a.out)
             return
         config = Path(__file__).resolve().parents[1] / "config/p6-vfx-presets.json"
         cfg = json.loads(config.read_bytes())["presets"][a.preset]

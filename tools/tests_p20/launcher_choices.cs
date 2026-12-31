@@ -31,6 +31,17 @@ public static class P20LauncherChoicesRegression
              "ending a game changed the next launch preference");
     }
 
+    public static void VerifyDisposedShortcut(System.Windows.Forms.ContextMenuStrip menu,
+        System.Windows.Forms.ToolStripMenuItem shortcut, System.Windows.Forms.ToolStripMenuItem other,
+        string root)
+    {
+        Need(shortcut.IsDisposed && !menu.Items.Contains(shortcut),
+             "disposed shortcut still belongs to a surviving menu");
+        Need(!other.IsDisposed && menu.Items.Contains(other), "unrelated tray item was removed");
+        Need(PlayerVideoChoices.ShortcutEnabled(PlayerVideoChoices.Read(root)),
+             "disposing the session changed the next launch preference");
+    }
+
     public static string Run(string root)
     {
         if (Directory.Exists(root))

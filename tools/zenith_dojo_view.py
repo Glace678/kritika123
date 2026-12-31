@@ -7,6 +7,7 @@ import ctypes as ct
 from argparse import ArgumentParser
 from hashlib import file_digest, sha256
 import json
+from os import fstat
 from pathlib import Path
 import re
 
@@ -29,10 +30,12 @@ def require(valid, detail):
 
 
 def local_input(path, limit):
-    require(path.is_file() and 0 < path.stat().st_size <= limit, "本机源文件无效或超限")
+    require(path.is_file(), "本机源文件无效或超限")
     with path.open("rb") as reader:
-        result = reader.read(limit + 1)
-    require(0 < len(result) <= limit, "本机源超限")
+        size = fstat(reader.fileno()).st_size
+        require(0 < size <= limit, "本机源文件无效或超限")
+        result = reader.read(size + 1)
+    require(len(result) == size, "本机源超限或大小变化")
     return result
 
 

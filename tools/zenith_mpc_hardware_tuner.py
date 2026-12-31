@@ -14,18 +14,33 @@ from common import p18_tuning_cli
 PROFILES_DIR = Path(__file__).resolve().parents[1] / "kritika_test" / "profiles" / "p9"
 
 
-def linux_limits():
-    ram, quota = 0, None
-    for row in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-        if row.startswith("MemTotal:"):
-            ram = int(row.split()[1]) // 1024
-            break
-    memory = Path("/sys/fs/cgroup/memory.max")
+def cgroup_scopes(proc, root):
+    """Current unified cgroup and its ancestors; kernel limits compose across the hierarchy."""
+    membership = proc / "self" / "cgroup"
+    root = root.resolve()
+    member = root
+    if membership.is_file():
+        for row in membership.read_text(encoding="utf8").splitlines():
+            if row.startswith("0::"):
+                member = (root / row[3:].lstrip("/")).resolve()
+                break
+    if not member.is_relative_to(root):
+        raise ValueError("cgroup membership is outside the mounted hierarchy")
+    while member.is_relative_to(root):
+        yield member
+        if member == root:
+            return
+        member = member.parent
+
+
+def scope_limits(scope):
+    memory = scope / "memory.max"
+    cpu = scope / "cpu.max"
+    ram = quota = None
     if memory.is_file():
         cap = memory.read_text(encoding="ascii").strip()
         if cap.isdecimal():
-            ram = min(ram, int(cap) // 1048576)
-    cpu = Path("/sys/fs/cgroup/cpu.max")
+            ram = int(cap) // 1048576
     if cpu.is_file():
         share, period = cpu.read_text(encoding="ascii").split()
         if share.isdecimal() and int(period) > 0:
@@ -33,28 +48,56 @@ def linux_limits():
     return ram, quota
 
 
+def linux_limits():
+    proc = Path("/proc")
+    ram, quota = 0, None
+    for row in (proc / "meminfo").read_text(encoding="ascii").splitlines():
+        if row.startswith("MemTotal:"):
+            ram = int(row.split()[1]) // 1024
+            break
+    for scope in cgroup_scopes(proc, Path("/sys/fs/cgroup")):
+        cap, cores = scope_limits(scope)
+        if cap is not None:
+            ram = min(ram, cap)
+        if cores is not None:
+            quota = cores if quota is None else min(quota, cores)
+    return ram, quota
+
+
 def windows_probe(hw):
+    # Force the child encoding rather than guessing the locale of its output pipe.
     ps = (
+        "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
+        "$ErrorActionPreference='Stop';"
         "$g=Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1;"
         "$m=(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory;"
-        "Write-Output ($g.Name + '|' + [math]::Round($g.AdapterRAM/1MB) + '|' + [math]::Round($m/1MB))"
+        "[pscustomobject]@{name=[string]$g.Name;vram=[math]::Round($g.AdapterRAM/1MB);"
+        "memory=[math]::Round($m/1MB)} | ConvertTo-Json -Compress"
     )
     result = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
-                            text=True, timeout=8, check=True)
-    parts = result.stdout.strip().splitlines()
-    if not parts:
-        raise ValueError("no WMI data")
-    name, vram, memory = parts[-1].split("|")
-    hw.update(gpu_name=name.strip() or "unavailable", vram_mb=max(0, int(vram)), ram_mb=max(0, int(memory)),
+                            timeout=8, check=True)
+    facts = json.loads(result.stdout.decode("utf-8-sig"))
+    hw.update(gpu_name=facts["name"].strip() or "unavailable",
+              vram_mb=max(0, int(facts["vram"])), ram_mb=max(0, int(facts["memory"])),
               vram_source="Win32_VideoController.AdapterRAM; may underreport large GPUs",
               memory_source="Win32_ComputerSystem")
 
 
+def available_cores():
+    fallback = os.cpu_count() or 1
+    if not hasattr(os, "sched_getaffinity"):
+        return fallback, ""
+    try:
+        return len(os.sched_getaffinity(0)), ""
+    except OSError as error:
+        return fallback, "CPU affinity unavailable: " + type(error).__name__
+
+
 def probe_hardware() -> dict:
-    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    cores, notice = available_cores()
     hw = {"os": platform.system(), "arch": platform.machine(), "cpu_cores": cores, "ram_mb": 0,
           "gpu_name": "unavailable", "vram_mb": 0, "vram_source": "not measured",
-          "memory_source": "not measured", "probe_notice": ""}
+          "memory_source": "not measured", "probe_notice": notice}
     try:
         if hw["os"] == "Windows":
             windows_probe(hw)
@@ -62,30 +105,31 @@ def probe_hardware() -> dict:
             ram, quota = linux_limits()
             hw.update(ram_mb=ram, cpu_cores=min(cores, quota or cores), memory_source="procfs/cgroup limit")
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        hw["probe_notice"] = "hardware facts unavailable: " + type(error).__name__
+        probe_failure = "hardware facts unavailable: " + type(error).__name__
+        hw["probe_notice"] = "; ".join(filter(None, (notice, probe_failure)))
     return hw
 
 
+def profile_budget(vram, cores, is_igpu):
+    if vram < 1024:
+        return "potato-512mb-720p-30fps.xml", 30, 384
+    if vram < 2048:
+        return "legacy-1gb-gtx650-hd7750-60fps.xml", 60, 768
+    if vram < 4096:
+        if is_igpu:
+            return "ultrabook-igpu-60fps.xml", 60, 1536
+        return "legacy-2gb-gtx750ti-rx550-60fps.xml", 60, 1792
+    if vram < 8192 and cores < 12:
+        return "desktop-mid-120fps.xml", 120, 3584
+    if cores >= 12:
+        return "desktop-high-144hz.xml", 144, min(6144, int(vram * 0.8))
+    return "desktop-gpu-balanced-144hz.xml", 144, int(vram * 0.75)
+
+
 def select_mpc_profile(hw: dict) -> dict:
-    vram = hw["vram_mb"]
-    cores = hw["cpu_cores"]
     gpu_low = hw["gpu_name"].lower()
     is_igpu = any(k in gpu_low for k in ("uhd", "iris", "vega", "radeon(tm) graphics", "intel"))
-    if vram < 1024:
-        profile, target_fps, vram_budget_mb = "potato-512mb-720p-30fps.xml", 30, 384
-    elif vram < 2048:
-        profile, target_fps, vram_budget_mb = "legacy-1gb-gtx650-hd7750-60fps.xml", 60, 768
-    elif is_igpu and vram < 4096:
-        profile, target_fps, vram_budget_mb = "ultrabook-igpu-60fps.xml", 60, 1536
-    elif vram < 4096:
-        profile, target_fps, vram_budget_mb = "legacy-2gb-gtx750ti-rx550-60fps.xml", 60, 1792
-    elif vram < 8192 and cores < 12:
-        profile, target_fps, vram_budget_mb = "desktop-mid-120fps.xml", 120, 3584
-    elif cores >= 12 and vram >= 4096:
-        profile, target_fps, vram_budget_mb = "desktop-high-144hz.xml", 144, min(6144, int(vram * 0.8))
-    else:
-        profile, target_fps, vram_budget_mb = "desktop-gpu-balanced-144hz.xml", 144, int(vram * 0.75)
-
+    profile, target_fps, vram_budget_mb = profile_budget(hw["vram_mb"], hw["cpu_cores"], is_igpu)
     frame_budget_ms = round(1000.0 / target_fps, 3)
     profile_path = PROFILES_DIR / profile
     return {

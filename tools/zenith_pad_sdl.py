@@ -170,9 +170,7 @@ def poll_devices(devices, surface=None):
     lib.SDL_PumpEvents()
     for _ in range(4096):
         if not lib.SDL_PollEvent(ct.byref(buffer)):
-            for device in devices:
-                device.require_live()
-            return tuple(by_identity[device.identity] for device in devices)
+            break
         raw = bytes(buffer)
         owner = struct.unpack_from("=i", raw, 8)[0]
         if owner in by_identity:
@@ -180,12 +178,18 @@ def poll_devices(devices, surface=None):
             if event is not None:
                 by_identity[owner].append(event)
                 continue
-        if surface is not None:
-            event = surface.translate(raw)
-            if event is not None:
-                for batch in by_identity.values():
-                    batch.append(event)
-    raise RuntimeError("controller queue overflow; stop rather than skip input")
+        if surface is None:
+            continue
+        event = surface.translate(raw)
+        if event is None:
+            continue
+        for batch in by_identity.values():
+            batch.append(event)
+    else:
+        raise RuntimeError("controller queue overflow; stop rather than skip input")
+    for device in devices:
+        device.require_live()
+    return tuple(by_identity[device.identity] for device in devices)
 
 
 @contextmanager

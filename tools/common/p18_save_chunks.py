@@ -79,14 +79,13 @@ def transaction(db, write=False):
     db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     try:
         yield
+        db.commit()
     except BaseException as failure:
         try:
             db.rollback()
         except sqlite3.Error as rollback_failure:
             failure.add_note(f"Save transaction rollback failed: {rollback_failure}")
         raise
-    else:
-        db.commit()
 
 
 def chunks(lines):
@@ -135,16 +134,19 @@ def pack(db, owner, lines):
         if cursor.rowcount != 1:
             raise sqlite3.IntegrityError("save snapshot was not stored")
         snap = cursor.lastrowid
+        expected_parts = []
         for i, raw in enumerate(chunks(lines)):
             key = b3(raw).hexdigest()
-            size = store_chunk(db, raw, key, codec, zstd)
+            size, stored_sha = store_chunk(db, raw, key, codec, zstd)
             written += size
             added += bool(size)
             insert = db.execute("INSERT INTO part VALUES(?,?,?)", (snap, i, key))
             if insert.rowcount != 1:
                 raise sqlite3.IntegrityError("save snapshot part was not stored")
+            expected_parts.append((i, key, len(raw), stored_sha))
             used += 1
         rotate_snapshots(db, owner)
+        confirm_snapshot(db, snap, (owner, now, sha, raw_size), expected_parts)
     return dict(
         snapshot=snap,
         owner=owner,
@@ -162,12 +164,31 @@ def store_chunk(db, raw, key, codec, zstd):
     if previous is not None:
         if not equal_chunk(previous, raw, zstd):
             raise ValueError("existing immutable save chunk differs")
-        return 0
+        return 0, hashlib.sha256(previous[1]).digest()
     blob = codec.compress(raw)
     insert = db.execute("INSERT INTO chunk VALUES(?,?,?)", (key, len(raw), blob))
     if insert.rowcount != 1:
         raise sqlite3.IntegrityError("immutable save chunk was not stored")
-    return len(blob)
+    return len(blob), hashlib.sha256(blob).digest()
+
+
+def confirm_snapshot(db, snap, expected_header, expected_parts):
+    # The receipt describes committed bytes, including SQLite-triggered changes to an earlier insert.
+    header = db.execute(
+        "SELECT owner,utc,sha256,raw_size FROM snapshot WHERE id=?", (snap,)
+    ).fetchone()
+    if header != expected_header:
+        raise sqlite3.IntegrityError("save snapshot readback differs")
+    query = (
+        "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h "
+        "WHERE p.snap=? ORDER BY p.pos"
+    )
+    actual = [
+        (pos, key, size, hashlib.sha256(blob).digest())
+        for pos, key, size, blob in db.execute(query, (snap,))
+    ]
+    if actual != expected_parts:
+        raise sqlite3.IntegrityError("save snapshot part readback differs")
 
 
 def rotate_snapshots(db, owner):
@@ -188,25 +209,30 @@ def rotate_snapshots(db, owner):
 
 
 def unpack(db, owner, snap):
+    with transaction(db):
+        return read_snapshot(db, owner, snap)
+
+
+def read_snapshot(db, owner, snap):
+    # Export can verify and stream the same SQLite read snapshot without reopening it.
     b3, zstd = libraries()
     decomp = zstd.ZstdDecompressor()
     buf = bytearray()
-    with transaction(db):
-        row = db.execute(
-            "SELECT sha256,raw_size FROM snapshot WHERE owner=? AND id=?", (owner, snap)
-        ).fetchone()
-        if not row or not 0 < row[1] <= LIMIT:
-            raise ValueError("no retained owner snapshot with that id and size")
-        q = "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h WHERE p.snap=? ORDER BY p.pos"
-        for expected, (pos, key, size, blob) in enumerate(db.execute(q, (snap,))):
-            if pos != expected or not 0 < size <= EXTRA_MAX or len(buf) + size > row[1]:
-                raise ValueError("invalid chunk geometry")
-            if zstd.frame_content_size(blob) != size:
-                raise ValueError("unexpected declared frame size")
-            data = decomp.decompress(blob, max_output_size=size, allow_extra_data=False)
-            if len(data) != size or b3(data).hexdigest() != key:
-                raise ValueError("chunk does not match BLAKE3")
-            buf.extend(data)
+    row = db.execute(
+        "SELECT sha256,raw_size FROM snapshot WHERE owner=? AND id=?", (owner, snap)
+    ).fetchone()
+    if not row or not 0 < row[1] <= LIMIT:
+        raise ValueError("no retained owner snapshot with that id and size")
+    q = "SELECT p.pos,c.h,c.raw_size,c.packed FROM part p JOIN chunk c ON p.h=c.h WHERE p.snap=? ORDER BY p.pos"
+    for expected, (pos, key, size, blob) in enumerate(db.execute(q, (snap,))):
+        if pos != expected or not 0 < size <= EXTRA_MAX or len(buf) + size > row[1]:
+            raise ValueError("invalid chunk geometry")
+        if zstd.frame_content_size(blob) != size:
+            raise ValueError("unexpected declared frame size")
+        data = decomp.decompress(blob, max_output_size=size, allow_extra_data=False)
+        if len(data) != size or b3(data).hexdigest() != key:
+            raise ValueError("chunk does not match BLAKE3")
+        buf.extend(data)
     if len(buf) != row[1] or hashlib.sha256(buf).hexdigest() != row[0]:
         raise ValueError("whole owner save SHA-256 differs")
     return bytes(buf), row[0]

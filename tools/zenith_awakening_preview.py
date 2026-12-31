@@ -5,6 +5,7 @@
 """
 from hashlib import sha256
 from math import isfinite, tan
+from os import fstat
 import xml.etree.ElementTree as ET
 
 from zenith_physics import integer, number, vector
@@ -26,11 +27,14 @@ def awakening(xml, expected, choice):
     if xml is None or not isinstance(expected, str) or len(expected) != 64:
         raise ValueError("awakening preview requires an explicit local skill XML and pinned digest")
     source = xml.resolve(strict=True)
-    if not source.is_file() or source.suffix.lower() != ".xml" or not 0 < source.stat().st_size <= MAX_SKILL_XML:
+    if not source.is_file() or source.suffix.lower() != ".xml":
         raise ValueError("expected bounded regular skill XML")
     with source.open("rb") as stream:
-        raw = stream.read(MAX_SKILL_XML + 1)
-    if len(raw) > MAX_SKILL_XML or sha256(raw).hexdigest() != expected:
+        size = fstat(stream.fileno()).st_size
+        if not 0 < size <= MAX_SKILL_XML:
+            raise ValueError("expected bounded regular skill XML")
+        raw = stream.read(size + 1)
+    if len(raw) != size or sha256(raw).hexdigest() != expected:
         raise ValueError("skill XML digest differs")
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
         raise ValueError("unsupported skill XML declaration")

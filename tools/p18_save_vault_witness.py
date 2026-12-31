@@ -364,6 +364,126 @@ def verify_publication(vault, receipt, target, kind):
         raise AssertionError("concurrent immutable winner was overwritten")
 
 
+def pack_commit_fault(base):
+    game = sqlite3.connect(":memory:", isolation_level=None)
+    game.execute("CREATE TABLE game_character(id INTEGER PRIMARY KEY,gold INTEGER)")
+    game.execute("INSERT INTO game_character VALUES(9,10)")
+    with closing(game), closing(prepare(base / "owned-commit-vault.db")) as vault:
+        first = take(game, vault, 9)
+        before = vault_rows(vault)
+        vault.executescript("""
+            CREATE TABLE owned_parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE owned_deferred(id INTEGER PRIMARY KEY,parent INTEGER
+                REFERENCES owned_parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER owned_commit_fault AFTER INSERT ON snapshot
+                BEGIN INSERT INTO owned_deferred VALUES(NEW.id,999); END;
+        """)
+        game.execute("UPDATE game_character SET gold=20")
+        try:
+            take(game, vault, 9)
+        except sqlite3.IntegrityError as error:
+            assert "FOREIGN KEY" in str(error), str(error)
+        else:
+            raise AssertionError("failed deferred vault commit was accepted")
+        assert not vault.in_transaction, "deferred commit left the private vault transaction open"
+        assert vault_rows(vault) == before
+        assert not vault.execute("SELECT id FROM owned_deferred").fetchall()
+        vault.execute("DROP TRIGGER owned_commit_fault")
+        second = take(game, vault, 9)
+        raw, digest = unpack(vault, 9, second["snapshot"])
+        assert json.loads(raw.splitlines()[1])[1][1] == 20
+        assert digest == second["sha256"] and first["sha256"] != digest
+        assert vault.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    print("SAVE_COMMIT_PACK: true deferred foreign-key commit failed, vault rolled back, normal retry readback")
+
+
+def restore_commit_fault(base):
+    game = sqlite3.connect(":memory:", isolation_level=None)
+    game.execute("PRAGMA foreign_keys=ON")
+    game.executescript("""
+        CREATE TABLE owned_gold(value INTEGER PRIMARY KEY);
+        INSERT INTO owned_gold VALUES(10),(20);
+        CREATE TABLE game_character(id INTEGER PRIMARY KEY,gold INTEGER
+          REFERENCES owned_gold(value) DEFERRABLE INITIALLY DEFERRED);
+        INSERT INTO game_character VALUES(9,10),(10,20);
+    """)
+    with closing(game), closing(prepare(base / "owned-restore-commit-vault.db")) as vault:
+        first = take(game, vault, 9)
+        with transaction(game, True):
+            game.execute("UPDATE game_character SET gold=20 WHERE id=9")
+            game.execute("DELETE FROM owned_gold WHERE value=10")
+        current = take(game, vault, 9)
+        try:
+            restore(game, vault, 9, first["snapshot"], current["sha256"], True)
+        except sqlite3.IntegrityError as error:
+            assert "FOREIGN KEY" in str(error), str(error)
+        else:
+            raise AssertionError("failed deferred role restore commit was accepted")
+        assert not game.in_transaction, "deferred commit left the selected-role restore transaction open"
+        assert game.execute("SELECT id,gold FROM game_character ORDER BY id").fetchall() == [(9, 20), (10, 20)]
+        assert (
+            vault.execute(
+                "SELECT sha256 FROM snapshot WHERE owner=9 ORDER BY id DESC LIMIT 1"
+            ).fetchone() == (current["sha256"],)
+        )
+        game.execute("INSERT INTO owned_gold VALUES(10)")
+        receipt = restore(game, vault, 9, first["snapshot"], current["sha256"], True)
+        assert receipt["write"] and receipt["snapshot_sha256"] == first["sha256"]
+        assert game.execute("SELECT id,gold FROM game_character ORDER BY id").fetchall() == [(9, 10), (10, 20)]
+        assert game.execute("PRAGMA foreign_key_check").fetchall() == []
+    print(
+        "SAVE_COMMIT_RESTORE: true deferred commit failed, "
+        "selected role rolled back, safety point and retry valid"
+    )
+
+
+def source_alias_boundary(base, operation):
+    from common.p18_save_vault import register
+
+    cli = argparse.ArgumentParser()
+    register(cli.add_subparsers(required=True))
+    def request(vault, game, action):
+        args = ["save-vault", "--vault", str(vault), "--character", "9", action, "--game-db", str(game)]
+        if action == "restore":
+            args += ["--snapshot", "1"]
+        return cli.parse_args(args)
+
+    missing = base / "owned-missing-game-or-vault.db"
+    args = request(missing, missing, operation)
+    try:
+        args.run(args)
+    except ValueError as error:
+        assert "game and private vault must differ" in str(error), str(error)
+    else:
+        raise AssertionError("same save-source and vault accepted")
+    assert not missing.exists(), "same source and vault created a database before refusing"
+
+    game = base / "owned-game.db"
+    with closing(sqlite3.connect(game)) as g, g:
+        g.execute("CREATE TABLE game_character(id INTEGER PRIMARY KEY,gold INTEGER)")
+        g.execute("INSERT INTO game_character VALUES(9,10)")
+    before = hashlib.sha256(game.read_bytes()).hexdigest()
+    args = request(game, game, operation)
+    try:
+        args.run(args)
+    except ValueError as error:
+        assert "game and private vault must differ" in str(error), str(error)
+    else:
+        raise AssertionError("existing same source and vault accepted")
+    assert hashlib.sha256(game.read_bytes()).hexdigest() == before
+    vault = base / "owned-vault.db"
+    args = request(vault, game, "snapshot")
+    receipt = args.run(args)
+    args = cli.parse_args(["save-vault", "--vault", str(vault), "--character", "9",
+                           "verify", "--snapshot", str(receipt["snapshot"])])
+    assert args.run(args)["sha256"] == receipt["sha256"]
+    assert hashlib.sha256(game.read_bytes()).hexdigest() == before
+    print(
+        f"SAVE_SOURCE_ALIAS {operation}: no missing database created; "
+        "existing untouched; distinct normal CLI readback"
+    )
+
+
 def main(a):
     a.out.mkdir(parents=True, exist_ok=True)
     t = perf_counter()
@@ -378,6 +498,14 @@ def main(a):
             for kind in ("chunk-conflict", "chunk-equal", "manifest-conflict")
         },
     }
+    pack_commit_fault(a.out)
+    restore_commit_fault(a.out)
+    proof["commit_faults"] = {"pack": True, "restore": True}
+    for operation in ("snapshot", "restore"):
+        target = a.out / ("source-alias-" + operation)
+        target.mkdir()
+        source_alias_boundary(target, operation)
+    proof["source_alias_boundary"] = True
     proof["core_elapsed_s"] = round(perf_counter() - t, 5)
     (a.out / "proof.json").write_text(
         json.dumps(proof, ensure_ascii=False, indent=2) + "\n"
@@ -386,6 +514,19 @@ def main(a):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    for k in ("out", "server", "existing"):
-        p.add_argument("--" + k, required=True, type=Path)
-    main(p.parse_args())
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--server", type=Path)
+    p.add_argument("--existing", type=Path)
+    p.add_argument("--commit-fault", choices=("pack", "restore"))
+    p.add_argument("--source-alias", choices=("snapshot", "restore"))
+    a = p.parse_args()
+    if a.source_alias:
+        a.out.mkdir(parents=True, exist_ok=True)
+        source_alias_boundary(a.out, a.source_alias)
+    elif a.commit_fault:
+        a.out.mkdir(parents=True, exist_ok=True)
+        {"pack": pack_commit_fault, "restore": restore_commit_fault}[a.commit_fault](a.out)
+    else:
+        if not a.server or not a.existing:
+            p.error("normal witness requires --server and --existing")
+        main(a)

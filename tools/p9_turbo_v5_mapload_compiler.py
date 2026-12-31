@@ -40,17 +40,33 @@ def normalized(name):
     return key(text).casefold()
 
 
-def append_sb4_string(raw, pos, end, fields):
+def sb4_string(raw, pos, end):
     if pos + 4 > end:
-        return
+        return None
     size = struct.unpack_from("<I", raw, pos)[0]
     if not 8 <= size <= 2048 or size % 2 or pos + size + 4 > end:
-        return
+        return None
     try:
-        field = raw[pos + 4 : pos + 4 + size].decode("utf-16le").rstrip("\0")
+        return raw[pos + 4 : pos + 4 + size].decode("utf-16le").rstrip("\0")
     except UnicodeDecodeError:
-        return
-    fields.append(field)
+        return None
+
+
+def structured_offsets(root, known=None):
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        for entry in node.entries:
+            if known is None or entry.name_hash in known:
+                yield from entry.vec_a
+
+
+def structured_strings(root, raw, end, known=None):
+    for pos in structured_offsets(root, known):
+        value = sb4_string(raw, pos, end)
+        if value is not None:
+            yield value
 
 
 def resource_links(source, fields):
@@ -83,49 +99,18 @@ def is_resource_document(root, source):
 
 
 def polygon_dependencies(root, raw, end, source):
-    fields = []
-    pending = [root]
     known = {chunk_name_hash("TextureFilename"), chunk_name_hash("Material")}
-    while pending:
-        node = pending.pop()
-        pending.extend(node.children)
-        for entry in node.entries:
-            if entry.name_hash not in known:
-                continue
-            for pos in entry.vec_a:
-                append_sb4_string(raw, pos, end, fields)
-    return resource_links(source, fields)
+    return resource_links(source, structured_strings(root, raw, end, known))
 
 
-def dependencies(raw, source=None):
-    """Follow text properties and length-prefixed strings only; never infer suffixes or filenames."""
-    fields = []
-    if not raw.startswith(struct.pack("<I", 0xFE126)):
-        try:
-            root = plain_document(raw)
-        except LookupError as error:
-            raise UnicodeError("unknown descriptor encoding") from error
-        if source and is_resource_document(root, source):
-            values = [n.get("value", "") for n in root.iter() if n.get("type") == "resource"]
-            return resource_links(source, values)
-        for node in root.iter():
-            fields.extend(node.attrib.values())
-            if node.text:
-                fields.append(node.text)
-    else:
-        end = parse_structured(raw).field2
-        root, last = parse_sb4_node(raw, end)
-        if last != len(raw) or raw[:end] + root.dump() != raw:
-            raise ValueError("noncanonical SB4")
-        if source and PurePosixPath(source).suffix.lower() == ".poly":
-            return polygon_dependencies(root, raw, end, source)
-        fields_to_scan = [root]
-        while fields_to_scan:
-            current = fields_to_scan.pop()
-            fields_to_scan.extend(current.children)
-            for field in current.entries:
-                for pos in field.vec_a:
-                    append_sb4_string(raw, pos, end, fields)
+def plain_fields(root):
+    for node in root.iter():
+        yield from node.attrib.values()
+        if node.text:
+            yield node.text
+
+
+def legacy_links(fields):
     links = set()
     for name in fields:
         if len(name) > 512 or any(ord(c) < 32 for c in name):
@@ -139,6 +124,26 @@ def dependencies(raw, source=None):
             continue
         links.add(link)
     return links
+
+
+def dependencies(raw, source=None):
+    """Follow text properties and length-prefixed strings only; never infer suffixes or filenames."""
+    if raw.startswith(struct.pack("<I", 0xFE126)):
+        end = parse_structured(raw).field2
+        root, last = parse_sb4_node(raw, end)
+        if last != len(raw) or raw[:end] + root.dump() != raw:
+            raise ValueError("noncanonical SB4")
+        if source and PurePosixPath(source).suffix.lower() == ".poly":
+            return polygon_dependencies(root, raw, end, source)
+        return legacy_links(structured_strings(root, raw, end))
+    try:
+        root = plain_document(raw)
+    except LookupError as error:
+        raise UnicodeError("unknown descriptor encoding") from error
+    if source and is_resource_document(root, source):
+        values = (n.get("value", "") for n in root.iter() if n.get("type") == "resource")
+        return resource_links(source, values)
+    return legacy_links(plain_fields(root))
 
 
 def files(root, suffixes=TYPES):
@@ -186,54 +191,74 @@ def append_emitters(view, metadata, direct, weights, plan):
         metadata["environmentPlan"] = inspected_plan(view)
 
 
+def read_scanned_source(path):
+    with path.open("rb") as source:
+        before = os.fstat(source.fileno())
+        if before.st_size > 64 * 1024 * 1024:
+            raise ValueError("input limit")
+        raw = source.read(before.st_size + 1)
+        after = os.fstat(source.fileno())
+    original_stamp = (before.st_size, before.st_mtime_ns)
+    if len(raw) != before.st_size or original_stamp != (after.st_size, after.st_mtime_ns):
+        raise ValueError("source changed during dependency scan")
+    return raw
+
+
+def register_map(k, raw, scanner, maps, graph, weights, stream, plan, started):
+    micros = None
+    if scanner:
+        count, micros = native(raw, scanner)
+    else:
+        view = Map(raw)
+        count = collections.Counter(normalized(v[1]) for v in view.objects())
+    elapsed = (time.perf_counter_ns() - started) / 1e6
+    graph[k] = set(count)
+    maps[k] = dict(
+        sha256=digest(raw),
+        bytes=len(raw),
+        objects=sum(count.values()),
+        direct=dict(count),
+        roundTrip=True,
+        nativeScanUs=micros,
+        processAndReadMs=round(elapsed, 3),
+    )
+    weights.update(count)
+    if stream:
+        append_emitters(Map(raw) if scanner else view, maps[k], graph[k], weights, plan)
+
+
 def build_dependency_graph(index, scanner, maps, graph, errors, weights, stream=None, plan=False):
     for k, f in sorted(index.items()):
         suffix = f.suffix.casefold()
         if suffix != ".exportedmap" and suffix not in DESCRIPTORS:
             continue
-        t = time.perf_counter_ns()
+        started = time.perf_counter_ns()
         try:
-            if f.stat().st_size > 64 * 1024 * 1024:
-                raise ValueError("input limit")
-            raw = f.read_bytes()
+            raw = read_scanned_source(f)
             if suffix == ".exportedmap":
-                micros = None
-                if scanner:
-                    count, micros = native(raw, scanner)
-                else:
-                    view = Map(raw)
-                    count = collections.Counter(normalized(v[1]) for v in view.objects())
-                elapsed = (time.perf_counter_ns() - t) / 1e6
-                graph[k] = set(count)
-                maps[k] = dict(
-                    sha256=digest(raw),
-                    bytes=len(raw),
-                    objects=sum(count.values()),
-                    direct=dict(count),
-                    roundTrip=True,
-                    nativeScanUs=micros,
-                    processAndReadMs=round(elapsed, 3),
-                )
-                weights.update(count)
-                if stream:
-                    append_emitters(Map(raw) if scanner else view, maps[k], graph[k], weights, plan)
+                register_map(k, raw, scanner, maps, graph, weights, stream, plan, started)
             else:
                 graph[k] = dependencies(raw, k if stream else None)
-        except (ValueError, AttributeError, IndexError, struct.error, ET.ParseError, UnicodeError) as e:
-            errors[k] = str(e)[:180]
+        except (OSError, ValueError, AttributeError, IndexError,
+                struct.error, ET.ParseError, UnicodeError) as error:
+            errors[k] = str(error)[:180]
+
+
+def transitive_dependencies(root, graph):
+    dependencies = set()
+    pending = [root]
+    while pending:
+        for link in graph.get(pending.pop(), ()):
+            if link in dependencies or link == root:
+                continue
+            dependencies.add(link)
+            pending.append(link)
+    return dependencies
 
 
 def resolve_transitive_assets(maps, graph, index, seen):
     for k, item in maps.items():
-        all_deps = set()
-        pending_assets = [k]
-        while pending_assets:
-            current = pending_assets.pop()
-            for link in graph.get(current, ()):
-                if link in all_deps or link == k:
-                    continue
-                all_deps.add(link)
-                pending_assets.append(link)
+        all_deps = transitive_dependencies(k, graph)
         item["resolved"] = sorted(x for x in all_deps if x in index)
         item["missing"] = sorted(all_deps - index.keys())
         seen.update(all_deps)

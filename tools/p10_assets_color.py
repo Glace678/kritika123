@@ -1,4 +1,9 @@
-"""PSNR, local Gaussian SSIM, and CIEDE2000 for RGB color texture evaluation.
+"""【模块职责】评估可见 sRGB 纹理的 PSNR、高斯 SSIM 与 CIEDE2000。
+【上游入口与下游输出】接收同尺寸归一化 RGB，输出无量纲差值与 dB；不处理非颜色贴图。
+【线程模型与不变量】离线向量化计算，不写输入；非有限或越界颜色不得被当作指标。
+【安全修改指南】保留标准 D65、ICC 转换和高精度 34 对参考值，合法纹理结果需匹配旧版。
+
+PSNR, local Gaussian SSIM, and CIEDE2000 for RGB color texture evaluation.
 
 PSNR uses normalized RGB (peak 1); decibels summarize mean squared error.
 SSIM is averaged over the three encoded channels. Lab uses sRGB's D65
@@ -7,7 +12,7 @@ dimensionless perceptual differences, not RGB levels.
 """
 
 import numpy as np
-from p10_assets_mipmap import srgb_to_linear
+from p10_assets_mipmap import srgb_to_linear, validate_color
 from scipy.ndimage import gaussian_filter
 
 XYZ_FROM_LINEAR = np.asarray(
@@ -112,7 +117,9 @@ def ciede2000(reference_lab, observed_lab):
 
 
 def color_metrics(observed, reference):
-    if observed.shape != reference.shape or observed.ndim != 3 or observed.shape[2] != 3:
+    observed = validate_color(observed)
+    reference = validate_color(reference)
+    if observed.shape != reference.shape or observed.shape[2] != 3:
         raise ValueError("metrics require equal RGB image shapes")
     difference = ciede2000(rgb_to_lab(reference), rgb_to_lab(observed))
     return {

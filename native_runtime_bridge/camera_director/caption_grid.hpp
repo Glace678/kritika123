@@ -47,7 +47,7 @@ struct Slots
     Point cell{};
     int cols = 0;
     int rows = 0;
-    Bits open[limit]{};
+    Bits open[limit];
     double columnCenter[limit];
     double rowCenter[limit];
 

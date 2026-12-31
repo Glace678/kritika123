@@ -64,9 +64,10 @@ struct Segment
     }
 };
 
-inline void pixel(int glyph, Point p, std::uint8_t *rgb)
+using SegmentDistances = std::array<std::array<double, 3>, 10>;
+
+inline SegmentDistances segmentDistances(Point p)
 {
-    constexpr unsigned masks[]{63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 896};
     // The slanted outline is fixed for every pixel of the first-party atlas.
     static const Segment segments[]{
         {{6., 5.}, {26., 5.}}, {{26., 6.}, {26., 23.}}, {{26., 25.}, {26., 42.}},
@@ -74,12 +75,27 @@ inline void pixel(int glyph, Point p, std::uint8_t *rgb)
         {{6., 24.}, {26., 24.}}, {{23., 4.}, {8., 24.}}, {{7., 24.}, {25., 24.}},
         {{24., 24.}, {9., 44.}},
     };
+    SegmentDistances result;
+    for (int id = 0; id < 10; ++id)
+    {
+        result[id] = {-8., -8., -8.};
+        segments[id].evaluate(p, result[id].data());
+    }
+    return result;
+}
+
+inline void writeGlyphPixel(int glyph, const SegmentDistances &segments, std::uint8_t *rgb)
+{
+    constexpr unsigned masks[]{63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 896};
     double distance[]{-8., -8., -8.};
     for (int id = 0; id < 10; ++id)
     {
         if ((masks[glyph] >> id) & 1)
         {
-            segments[id].evaluate(p, distance);
+            for (int channel = 0; channel < 3; ++channel)
+            {
+                distance[channel] = std::max(distance[channel], segments[id][channel]);
+            }
         }
     }
     for (int channel = 0; channel < 3; ++channel)
@@ -91,12 +107,17 @@ inline void pixel(int glyph, Point p, std::uint8_t *rgb)
 
 inline void bake(std::uint8_t *rgb)
 {
+    // Every glyph shares the same authored segment geometry. Evaluate at each local pixel
+    // once, then take the former ordered maximum for each glyph's independent segment mask.
     for (int y = 0; y < height; ++y)
     {
-        for (int x = 0; x < width * glyphs; ++x)
+        for (int x = 0; x < width; ++x)
         {
-            const Point center{x % width + .5, y + .5};
-            pixel(x / width, center, rgb + (y * width * glyphs + x) * 3);
+            const auto distances = segmentDistances({x + .5, y + .5});
+            for (int glyph = 0; glyph < glyphs; ++glyph)
+            {
+                writeGlyphPixel(glyph, distances, rgb + (y * width * glyphs + glyph * width + x) * 3);
+            }
         }
     }
 }

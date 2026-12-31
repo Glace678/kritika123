@@ -44,6 +44,65 @@ class DiagnosticTests(unittest.TestCase):
         self.addCleanup(sandbox.cleanup)
         self.root = Path(sandbox.name)
 
+    def test_authored_selected_sectors_keep_actual_layer_bytes(self):
+        from test_zenith_preload import StoreTests, example
+        from zenith_preload import compile_layers
+        from zenith_portal_provenance import authored_sets
+
+        fixture = StoreTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        report = compile_layers(*fixture.args)
+        stage = "教学区"
+        graph = {stage: dict(key=fixture.key, start="spawn", sectors={"boss": {}, "spawn": {}})}
+        pair = report["stages"] + [{"id": "unrequested"}]
+        originals = {sector.name: {path for path in sector.resources() if path} for sector in example()}
+        wanted = {stage: {(stage, "boss")}}
+        self.assertEqual(authored_sets(pair, graph, wanted, fixture.out),
+                         {(stage, "boss"): originals["boss"]})
+        wanted[stage].add((stage, "spawn"))
+        self.assertEqual(authored_sets(pair, graph, wanted, fixture.out),
+                         {(stage, sector): paths for sector, paths in originals.items()})
+        bad = deepcopy(report["stages"])
+        bad[0]["entry"] = "boss"
+        with self.assertRaisesRegex(ValueError, "different starting sector"):
+            authored_sets(bad, graph, wanted, fixture.out)
+
+    def test_consumed_xml_snapshot_and_canonical_path_order(self):
+        import zenith_portal_provenance as provenance
+
+        folder = self.root / "Stage"
+        folder.mkdir()
+        source = folder / "Zulu.xml"
+        other = folder / "apple.xml"
+        original = b'<allm><Id value="first"/></allm>'
+        temporary = b'<allm><Id value="other"/></allm>'
+        source.write_bytes(original)
+        other.write_bytes(b'<allm/>')
+        files = provenance.scope_files(self.root, "Stage")
+        self.assertEqual([file.name for file in files], ["Zulu.xml", "apple.xml"])
+        before = provenance.inventory_fingerprint(self.root, files)
+        read = provenance.read_xml
+
+        def temporarily_changed(path, consumed=None):
+            if path != source:
+                return read(path, consumed)
+            path.write_bytes(temporary)
+            try:
+                return read(path, consumed)
+            finally:
+                path.write_bytes(original)
+
+        consumed = {}
+        with patch.object(provenance, "read_xml", side_effect=temporarily_changed):
+            matches, unreadable = provenance.xml_index(files, "Id", {token("other")}, consumed)
+        self.assertFalse(unreadable)
+        self.assertEqual(matches, {token("other"): {source: "other"}})
+        self.assertNotEqual(provenance.inventory_fingerprint(self.root, files, consumed), before)
+        self.assertEqual(provenance.inventory_fingerprint(self.root, files), before)
+        with self.assertRaisesRegex(ValueError, "XML snapshot incomplete"):
+            provenance.inventory_fingerprint(self.root, files, {source: sha256(original).hexdigest()})
+
     def test_double_separator_candidate_never_binds(self):
         assets = {"model/foo.modelinfo": 1}
         self.assertEqual(path_boundary("/Model//Foo.modelinfo", assets),

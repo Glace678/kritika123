@@ -56,7 +56,7 @@ TOKEN = re.compile(rb"[A-Za-z0-9_][A-Za-z0-9_:./-]*")
 
 
 def turbo3():
-    mod = REPO / "kritika_test/tools/build-turbo-overlay.py"
+    mod = REPO / "kritika_test/tools/turbo_xml_compaction.py"
     spec = importlib.util.spec_from_file_location("turbo3", mod)
     v3 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(v3)
@@ -111,7 +111,7 @@ def compact(raw, v3=None):
     output = TAG.sub(tag, text)
     if v3:
         # Adopt v3's tested XML comment scanner/space compaction; do not retype containers or delete nodes.
-        output = v3.WS_BETWEEN_TAGS_RE.sub("><", v3.strip_xml_comments_safe(output))
+        output = v3.compact_xml_spacing(output)
     if output == text:
         return raw, 0
     # Reject malformed original XML or output. Parse decoded text, preserving input BOM and declaration.

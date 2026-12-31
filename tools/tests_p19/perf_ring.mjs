@@ -26,6 +26,19 @@ for (const n of [1, 60, 120]) {
 }
 console.log("PASS: 6144 ring updates; chronological order, exact nearest ranks, and sum");
 
+// An emptied window must not carry floating-point residue into its next observation.
+const drained = new Ring(4);
+drained.push(0.1);
+drained.push(0.2);
+drained.dropOldest();
+drained.dropOldest();
+assert.equal(drained.length, 0);
+assert.equal(drained.total, 0, "an empty ring cannot retain an old fractional sum");
+drained.push(1e-18);
+assert.equal(drained.total, 1e-18);
+assert.equal(drained.quantile(0.5), 1e-18);
+console.log("PASS: emptied fractional ring starts its next observation exactly");
+
 // A frozen export keeps its old observations. A fresh report must not inherit them.
 function observeAt(meter, at, tag) {
   meter.frame(at);

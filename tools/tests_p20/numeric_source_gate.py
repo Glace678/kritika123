@@ -126,6 +126,197 @@ def verify_native_event_duration_values():
         assert proof == {"implicit_empty_number": 1} and not proof.normalizations
 
 
+def verify_native_action_zero_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+    from sbf4_native_action_values import NATIVE_PLAYTIME_SOURCES
+
+    assert len(NATIVE_PLAYTIME_SOURCES) >= 105
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="Event_Jumping_Stone"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="RotationDown_Z_CW"/>'
+        '<CanBeCounterAttacked value="false"/><ActionType type="actiontype" value="ALL"/>'
+        '<SpeedDependency type="SpeedDependency" value="NONE"/>'
+        '<AnimationPath type="resource" value=""/><PlayTime type="float" value=""/>'
+        '<NextActionId type="wstring" value="DownEnd"/></item></Actions></allm>'
+    ).encode()
+    explicit = raw.replace(b'<PlayTime type="float" value=""', b'<PlayTime type="float" value="0"')
+    binary = compile_xml_bytes(raw, is_action=True)
+    assert binary == compile_xml_bytes(explicit, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"implicit_empty_number": 1} and not review.normalizations
+    review = SourceReview()
+    verify_bytes(explicit, binary, is_action=True, source_review=review)
+    assert not review
+
+
+def verify_native_counter_attack_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="Rg08Boss_BlackWidow_Br"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="Counter_Attack"/><PlayTime type="float" value="0.05wwww"/>'
+        '<NextActionId type="wstring" value="Stand"/></item></Actions></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"numeric_text_not_fully_consumed": 1} and not review.normalizations
+    explicit = raw.replace(b"0.05wwww", b"0.05")
+    assert binary == compile_xml_bytes(explicit, is_action=True)
+
+
+def verify_native_override_probability_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="DuelBoss_Yolana"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="Follow_Al"/><OverrideNextActions type="array">'
+        '<item type="Apple::Sdb::ActionInfo::OverrideNextAction">'
+        '<ActionId type="wstring" value="Follow_Al_Walk"/>'
+        '<Probability type="float" value="0.a"/></item></OverrideNextActions></item></Actions></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"numeric_text_not_fully_consumed": 1} and not review.normalizations
+
+
+def verify_native_state_start_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Id type="wstring" value="Rg09_MiniGuardian_C"/>'
+        '<Actions type="array"><item type="Apple::Sdb::ActionInfo">'
+        '<Id type="wstring" value="MiniGuardian_C_Atk03a"/><States type="array">'
+        '<item type="Apple::Sdb::ActionInfo::State"><Id type="wstring" value="MoveToTargetPlayerFollow"/>'
+        '<StartTime type="float" value=""/><EndTime type="float" value="0.8"/>'
+        '<Params type="associative_array"/></item></States></item></Actions></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=True)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=True, source_review=review)
+    assert review == {"implicit_empty_number": 1} and not review.normalizations
+
+
+def verify_native_skill_distance_requires_proven_source():
+    from compile_sbf4 import InvalidSourceField
+
+    raw = (
+        '<allm version="(0,0)"><Skills type="array"><item type="Apple::Sdb::Skill">'
+        '<Id type="wstring" value="F_XSlash_Awaken"/><OwnerClassType type="wstring" value="F_WARRIOR"/>'
+        '<EnableAutoTarget type="bool" value="false"/>'
+        '<AutoTargetDistanceRange type="float2" value="(0.0.0)"/>'
+        '<AutoTargetAngleRange type="float2" value="(0.0,0)"/>'
+        '</item></Skills></allm>'
+    ).encode()
+    try:
+        compile_xml_bytes(raw, is_action=False)
+    except InvalidSourceField as refusal:
+        assert refusal.vector_shape["expected_components"] == 2
+    else:
+        raise AssertionError("unproven skill vector was normalized")
+
+
+def verify_native_projectile_speed_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Projectile type="array"><item type="Apple::Sdb::Projectile">'
+        '<Id type="wstring" value="EO_LG_FG_Weapon_01_Ready"/>'
+        '<Speed type="float" value=""/><Duration type="float" value="1.2"/>'
+        '</item></Projectile></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=False)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=False, source_review=review)
+    assert review == {"implicit_empty_number": 1} and not review.normalizations
+
+
+def verify_native_projectile_interval_requires_exact_source():
+    from sbf4_numeric_source import SourceReview
+
+    raw = (
+        '<allm version="(0,0)"><Projectile type="array"><item type="Apple::Sdb::Projectile">'
+        '<Id type="wstring" value="ParliamentElite_Bc_Atk03"/>'
+        '<ReHitInterval type="uint32" value="0.14"/><Duration type="float" value="1.2"/>'
+        '</item></Projectile></allm>'
+    ).encode()
+    binary = compile_xml_bytes(raw, is_action=False)
+    review = SourceReview()
+    verify_bytes(raw, binary, is_action=False, source_review=review)
+    assert review == {"integer_truncated_or_wrapped": 1} and not review.normalizations
+
+
+def verify_native_star_engrave_requires_original_exact_source():
+    from collections import Counter
+    from sbf4_schema import parse_xml
+
+    raw = (
+        '<allm version="(0,0)"><StarEngraveInfo>'
+        '<item type="Apple::Sdb::StarEngraveInfo"><Id type="wstring" value="Fixture"/>'
+        '<LevelInfos type="assortive_array">'
+        '<item type="Apple::Sdb::StarEngraveInfo::EngraveLevelInfo">'
+        '<RequiredGold value="100000"/></item>'
+        '</LevelInfos></item></StarEngraveInfo></allm>'
+    ).encode()
+    normalized = Counter()
+    tree = parse_xml(raw, type_normalizations=normalized)
+    assert tree.find(".//RequiredGold").get("type") is None and not normalized
+    try:
+        compile_xml_bytes(raw)
+    except ValueError as error:
+        assert "Untyped leaf" in str(error)
+    else:
+        raise AssertionError("unproven untyped RequiredGold accepted")
+
+
+def verify_native_monster_buff_requires_exact_source():
+    from collections import Counter
+    from sbf4_schema import parse_xml
+
+    raw = (
+        '<allm version="(0,0)"><Buffs type="array"><item type="Apple::Sdb::Buff">'
+        '<Id type="wstring" value="Tiri_PlayerbuffRedPower"/><Levels type="array">'
+        '<item type="Apple::Sdb::BuffInfo::LevelDef"><Level type="uint" value="1"/>'
+        '<Params type="associative_array"><item type="pair">'
+        '<key type="wstring" value="BuffId_1"/><value type="float" value="Tiri_PlayerbuffRedPower"/>'
+        '</item></Params></item></Levels></item></Buffs></allm>'
+    ).encode()
+    normalized = Counter()
+    tree = parse_xml(raw, type_normalizations=normalized)
+    assert tree.find(".//Params/item/value").get("type") == "float" and not normalized
+    with TemporaryDirectory() as work:
+        source = Path(work) / "monster.xml"
+        source.write_bytes(raw)
+        output = Path(work) / "must-not-appear.sbf4"
+        from compile_sbf4 import compile_job
+        assert compile_job((source, output))["status"] == "failed" and not output.exists()
+
+
+def verify_native_projectile_scale_requires_exact_source():
+    from collections import Counter
+    from sbf4_schema import parse_xml
+
+    raw = (
+        '<allm version="(0,0)"><Projectile type="array"><item type="Apple::Sdb::Projectile">'
+        '<Id type="wstring" value="MegurangBoss_Atk05b"/>'
+        '<Scale type="float3" value="(20, 20, 20"/></item></Projectile></allm>'
+    ).encode()
+    normalized = Counter()
+    tree = parse_xml(raw, numeric_normalizations=normalized)
+    assert tree.find(".//Scale").get("value") == "(20, 20, 20" and not normalized
+    try:
+        compile_xml_bytes(raw)
+    except ValueError as error:
+        assert "float3" in str(error)
+    else:
+        raise AssertionError("unproven projectile delimiter accepted")
+
+
 def verify_unsigned_literals():
     from compile_sbf4 import compile_job
 
@@ -177,6 +368,16 @@ if __name__ == "__main__":
     verify_cases()
     verify_native_event_target_values()
     verify_native_event_duration_values()
+    verify_native_action_zero_requires_exact_source()
+    verify_native_counter_attack_requires_exact_source()
+    verify_native_override_probability_requires_exact_source()
+    verify_native_state_start_requires_exact_source()
+    verify_native_skill_distance_requires_proven_source()
+    verify_native_projectile_speed_requires_exact_source()
+    verify_native_projectile_interval_requires_exact_source()
+    verify_native_projectile_scale_requires_exact_source()
+    verify_native_star_engrave_requires_original_exact_source()
+    verify_native_monster_buff_requires_exact_source()
     verify_unsigned_literals()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")

@@ -103,7 +103,7 @@ def route(graph, sectors, linked, idle=None, book=None, stage=None):
     result = Provision()
     for sector in sectors:
         zone = graph["sectors"][sector.name]
-        prior = result.counts.copy()
+        prior = result.counts.copy() if book is not None else None
         keys = declared(sector, result.counts)
         initial = model_set(zone, "initial", linked, keys, result.counts)
         waves = model_set(zone, "waves", linked, keys, result.counts)
@@ -173,12 +173,16 @@ def build_schedules(opts, idle_summary=None, global_queue=None, book=None):
         idle = idle_assets(opts, head, pair, document, names, idle_summary, global_queue)
         idle_summary["global_catalog"] = quantity(global_queue, sizes)
         with reader(opts.sdb / "StageList.db", (INDEX,)) as source:
-            for name, row in graph.items():
-                check_source_row(row, source)
-                if name not in entries:
-                    continue
-                sectors = layers((head, tail), row, entries[name])
-                yield name, route(row, sectors, names, idle, book, name), sizes
+            yield from scheduled_rows(graph, entries, (head, tail), source, names, idle, book, sizes)
+
+
+def scheduled_rows(graph, entries, stores, source, names, idle, book, sizes):
+    for name, row in graph.items():
+        check_source_row(row, source)
+        if name not in entries:
+            continue
+        sectors = layers(stores, row, entries[name])
+        yield name, route(row, sectors, names, idle, book, name), sizes
 
 
 def check_source_row(row, source):

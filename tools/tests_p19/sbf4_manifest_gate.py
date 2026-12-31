@@ -402,6 +402,20 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual(self.compile().returncode, 0)
         self.assertEqual(self.verify().returncode, 0)
 
+    def test_late_receipt_conflict_preserves_other_receipt_and_no_overlay(self):
+        import compile_sbf4 as compiler
+        import sbf4_roundtrip_verify as verifier
+        (self.source / "sample.xml").write_bytes(b"<root><v type='int' value='2'/></root>")
+        receipt, original_verify = self.root / "conflict.json", verifier.verify_tree
+        def verify(source, staged):
+            report = original_verify(source, staged)
+            receipt.write_bytes(b"existing external receipt")
+            return report
+        with patch.object(verifier, "verify_tree", verify), self.assertRaises(FileExistsError):
+            compiler.run_batch(self.source, self.output, 1, True, receipt)
+        self.assertFalse(self.output.exists(), "receipt failure left an unreceipted overlay")
+        self.assertEqual(receipt.read_bytes(), b"existing external receipt")
+
     def test_new_plain_source_is_not_an_implicit_member_of_the_staged_batch(self):
         import compile_sbf4 as compiler
         import sbf4_roundtrip_verify as verifier

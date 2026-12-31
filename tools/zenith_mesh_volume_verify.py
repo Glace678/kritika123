@@ -23,7 +23,7 @@ from zenith.mesh.cotangent import cotangent, smooth
 from zenith.mesh.loose import loose_motion, selected_assets
 from zenith.mesh.native import Surface
 from zenith.mesh.partition import audit, batches
-from zenith.mesh.refine import refine
+from zenith.mesh.refine import refine, refine_indices
 from zenith.mesh.rig import mesh_at
 from zenith.mesh.volume import closed_domain, fair, gradient, project
 from zenith_mesh_oracle import orient_hull, rejects, require
@@ -136,7 +136,28 @@ def integrated_case(surface, label):
             "constraint": proof["closedShellVolume"], "pinnedVertices": proof["pinVertices"]}
 
 
+def verify_refined_index_patterns():
+    faces = np.asarray(((5, 2, 9),), dtype=np.int64)
+    edges = ((2, 5), (2, 9), (5, 9))
+    expected = (
+        ((5, 2, 9),),
+        ((5, 10, 9), (10, 2, 9)),
+        ((2, 11, 5), (11, 9, 5)),
+        ((5, 10, 9), (2, 11, 10), (11, 9, 10)),
+        ((9, 12, 2), (12, 5, 2)),
+        ((9, 12, 10), (12, 5, 10), (10, 2, 9)),
+        ((2, 11, 5), (9, 12, 11), (12, 5, 11)),
+        ((5, 10, 12), (10, 2, 11), (12, 11, 9), (10, 11, 12)),
+    )
+    for mask, triangles in enumerate(expected):
+        mapped = {key: 10 + index for index, key in enumerate(edges) if mask & (1 << index)}
+        refined, origins = refine_indices(faces, mapped)
+        np.testing.assert_array_equal(refined, triangles)
+        np.testing.assert_array_equal(origins, np.zeros(len(triangles), dtype=np.int64))
+
+
 def integrated():
+    verify_refined_index_patterns()
     points, faces, coords = sphere(8, 16)
     sphere_test = integrated_case(decorated_mesh(points, faces, coords), "analytic two-influence sphere")
     box = np.asarray(list(itertools.product((-1., 1.), repeat=3)), dtype=np.float64)

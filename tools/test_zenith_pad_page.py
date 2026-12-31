@@ -140,6 +140,42 @@ class Groups(unittest.TestCase):
             load_profile(args)
 
 
+class GrowingReader:
+    def __init__(self, stream, path, open_file):
+        self.stream = stream
+        self.path = path
+        self.open_file = open_file
+
+    def fileno(self):
+        return self.stream.fileno()
+
+    def read(self, amount):
+        with self.open_file(self.path, "ab") as writer:
+            writer.write(b" ")
+        return self.stream.read(amount)
+
+
+class BoundedInput(unittest.TestCase):
+    def test_plain_profile_growing_after_open_is_not_accepted(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from zenith_pad_command import read
+
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / "profile.json"
+            target.write_bytes(b'{"uids":[3]}')
+            ordinary_open = Path.open
+
+            @contextmanager
+            def growing(path, mode="r", *args, **kwargs):
+                with ordinary_open(path, mode, *args, **kwargs) as stream:
+                    yield GrowingReader(stream, path, ordinary_open) if path == target and mode == "rb" else stream
+
+            with patch.object(Path, "open", growing):
+                with self.assertRaisesRegex(ValueError, "size changed"):
+                    read(target, 4096)
+
+
 class PracticeOutput(unittest.TestCase):
     def test_interrupted_file_write_leaves_no_receipt_and_can_retry(self):
         from contextlib import contextmanager, redirect_stdout, redirect_stderr

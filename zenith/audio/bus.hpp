@@ -182,15 +182,16 @@ class Mixer {
     void compact() noexcept {
         unsigned count = 0;
         for (unsigned index = 0; index < active; ++index) {
-            if (voices[index].active()) {
-                if (index != count) {
-                    voices[count] = voices[index];
-                    if (seat_space) {
-                        seat_space->seat[count] = seat_space->seat[index];
-                    }
-                }
-                ++count;
+            if (!voices[index].active()) {
+                continue;
             }
+            if (index != count) {
+                voices[count] = voices[index];
+                if (seat_space) {
+                    seat_space->seat[count] = seat_space->seat[index];
+                }
+            }
+            ++count;
         }
         active = count;
     }

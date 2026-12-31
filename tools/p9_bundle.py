@@ -1,4 +1,8 @@
-"""Hash-pinned offline overlay with recoverable staging. No edits to proprietary executables."""
+"""【模块职责】离线自有资源差异打包；按内容摘要核对并提供可恢复的本地版本。
+【上下游】编译器提交资源名和前后字节；调用者指定三个独立目录。
+【不变量】逐批校验全部文件，重复应用/恢复不得额外改写；失败按实际完成顺序逆向回退。
+【复核】不改商业可执行文件，不重建已修改资源的缺失原件。
+"""
 
 import argparse
 import json
@@ -82,18 +86,18 @@ def create_rollback_point(root, backup, restore, rows, raw):
     if backup.exists():
         if checked(backup, "manifest.json").read_bytes() != raw:
             raise ValueError("different rollback point")
-    else:
-        if restore:
-            raise ValueError("no backup")
-        with TemporaryDirectory(dir=backup.parent) as temp:
-            base = Path(temp) / "point"
-            for row in rows:
-                path = row["path"]
-                original = read_hash(checked(root, path), row["before"])
-                if original is not None:
-                    atomic_write(checked(base, "files/" + path), original)
-            atomic_write(base / "manifest.json", raw)
-            base.rename(backup)
+        return
+    if restore:
+        raise ValueError("no backup")
+    with TemporaryDirectory(dir=backup.parent) as temp:
+        base = Path(temp) / "point"
+        for row in rows:
+            path = row["path"]
+            original = read_hash(checked(root, path), row["before"])
+            if original is not None:
+                atomic_write(checked(base, "files/" + path), original)
+        atomic_write(base / "manifest.json", raw)
+        base.rename(backup)
 
 
 def transfer_plan(root, pack, backup, rows, restore):

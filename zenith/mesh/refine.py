@@ -96,33 +96,35 @@ def midpoint_geometry(model, chosen):
 def refine_indices(faces, mapped):
     result, origins = [], []
     for number, (first, second, third) in enumerate(faces.tolist()):
-        edges = [(first, second), (second, third), (third, first)]
-        children = [(first, second, third)]
-        splits = [mapped.get(edge_key(*edge)) for edge in edges]
-        if all(index is not None for index in splits):
-            one, two, three = splits
-            children = [(first, one, three), (one, second, two), (three, two, third), (one, two, three)]
-        else:
-            for edge, at in zip(edges, splits):
-                if at is not None:
-                    children = cut_triangle(children, edge, at)
+        one = mapped.get(edge_key(first, second))
+        two = mapped.get(edge_key(second, third))
+        three = mapped.get(edge_key(third, first))
+        children = triangle_children(first, second, third, one, two, three)
         result.extend(children)
         origins.extend([number] * len(children))
     return np.asarray(result, dtype=np.int64), np.asarray(origins, dtype=np.int64)
 
 
-def cut_triangle(children, edge, midpoint):
-    output = []
-    for child in children:
-        if edge[0] not in child or edge[1] not in child:
-            output.append(child)
-            continue
-        for start in range(3):
-            first, second, third = child[start], child[(start + 1) % 3], child[(start + 2) % 3]
-            if edge_key(first, second) == edge_key(*edge):
-                output.extend(((first, midpoint, third), (midpoint, second, third)))
-                break
-    return output
+def triangle_children(first, second, third, one, two, three):
+    # Each mask preserves the former sequential cut order and original winding.
+    mask = (one is not None) + 2 * (two is not None) + 4 * (three is not None)
+    match mask:
+        case 0:
+            return ((first, second, third),)
+        case 1:
+            return ((first, one, third), (one, second, third))
+        case 2:
+            return ((second, two, first), (two, third, first))
+        case 3:
+            return ((first, one, third), (second, two, one), (two, third, one))
+        case 4:
+            return ((third, three, second), (three, first, second))
+        case 5:
+            return ((third, three, one), (three, first, one), (one, second, third))
+        case 6:
+            return ((second, two, first), (third, three, two), (three, first, two))
+        case _:
+            return ((first, one, three), (one, second, two), (three, two, third), (one, two, three))
 
 
 def cosine_floor(positions, faces, before):

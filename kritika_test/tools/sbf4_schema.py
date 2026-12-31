@@ -7,16 +7,17 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
-import math
 import re
 import xml.etree.ElementTree as ET
-from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
+from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int, finite_values
 from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
 from sbf4_source_types import (
     native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
-    restore_native_string_maps, restore_native_event_values,
+    restore_native_string_maps, restore_native_event_values, restore_native_exact_catalog_types,
 )
-from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
+from sbf4_xml_physical import (FOUR_BYTE_XML, normalize_known_comment, normalize_known_enchant_root,
+                               parse_four_byte_xml, plain_document)
+from sbf4_native_numeric_values import restore_native_numeric_values
 
 SBF4_MAGIC = 0x000FE126
 
@@ -260,7 +261,8 @@ def source_document(raw: bytes, normalized=None) -> ET.Element:
         root = ET.fromstring(text)
     except ET.ParseError:
         counts = Counter()
-        fixed = normalize_legacy_markup(text, counts)
+        physical = normalize_known_enchant_root(normalize_known_comment(text, raw, counts), raw, counts)
+        fixed = normalize_legacy_markup(physical, counts)
         if not counts:
             raise
         root = ET.fromstring(fixed)
@@ -274,7 +276,9 @@ def parse_xml(raw: bytes, normalized=None, type_normalizations=None, numeric_nor
     restore_declared_peers(root, UNTYPED_LEAF_MAP)
     restore_authored_type_aliases(root, type_normalizations)
     restore_native_string_maps(root, type_normalizations)
+    restore_native_exact_catalog_types(root, raw, type_normalizations)
     restore_native_event_values(root, numeric_normalizations)
+    restore_native_numeric_values(root, raw, numeric_normalizations)
     return root
 
 
@@ -442,7 +446,3 @@ def number_field(kind: str, value: str) -> tuple[str, tuple] | None:
 
 def string_encoding(kind: str) -> tuple[str, int]:
     return ("utf-8", 1) if kind == "string" else ("utf-16-le", 2)
-
-
-def finite_values(values: tuple) -> bool:
-    return all(not isinstance(value, float) or math.isfinite(value) for value in values)

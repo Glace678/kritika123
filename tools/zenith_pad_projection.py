@@ -33,13 +33,16 @@ class Perspective:
                 .5 - .5 * dot(local, self.up) / (depth * self.ty))
 
 
+UNIT_RING = tuple((cos(n * tau / 32), sin(n * tau / 32)) for n in range(32))
+
+
 def edges(center, limits):
     x, y, z = center
     radius, half = limits
+    rim = [(x + radius * u, z + radius * v) for u, v in UNIT_RING]
     rings = []
     for height in (y - half, y + half):
-        rings.append([(x + radius * cos(n * tau / 32), height, z + radius * sin(n * tau / 32))
-                      for n in range(32)])
+        rings.append([(a, height, b) for a, b in rim])
     result = []
     for ring in rings:
         result.extend(zip(ring, ring[1:] + ring[:1], strict=True))
@@ -70,14 +73,24 @@ def visible_edges(camera, frame, snapshot, limits, size):
     if not matches(projector, camera, frame, snapshot["actors"]):
         return ()
     result = []
+    projected = {}
     for a, b in edges(camera.locate(snapshot["actors"][1]), limits):
-        pair = projector.project(a), projector.project(b)
-        if any(item is None or not all(0 <= v <= 1 for v in item) for item in pair):
+        start = pixel(projector, a, size, projected)
+        end = pixel(projector, b, size, projected)
+        if start is None or end is None or not unobstructed(camera, projector, a, b):
             return ()
-        if not unobstructed(camera, projector, a, b):
-            return ()
-        result.append(tuple(tuple(round(v * s) for v, s in zip(item, size, strict=True)) for item in pair))
+        result.append((start, end))
     return result
+
+
+def pixel(projector, point, size, projected):
+    if point not in projected:
+        screen = projector.project(point)
+        value = None
+        if screen is not None and all(0 <= v <= 1 for v in screen):
+            value = tuple(round(v * s) for v, s in zip(screen, size, strict=True))
+        projected[point] = value
+    return projected[point]
 
 
 def scene_edges(positions, triangles):

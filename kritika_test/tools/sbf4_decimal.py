@@ -122,3 +122,7 @@ def as_int(text: str) -> int:
         return int(value, 0)
     except ValueError:
         raise ValueError("Unrecognized integer spelling") from None
+
+
+def finite_values(values: tuple) -> bool:
+    return all(not isinstance(value, float) or math.isfinite(value) for value in values)

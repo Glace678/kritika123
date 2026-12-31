@@ -21,7 +21,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
     private readonly ToolStripMenuItem toggle;
     private readonly Timer poll = new Timer();
     private PlayerSettingsWindow window;
-    private bool registered;
+    private bool registered, disposed;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr handle, int id, uint modifiers, uint key);
@@ -31,11 +31,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     internal static void Attach(NotifyIcon tray, Process game, string root)
     {
-        var access = new InGameSettingsAccess(tray, game, root);
-        tray.Disposed += delegate
-        {
-            access.Dispose();
-        };
+        new InGameSettingsAccess(tray, game, root);
     }
 
     private InGameSettingsAccess(NotifyIcon icon, Process launchedGame, string directory)
@@ -45,10 +41,7 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
         root = directory;
         toggle = new ToolStripMenuItem("本次会话游戏内打开设置：Ctrl+Shift+F10");
         toggle.CheckOnClick = true;
-        toggle.CheckedChanged += delegate
-        {
-            SetEnabled();
-        };
+        toggle.CheckedChanged += OnToggleChanged;
         menu = tray.ContextMenuStrip;
         menu.Items.Add(toggle);
         menu.Opening += OnMenuOpening;
@@ -58,6 +51,17 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
             TrackFocus();
         };
         LoadShortcutPreference();
+        tray.Disposed += OnTrayDisposed;
+    }
+
+    private void OnToggleChanged(object sender, EventArgs args)
+    {
+        SetEnabled();
+    }
+
+    private void OnTrayDisposed(object sender, EventArgs args)
+    {
+        Dispose();
     }
 
     private void LoadShortcutPreference()
@@ -215,13 +219,22 @@ internal sealed class InGameSettingsAccess : NativeWindow, IDisposable
 
     public void Dispose()
     {
+        if (disposed)
+        {
+            return;
+        }
+        disposed = true;
+        tray.Disposed -= OnTrayDisposed;
         menu.Opening -= OnMenuOpening;
+        toggle.CheckedChanged -= OnToggleChanged;
         poll.Dispose();
         ReleaseReceiver();
         if (window != null)
         {
             window.Dispose();
         }
+        // The menu may belong to a still-running host; remove only our own item.
+        toggle.Dispose();
     }
 
     private sealed class GameOwner : IWin32Window

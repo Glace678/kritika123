@@ -7,7 +7,7 @@ import ctypes as ct
 import os
 import struct
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,7 +15,7 @@ from test_zenith_pad_sdl import attached
 from zenith_pad import CHORD
 from zenith_pad_live_input import StartEdges, course_neutral_epoch, live, released_branch_controls
 from zenith_pad_practice import RESTART, Seat
-from zenith_pad_sdl import Disconnected, bind, runtime
+from zenith_pad_sdl import AXIS, DOWN, REMOVED, Disconnected, bind, poll_devices, runtime
 from zenith_pad_window import capture, CLOSE, GAINED, LOST, screen, WINDOW
 
 KEYS = list(range(1, 17))
@@ -255,6 +255,128 @@ class FrameBoundary(unittest.TestCase):
         descriptor = {}
         self.assertEqual(capture(window, device, descriptor), [DROP])
         self.assertEqual(descriptor, {"stopped": "window-closed"})
+
+
+def owned_packet(kind, owner, key=0, value=0):
+    raw = bytearray(64)
+    struct.pack_into("=IIi", raw, 0, kind, 0, owner)
+    raw[12], raw[13] = key, int(kind == DOWN)
+    struct.pack_into("=h", raw, 16, value)
+    return bytes(raw)
+
+
+class OwnedPoll:
+    def __init__(self, packets):
+        self.packets = iter(packets)
+        self.pumps = 0
+        self.checked = []
+
+    def SDL_PumpEvents(self):
+        self.pumps += 1
+
+    def SDL_PollEvent(self, buffer):
+        packet = next(self.packets, None)
+        if packet is None:
+            return 0
+        ct.memmove(buffer, packet, len(packet))
+        return 1
+
+    def device(self, ident, restart=False, parry=False):
+        return SimpleNamespace(identity=ident, lib=self, buffer=(ct.c_uint64 * 8)(),
+                               restart_enabled=restart, parry_enabled=parry,
+                               require_live=lambda: self.checked.append(ident))
+
+
+class OwnedPollQueue(unittest.TestCase):
+    def test_two_pure_event_buffers_preserve_order(self):
+        lib = OwnedPoll([owned_packet(AXIS, 11, 0, -300),
+                         owned_packet(DOWN, 22, 0), owned_packet(DOWN, 11, 6),
+                         owned_packet(WINDOW, 99), owned_packet(DOWN, 22, 10),
+                         owned_packet(DOWN, 999, 0)])
+        devices = (lib.device(11, restart=True), lib.device(22, parry=True))
+        surface = SimpleNamespace(
+            translate=lambda raw: DROP if struct.unpack_from("=I", raw)[0] == WINDOW else None
+        )
+        self.assertEqual(poll_devices(devices, surface),
+                         ([("axis", "lx", -300), ("restart", True), DROP],
+                          [("button", "a", True), DROP, ("parry", True)]))
+        self.assertEqual((lib.pumps, lib.checked), (1, [11, 22, 11, 22]))
+
+    def test_overflow_and_disconnect_stop_the_batch(self):
+        lib = OwnedPoll([owned_packet(DOWN, 999, 0)] * 4096)
+        with self.assertRaisesRegex(RuntimeError, "queue overflow"):
+            poll_devices((lib.device(11),))
+        self.assertEqual(lib.checked, [11])
+        lib = OwnedPoll([owned_packet(DOWN, 11, 0), owned_packet(REMOVED, 22)])
+        with self.assertRaises(Disconnected):
+            poll_devices((lib.device(11), lib.device(22)))
+        self.assertEqual(lib.checked, [11, 22])
+        with self.assertRaisesRegex(ValueError, "different SDL"):
+            poll_devices((lib.device(11), lib.device(11)))
+
+
+@contextmanager
+def owned_context(trace, name, value):
+    trace.append("enter-" + name)
+    try:
+        yield value
+    finally:
+        trace.append("exit-" + name)
+
+
+class OwnedCommandResources(unittest.TestCase):
+    def resources(self, trace):
+        from zenith_pad_command import select
+        view = SimpleNamespace(draw=lambda *_: None)
+        rumble = SimpleNamespace(report=lambda: trace.append("report") or "ok")
+        descriptor = {}
+        args = SimpleNamespace(input=None, ticks=2, device=1, opponent_device=2, arena=True,
+                               rumble=True, save_tape=None, live_style=True)
+        bindings = {
+            "runtime": lambda: owned_context(trace, "runtime", ("lib", "version")),
+            "screen": lambda *_: owned_context(trace, "window", "window"),
+            "open_device": lambda _lib, i: owned_context(trace, f"device{i}", i),
+            "rumble_output": lambda *_: owned_context(trace, "rumble", rumble),
+            "arena_output": lambda *_: owned_context(trace, "display", view),
+            "live_audio": lambda *_: owned_context(trace, "audio", "sound"),
+            "live_camera": lambda *_: owned_context(trace, "camera", "mounted"),
+            "arena_window_size": lambda *_: None,
+            "live_descriptor": lambda *_: descriptor,
+            "set_overlays": lambda *_: None,
+            "live": lambda *args, **kwargs: "events",
+            "camera_config": lambda *_: "camera",
+            "camera_metadata": lambda *_: None,
+            "attach_practice_bot": lambda *_: "bot",
+        }
+        return select, args, descriptor, bindings
+
+    def test_context_lifetime_and_cleanup_exact(self):
+        for fail in (False, True):
+            trace = []
+            select, args, descriptor, bindings = self.resources(trace)
+            with ExitStack() as mocks:
+                for name, call in bindings.items():
+                    mocks.enter_context(patch("zenith_pad_command." + name, call))
+                if fail:
+                    mocks.enter_context(self.assertRaisesRegex(RuntimeError, "fixture"))
+                with select(args, feedback=True, audio_options=True) as selected:
+                    self.inspect_selection(selected, descriptor, fail)
+            names = ["runtime", "window", "device1", "device2", "rumble", "display", "audio", "camera"]
+            expected = ["enter-" + x for x in names] + ["exit-" + x for x in reversed(names[3:])]
+            if not fail:
+                expected.append("report")
+                self.assertEqual(descriptor["rumble"], "ok")
+            expected += ["exit-" + x for x in reversed(names[:3])]
+            self.assertEqual(trace, expected)
+
+    def inspect_selection(self, selected, descriptor, fail):
+        self.assertEqual(selected[0], "events")
+        self.assertEqual(selected[4:6], ("sound", "mounted"))
+        self.assertEqual(selected[-1], "bot")
+        self.assertIsNone(selected[3])
+        self.assertEqual(descriptor["local_controller_seats"], 2)
+        if fail:
+            raise RuntimeError("fixture")
 
 
 if __name__ == "__main__":

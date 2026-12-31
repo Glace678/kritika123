@@ -21,6 +21,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 from common.p18_replay_reader import digest
 from common.p18_replay_film import encode, export, scene_commands
+from p18_tests.replay_chart import chart_redraw_lifecycle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -164,6 +165,63 @@ def unknown_samples_on_canvas(page):
     return result
 
 
+def camera_picture(arena):
+    return arena.evaluate("""node => new Promise(resolve => requestAnimationFrame(
+      () => requestAnimationFrame(() => resolve(node.toDataURL()))))""")
+
+
+def move_camera_pointer(page, x, y, dx, dy, button="left"):
+    page.mouse.move(x, y)
+    page.mouse.down(button=button)
+    page.mouse.move(x + dx, y + dy)
+
+
+def free_camera_pointer_lifecycle(page):
+    """The actual browser's camera must stop when its active gesture is gone."""
+    arena = page.locator("#arena")
+    page.locator("#mode").select_option("free")
+    page.locator('#arena[data-mode="free"]').wait_for()
+    bounds = arena.bounding_box()
+    x, y = bounds["x"] + bounds["width"] * .4, bounds["y"] + bounds["height"] * .4
+
+    page.evaluate("""() => {
+      const arena = document.getElementById("arena");
+      window.replayPointer = {id: null, lost: 0};
+      arena.addEventListener("pointerdown", e => {window.replayPointer.id = e.pointerId;});
+      arena.addEventListener("lostpointercapture", () => ++window.replayPointer.lost);
+    }""")
+    before = camera_picture(arena)
+    move_camera_pointer(page, x, y, 24, 10)
+    moved = camera_picture(arena)
+    assert moved != before, "actual primary camera drag did not move"
+    arena.evaluate("node => node.releasePointerCapture(window.replayPointer.id)")
+    page.mouse.move(x + 58, y + 15)
+    page.wait_for_function("window.replayPointer.lost >= 1")
+    lost = camera_picture(arena) == moved
+    page.mouse.up()
+    move_camera_pointer(page, x, y, -24, 10)
+    fresh = camera_picture(arena)
+    page.locator("#mode").select_option("auto")
+    page.locator('#arena[data-mode="auto"]').wait_for()
+    page.mouse.move(x - 58, y + 15)
+    page.mouse.up()
+    page.locator("#mode").select_option("free")
+    page.locator('#arena[data-mode="free"]').wait_for()
+    mode_cancelled = camera_picture(arena) == fresh
+    before = camera_picture(arena)
+    move_camera_pointer(page, x, y, 22, 10, "right")
+    right_ignored = camera_picture(arena) == before
+    page.mouse.up(button="right")
+    # A normal fresh primary gesture after cancellation must still be accepted.
+    move_camera_pointer(page, x, y, 24, -10)
+    page.mouse.up()
+    restarted = camera_picture(arena) != before
+    actual = dict(lost_capture_stops_drag=lost, change_mode_stops_drag=mode_cancelled,
+                  right_click_ignored=right_ignored, fresh_primary_drag=restarted)
+    print("REPLAY_POINTER_LIFECYCLE", json.dumps(actual), flush=True)
+    return actual
+
+
 def observe(page, origin, out):
     page.set_default_timeout(3200)
     page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
@@ -184,6 +242,8 @@ def observe(page, origin, out):
     arena.press("e")
     b = arena.screenshot()
     assert a != b
+    pointer = free_camera_pointer_lifecycle(page)
+    assert all(pointer.values()), pointer
     page.locator("#mode").select_option("pov")
     page.locator("#track").select_option("1")
     page.locator('#arena[data-mode="pov"][data-focus="1"]').wait_for()
@@ -205,6 +265,7 @@ def observe(page, origin, out):
         "last_tick": 159,
         "previous_tick": 158,
         "free_camera_image_changed": a != b,
+        "free_camera_pointer_lifecycle": pointer,
         "pov_track": 1,
         "auto_confirmed": True,
         "red_marker_rewind_tick": rewind,
@@ -227,10 +288,9 @@ def browser(args, path, sha):
             ],
         )
         try:
-            return dict(
-                observe(b.new_page(viewport={"width": 850, "height": 760}), origin, args.output),
-                browser=b.version,
-            )
+            page = b.new_page(viewport={"width": 850, "height": 760})
+            result = observe(page, origin, args.output)
+            return dict(result, chart_redraw_lifecycle=chart_redraw_lifecycle(page), browser=b.version)
         finally:
             b.close()
 

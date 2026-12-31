@@ -8,11 +8,12 @@ import sqlite3
 import struct
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from zenith_skill_archive import ActionLookup, record, signed_key
-from zenith_skill_parity import compare, cross_source, override_flags
+from zenith_skill_parity import class_coverage, compare, cross_source, override_flags
 
 
 def wide(value):
@@ -34,6 +35,35 @@ def sample(level=2, name="Sample"):
 
 
 class SkillEvidenceTests(unittest.TestCase):
+    def test_class_coverage_keeps_each_source_and_owner_distinct(self):
+        name, _, entry = record(signed_key("Sample"), sample())
+        declared = {name: (entry.skill, "Skill/One.xml", ("", "SLASH"), 0)}
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            db = sqlite3.connect(path / "ActionList.db")
+            try:
+                db.execute("CREATE TABLE ActionList (Hash INTEGER, ClassId TEXT, SerializedBinary BLOB)")
+                db.executemany("INSERT INTO ActionList VALUES (?, ?, ?)", [
+                    (signed_key("OneStart"), "One", wide("Start")),
+                    (signed_key("OneEnd"), "One", wide("End")),
+                    (signed_key("TwoStart"), "Wrong", wide("Start")),
+                ])
+                db.commit()
+            finally:
+                db.close()
+            result = class_coverage(path, [(1, "One", name), (2, "Two", name)],
+                                    declared, {name: entry}, {name}, {name: ()})
+        counts = result["total"]
+        self.assertEqual(counts["links"], 2)
+        self.assertEqual(counts["contacts"], 2)
+        self.assertEqual(counts["same_header_and_actions"], 2)
+        for kind in ("xml", "archive"):
+            self.assertEqual(counts[kind + "_starts_bound"], 1)
+            self.assertEqual(counts[kind + "_references"], 4)
+            self.assertEqual(counts[kind + "_references_bound"], 2)
+        self.assertEqual(result["unique_action_lookups"], 4)
+        self.assertEqual(result["unique_action_hits"], 2)
+
     def test_structured_prefix_and_remainder(self):
         key, kind, entry = record(signed_key("Sample"), sample())
         self.assertEqual((key, kind, entry.tail), ("Sample", "ACTIVE", 4))
@@ -70,15 +100,29 @@ class SkillEvidenceTests(unittest.TestCase):
     def test_group_and_text_both_required(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
-        db.execute("CREATE TABLE ActionList (Hash INTEGER, SerializedBinary BLOB)")
-        db.executemany("INSERT INTO ActionList VALUES (?, ?)", [
-            (signed_key("OneStart"), wide("Start")),
-            (signed_key("TwoStart"), wide("Another")),
+        db.execute("CREATE TABLE ActionList (Hash INTEGER, ClassId TEXT, SerializedBinary BLOB)")
+        db.executemany("INSERT INTO ActionList VALUES (?, ?, ?)", [
+            (signed_key("OneStart"), "One", wide("Start")),
+            (signed_key("TwoStart"), "Two", wide("Another")),
         ])
         lookup = ActionLookup(db)
         self.assertTrue(lookup.resolves("One", "Start"))
         self.assertFalse(lookup.resolves("Two", "Start"))
         self.assertFalse(lookup.resolves("Three", "Start"))
+
+    def test_exact_native_class_id_not_only_hash_and_action_text(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE ActionList (Hash INTEGER, ClassId TEXT, SerializedBinary BLOB)")
+        db.executemany("INSERT INTO ActionList VALUES (?, ?, ?)", [
+            (signed_key("RequestedStart"), "DifferentClass", wide("Start")),
+            (signed_key("DuplicateStart"), "Duplicate", wide("Start")),
+            (signed_key("DuplicateStart"), "Duplicate", wide("Start")),
+        ])
+        lookup = ActionLookup(db)
+        self.assertFalse(lookup.resolves("Requested", "Start"))
+        self.assertFalse(lookup.resolves("Duplicate", "Start"))
+        self.assertFalse(lookup.resolves("Requested", ""))
 
 
 if __name__ == "__main__":
