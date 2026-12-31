@@ -222,6 +222,300 @@ function Bool-Status([bool]$b) {
     }
     return 'fail'
 }
+function Invoke-ExternalWithTimeout([string]$FileName, [string]$Arguments, [int]$TimeoutMs = 3000) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $FileName
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = New-Object Diagnostics.Process
+    $proc.StartInfo = $psi
+    try {
+        $null = $proc.Start()
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        if (!$proc.WaitForExit($TimeoutMs)) {
+            try { $proc.Kill() } catch { $null = $_ }
+            return [pscustomobject]@{ timedOut = $true; exitCode = -1; stdout = ''; stderr = 'Timed out.' }
+        }
+        $stdout = if ($outTask.Wait(500)) { $outTask.Result } else { '' }
+        $stderr = if ($errTask.Wait(500)) { $errTask.Result } else { '' }
+        return [pscustomobject]@{ timedOut = $false; exitCode = $proc.ExitCode; stdout = $stdout; stderr = $stderr }
+    } catch {
+        return [pscustomobject]@{ timedOut = $false; exitCode = -1; stdout = ''; stderr = $_.Exception.Message }
+    } finally {
+        $proc.Dispose()
+    }
+}
+function Parse-NetstatListeners([string]$Output, [int]$Port) {
+    $pids = New-Object 'Collections.Generic.HashSet[int]'
+    foreach ($line in [regex]::Split($Output, '\r?\n')) {
+        if ($line -match '^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$') {
+            if ([int]$Matches[1] -eq $Port -and [int]$Matches[2] -gt 0) {
+                $null = $pids.Add([int]$Matches[2])
+            }
+        }
+    }
+    return @($pids)
+}
+function Parse-SsListeners([string]$Output) {
+    $rows = New-Object 'Collections.Generic.List[object]'
+    $seen = New-Object 'Collections.Generic.HashSet[int]'
+    foreach ($m in [regex]::Matches($Output, '\("([^"]+)",pid=(\d+)')) {
+        $ownerPid = [int]$m.Groups[2].Value
+        if ($ownerPid -gt 0 -and $seen.Add($ownerPid)) {
+            $rows.Add([pscustomobject]@{ pid = $ownerPid; name = $m.Groups[1].Value })
+        }
+    }
+    return @($rows.ToArray())
+}
+function Get-ProcNameByPid([int]$OwnerPid) {
+    try {
+        $p = Get-Process -Id $OwnerPid -ErrorAction Stop
+        if ($null -ne $p -and ![string]::IsNullOrWhiteSpace($p.ProcessName)) {
+            return $p.ProcessName
+        }
+    } catch {
+        $null = $_
+    }
+    return 'unknown'
+}
+function Get-PortListeners([int]$Port, [bool]$IsWin) {
+    if ($IsWin) {
+        $pids = @()
+        if ($null -ne (Get-Command 'Get-NetTCPConnection' -ErrorAction SilentlyContinue)) {
+            try {
+                $conns = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+                $pids = @($conns | Where-Object { $_.OwningProcess -gt 0 } | ForEach-Object { [int]$_.OwningProcess } | Select-Object -Unique)
+            } catch {
+                $pids = @()
+            }
+        }
+        if ($pids.Count -eq 0) {
+            $res = Invoke-ExternalWithTimeout 'netstat.exe' '-ano -p TCP' 3000
+            if (!$res.timedOut -and $res.exitCode -eq 0) {
+                $pids = @(Parse-NetstatListeners $res.stdout $Port)
+            }
+        }
+        return @($pids | ForEach-Object { [pscustomobject]@{ pid = $_; name = (Get-ProcNameByPid $_) } })
+    }
+    $ssRes = Invoke-ExternalWithTimeout 'ss' ('-H -ltnp "sport = :' + $Port + '"') 3000
+    if (!$ssRes.timedOut -and $ssRes.exitCode -eq 0) {
+        return @(Parse-SsListeners $ssRes.stdout)
+    }
+    return @()
+}
+function Classify-PortOwner([int]$Port, [bool]$Connected, [object[]]$Listeners) {
+    if ($Listeners.Count -eq 0) {
+        if ($Connected) {
+            return [pscustomobject]@{ status = 'unknown'; detail = ('Port {0} is open, but owning process could not be determined.' -f $Port) }
+        }
+        return [pscustomobject]@{ status = 'warn'; detail = ('No listening process on port {0} (server not started).' -f $Port) }
+    }
+    $summary = @($Listeners | ForEach-Object { ('pid={0}, process={1}' -f $_.pid, $_.name) }) -join '; '
+    $thirdParty = @($Listeners | Where-Object { $_.name -notmatch '^(java|javaw)(\.exe)?$' })
+    if ($thirdParty.Count -gt 0) {
+        return [pscustomobject]@{ status = 'fail'; detail = ('Port {0} occupied by third-party process: {1}.' -f $Port, $summary) }
+    }
+    return [pscustomobject]@{ status = 'pass'; detail = ('Legitimate local server listening on port {0}: {1}.' -f $Port, $summary) }
+}
+function Test-VcppRuntime([bool]$IsWin) {
+    if (!$IsWin) {
+        return [pscustomobject]@{ status = 'unknown'; detail = 'Non-Windows environment; VC++ runtime check unavailable.' }
+    }
+    $winRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
+    if ([string]::IsNullOrWhiteSpace($winRoot)) { $winRoot = $env:SystemRoot }
+    $dirs = @(Join-Path $winRoot 'System32')
+    $wow = Join-Path $winRoot 'SysWOW64'
+    if ([IO.Directory]::Exists($wow)) { $dirs += $wow }
+    $dlls = @('vcruntime140.dll', 'msvcp140.dll')
+    $missing = New-Object 'Collections.Generic.List[string]'
+    $foundCount = 0
+    foreach ($d in $dirs) {
+        $tag = Split-Path -Leaf $d
+        foreach ($dll in $dlls) {
+            if ([IO.File]::Exists((Join-Path $d $dll))) { $foundCount++ } else { $missing.Add($tag + '\' + $dll) }
+        }
+    }
+    $regHits = New-Object 'Collections.Generic.List[string]'
+    foreach ($rk in @(
+        'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86',
+        'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x86',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64'
+    )) {
+        try {
+            $props = Get-ItemProperty -LiteralPath $rk -ErrorAction Stop
+            if ($null -ne $props -and $props.PSObject.Properties['Installed'] -and [int]$props.Installed -eq 1) {
+                $regHits.Add((Split-Path -Leaf $rk))
+            }
+        } catch { $null = $_ }
+    }
+    if ($regHits.Count -eq 0) {
+        foreach ($uk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
+            try {
+                $un = @(Get-ItemProperty -Path $uk -ErrorAction SilentlyContinue | Where-Object {
+                    $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like '*Visual C++*Redistributable*'
+                })
+                if ($un.Count -gt 0) { $regHits.Add('Uninstall(' + $un.Count + ')'); break }
+            } catch { $null = $_ }
+        }
+    }
+    if ($foundCount -eq 0) {
+        return [pscustomobject]@{ status = 'fail'; detail = ('Missing VC++ runtime DLLs ({0}). Install Microsoft Visual C++ 2015-2022 Redistributable (x86/x64).' -f ($missing -join ', ')) }
+    }
+    if ($missing.Count -gt 0 -or $regHits.Count -eq 0) {
+        $regText = if ($regHits.Count -gt 0) { ($regHits -join ',') } else { 'none' }
+        return [pscustomobject]@{ status = 'warn'; detail = ('Partial VC++ runtime: missing=[{0}], registry={1}.' -f ($missing -join ', '), $regText) }
+    }
+    return [pscustomobject]@{ status = 'pass'; detail = ('VC++ runtime DLLs present in {0}; registry={1}.' -f ((@($dirs | ForEach-Object { Split-Path -Leaf $_ })) -join '/'), ($regHits -join ',')) }
+}
+function Test-DirectX9Runtime([bool]$IsWin) {
+    if (!$IsWin) {
+        return [pscustomobject]@{ status = 'unknown'; detail = 'Non-Windows environment; DirectX 9 runtime check unavailable.' }
+    }
+    $winRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
+    if ([string]::IsNullOrWhiteSpace($winRoot)) { $winRoot = $env:SystemRoot }
+    $dirs = @(Join-Path $winRoot 'System32')
+    $wow = Join-Path $winRoot 'SysWOW64'
+    if ([IO.Directory]::Exists($wow)) { $dirs += $wow }
+    $hasD3d9 = $false
+    $hasD3dx943 = $false
+    $hasAnyD3dx9 = $false
+    $hasXinput = $false
+    foreach ($d in $dirs) {
+        if ([IO.File]::Exists((Join-Path $d 'd3d9.dll'))) { $hasD3d9 = $true }
+        if ([IO.File]::Exists((Join-Path $d 'd3dx9_43.dll'))) { $hasD3dx943 = $true; $hasAnyD3dx9 = $true }
+        if (!$hasAnyD3dx9) {
+            try {
+                if (@([IO.Directory]::GetFiles($d, 'd3dx9_*.dll')).Count -gt 0) { $hasAnyD3dx9 = $true }
+            } catch { $null = $_ }
+        }
+        if ([IO.File]::Exists((Join-Path $d 'xinput1_3.dll'))) { $hasXinput = $true }
+    }
+    $missing = New-Object 'Collections.Generic.List[string]'
+    if (!$hasD3d9) { $missing.Add('d3d9.dll') }
+    if (!$hasAnyD3dx9) { $missing.Add('d3dx9_43.dll') }
+    if (!$hasXinput) { $missing.Add('xinput1_3.dll') }
+    if ($missing.Count -gt 0) {
+        return [pscustomobject]@{ status = 'fail'; detail = ('Missing DirectX 9 components: {0}. Install DirectX End-User Runtimes (June 2010).' -f ($missing -join ', ')) }
+    }
+    if (!$hasD3dx943) {
+        return [pscustomobject]@{ status = 'warn'; detail = 'd3d9.dll and xinput1_3.dll present; d3dx9_43.dll absent (other d3dx9_*.dll found).' }
+    }
+    return [pscustomobject]@{ status = 'pass'; detail = 'DirectX 9 components present: d3d9.dll, d3dx9_43.dll, xinput1_3.dll.' }
+}
+function Test-D3D9Mode($Opt, [bool]$IsWin) {
+    if (!$IsWin) {
+        $note = if ($null -eq $Opt) { ' (option.xml unavailable)' } else { '' }
+        return [pscustomobject]@{ status = 'unknown'; detail = ('Non-Windows environment; D3D9 adapter check unavailable{0}.' -f $note) }
+    }
+    try {
+        Enable-Native
+        $m = @([KritikaOfflineDisplay]::Modes())
+        if ($null -ne $Opt) {
+            return [pscustomobject]@{
+                status = (Display-Result $Opt $m)
+                detail = 'Default D3D9 adapter: windowed desktop bounds; fullscreen adapter-format modes. Not a render test.'
+            }
+        }
+        if ($m.Count -gt 0) {
+            return [pscustomobject]@{
+                status = 'warn'
+                detail = ('Default D3D9 adapter enumerated (desktop={0}, modes={1}), but option.xml unavailable for mode match.' -f $m[0], [Math]::Max(0, $m.Count - 1))
+            }
+        }
+        return [pscustomobject]@{ status = 'unknown'; detail = 'D3D9 adapter returned no modes; option.xml unavailable.' }
+    } catch {
+        $note = if ($null -eq $Opt) { ' (option.xml unavailable)' } else { '' }
+        return [pscustomobject]@{ status = 'unknown'; detail = ('No usable D3D9 default adapter{0}.' -f $note) }
+    }
+}
+function Test-FileReadOnlyLocks([string]$Dir) {
+    $targets = @('PatchConfig.ini', 'WorldList.xml', 'systemconfig.xml', 'option.xml')
+    $issues = New-Object 'Collections.Generic.List[string]'
+    $checked = 0
+    foreach ($name in $targets) {
+        $full = Join-Path $Dir $name
+        if (!(Tree-Safe $full) -or ![IO.File]::Exists($full)) {
+            continue
+        }
+        $checked++
+        $reasons = New-Object 'Collections.Generic.List[string]'
+        try {
+            $attrs = [IO.File]::GetAttributes($full)
+            if (($attrs -band [IO.FileAttributes]::ReadOnly) -ne 0) {
+                $reasons.Add('readonly')
+            }
+        } catch {
+            $reasons.Add('attr_unreadable')
+        }
+        $access = if ($reasons.Contains('readonly')) { [IO.FileAccess]::Read } else { [IO.FileAccess]::ReadWrite }
+        $fs = $null
+        try {
+            $fs = [IO.File]::Open($full, [IO.FileMode]::Open, $access, [IO.FileShare]::ReadWrite)
+        } catch [UnauthorizedAccessException] {
+            if (!$reasons.Contains('readonly')) { $reasons.Add('no_write_access') }
+        } catch [IO.IOException] {
+            $reasons.Add('locked')
+        } catch {
+            $reasons.Add('open_failed')
+        } finally {
+            if ($null -ne $fs) { $fs.Dispose() }
+        }
+        if ($reasons.Count -gt 0) {
+            $issues.Add(('{0} ({1})' -f $name, ($reasons -join '+')))
+        }
+    }
+    if ($issues.Count -gt 0) {
+        return [pscustomobject]@{ status = 'fail'; detail = ('Blocked config files: {0}. Clear ReadOnly attribute or close locking process.' -f ($issues -join ', ')) }
+    }
+    if ($checked -eq 0) {
+        return [pscustomobject]@{ status = 'warn'; detail = 'No target config files found in kritika_test/ to check for ReadOnly or locks.' }
+    }
+    return [pscustomobject]@{ status = 'pass'; detail = ('Checked {0}/{1} config files; none are ReadOnly or exclusively locked.' -f $checked, $targets.Count) }
+}
+function Parse-W32tmStatus([string]$Output) {
+    $source = 'unknown'
+    if ($Output -match '(?im)(?:Source|源)\s*:\s*([^\r\n]+)') {
+        $source = $Matches[1].Trim()
+    }
+    if ($Output -match '(?im)(?:Phase Offset|相位偏移)\s*:\s*([+-]?\d+(?:\.\d+)?)\s*s') {
+        $offset = 0.0
+        if ([double]::TryParse($Matches[1], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$offset)) {
+            $abs = [Math]::Abs($offset)
+            if ($abs -le 5.0) {
+                return [pscustomobject]@{ status = 'pass'; detail = ('Clock synchronized; phase_offset={0:F3}s, source={1}.' -f $offset, $source) }
+            }
+            if ($abs -le 60.0) {
+                return [pscustomobject]@{ status = 'warn'; detail = ('Clock drift detected; phase_offset={0:F3}s (>5s), source={1}.' -f $offset, $source) }
+            }
+            return [pscustomobject]@{ status = 'fail'; detail = ('Severe clock drift; phase_offset={0:F3}s (>60s), source={1}. Sync Windows Time.' -f $offset, $source) }
+        }
+    }
+    if ($source -match '(?i)Local CMOS|Free-running') {
+        return [pscustomobject]@{ status = 'warn'; detail = ('Windows Time is unsynchronized (source={0}).' -f $source) }
+    }
+    return [pscustomobject]@{ status = 'unknown'; detail = ('Unable to parse w32tm phase offset (source={0}).' -f $source) }
+}
+function Test-ClockDrift([bool]$IsWin) {
+    if (!$IsWin) {
+        return [pscustomobject]@{ status = 'unknown'; detail = 'Non-Windows environment; w32tm clock drift check unavailable.' }
+    }
+    $res = Invoke-ExternalWithTimeout 'w32tm.exe' '/query /status' 3000
+    if (!$res.timedOut -and $res.exitCode -eq 0 -and ![string]::IsNullOrWhiteSpace($res.stdout)) {
+        return Parse-W32tmStatus $res.stdout
+    }
+    $svcState = 'unavailable'
+    try {
+        $svc = Get-Service -Name 'W32Time' -ErrorAction Stop
+        if ($null -ne $svc) { $svcState = [string]$svc.Status }
+    } catch { $null = $_ }
+    $reason = if ($res.timedOut) { 'timed out' } else { ('exit=' + $res.exitCode) }
+    return [pscustomobject]@{ status = 'unknown'; detail = ('w32tm /query /status unavailable ({0}); W32Time service={1}.' -f $reason, $svcState) }
+}
 if ($SelfTest) {
     Enable-Native # compile only; synthetic tests do not call native DLLs or connect.
     $xml = '<allm><Option><Resolution value="(1280, 720 )"/><ScreenMode value="0"/></Option></allm>'
@@ -273,6 +567,21 @@ if ($SelfTest) {
     if ($flags.fatal -ne 1 -or $flags.exception -ne 1) {
         throw 'Log fixture'
     }
+    $nsPids = @(Parse-NetstatListeners ('  TCP    127.0.0.1:23333        0.0.0.0:0              LISTENING       4242' + $nl) 23333)
+    if ($nsPids.Count -ne 1 -or $nsPids[0] -ne 4242) {
+        throw 'Netstat parser fixture'
+    }
+    $poIdle = Classify-PortOwner 23333 $false @()
+    $poJava = Classify-PortOwner 23333 $true @([pscustomobject]@{ pid = 100; name = 'java' })
+    $poThird = Classify-PortOwner 23333 $true @([pscustomobject]@{ pid = 200; name = 'python3' })
+    if ($poIdle.status -ne 'warn' -or $poJava.status -ne 'pass' -or $poThird.status -ne 'fail') {
+        throw 'Port owner classifier fixture'
+    }
+    $clkOk = Parse-W32tmStatus ('Source: time.windows.com' + $nl + 'Phase Offset: +0.0123456s')
+    $clkDrift = Parse-W32tmStatus ('Source: time.windows.com' + $nl + 'Phase Offset: -120.500s')
+    if ($clkOk.status -ne 'pass' -or $clkDrift.status -ne 'fail') {
+        throw 'Clock drift parser fixture'
+    }
     $out = [pscustomobject]@{
         self_test = $true
         ok = $true
@@ -287,6 +596,7 @@ if ($SelfTest) {
 $items = New-Object 'Collections.Generic.List[object]'
 $dir = Join-Path ([IO.Path]::GetFullPath($GameRoot)) 'kritika_test'
 $ser = Join-Path $dir 'ser'
+$win = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $cfgPorts = Read-ConfiguredPorts $ser
 foreach ($port in @($cfgPorts.game, $cfgPorts.gateway, $cfgPorts.worldstatus)) {
     $c = New-Object Net.Sockets.TcpClient
@@ -299,6 +609,9 @@ foreach ($port in @($cfgPorts.game, $cfgPorts.gateway, $cfgPorts.worldstatus)) {
         $c.Dispose()
     }
     Mark ('loopback_' + $port) (Bool-Status $ok) 'Only the literal IPv4 loopback was probed.'
+    $listeners = @(Get-PortListeners $port $win)
+    $ownerRes = Classify-PortOwner $port $ok $listeners
+    Mark ('port_owner_' + $port) $ownerRes.status $ownerRes.detail
 }
 foreach ($name in @('WorldList.xml', 'PatchConfig.ini', 'systemconfig.xml')) {
     try {
@@ -320,24 +633,23 @@ foreach ($name in @('WorldList.xml', 'PatchConfig.ini', 'systemconfig.xml')) {
         Mark $name 'fail' 'Missing, ambiguous or malformed configuration.'
     }
 }
-$win = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$opt = $null
 try {
     $opt = Option-Values ([IO.File]::ReadAllBytes((Bounded-Path (Join-Path $dir 'option.xml') 33554432)))
     Mark 'option_xml' 'pass' 'UTF-16LE BOM, unique option, resolution and mode.'
-    try {
-        if (!$win) {
-            throw 'No Windows desktop'
-        }
-        Enable-Native
-        $m = [KritikaOfflineDisplay]::Modes()
-        Mark 'd3d9_mode' (Display-Result $opt $m) `
-            'Default D3D9 adapter: windowed desktop bounds; fullscreen adapter-format modes. Not a render test.'
-    } catch {
-        Mark 'd3d9_mode' 'unknown' 'No usable D3D9 default adapter.'
-    }
 } catch {
     Mark 'option_xml' 'fail' 'Unreadable file, BOM, XML structure or display fields.'
 }
+$d3dModeRes = Test-D3D9Mode $opt $win
+Mark 'd3d9_mode' $d3dModeRes.status $d3dModeRes.detail
+$vcppRes = Test-VcppRuntime $win
+Mark 'vcpp_runtime' $vcppRes.status $vcppRes.detail
+$dx9Res = Test-DirectX9Runtime $win
+Mark 'directx9_runtime' $dx9Res.status $dx9Res.detail
+$roRes = Test-FileReadOnlyLocks $dir
+Mark 'file_readonly_locks' $roRes.status $roRes.detail
+$clkRes = Test-ClockDrift $win
+Mark 'clock_drift' $clkRes.status $clkRes.detail
 foreach ($spec in @(@('portable_java', 'runtime/bin/java.exe'), @('server_jar', 'app/server.jar'), `
     @('database', 'data/jfzr.db'))) {
     Mark $spec[0] (Bool-Status ((Tree-Safe (Join-Path $ser $spec[1])) -and [IO.File]::Exists((Join-Path $ser `
