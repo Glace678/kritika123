@@ -22,6 +22,10 @@ SKIN = 0x0248A257
 MAX_BYTES = 128 << 20
 MAX_JOINTS = 65535
 LIMIT = 70
+FLOAT32_MAX = 3.402823466e38
+MAX_MATRIX_TRANSLATION = 1e7
+MATRIX_AFFINE_TOL = 1e-5
+MATRIX_DET_EPS = 1e-12
 
 
 class NativeLayoutError(ValueError):
@@ -31,6 +35,41 @@ class NativeLayoutError(ValueError):
 def require(ok, detail):
     if not ok:
         raise NativeLayoutError(detail)
+
+
+def validate_matrix4x4(matrix, label="bone matrix"):
+    """Validate a column-major 4x4 affine matrix for type, finiteness, float32 range, and non-singularity."""
+    require(
+        not isinstance(matrix, (str, bytes, bytearray, dict)) and hasattr(matrix, "__len__"),
+        f"{label} must be a 16-element sequence",
+    )
+    require(len(matrix) == 16, f"{label} must have 16 elements")
+    vals = []
+    for i, v in enumerate(matrix):
+        require(
+            not isinstance(v, bool) and isinstance(v, (int, float)),
+            f"{label}[{i}] must be a real number",
+        )
+        fv = float(v)
+        require(math.isfinite(fv), f"{label}[{i}] must be finite")
+        require(abs(fv) <= FLOAT32_MAX, f"{label}[{i}] exceeds IEEE-754 float32 range")
+        vals.append(fv)
+    bottom = (vals[3], vals[7], vals[11], vals[15])
+    require(
+        all(abs(a - b) <= MATRIX_AFFINE_TOL for a, b in zip(bottom, (0.0, 0.0, 0.0, 1.0))),
+        f"{label} has non-affine bottom row {bottom}",
+    )
+    require(
+        all(abs(vals[i]) <= MAX_MATRIX_TRANSLATION for i in (12, 13, 14)),
+        f"{label} translation exceeds safe threshold",
+    )
+    det = (
+        vals[0] * (vals[5] * vals[10] - vals[9] * vals[6])
+        - vals[4] * (vals[1] * vals[10] - vals[9] * vals[2])
+        + vals[8] * (vals[1] * vals[6] - vals[5] * vals[2])
+    )
+    require(math.isfinite(det) and abs(det) > MATRIX_DET_EPS, f"{label} is singular (det={det})")
+    return tuple(vals)
 
 
 class Cursor:
@@ -207,7 +246,7 @@ def parse_bone_bytes(data: bytes) -> dict:
         cur.mark()
         name = cur.text()
         cur.mark()
-        matrix = cur.floats(16)
+        matrix = validate_matrix4x4(cur.floats(16), f"bone '{name}' matrix")
         cur.mark()
         (parent,) = cur.read("i")
         bones.append({"name": name, "parent": parent, "matrix": matrix, "offset": prefix})
