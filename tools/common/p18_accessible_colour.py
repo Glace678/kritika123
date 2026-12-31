@@ -51,30 +51,74 @@ PALETTES = {
 }
 
 
+def _require_finite_array(values, name):
+    arr = np.asarray(values, dtype=float)
+    if not np.isfinite(arr).all():
+        raise ValueError(f"{name} must contain only finite values")
+    return arr
+
+
+def _require_unit_rgb(values, name):
+    arr = _require_finite_array(values, name)
+    if not np.all((arr >= 0.0) & (arr <= 1.0)):
+        raise ValueError(f"{name} must be within [0.0, 1.0]")
+    return arr
+
+
+def _require_mode(mode):
+    if (
+        isinstance(mode, bool)
+        or not isinstance(mode, (int, np.integer))
+        or not 0 <= int(mode) < len(MODELS)
+    ):
+        raise ValueError(f"mode must be an integer in [0, {len(MODELS) - 1}]")
+    return int(mode)
+
+
+def _require_finite_scalar(value, name, low=None, high=None):
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{name} must be a finite real number")
+    val = float(value)
+    if not np.isfinite(val):
+        raise ValueError(f"{name} must be finite")
+    if low is not None and val < low:
+        raise ValueError(f"{name} must be >= {low}")
+    if high is not None and val > high:
+        raise ValueError(f"{name} must be <= {high}")
+    return val
+
+
 def linear(s):
-    s = np.asarray(s, dtype=float)
+    s = _require_unit_rgb(s, "s")
     return np.where(s <= 0.04045, s / 12.92, ((s + 0.055) / 1.055) ** 2.4)
 
 
 def srgb(c):
-    c = np.clip(c, 0, 1)
+    c = _require_unit_rgb(c, "c")
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
 
 
 def lab(rgb):
-    return np.cbrt(np.maximum(np.asarray(rgb) @ M1.T, 0)) @ M2.T
+    rgb = _require_unit_rgb(rgb, "rgb")
+    return np.cbrt(np.maximum(rgb @ M1.T, 0)) @ M2.T
 
 
 def unlab(x):
+    x = _require_finite_array(x, "x")
     return np.clip(((x @ INV2.T) ** 3) @ INV1.T, 0, 1)
 
 
 def perceived(c, mode):
-    return np.clip(np.asarray(c) @ MODELS[mode].T, 0, 1)
+    c = _require_unit_rgb(c, "c")
+    mode = _require_mode(mode)
+    return np.clip(c @ MODELS[mode].T, 0, 1)
 
 
 def corrected(rgb, tag, mode, amount):
-    src = np.clip(rgb, 0, 1)
+    src = _require_unit_rgb(rgb, "rgb")
+    tag = _require_finite_array(tag, "tag")
+    mode = _require_mode(mode)
+    amount = _require_finite_scalar(amount, "amount", 0.0, 1.0)
     if mode == 0 or amount == 0:
         return src.copy()
     original = lab(src)
@@ -97,17 +141,27 @@ def corrected(rgb, tag, mode, amount):
 
 
 def protected(candidate, previous, dt, rate=0.36):
-    prev = np.clip(previous, 0, 1)
+    candidate = _require_unit_rgb(candidate, "candidate")
+    prev = _require_unit_rgb(previous, "previous")
+    dt = _require_finite_scalar(dt, "dt", 0.0)
+    rate = _require_finite_scalar(rate, "rate", 0.0)
     rise = (candidate - prev) @ LUMA
     level = candidate @ LUMA
     blend = (0.14 * np.clip((rise - 0.12) * 4, 0, 1))[..., None]
     warm = level[..., None] * np.array([1.0, 0.9, 0.75])
     target = (1 - blend) * candidate + blend * warm
     step = np.clip(rate, 0.12, 0.36) * np.clip(dt, 0, 1 / 15)
-    return prev + np.clip(target - prev, -step, step)
+    return np.clip(prev + np.clip(target - prev, -step, step), 0.0, 1.0)
 
 
 def contrast(a, b):
-    y1 = np.asarray(a) @ LUMA
-    y2 = np.asarray(b) @ LUMA
-    return float((max(y1, y2) + 0.05) / (min(y1, y2) + 0.05))
+    a = _require_unit_rgb(a, "a")
+    b = _require_unit_rgb(b, "b")
+    if a.shape != (3,) or b.shape != (3,):
+        raise ValueError("contrast expects 3-element RGB vectors")
+    y1 = float(a @ LUMA)
+    y2 = float(b @ LUMA)
+    if not (np.isfinite(y1) and np.isfinite(y2) and y1 >= 0.0 and y2 >= 0.0):
+        raise ValueError("luminance must be finite and non-negative")
+    lo, hi = (y1, y2) if y1 <= y2 else (y2, y1)
+    return float((hi + 0.05) / (lo + 0.05))
