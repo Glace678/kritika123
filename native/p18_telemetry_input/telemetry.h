@@ -12,6 +12,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#define P18_ACTION_FOCUS_RESET 5u
+#define P18_FOCUS_LOSS_DEACTIVATE 1u
+#define P18_FOCUS_LOSS_KILLFOCUS 2u
+#define P18_FOCUS_LOSS_CAPTURECHANGED 3u
+#define P18_FOCUS_LOSS_CANCELMODE 4u
+#define P18_FOCUS_LOSS_ROUTE_FALLBACK 5u
 typedef struct {
     uint64_t at_ns;
     uint32_t serial, action;
@@ -25,6 +31,13 @@ P18_PERF double p18_frame_wait_ms(double period_ms, double observed_cpu_ms, doub
 P18_PERF double p18_arrival_jitter(double previous_ms, double difference_ms);
 P18_PERF int p18_bind_owned_foreground_mouse(void* queue, void* window);
 P18_PERF int p18_route_owned_mouse(void* queue, void* window, void* raw_input, uint64_t at_ns);
+P18_PERF int p18_on_focus_lost(void* queue, void* window, uint64_t at_ns, uint32_t reason);
+P18_PERF int p18_handle_window_focus_msg(
+    void* queue, void* window, uint32_t msg, uintptr_t wparam, uint64_t at_ns);
+P18_PERF int p18_set_logical_key_state(void* queue, uint32_t slot, int pressed, uint64_t at_ns);
+P18_PERF uint64_t p18_logical_key_mask(void* queue);
+P18_PERF uint64_t p18_focus_epoch(void* queue);
+P18_PERF int p18_clip_cursor_owned(void* queue, void* window, int enable);
 #ifdef __cplusplus
 }
 #endif
