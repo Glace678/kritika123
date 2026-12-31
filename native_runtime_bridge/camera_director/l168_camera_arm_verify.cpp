@@ -1,97 +1,21 @@
-// 【模块职责】验证 Arm::integrate 向内高频制动分段与开阔平地瞬时遮挡解除零死锁回归。
-// 【上游入口与下游输出】直接调用 whisker_spring_arm.hpp 的闭式积分器与闭域地面相机步进，输出断言结果。
-// 【线程模型与不变量】单线程确定性验证；保持 -fno-fast-math，不伪造位姿或清零速度。
-// 【安全修改指南（供人类与轻量 AI 阅读）】用 g++ -std=c++20 -O2 -fno-fast-math -fsanitize=address,undefined 编译运行。
-#include "whisker_spring_arm.hpp"
-#include <array>
+// 【模块职责】验证镜头臂指数曲线、碰墙解除、沿墙推离、时间步边界与两条不同的千帧走廊。
+// 【上游入口与下游输出】一个本机可执行文件驱动实际相机 C ABI，曲线与几何距离独立计算。
+// 【线程模型与不变量】逐帧顺序回放，不改场景；返回成功才允许更新 pose/frame。
+// 【安全修改指南（供人类与轻量 AI 阅读）】不要用模拟 Navigator::step 取代 DLL，也不要放宽 0 穿墙或步长门。
+#include "camera_contract_scene.hpp"
+#include "camera_wall_checks.hpp"
+#include "camera_time_checks.hpp"
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <vector>
 
 namespace
 {
+using namespace camera_contract;
 using zenith::cinema::Arm;
-using zenith::cinema::Framing;
-using zenith::cinema::Navigator;
-using zenith::cinema::Tree;
-using zenith::cinema::Vector;
-
-void require(bool condition, const char *message)
-{
-    if (!condition)
-    {
-        std::fprintf(stderr, "FAIL: %s\n", message);
-        std::exit(1);
-    }
-}
 
 bool near(double a, double b, double tol = 1.e-11)
 {
     return std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= tol;
-}
-
-int stepGroundDomain(const Tree &tree, const KpuCameraControl &control,
-                     KpuCameraPose &pose, KpuCameraFrame &frame)
-{
-    if (!zenith::cinema::admissible(control, pose))
-    {
-        return -1;
-    }
-    KpuCameraPose next{};
-    KpuCameraFrame output{};
-    const Navigator camera{tree, Framing::from(control), output, true};
-    const int status = camera.step(control, pose, next);
-    if (status == 1)
-    {
-        pose = next;
-        frame = output;
-    }
-    return status;
-}
-
-void appendBox(const std::array<double, 6> &b, std::vector<double> &v, std::vector<uint32_t> &idx)
-{
-    const auto base = static_cast<uint32_t>(v.size() / 3);
-    for (int i = 0; i < 8; ++i)
-    {
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            v.push_back(b[2 * axis + ((i >> axis) & 1)]);
-        }
-    }
-    constexpr int face[6][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}, {0, 1, 4, 5},
-                                {2, 3, 6, 7}, {0, 2, 4, 6}, {1, 3, 5, 7}};
-    for (const auto &f : face)
-    {
-        for (int k : {0, 1, 2, 1, 2, 3})
-        {
-            idx.push_back(base + f[k]);
-        }
-    }
-}
-
-Tree makeFlatGround(const std::vector<std::array<double, 6>> &boxes)
-{
-    std::vector<double> verts;
-    std::vector<uint32_t> indices;
-    for (const auto &b : boxes)
-    {
-        appendBox(b, verts, indices);
-    }
-    std::vector<float> heights(64 * 64, 0.0f);
-    KpuCameraGeometry geom{verts.empty() ? nullptr : verts.data(),
-                           indices.empty() ? nullptr : indices.data(),
-                           static_cast<uint32_t>(verts.size() / 3),
-                           static_cast<uint32_t>(indices.size() / 3),
-                           heights.data(),
-                           64,
-                           64,
-                           1.0,
-                           1.0};
-    Tree tree;
-    require(tree.load(geom), "failed to load 64x64 flat ground tree");
-    return tree;
 }
 
 KpuCameraControl makeControl(double x, double z, double yaw, double length, double dt)
@@ -167,18 +91,18 @@ void verifySemigroupAndHighSpeedBraking()
     }
 }
 
-void verifyOcclusionReleaseForDt(const Tree &tree, double releaseDt)
+void verifyOcclusionReleaseForDt(const Scene &scene, double releaseDt)
 {
     KpuCameraPose pose{};
     KpuCameraFrame frame{};
     auto ctrl = makeControl(32.0, 32.0, 0.0, 4.0, 1.0 / 60.0);
-    require(stepGroundDomain(tree, ctrl, pose, frame) == 1, "initial frame failed");
+    require(kpu_camera_step_ground_domain(scene.get(), &ctrl, &pose, &frame) == 1, "initial frame failed");
 
     // 3 frames (50 ms) transient occlusion at target = 0.5 m.
     ctrl.length = 0.5;
     for (int i = 0; i < 3; ++i)
     {
-        const int st = stepGroundDomain(tree, ctrl, pose, frame);
+        const int st = kpu_camera_step_ground_domain(scene.get(), &ctrl, &pose, &frame);
         require(st == 1 && std::isfinite(pose.length) && pose.length > 0.002,
                 "occlusion retraction frame failed");
     }
@@ -190,7 +114,7 @@ void verifyOcclusionReleaseForDt(const Tree &tree, double releaseDt)
     double minLength = pose.length;
     for (int i = 0; i < steps; ++i)
     {
-        const int st = stepGroundDomain(tree, ctrl, pose, frame);
+        const int st = kpu_camera_step_ground_domain(scene.get(), &ctrl, &pose, &frame);
         require(st == 1, "occlusion release deadlocked or failed");
         require(std::isfinite(pose.length) && std::isfinite(pose.velocity),
                 "non-finite pose after occlusion release");
@@ -201,16 +125,16 @@ void verifyOcclusionReleaseForDt(const Tree &tree, double releaseDt)
     require(minLength > 1.15 && pose.length > 3.5, "camera failed to recover smoothly to 4.0 m");
 }
 
-void verifyHighSpeedCrossTargetRelease(const Tree &tree)
+void verifyHighSpeedCrossTargetRelease(const Scene &scene)
 {
     KpuCameraPose pose{};
     KpuCameraFrame frame{};
     auto ctrl = makeControl(32.0, 32.0, 0.0, 6.0, 1.0 / 60.0);
-    require(stepGroundDomain(tree, ctrl, pose, frame) == 1, "initial 6m frame failed");
+    require(kpu_camera_step_ground_domain(scene.get(), &ctrl, &pose, &frame) == 1, "initial 6m frame failed");
 
     // 1 frame sharp drop builds high inward velocity while still above 3.0 m.
     ctrl.length = 0.5;
-    require(stepGroundDomain(tree, ctrl, pose, frame) == 1, "sharp drop frame failed");
+    require(kpu_camera_step_ground_domain(scene.get(), &ctrl, &pose, &frame) == 1, "sharp drop frame failed");
 
     // Target rises to slightly below current arm length (error > 0, velocity << -42*error).
     ctrl.length = pose.length - 0.15;
@@ -223,7 +147,7 @@ void verifyHighSpeedCrossTargetRelease(const Tree &tree)
         c.seconds = dt;
         for (int i = 0; i < 30; ++i)
         {
-            const int st = stepGroundDomain(tree, c, p, f);
+            const int st = kpu_camera_step_ground_domain(scene.get(), &c, &p, &f);
             require(st == 1 && std::isfinite(p.length) && p.length > 1.15,
                     "high-speed target crossing failed or triggered false fade");
         }
@@ -233,11 +157,8 @@ void verifyHighSpeedCrossTargetRelease(const Tree &tree)
 void verifyNarrowCorridorStress()
 {
     // 2.4 m wide narrow corridor walls at x = 30.8 and x = 33.2.
-    const std::vector<std::array<double, 6>> walls = {
-        {30.5, 30.8, 0.0, 5.0, 10.0, 54.0},
-        {33.2, 33.5, 0.0, 5.0, 10.0, 54.0},
-    };
-    const Tree tree = makeFlatGround(walls);
+    const auto scene = makeScene({{{30.5, 0., 10.}, {30.8, 5., 54.}},
+                                  {{33.2, 0., 10.}, {33.5, 5., 54.}}}, 64);
     KpuCameraPose pose{};
     KpuCameraFrame frame{};
     for (int i = 0; i < 1000; ++i)
@@ -246,14 +167,13 @@ void verifyNarrowCorridorStress()
         const double x = 31.35 + 0.15 * std::sin(i * 0.03);
         const double z = 32.0 + 2.0 * std::sin(i * 0.01);
         const auto ctrl = makeControl(x, z, yaw, 4.0, 1.0 / 60.0);
-        const int st = stepGroundDomain(tree, ctrl, pose, frame);
+        const int st = kpu_camera_step_ground_domain(scene.get(), &ctrl, &pose, &frame);
         require(st == 1, "narrow corridor 1000-frame rotation step failed");
         require(std::isfinite(pose.length) && pose.length >= 0.002,
                 "narrow corridor arm length invalid");
-        const Vector eye{pose.eye[0], pose.eye[1], pose.eye[2]};
-        const Vector pivot{frame.pivot[0], frame.pivot[1], frame.pivot[2]};
-        const auto check = tree.cast({pivot, eye - pivot, zenith::cinema::lensRadius});
-        require(check.face == zenith::cinema::none, "narrow corridor wall penetration detected");
+        KpuCameraProbe hit{};
+        require(kpu_camera_cast(scene.get(), frame.pivot, pose.eye, zenith::cinema::lensRadius, &hit) == 0,
+                "narrow corridor wall penetration detected");
     }
 }
 } // namespace
@@ -262,7 +182,7 @@ int main()
 {
     verifySteadyCurves();
     verifySemigroupAndHighSpeedBraking();
-    const Tree flat = makeFlatGround({});
+    const auto flat = camera_contract::makeScene({}, 64);
     const double releaseDts[] = {1.0 / 60.0, 0.067, 0.1, 0.15, 0.25};
     for (double dt : releaseDts)
     {
@@ -271,5 +191,8 @@ int main()
     verifyHighSpeedCrossTargetRelease(flat);
     verifyNarrowCorridorStress();
     std::printf("PASS: l168_camera_arm_verify (all steady, semigroup, occlusion-release, and 1000-frame corridor checks)\n");
+    require(camera_contract::walls::verifyAll(), "wall steering and swept corridor geometry");
+    require(camera_contract::timing::verifyGroundDomainRejection(), "time step and frame stability");
+    require(camera_contract::timing::verifyReservedNanSafety(), "reserved camera clearance");
     return 0;
 }

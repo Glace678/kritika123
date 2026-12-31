@@ -27,6 +27,21 @@ printf '%s' '{"frames":[{"first":[90,2,75],"second":[93,3,76],"focus":0.3}]}' |
 - `focus=0` 为单点；双点范围 0.22 至 0.38。预测器只用当前画幅需求与上次留存值，不读取未来帧。垂直画幅按水平视场和宽高比换算。安全框为未裁剪画面 X=[0.16,0.84]、Y=[0.18,0.82]，投影原点在左上。
 - `kpu_camera_noise` 产生 8×8 R8_UNORM 秩纹理；`self_fade.hlsl` 的 SelfFade 只供主角自身材质使用。由宿主设 `ArmLength`，不要覆盖场景后处理。停止所有读者后调用 `kpu_camera_release`。
 
+### Windows 本机相机契约验证
+
+从客户端仓库根目录，在已初始化 MinGW-w64 的 PowerShell 中运行。共享库和可执行文件仅写入临时目录；同一个入口验证镜头臂、沿墙避障及异常时间步，失败以非零退出码报告。
+
+~~~powershell
+$out = Join-Path $env:TEMP "kritika-camera-contract"
+New-Item -ItemType Directory -Force $out | Out-Null
+g++ -std=c++20 -O2 -Wall -Wextra -Werror -I engine_physics_next -I native_runtime_bridge/camera_director -shared engine_physics_next/zenith_camera.cpp "-Wl,--out-implib,$out/libcamera.a" -o "$out/camera.dll"
+if ($LASTEXITCODE) { throw "镜头库未编译成功" }
+g++ -std=c++20 -O2 -Wall -Wextra -Werror -I engine_physics_next -I native_runtime_bridge/camera_director native_runtime_bridge/camera_director/l168_camera_arm_verify.cpp "$out/libcamera.a" -o "$out/camera-check.exe"
+if ($LASTEXITCODE) { throw "相机验证器未编译成功" }
+& "$out/camera-check.exe"
+if ($LASTEXITCODE) { throw "相机契约验证失败" }
+~~~
+
 ### 双人回放
 
 ```sh

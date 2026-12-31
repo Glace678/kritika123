@@ -1,28 +1,12 @@
-// 【模块职责】验证相机步长下界与 Navigator::reserved() 的 NaN/Inf 安全回退不变量。
-// 【上游入口与下游输出】调用 kpu_camera_step_ground_domain 及 Navigator::reserved()，核对拒绝码与位姿零写回。
-// 【线程模型与不变量】单线程独立场景验证；非法步长返回 -1 且保持位姿字节不变，NaN 速度不压塌 out.limit。
-// 【安全修改指南（供人类与轻量 AI 阅读）】构建命令：g++ -O3 -std=c++20 -Wall -Wextra -Werror -ffp-contract=off -fno-fast-math -fno-associative-math -Iengine_physics_next engine_physics_next/zenith_camera.cpp native_runtime_bridge/camera_director/l168_camera_arm_verify.cpp -o /tmp/l168_camera_arm_verify && /tmp/l168_camera_arm_verify
-#include "zenith_bridge.h"
-#include "whisker_spring_arm.hpp"
-#include <array>
+// 岁差很小的时间步不能污染上一帧；同时核验公开 DLL 的位姿与内部余量计算。
+#pragma once
+#include "camera_contract_scene.hpp"
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <limits>
-#include <vector>
 
-namespace
+namespace camera_contract::timing
 {
-constexpr std::uint32_t kGridSize = 16;
-
-KpuCameraGeometry makeFlatGround(std::vector<float> &heights)
-{
-    heights.assign(kGridSize * kGridSize, 0.f);
-    return KpuCameraGeometry{
-        nullptr, nullptr, 0, 0, heights.data(), kGridSize, kGridSize, 1., 1.,
-    };
-}
-
 KpuCameraControl makeControl(double seconds, double pivotX = 8., double pivotY = 1.5, double pivotZ = 8.)
 {
     return KpuCameraControl{
@@ -71,19 +55,12 @@ bool assertRejectedUnchanged(const KpuCameraScene *scene, const KpuCameraControl
 
 bool verifyGroundDomainRejection()
 {
-    std::vector<float> heights;
-    const KpuCameraGeometry geom = makeFlatGround(heights);
-    KpuCameraScene *scene = kpu_camera_create(&geom);
-    if (!scene)
-    {
-        std::fprintf(stderr, "failed to create flat ground scene\n");
-        return false;
-    }
+    const auto scene = makeScene({}, 16);
 
     KpuCameraPose pose{};
     KpuCameraFrame frame{};
     const KpuCameraControl seedControl = makeControl(1. / 60.);
-    bool ok = kpu_camera_step_ground_domain(scene, &seedControl, &pose, &frame) == 1
+    bool ok = kpu_camera_step_ground_domain(scene.get(), &seedControl, &pose, &frame) == 1
         && pose.live == 1 && frame.limit > 3.9;
 
     const std::array<double, 7> badSteps{
@@ -98,8 +75,8 @@ bool verifyGroundDomainRejection()
     const KpuCameraPose freshPose{};
     for (double dt : badSteps)
     {
-        ok = ok && assertRejectedUnchanged(scene, seedControl, pose, dt);
-        ok = ok && assertRejectedUnchanged(scene, seedControl, freshPose, dt);
+        ok = ok && assertRejectedUnchanged(scene.get(), seedControl, pose, dt);
+        ok = ok && assertRejectedUnchanged(scene.get(), seedControl, freshPose, dt);
     }
 
     for (double goodDt : {1.e-6, 0.25})
@@ -107,7 +84,7 @@ bool verifyGroundDomainRejection()
         KpuCameraControl validControl = makeControl(goodDt);
         KpuCameraPose stepPose = pose;
         KpuCameraFrame stepFrame{};
-        const int status = kpu_camera_step_ground_domain(scene, &validControl, &stepPose, &stepFrame);
+        const int status = kpu_camera_step_ground_domain(scene.get(), &validControl, &stepPose, &stepFrame);
         if (status != 1 || !(stepFrame.limit > 3.9))
         {
             std::fprintf(stderr, "valid dt=%.17g failed: status=%d limit=%.17g\n",
@@ -116,15 +93,14 @@ bool verifyGroundDomainRejection()
         }
     }
 
-    kpu_camera_release(scene);
     return ok;
 }
 
 bool verifyReservedNanSafety()
 {
     using namespace zenith::cinema;
-    std::vector<float> heights;
-    const KpuCameraGeometry geom = makeFlatGround(heights);
+    const Geometry geometry({}, 16);
+    const auto geom = geometry.view();
     Tree tree;
     if (!tree.load(geom))
     {
@@ -190,18 +166,4 @@ bool verifyReservedNanSafety()
 
     return true;
 }
-} // namespace
-
-int main()
-{
-    if (!verifyGroundDomainRejection())
-    {
-        return 1;
-    }
-    if (!verifyReservedNanSafety())
-    {
-        return 2;
-    }
-    std::puts("l168_camera_arm_verify: subnormal dt rejection and reserved() NaN safety pass");
-    return 0;
-}
+} // namespace camera_contract::timing

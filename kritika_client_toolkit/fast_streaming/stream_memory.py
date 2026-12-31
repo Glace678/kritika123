@@ -1,3 +1,7 @@
+# 【模块职责】统一统计资源驻留、在途读取和烘焙窗口的内存预算。
+# 【上游入口与下游输出】分段读取与 mip 烘焙先申请额度，成功或失败结束后释放。
+# 【线程模型与不变量】同一把锁保护三类占用；可用字节由硬上限减三类已占用量计算。
+# 【安全修改指南（供人类与轻量 AI 阅读）】不要为低内存路径绕过配额；修改时同时验证拒绝、归还与冷层逐出。
 """Memory budgets shared by segmented pack reads and native mip baking."""
 from collections import OrderedDict
 from contextlib import contextmanager

@@ -1,3 +1,7 @@
+# 【模块职责】保存请求优先级、代际和各资源键的驻留账本。
+# 【上游入口与下游输出】调度器提交或抢占请求；队列返回下一项，缓存记录读取字节。
+# 【线程模型与不变量】调用方持有调度锁；同一资源的过期队列节点不能复活已取消的请求。
+# 【安全修改指南（供人类与轻量 AI 阅读）】更改顺序时分别核对热区抢占、温区老化和冷区回收，不把软优先级当容量。
 """In-memory stage prefetch queue and per-key residency ledger; caller holds the scheduler lock."""
 import heapq
 from collections import OrderedDict

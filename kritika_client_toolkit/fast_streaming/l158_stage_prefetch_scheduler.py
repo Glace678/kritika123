@@ -1,3 +1,7 @@
+# 【模块职责】关卡流式调度入口，拼装热、温、冷队列，读取资源并输出就绪回执。
+# 【上游入口与下游输出】主机提交扇区和请求；读取器提供原始字节，回执报告可用资源与预算。
+# 【线程模型与不变量】条件锁保护代际、队列和驻留量；异步读取须在发布前重验代际。
+# 【安全修改指南（供人类与轻量 AI 阅读）】取消不能发布旧数据；调整预取顺序时保留扇区切换、校验与硬上限测试。
 """Stage prefetch entry point: storage profiles, bounded reads, and the hot/warm/cold scheduler."""
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
