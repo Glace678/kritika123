@@ -6,18 +6,45 @@
 #include <vulkan/vulkan_core.h>
 #include "p18_pass_timer.hpp"
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 constexpr VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+constexpr uint32_t MAX_DIMENSION = 4096;
 void ok(VkResult result) {
     if (result != VK_SUCCESS) {
         throw std::runtime_error("Vulkan result " + std::to_string(result));
+    }
+}
+size_t checked_mul(size_t a, size_t b) {
+    if (a != 0 && b > std::numeric_limits<size_t>::max() / a) {
+        throw std::runtime_error("Buffer size overflow");
+    }
+    return a * b;
+}
+uint32_t parse_dim(const char* text) {
+    if (!text || text[0] == '\0' || text[0] == '-') {
+        throw std::runtime_error("Wrong dimensions");
+    }
+    size_t pos = 0;
+    unsigned long value = std::stoul(text, &pos);
+    if (text[pos] != '\0' || value == 0 || value > MAX_DIMENSION) {
+        throw std::runtime_error("Wrong dimensions");
+    }
+    return static_cast<uint32_t>(value);
+}
+template <class T, class Fn>
+void release(VkDevice d, T& handle, Fn fn) {
+    if (handle) {
+        fn(d, handle, nullptr);
+        handle = VK_NULL_HANDLE;
     }
 }
 struct Buffer {
@@ -40,7 +67,9 @@ public:
     uint32_t family{};
     uint32_t w, h;
     P18PassTimer timer{};
-    Draw(uint32_t width, uint32_t height, bool timing=false): w(width), h(height) { timer.requested=timing; init(); }
+    Draw(uint32_t width, uint32_t height, bool timing = false): w(width), h(height) {
+        timer.requested = timing;
+    }
     void init() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion = VK_API_VERSION_1_0;
@@ -51,17 +80,22 @@ public:
         ok(vkEnumeratePhysicalDevices(instance, &count, nullptr));
         std::vector<VkPhysicalDevice> devices(count);
         ok(vkEnumeratePhysicalDevices(instance, &count, devices.data()));
+        uint32_t max_dim = 0;
         for (auto candidate : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(candidate, &props);
             if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
                 physical = candidate;
+                max_dim = props.limits.maxImageDimension2D;
                 std::cerr << props.deviceName << '\n';
                 break;
             }
         }
         if (!physical) {
             throw std::runtime_error("Need CPU Vulkan device");
+        }
+        if (w > max_dim || h > max_dim) {
+            throw std::runtime_error("Dimensions exceed maxImageDimension2D");
         }
         vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
         std::vector<VkQueueFamilyProperties> families(count);
@@ -99,20 +133,18 @@ public:
         }
         throw std::runtime_error("No suitable memory");
     }
-    Buffer buffer(size_t bytes, VkBufferUsageFlags usage) {
+    void buffer(Buffer& b, size_t bytes, VkBufferUsageFlags usage) {
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = bytes;
         bi.usage = usage;
-        Buffer b{};
         ok(vkCreateBuffer(device, &bi, nullptr, &b.handle));
         VkMemoryRequirements req{};
         vkGetBufferMemoryRequirements(device, b.handle, &req);
         b.memory = allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         ok(vkBindBufferMemory(device, b.handle, b.memory, 0));
         ok(vkMapMemory(device, b.memory, 0, bytes, 0, &b.mapped));
-        return b;
     }
-    Image image(VkImageUsageFlags usage) {
+    void image(Image& result, VkImageUsageFlags usage) {
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D;
         ci.format = format;
@@ -121,7 +153,6 @@ public:
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         ci.usage = usage;
-        Image result{};
         ok(vkCreateImage(device, &ci, nullptr, &result.handle));
         VkMemoryRequirements req{};
         vkGetImageMemoryRequirements(device, result.handle, &req);
@@ -133,7 +164,6 @@ public:
         vi.format = format;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         ok(vkCreateImageView(device, &vi, nullptr, &result.view));
-        return result;
     }
     VkShaderModule module(const char* path) {
         std::ifstream stream(path, std::ios::binary | std::ios::ate);
@@ -184,12 +214,19 @@ public:
         ok(vkCreateRenderPass(device, &ci, nullptr, &result));
         return result;
     }
+    struct ShaderGuard {
+        VkDevice device;
+        VkShaderModule handle{};
+        ~ShaderGuard() { release(device, handle, vkDestroyShaderModule); }
+    };
     VkPipeline pipeline(VkRenderPass rp, VkPipelineLayout layout, const char* vs, const char* fs, const char* entry) {
+        ShaderGuard vmod{device, module(vs)};
+        ShaderGuard fmod{device, module(fs)};
         std::array<VkPipelineShaderStageCreateInfo, 2> ds{};
         ds[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-                 VK_SHADER_STAGE_VERTEX_BIT, module(vs), "Fullscreen", nullptr};
+                 VK_SHADER_STAGE_VERTEX_BIT, vmod.handle, "Fullscreen", nullptr};
         ds[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-                 VK_SHADER_STAGE_FRAGMENT_BIT, module(fs), entry, nullptr};
+                 VK_SHADER_STAGE_FRAGMENT_BIT, fmod.handle, entry, nullptr};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -221,9 +258,6 @@ public:
         ci.renderPass = rp;
         VkPipeline result{};
         ok(vkCreateGraphicsPipelines(device, nullptr, 1, &ci, nullptr, &result));
-        for (const auto& stage : ds) {
-            vkDestroyShaderModule(device, stage.module, nullptr);
-        }
         return result;
     }
     VkDescriptorSetLayout descriptor_layout() {
@@ -304,74 +338,111 @@ public:
         ok(vkQueueWaitIdle(queue));
         timer.print();
     }
-    void destroy(Buffer b) {
-        vkUnmapMemory(device, b.memory);
-        vkDestroyBuffer(device, b.handle, nullptr);
-        vkFreeMemory(device, b.memory, nullptr);
+    void destroy(Buffer& b) {
+        if (b.mapped) {
+            vkUnmapMemory(device, b.memory);
+            b.mapped = nullptr;
+        }
+        release(device, b.handle, vkDestroyBuffer);
+        release(device, b.memory, vkFreeMemory);
     }
-    void destroy(Image i) {
-        vkDestroyImageView(device, i.view, nullptr);
-        vkDestroyImage(device, i.handle, nullptr);
-        vkFreeMemory(device, i.memory, nullptr);
+    void destroy(Image& i) {
+        release(device, i.view, vkDestroyImageView);
+        release(device, i.handle, vkDestroyImage);
+        release(device, i.memory, vkFreeMemory);
     }
+    void validate_ubo(const void* mapped, const char* entry) const {
+        if (std::strcmp(entry, "TemporalMain") != 0) {
+            return;
+        }
+        float dims[2]{};
+        std::memcpy(dims, mapped, sizeof(dims));
+        if (!std::isfinite(dims[0]) || !std::isfinite(dims[1])
+                || dims[0] != float(w) || dims[1] != float(h)) {
+            throw std::runtime_error("UBO dimensions mismatch");
+        }
+    }
+    struct RunGuard {
+        Draw& owner;
+        Buffer transfer{}, output{}, uniform{};
+        std::array<Image, 5> images{};
+        Image target{};
+        VkDescriptorSetLayout desc{};
+        Descriptors live{};
+        VkPipelineLayout layout{};
+        VkRenderPass rp{};
+        VkFramebuffer fb{};
+        VkPipeline active{};
+        VkCommandPool pool{};
+        ~RunGuard() {
+            VkDevice d = owner.device;
+            release(d, pool, vkDestroyCommandPool);
+            release(d, active, vkDestroyPipeline);
+            release(d, fb, vkDestroyFramebuffer);
+            release(d, rp, vkDestroyRenderPass);
+            release(d, layout, vkDestroyPipelineLayout);
+            release(d, live.pool, vkDestroyDescriptorPool);
+            release(d, desc, vkDestroyDescriptorSetLayout);
+            owner.destroy(target);
+            for (auto& in : images) {
+                owner.destroy(in);
+            }
+            owner.destroy(uniform);
+            owner.destroy(output);
+            owner.destroy(transfer);
+        }
+    };
     void run(char** argv, const char* entry) {
-        size_t bytes = size_t(w) * h * 16;
-        auto transfer = buffer(bytes * 5, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        auto output = buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        auto uniform = buffer(32, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-        std::ifstream source(argv[5], std::ios::binary);
-        source.read(static_cast<char*>(transfer.mapped), bytes * 5);
-        source.read(static_cast<char*>(uniform.mapped), 32);
+        size_t bytes = checked_mul(checked_mul(size_t(w), size_t(h)), 16);
+        size_t transfer_bytes = checked_mul(bytes, 5);
+        if (transfer_bytes > std::numeric_limits<size_t>::max() - 32) {
+            throw std::runtime_error("Buffer size overflow");
+        }
+        std::ifstream source(argv[5], std::ios::binary | std::ios::ate);
+        if (!source || source.tellg() != static_cast<std::streamoff>(transfer_bytes + 32)) {
+            throw std::runtime_error("Texture/UBO length mismatch");
+        }
+        source.seekg(0);
+        RunGuard g{*this};
+        buffer(g.transfer, transfer_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        buffer(g.output, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        buffer(g.uniform, 32, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        source.read(static_cast<char*>(g.transfer.mapped), transfer_bytes);
+        source.read(static_cast<char*>(g.uniform.mapped), 32);
         if (!source || source.peek() != EOF) {
             throw std::runtime_error("Texture/UBO length mismatch");
         }
-        std::array<Image, 5> images{};
-        for (auto& in : images) {
-            in = image(VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        validate_ubo(g.uniform.mapped, entry);
+        for (auto& in : g.images) {
+            image(in, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         }
-        auto target = image(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-        auto desc = descriptor_layout();
-        auto live = configure(desc, images, uniform);
+        image(g.target, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        g.desc = descriptor_layout();
+        g.live = configure(g.desc, g.images, g.uniform);
         VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         li.setLayoutCount = 1;
-        li.pSetLayouts = &desc;
-        VkPipelineLayout layout{};
-        ok(vkCreatePipelineLayout(device, &li, nullptr, &layout));
-        auto rp = pass();
-        auto fb = framebuffer(rp, target);
-        auto active = pipeline(rp, layout, argv[3], argv[4], entry);
+        li.pSetLayouts = &g.desc;
+        ok(vkCreatePipelineLayout(device, &li, nullptr, &g.layout));
+        g.rp = pass();
+        g.fb = framebuffer(g.rp, g.target);
+        g.active = pipeline(g.rp, g.layout, argv[3], argv[4], entry);
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = family;
-        VkCommandPool pool{};
-        ok(vkCreateCommandPool(device, &pi, nullptr, &pool));
+        ok(vkCreateCommandPool(device, &pi, nullptr, &g.pool));
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ai.commandPool = pool;
+        ai.commandPool = g.pool;
         ai.commandBufferCount = 1;
         VkCommandBuffer cmd{};
         ok(vkAllocateCommandBuffers(device, &ai, &cmd));
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         ok(vkBeginCommandBuffer(cmd, &bi));
-        copy(cmd, transfer, output, images, target, bytes, rp, fb, active, layout, live.set);
+        copy(cmd, g.transfer, g.output, g.images, g.target, bytes, g.rp, g.fb, g.active, g.layout, g.live.set);
         submit(cmd);
         std::ofstream result(argv[6], std::ios::binary);
-        result.write(static_cast<char*>(output.mapped), bytes);
+        result.write(static_cast<char*>(g.output.mapped), bytes);
         if (!result) {
             throw std::runtime_error("Cannot save framebuffer");
         }
-        vkDestroyCommandPool(device, pool, nullptr);
-        vkDestroyPipeline(device, active, nullptr);
-        vkDestroyFramebuffer(device, fb, nullptr);
-        vkDestroyRenderPass(device, rp, nullptr);
-        vkDestroyPipelineLayout(device, layout, nullptr);
-        vkDestroyDescriptorPool(device, live.pool, nullptr);
-        vkDestroyDescriptorSetLayout(device, desc, nullptr);
-        destroy(transfer);
-        destroy(output);
-        destroy(uniform);
-        for (const auto& in : images) {
-            destroy(in);
-        }
-        destroy(target);
     }
     void copy(VkCommandBuffer cmd, Buffer transfer, Buffer output, const std::array<Image, 5>& images,
               Image target, size_t bytes, VkRenderPass rp, VkFramebuffer fb, VkPipeline active,
@@ -427,13 +498,11 @@ int main(int argc, char** argv) {
                 && entry != "SixWayShade" && entry != "SixWayResolve" && entry != "AccessibilityResolve") {
             throw std::runtime_error("Unsupported authored fragment entry");
         }
-        const unsigned long limit = entry == "TemporalMain" ? 512 : 1024;
-        auto w = std::stoul(argv[1]);
-        auto h = std::stoul(argv[2]);
-        if (!w || !h || w > limit || h > limit) {
-            throw std::runtime_error("Wrong dimensions");
-        }
-        Draw(w, h, timing).run(argv, entry.c_str());
+        uint32_t w = parse_dim(argv[1]);
+        uint32_t h = parse_dim(argv[2]);
+        Draw draw(w, h, timing);
+        draw.init();
+        draw.run(argv, entry.c_str());
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
         return 1;
