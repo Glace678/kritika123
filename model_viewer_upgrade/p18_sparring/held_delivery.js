@@ -14,13 +14,16 @@ export class HeldDelivery {
     this.latest.set(command.op, ticket);
     return ticket;
   }
+  current(ticket) {
+    return Boolean(ticket) && this.latest.get(ticket.command.op) === ticket;
+  }
   complete(ticket) {
-    if (ticket && this.latest.get(ticket.command.op) === ticket) {
+    if (this.current(ticket)) {
       this.latest.delete(ticket.command.op);
     }
   }
   failed(ticket, status, now) {
-    if (!ticket || this.latest.get(ticket.command.op) !== ticket) {
+    if (!this.current(ticket)) {
       return;
     }
     if (status && status < 500 && status !== 408 && status !== 429) {

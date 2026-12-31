@@ -23,6 +23,8 @@ from p18_dojo_input_cases import (
     room_after_ticks, shortcut_ownership, stalled_held_delivery, superseded_stalled_control,
 )
 
+from p18_dojo_queued_retry import known_reply_status, superseded_queued_retry
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -338,33 +340,6 @@ def verified_movement(page, origin):
     return moves
 
 
-def known_reply_status(page, origin):
-    endpoint = origin + "/zenith/sparring/owned-reply-status-check"
-    actual = {}
-    for status in (400, 408, 429, 503):
-        def respond(route):
-            route.fulfill(status=status, content_type="application/json", body="null")
-
-        page.route(endpoint, respond)
-        try:
-            actual[status] = page.evaluate("""async url => {
-              const { HeldDelivery, reply } = await import("/zenith/sparring/held_delivery.js");
-              const held = new HeldDelivery(), ticket = held.track({op:"guard", on: false});
-              try { await reply(url); } catch (error) {
-                held.failed(ticket, error.status, 0);
-                let retries = 0;
-                held.retry(200, () => retries++);
-                return {status: error.status ?? null, retries};
-              }
-              throw Error("HTTP failure was accepted");
-            }""", endpoint)
-        finally:
-            page.unroute(endpoint, respond)
-    assert actual == {400: {"status": 400, "retries": 0}, 408: {"status": 408, "retries": 1},
-                      429: {"status": 429, "retries": 1}, 503: {"status": 503, "retries": 1}}, actual
-    return actual
-
-
 def held_release_cases(page, origin):
     recovered = held_delivery_recovery(page, origin)
     stalled = stalled_held_delivery(page, origin)
@@ -399,6 +374,8 @@ def drive(browser, args, origin):
     assert all(key_buttons.values()), key_buttons
     statuses = known_reply_status(page, origin)
     recovered, stalled, switched_after_stall, state_after_stall = held_release_cases(page, origin)
+    queued = superseded_queued_retry(page, origin)
+    assert queued["obsolete_release_not_sent"] and queued["newer_pressed"] and queued["final_released"], queued
     report_switch = superseded_owner_report(page, origin)
     assert all(report_switch.values()), report_switch
     shortcuts = shortcut_ownership(page, origin)
@@ -413,7 +390,7 @@ def drive(browser, args, origin):
         **first,
         "input_sources": inputs, "dropped_held_control": recovered,
         "known_http_status_with_null_body": statuses,
-        "stalled_held_control": stalled,
+        "stalled_held_control": stalled, "superseded_queued_retry": queued,
         "superseded_stalled_control": switched_after_stall,
         "superseded_stalled_state": state_after_stall,
         "superseded_owner_report": report_switch,

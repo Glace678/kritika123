@@ -5,6 +5,7 @@
 import { draw, Cues } from "./paint.js";
 import { HeldDelivery, reply } from "./held_delivery.js";
 import { performanceHud } from "./perf_hud.js";
+import { tapButton } from "./held_input.js";
 const el = (id) => document.getElementById(id);
 const canvas = el("arena"),
   cues = new Cues(),
@@ -42,11 +43,11 @@ const reasons = {
   authored_guard_break: "打断成功",
   down: "本轮教学结束"
 };
-function send(data) {
+function send(data, retryTicket = null) {
   const lesson = epoch;
   const job = () => {
-    if (lesson !== epoch) {
-      return { accepted: false };
+    if (lesson !== epoch || (retryTicket && !heldDelivery.current(retryTicket))) {
+      return null;
     }
     const request = new AbortController();
     activeControl = request;
@@ -93,8 +94,8 @@ function input(data, guardTransition = false, retryTicket = null) {
   const ticket = retryTicket ?? heldDelivery.track(data);
   const at = performance.now(), requestEpoch = epoch;
   const observedAtDispatch = guardTransition ? perf.guardObservation() : null;
-  send(data).then((result) => {
-    if (epoch !== requestEpoch) {
+  send(data, retryTicket).then((result) => {
+    if (epoch !== requestEpoch || result === null) {
       return;
     }
     heldDelivery.complete(ticket);
@@ -309,64 +310,17 @@ async function begin() {
     }
   }
 }
-function buttonKeys(node, start, finish) {
-  const activation = ["Space", "Enter"];
-  node.addEventListener("keydown", (e) => {
-    if (!room || e.altKey || e.ctrlKey || e.metaKey || !activation.includes(e.code)) {
-      return;
-    }
-    e.preventDefault();
-    if (!e.repeat) {
-      start(e.code);
-    }
-  });
-  node.addEventListener("keyup", (e) => {
-    if (finish(e.code)) {
-      e.preventDefault();
-    }
-  });
-  node.addEventListener("blur", () => activation.forEach(finish));
-}
-function tapButton(node, down, up) {
-  const prefix = "button:" + (node.id || node.dataset.walk) + ":";
-  function start(source) {
-    const owner = prefix + source;
-    if (!buttonOwners.has(owner)) {
-      buttonOwners.add(owner);
-      down(owner);
-    }
-  }
-  function finish(source) {
-    const owner = prefix + source;
-    if (!buttonOwners.delete(owner)) {
-      return false;
-    }
-    up(owner);
-    return true;
-  }
-  node.addEventListener("pointerdown", (e) => {
-    if (room) {
-      e.preventDefault();
-      node.setPointerCapture(e.pointerId);
-      start(e.pointerId);
-    }
-  });
-  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    node.addEventListener(event, (e) => finish(e.pointerId));
-  }
-  buttonKeys(node, start, finish);
-}
 function manual() {
   for (const node of document.querySelectorAll("[data-walk]")) {
     const v = node.dataset.walk.split(",").map(Number);
     tapButton(
-      node,
+      node, buttonOwners, () => Boolean(room),
       (id) => move("touch" + id, v),
       (id) => move("touch" + id, null)
     );
   }
   tapButton(
-    el("guard"),
+    el("guard"), buttonOwners, () => Boolean(room),
     (id) => guard("pointer:" + id, true),
     (id) => guard("pointer:" + id, false)
   );
