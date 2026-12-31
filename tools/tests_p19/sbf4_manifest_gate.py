@@ -14,12 +14,13 @@ from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 sys.path.insert(0, str(TOOLS))
+import compile_sbf4 as compiler
+import sbf4_audit
 
 
 class FullXmlGate(unittest.TestCase):
     def test_unknown_declared_utf16_codec_does_not_abort_sibling_files(self):
         from compile_sbf4 import run_batch
-        from sbf4_audit import inspect_one
 
         body = '<root><v type="int" value="7"/></root>'
         for endian, declaration in (("le", "UTF-16LE"), ("be", "UTF-16BE")):
@@ -40,7 +41,7 @@ class FullXmlGate(unittest.TestCase):
         for endian in ("le", "be"):
             name = f"bad-{endian}.xml"
             self.assertIn("UNREGISTERED-KRI", rows[name]["reason"])
-            self.assertEqual(inspect_one((self.source, Path(name)))["status"], "invalid_encoding")
+            self.assertEqual(sbf4_audit.inspect_one((self.source, Path(name)))["status"], "invalid_encoding")
 
     def test_rejected_vector_number_reports_its_tuple_component_not_a_scalar(self):
         from compile_sbf4 import compile_job
@@ -105,7 +106,6 @@ class FullXmlGate(unittest.TestCase):
         )
 
     def test_negative_batch_still_identifies_every_consumed_source(self):
-        import compile_sbf4 as compiler
 
         sources = {"DBList.xml": b"<root/>", "波.xml": b"<root><v type='uint32' value='-1'/></root>"}
         for name, contents in sources.items():
@@ -122,7 +122,6 @@ class FullXmlGate(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_whole_exact_decimal_points_match_typed_integer_bytes(self):
-        import compile_sbf4 as compiler
 
         kinds = ["int16", "uint32", "int64", "uint64", "int", "int2"]
         decimal = ["-7.", "+42.f", "-9223372036854775808.", "18446744073709551615.", "-.000F", "(4.,-.0)"]
@@ -142,7 +141,6 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual(self.verify().returncode, 0)
 
     def test_decimal_point_does_not_excuse_a_fraction_or_overflow(self):
-        import compile_sbf4 as compiler
 
         bad = ["<v type='int' value='.05'/>", "<v type='uint16' value='65536.'/>",
                "<v type='int64' value='-9223372036854775809.'/>", "<v type='int2' value='(1.,)'/>"]
@@ -158,7 +156,6 @@ class FullXmlGate(unittest.TestCase):
     def test_native_class_rgb_allows_only_the_exact_opaque_fourth_token(self):
         from compile_sbf4 import compile_job
         from sbf4_roundtrip_verify import proof
-        from sbf4_audit import inspect_one
 
         def palette(value):
             item = f'<item type="float3" value="{value}"/>'
@@ -179,7 +176,7 @@ class FullXmlGate(unittest.TestCase):
         expected = {"native_opaque_class_palette_alpha": 3}
         self.assertEqual(compile_job((source, opaque))["numeric_normalizations"], expected)
         self.assertEqual(proof(source, opaque)["numeric_normalizations"], expected)
-        self.assertEqual(inspect_one((self.source, Path(source.name)))["numeric_normalizations"], expected)
+        self.assertEqual(sbf4_audit.inspect_one((self.source, Path(source.name)))["numeric_normalizations"], expected)
         self.assertEqual(rgb.read_bytes(), opaque.read_bytes())
         previous = opaque.read_bytes()
         bad = [palette("(0.1,0,0.75,0)"), palette("(0.1,0,0.75,1.0)"),
@@ -195,7 +192,6 @@ class FullXmlGate(unittest.TestCase):
 
     def test_deep_document_reports_failure_without_aborting_sibling_receipts(self):
         from compile_sbf4 import run_batch
-        from sbf4_audit import inspect_one
 
         depth = sys.getrecursionlimit() + 50
         raw = b"<root>" + b'<r type="array">' * depth + b"</r>" * depth + b"</root>"
@@ -209,7 +205,7 @@ class FullXmlGate(unittest.TestCase):
         rows = {row["path"]: row for row in record["entries"]}
         self.assertEqual(rows["deep.xml"]["source_sha256"], sha256(raw).hexdigest())
         self.assertIn("recursion", rows["deep.xml"]["reason"].lower())
-        audited = inspect_one((self.source, Path("deep.xml")))
+        audited = sbf4_audit.inspect_one((self.source, Path("deep.xml")))
         self.assertEqual(audited["status"], "not_compiled")
         self.assertEqual(audited["source_sha256"], sha256(raw).hexdigest())
         self.assertIn("recursion", audited["reason"].lower())
@@ -217,7 +213,6 @@ class FullXmlGate(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_unreadable_source_has_no_full_tree_fingerprint(self):
-        import compile_sbf4 as compiler
 
         manifest = self.source / "DBList.xml"
         manifest.write_bytes(b"<root/>")
@@ -238,6 +233,20 @@ class FullXmlGate(unittest.TestCase):
         tree = proof["consumed_source_tree"]
         self.assertEqual((tree["files"], tree["unreadable"], tree["sha256"]), (2, 1, None))
         self.assertFalse(self.output.exists())
+
+    def test_failed_audit_write_keeps_name_free_for_retry(self):
+        target = self.root / "interrupted-audit.json"
+
+        def no_space(_report, out, **_options):
+            out.write("{")
+            raise OSError("simulated full volume")
+
+        argv = ["audit", str(self.source), "--report", str(target)]
+        with patch.object(sys, "argv", argv), patch.object(sbf4_audit, "audit", return_value={}):
+            with patch.object(json, "dump", no_space), self.assertRaisesRegex(OSError, "simulated full volume"):
+                sbf4_audit.main()
+        self.assertFalse(target.exists())
+        self.assertEqual(list(self.root.glob(".proof-*")), [])
 
     def test_empty_input_never_publishes_or_verifies(self):
         self.assertNotEqual(self.compile().returncode, 0)
@@ -370,7 +379,6 @@ class FullXmlGate(unittest.TestCase):
                 self.assertFalse((self.output / manifest.name).exists())
 
     def test_same_size_source_edits_reject_mixed_generation(self):
-        import compile_sbf4 as compiler
         import sbf4_roundtrip_verify as verifier
 
         sample = self.source / "sample.xml"
@@ -403,7 +411,6 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual(self.verify().returncode, 0)
 
     def test_late_receipt_conflict_preserves_other_receipt_and_no_overlay(self):
-        import compile_sbf4 as compiler
         import sbf4_roundtrip_verify as verifier
         (self.source / "sample.xml").write_bytes(b"<root><v type='int' value='2'/></root>")
         receipt, original_verify = self.root / "conflict.json", verifier.verify_tree
@@ -417,7 +424,6 @@ class FullXmlGate(unittest.TestCase):
         self.assertEqual(receipt.read_bytes(), b"existing external receipt")
 
     def test_new_plain_source_is_not_an_implicit_member_of_the_staged_batch(self):
-        import compile_sbf4 as compiler
         import sbf4_roundtrip_verify as verifier
 
         (self.source / "sample.xml").write_bytes(b"<root><v type='int' value='2'/></root>")

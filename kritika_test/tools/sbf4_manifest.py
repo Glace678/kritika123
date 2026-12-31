@@ -38,13 +38,21 @@ def save_batch_receipt(path, rows, published, final_errors=()):
     }
     if final_errors:
         report["final_readback_errors"] = list(final_errors)
+    publish_new_json(path, report)
+
+
+def publish_new_json(path, report, *, indent=None, newline="\n"):
+    """Publish a complete new file; a failed write must not occupy the operator's output path."""
+    options = {"ensure_ascii": False, "indent": indent}
+    if indent is None:
+        options["separators"] = (",", ":")
     temp = None
     linked = False
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline="\n",
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline=newline,
                                          dir=path.parent, prefix=".proof-", delete=False) as out:
             temp = Path(out.name)
-            json.dump(report, out, ensure_ascii=False, separators=(",", ":"))
+            json.dump(report, out, **options)
             out.write("\n")
             out.flush()
             os.fsync(out.fileno())

@@ -9,7 +9,6 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 from struct import error as StructError
 import sys
@@ -17,6 +16,7 @@ from xml.etree.ElementTree import ParseError
 
 from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, must_keep_xml, xml_paths
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
+from sbf4_manifest import publish_new_json
 from sbf4_schema import plain_document
 from sbf4_work_queue import ordered_records
 from sbf4_numeric_source import SourceReview
@@ -85,11 +85,10 @@ def main():
     parser.add_argument("--report", type=Path, required=True, help="new private JSON path, never overwritten")
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=2)
     args = parser.parse_args()
+    if args.report.exists():
+        raise FileExistsError(args.report)
     result = audit(args.source, args.jobs)
-    fd = os.open(args.report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as writer:
-        json.dump(result, writer, ensure_ascii=False, indent=2)
-        writer.write("\n")
+    publish_new_json(args.report, result, indent=2, newline=None)
     print(json.dumps({"input_count": result["input_count"], "totals": result["totals"]}, sort_keys=True))
     complete = result["totals"]["verified"] + result["totals"]["plain_xml"]
     return int(not result["input_count"] or complete != result["input_count"])
