@@ -125,21 +125,54 @@ inline void integrate(Actor &a, Actor &b, unsigned mode)
     }
 }
 
-inline void bound(Actor &actor, Counts &counts)
+inline bool bound(Actor &actor, Counts &counts)
 {
     constexpr double edge = 12.0;
+    bool clamped = false;
     if (std::abs(actor.x) > edge)
     {
         actor.x = actor.x > 0 ? edge : -edge;
         actor.vx = 0;
         counts[Walls]++;
+        clamped = true;
     }
     if (std::abs(actor.z) > edge)
     {
         actor.z = actor.z > 0 ? edge : -edge;
         actor.vz = 0;
         counts[Walls]++;
+        clamped = true;
     }
+    return clamped;
+}
+
+inline double zeroOverlapNormalX(const Actor &a, const Actor &b, double diameter)
+{
+    constexpr double edge = 12.0;
+    if (a.held())
+    {
+        return b.x + diameter > edge ? -1.0 : 1.0;
+    }
+    if (b.held())
+    {
+        return a.x - diameter < -edge ? -1.0 : 1.0;
+    }
+    return a.x + diameter > edge ? -1.0 : 1.0;
+}
+
+inline void placeSeparated(Actor &mover, const Actor &anchor, double ux, double uz, double diameter)
+{
+    constexpr double edge = 12.0;
+    if (std::abs(anchor.x + ux * diameter) > edge)
+    {
+        ux = -ux;
+    }
+    if (std::abs(anchor.z + uz * diameter) > edge)
+    {
+        uz = -uz;
+    }
+    mover.x = anchor.x + ux * diameter;
+    mover.z = anchor.z + uz * diameter;
 }
 
 inline void impulse(Frame &frame, double nx, double nz, double mass)
@@ -194,7 +227,7 @@ inline void contact(Frame &frame)
         return;
     }
     const double distance = std::sqrt(square);
-    const double nx = distance > 0.0 ? dx / distance : 1.0;
+    const double nx = distance > 0.0 ? dx / distance : zeroOverlapNormalX(a, b, diameter);
     const double nz = distance > 0.0 ? dz / distance : 0.0;
     const double mass = a.held() || b.held() ? 1.0 : 0.5;
     const double push = (diameter - distance) * mass;
@@ -212,14 +245,49 @@ inline void contact(Frame &frame)
     impulse(frame, nx, nz, mass);
 }
 
+inline void resolveResidual(Frame &frame, bool clampedA, bool clampedB)
+{
+    auto &a = frame.left;
+    auto &b = frame.right;
+    if ((!clampedA && !clampedB) || (a.held() && b.held()) || std::abs(a.y - b.y) > 1.0)
+    {
+        return;
+    }
+    const double dx = b.x - a.x;
+    const double dz = b.z - a.z;
+    const double square = dx * dx + dz * dz;
+    constexpr double diameter = .76;
+    if (square >= diameter * diameter)
+    {
+        return;
+    }
+    const double distance = std::sqrt(square);
+    const double nx = distance > 0.0 ? dx / distance : zeroOverlapNormalX(a, b, diameter);
+    const double nz = distance > 0.0 ? dz / distance : 0.0;
+    if (a.held() || (clampedA && !clampedB && !b.held()))
+    {
+        placeSeparated(b, a, nx, nz, diameter);
+    }
+    else
+    {
+        placeSeparated(a, b, -nx, -nz, diameter);
+    }
+}
+
 inline void move(Frame &frame, unsigned mode)
 {
     integrate(frame.left, frame.right, mode);
     bound(frame.left, frame.counts);
     bound(frame.right, frame.counts);
     contact(frame);
-    bound(frame.left, frame.counts);
-    bound(frame.right, frame.counts);
+    const bool clampedA = bound(frame.left, frame.counts);
+    const bool clampedB = bound(frame.right, frame.counts);
+    if (clampedA || clampedB)
+    {
+        resolveResidual(frame, clampedA, clampedB);
+        bound(frame.left, frame.counts);
+        bound(frame.right, frame.counts);
+    }
 }
 
 // 精确求相对水平线段最近点；先裁掉竖直区间分离的时段，避免二维投影误判。
