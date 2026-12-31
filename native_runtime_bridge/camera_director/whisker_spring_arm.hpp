@@ -24,17 +24,27 @@ struct Arm
     Arm integrate(double target, double seconds) const
     {
         const double error = length - target;
-        const bool inward = error > 0 || (error == 0 && velocity > 0);
-        const double omega = inward ? 42. : 5.5;
+        const bool fast = error > 0 || velocity < 0 || (error == 0 && velocity > 0);
+        const double omega = fast ? 42. : 5.5;
         const double slope = velocity + omega * error;
-        // 本帧如跨越目标，精确在零误差时分段；重用交点速度而非重置为零。
-        if (slope * error < 0)
+        if (fast && velocity < 0 && slope < 0)
         {
+            // 向内动量越过目标后仍以 42 rad/s 制动，在精确零速时刻切换至 5.5 rad/s 慢放。
+            const double stop = velocity / (omega * slope);
+            if (stop > 0 && stop < seconds)
+            {
+                const Arm halted{target + (slope / omega) * std::exp(-omega * stop), 0.};
+                return halted.advance(target, seconds - stop, 5.5);
+            }
+        }
+        else if (!fast && slope > 0 && error < 0)
+        {
+            // 向外慢放如跨越目标，精确在零误差时交由 42 rad/s 抑制过冲；重用交点速度。
             const double split = -error / slope;
-            if (split < seconds)
+            if (split > 0 && split < seconds)
             {
                 const Arm crossing{target, slope * std::exp(-omega * split)};
-                return crossing.advance(target, seconds - split, inward ? 5.5 : 42.);
+                return crossing.advance(target, seconds - split, 42.);
             }
         }
         return advance(target, seconds, omega);
