@@ -15,11 +15,31 @@ $(OUT)/p18_fiber_arena_x64.dll: $(SRC) $(HEAD)
 	"$(MINGW_BIN)/x86_64-w64-mingw32-g++-posix" $(FLAGS) -static -shared -Wl,--no-insert-timestamp $(SRC) -lpsapi -o "$@"
 
 WRAP = -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=aligned_alloc,--wrap=posix_memalign
-.PHONY: measure
+.PHONY: measure stress
 measure: $(OUT)/job-witness $(OUT)/job-tsan $(OUT)/address32-linux
+stress: $(OUT)/l169-stress $(OUT)/l169-stress-tsan $(OUT)/l169-stress-asan
 $(OUT)/job-witness: $(SRC) $(HEAD) witness.cpp malloc_witness.cpp
+	mkdir -p "$(@D)"
 	$(CXX) $(FLAGS) -Wno-mismatched-new-delete $(SRC) witness.cpp malloc_witness.cpp $(WRAP) -o "$@"
 $(OUT)/job-tsan: $(SRC) $(HEAD) witness.cpp
-	$(CXX) $(FLAGS) -Wno-error=tsan -DP18_NO_METER -O1 -g -fsanitize=thread -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
+	mkdir -p "$(@D)"
+	$(CXX) $(FLAGS) -DP18_NO_METER -O1 -g -fsanitize=thread -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
+$(OUT)/l169-stress: deque.hpp lanes.hpp l169_stress_test.cpp
+	mkdir -p "$(@D)"
+	$(CXX) $(FLAGS) l169_stress_test.cpp -o "$@"
+$(OUT)/l169-stress-tsan: deque.hpp lanes.hpp l169_stress_test.cpp
+	mkdir -p "$(@D)"
+	$(CXX) $(FLAGS) -O1 -g -fsanitize=thread -fno-omit-frame-pointer l169_stress_test.cpp -o "$@"
+$(OUT)/l169-stress-asan: deque.hpp lanes.hpp l169_stress_test.cpp
+	mkdir -p "$(@D)"
+	$(CXX) $(FLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer l169_stress_test.cpp -o "$@"
 $(OUT)/address32-linux: address32_linux.c build32_probe.sh
 	OUT="$(OUT)" ./build32_probe.sh
+ifneq ($(OUT),.)
+.PHONY: job-witness job-tsan l169-stress l169-stress-tsan l169-stress-asan
+job-witness: $(OUT)/job-witness
+job-tsan: $(OUT)/job-tsan
+l169-stress: $(OUT)/l169-stress
+l169-stress-tsan: $(OUT)/l169-stress-tsan
+l169-stress-asan: $(OUT)/l169-stress-asan
+endif
