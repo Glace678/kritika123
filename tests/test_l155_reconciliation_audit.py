@@ -25,6 +25,33 @@ def _pair_single(key, value):
     return pair(key, {digest: value})
 
 
+class CatalogPreflightParityTests(unittest.TestCase):
+    def test_three_published_entry_points_classify_the_same_edit(self):
+        from kritika_client_toolkit.localization_polisher import catalog
+        from kritika_client_toolkit.localization_polisher.l155_encoding_audit_pr65 import audit_catalog_edit
+
+        good = Edit("a" * 64, 0, 3, "剩余 %count% 个", "translation")
+        dirty = {
+            "BoolStart": good._replace(start=False),
+            "BoolStop": good._replace(stop=True),
+            "OpenPercent": good._replace(replacement="剩余 %count 个"),
+            "OpenBrace": good._replace(replacement="{current"),
+            "WrongKind": good._replace(kind="bulletin"),
+            "MissingValue": None,
+            5: good,
+        }
+        report = audit_static_words_corpus(modules=[], edits={"Clean": good, **dirty})
+        self.assertEqual({row["key"] for row in report["catalog_issues"]}, set(dirty))
+        for key, edit in dirty.items():
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    catalog.validate_edits({key: edit})
+                self.assertEqual(audit_catalog_edit(key, edit)["status"], "CRITICAL")
+        accepted = {"Clean": good}
+        self.assertIs(catalog.validate_edits(accepted), accepted)
+        self.assertEqual(audit_catalog_edit("Clean", good)["status"], "OK")
+
+
 class DirectBlankGuardTests(unittest.TestCase):
     def test_six_blank_and_placeholder_cases_are_blocked(self):
         cases = [

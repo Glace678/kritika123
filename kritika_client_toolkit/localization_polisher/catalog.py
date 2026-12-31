@@ -8,7 +8,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from .l155_encoding_audit_pr65 import audit_catalog_edit
+from .l155_encoding_audit_pr65 import audit_catalog_edit, extract_placeholder_signature
 from .l155_encoding_audit_pr62 import check_text_cleanliness
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 VALID_KINDS = frozenset({"translation", "escape", "bullet"})
@@ -140,6 +140,39 @@ def _validate_placeholders(text):
         raise ValueError("Unbalanced brace placeholder")
 
 
+def _field_issues(key, edit):
+    if not isinstance(key, str) or not key.strip():
+        yield "blank_key", "Invalid edit key"
+    if not isinstance(edit, Edit):
+        yield "invalid_edit_type", f"Invalid Edit entry for {key}"
+        return
+    if not is_sha256_hex(edit.line_sha256):
+        yield "invalid_line_sha256", f"Invalid line_sha256 for {key}"
+    if type(edit.start) is not int or type(edit.stop) is not int or not 0 <= edit.start < edit.stop:
+        yield "invalid_span", f"Invalid edit slice bounds for {key}"
+    if not isinstance(edit.kind, str) or edit.kind not in VALID_KINDS:
+        yield "invalid_edit_kind", f"Unknown edit kind for {key}: {edit.kind}"
+    if not isinstance(edit.replacement, str):
+        yield "non_string_replacement", "Translation text must be a string"
+
+
+def inspect_edit(key, edit):
+    """Return the same diagnostic codes and placeholder signature to both publishing and reports."""
+    issues = list(_field_issues(key, edit))
+    text = edit.replacement if isinstance(edit, Edit) and isinstance(edit.replacement, str) else ""
+    signature = extract_placeholder_signature(text)
+    try:
+        if isinstance(key, str):
+            check_text_cleanliness(key)
+        check_text_cleanliness(text)
+        validate_clean_text(text, allow_empty=True)
+        _validate_placeholders(text)
+    except ValueError as problem:
+        issues.append(("invalid_edit_text", str(problem)))
+    issues.extend(("invalid_placeholder", issue) for issue in signature.errors)
+    return issues, signature
+
+
 def validate_edits(edits: Mapping[str, Edit] = EDITS, source_sha256=None) -> Mapping[str, Edit]:
     """校验全部词条后返回原键到 Edit 的映射；数量用 len，逐条报告用 audit_catalog_edit。"""
     source_digest = SOURCE_SHA256 if source_sha256 is None else source_sha256
@@ -148,27 +181,7 @@ def validate_edits(edits: Mapping[str, Edit] = EDITS, source_sha256=None) -> Map
     if not isinstance(edits, Mapping):
         raise ValueError("Edits table must be a mapping")
     for key, edit in edits.items():
-        if not isinstance(key, str) or not key.strip():
-            raise ValueError("Invalid edit key")
-        if not isinstance(edit, Edit):
-            raise ValueError(f"Invalid Edit entry for {key}")
-        if not is_sha256_hex(edit.line_sha256):
-            raise ValueError(f"Invalid line_sha256 for {key}")
-        if (
-            isinstance(edit.start, bool)
-            or isinstance(edit.stop, bool)
-            or not isinstance(edit.start, int)
-            or not isinstance(edit.stop, int)
-            or not 0 <= edit.start < edit.stop
-        ):
-            raise ValueError(f"Invalid edit slice bounds for {key}")
-        if edit.kind not in VALID_KINDS:
-            raise ValueError(f"Unknown edit kind for {key}: {edit.kind}")
-        check_text_cleanliness(key)
-        check_text_cleanliness(edit.replacement)
-        validate_clean_text(edit.replacement, allow_empty=True)
-        _validate_placeholders(edit.replacement)
-        report = audit_catalog_edit(key, edit)
-        if report["status"] != "OK":
-            raise ValueError(f"Invalid catalog edit placeholders: {report['key']}: {', '.join(report['issues'])}")
+        issues, _ = inspect_edit(key, edit)
+        if issues:
+            raise ValueError(issues[0][1])
     return edits

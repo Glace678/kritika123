@@ -25,7 +25,6 @@ PLACEHOLDER_TOKEN = re.compile(
     r"|\{[A-Za-z0-9_]+\}"
     r"|<[^>]+>"
 )
-VALID_EDIT_KINDS = frozenset({"translation", "escape", "bullet"})
 EXPECTED_STATIC_WORD_COUNT = 688
 
 STATIC_WORD_MODULES = (
@@ -84,35 +83,20 @@ def _has_untranslated_placeholder(value):
 
 
 def _audit_catalog_edits(edits, source_sha256):
-    source_valid = isinstance(source_sha256, str) and bool(SHA256_HEX.fullmatch(source_sha256))
     issues = []
-    for key in sorted(edits):
-        edit = edits[key]
-        reasons = _validate_single_edit(key, edit)
+    for key, edit in sorted(edits.items(), key=lambda item: (type(item[0]).__name__, str(item[0]))):
+        findings, _ = catalog.inspect_edit(key, edit)
+        reasons = dict.fromkeys(code for code, _ in findings)
+        if isinstance(edit, catalog.Edit) and isinstance(edit.replacement, str):
+            text = edit.replacement
+            if HANGUL.search(text):
+                reasons["hangul_residual"] = None
+            if QUESTION_RUN.search(text):
+                reasons["untranslated_placeholder"] = None
+            reasons.update(dict.fromkeys(find_encoding_violations(text)))
         if reasons:
-            issues.append({"key": key, "reasons": reasons})
-    return source_valid, issues
-
-
-def _validate_single_edit(key, edit):
-    reasons = []
-    if _is_blank(key):
-        reasons.append("blank_key")
-    if not isinstance(edit.line_sha256, str) or not SHA256_HEX.fullmatch(edit.line_sha256):
-        reasons.append("invalid_line_sha256")
-    if not (isinstance(edit.start, int) and isinstance(edit.stop, int) and 0 <= edit.start < edit.stop):
-        reasons.append("invalid_span")
-    if not isinstance(edit.replacement, str):
-        reasons.append("non_string_replacement")
-    else:
-        if HANGUL.search(edit.replacement):
-            reasons.append("hangul_residual")
-        if QUESTION_RUN.search(edit.replacement):
-            reasons.append("untranslated_placeholder")
-        reasons.extend(find_encoding_violations(edit.replacement, forbid_quote=False))
-    if edit.kind not in VALID_EDIT_KINDS:
-        reasons.append("invalid_edit_kind")
-    return reasons
+            issues.append({"key": key, "reasons": list(reasons)})
+    return catalog.is_sha256_hex(source_sha256), issues
 
 
 def _scan_word_module(module_name, words, seen_by_key, findings):

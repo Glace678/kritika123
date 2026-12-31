@@ -24,7 +24,6 @@ PERCENT_FOLLOW_NON_SPEC = re.compile(r"^(?:$|\s|[^A-Za-z0-9_.*+\-#$%])")
 PRECEDING_DIGIT = re.compile(r"[0-9][ \t]*$")
 HANGUL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 MARKUP_AND_ESCAPE_RE = re.compile(r"<[^>]+>|\\[ntr\\\"']|\"")
-SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 PRINTF_TYPE_MAP = {
     "d": "int", "i": "int",
@@ -378,20 +377,10 @@ def audit_fontconfig_line(
 
 
 def audit_catalog_edit(key: str, edit) -> dict:
-    issues: list[str] = []
-    if not SHA256_HEX_RE.match(getattr(edit, "line_sha256", "")):
-        issues.append("Invalid line_sha256 digest")
-    start = getattr(edit, "start", -1)
-    stop = getattr(edit, "stop", -1)
-    if not (isinstance(start, int) and isinstance(stop, int) and 0 <= start < stop):
-        issues.append(f"Invalid edit slice bounds: [{start}, {stop})")
-    replacement = getattr(edit, "replacement", "")
-    if HANGUL_RE.search(replacement):
-        issues.append("Replacement contains residual Hangul characters")
-    if "\r" in replacement or "\n" in replacement:
-        issues.append("Replacement contains raw CR/LF line breaks")
-    sig = extract_placeholder_signature(replacement)
-    issues.extend(sig.errors)
+    from .catalog import inspect_edit
+
+    findings, sig = inspect_edit(key, edit)
+    issues = [description for _, description in findings]
     return {
         "key": key,
         "kind": getattr(edit, "kind", ""),
