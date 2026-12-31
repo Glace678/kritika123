@@ -18,6 +18,8 @@ def parabola_row(row):
     hull = []
     starts = []
     for index, value in enumerate(row):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            raise ValueError("Expected finite distance row")
         if value < 0:
             continue
         begin = 0
@@ -90,7 +92,11 @@ def atlas(masks):
 def phase_sample(frames, degrees):
     if len(frames) < 2 or not np.isfinite(float(degrees)):
         raise ValueError("Invalid directional field")
-    angle = (float(degrees) % 360.0) * len(frames) / 360.0
-    index = int(angle)
-    factor = angle - index
+    wrapped = float(degrees) % 360.0
+    if wrapped >= 360.0:
+        wrapped = 0.0
+    angle = wrapped * len(frames) / 360.0
+    base = int(angle)
+    index = base % len(frames)
+    factor = angle - base
     return (1.0 - factor) * frames[index] + factor * frames[(index + 1) % len(frames)]
