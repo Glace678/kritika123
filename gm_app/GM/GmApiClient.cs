@@ -198,6 +198,7 @@ internal sealed partial class GMApp
         }
         public Json Call(string path, string form)
         {
+            EnsureNotExpired();
             bool isView = IsViewPath(path), canRetry = form == null && !IsEventStream(path);
             int myViewSeq = isView ? Interlocked.Increment(ref viewSequence) : 0;
             bool isProbe = EnterCircuit();
@@ -205,33 +206,25 @@ internal sealed partial class GMApp
             int timeoutMs = ViewTimeoutMs;
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                WriteFormBody(request, form);
-            }
-            try
-            {
-                using (var reply = request.GetResponse())
-                {
-                    LastActivityUtc = CurrentUtc();
-                    using (var responseReader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8))
-                    {
-                        return Decode(responseReader.ReadToEnd());
-                    }
-                }
-            }
-            catch (WebException error)
-            {
-                if (IsUnauthorizedResponse(error))
-                {
-                    HandleUnauthorized();
-                }
-
-                throw;
-
                 try
                 {
                     var result = ExecuteAttempt(path, form, timeoutMs, isView, myViewSeq);
                     FinishCircuit(isProbe, 1);
                     return result;
+                }
+                catch (WebException error)
+                {
+                    if (IsUnauthorizedResponse(error))
+                    {
+                        FinishCircuit(isProbe, 1);
+                        HandleUnauthorized();
+                        throw;
+                    }
+                    if (IsCancelledByCaller(error, isView, myViewSeq)) { FinishCircuit(isProbe, 0); throw; }
+                    if (IsClientHttpError(error)) { FinishCircuit(isProbe, 1); throw; }
+                    if (TryPrepareRetry(error, canRetry, attempt, startMs, out timeoutMs)) continue;
+                    FinishCircuit(isProbe, -1);
+                    throw;
                 }
                 catch (Exception error)
                 {
@@ -258,8 +251,11 @@ internal sealed partial class GMApp
             {
                 WriteFormBody(request, form);
                 using (var reply = request.GetResponse())
-                using (var responseReader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8))
-                    return Decode(responseReader.ReadToEnd());
+                {
+                    LastActivityUtc = CurrentUtc();
+                    using (var responseReader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8))
+                        return Decode(responseReader.ReadToEnd());
+                }
             }
             finally
             {
