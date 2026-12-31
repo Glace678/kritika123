@@ -23,7 +23,25 @@
 #endif
 namespace {
 using U = std::uint64_t;
-#ifndef _WIN32
+#ifdef _WIN32
+uint32_t read_executable_laa(const BYTE* exe) {
+    if (!exe) {
+      return UINT32_MAX;
+    }
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(exe);
+    constexpr LONG kMinPeOffset = static_cast<LONG>(sizeof(IMAGE_DOS_HEADER));
+    constexpr LONG kMaxPeOffset = 0x100000;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < kMinPeOffset ||
+        dos->e_lfanew > kMaxPeOffset) {
+      return UINT32_MAX;
+    }
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(exe + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) {
+      return UINT32_MAX;
+    }
+    return (nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0 ? 1u : 0u;
+}
+#else
 U self_rss() {
     FILE* f = std::fopen("/proc/self/statm", "r");
     if (!f) {
@@ -32,7 +50,16 @@ U self_rss() {
     unsigned long long ignored = 0, pages = 0;
     int n = std::fscanf(f, "%llu %llu", &ignored, &pages);
     std::fclose(f);
-    return n == 2 ? U(pages) * U(sysconf(_SC_PAGESIZE)) : 0;
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (n != 2 || page_size <= 0) {
+      return 0;
+    }
+    const U page_bytes = static_cast<U>(page_size);
+    const U page_count = static_cast<U>(pages);
+    if (page_count > std::numeric_limits<U>::max() / page_bytes) {
+      return 0;
+    }
+    return page_count * page_bytes;
 }
 #endif
 }  // namespace
@@ -47,12 +74,7 @@ extern "C" int p18_jobs_address(P18Address* o) {
     if (GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof(m))) {
       o->working_set = m.WorkingSetSize;
     }
-    auto* exe = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
-    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(exe);
-    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(exe + dos->e_lfanew);
-    if (dos->e_magic == IMAGE_DOS_SIGNATURE && nt->Signature == IMAGE_NT_SIGNATURE) {
-      o->executable_laa = (nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0;
-    }
+    o->executable_laa = read_executable_laa(reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr)));
     SYSTEM_INFO info{};
     GetSystemInfo(&info);
     U at = reinterpret_cast<uintptr_t>(info.lpMinimumApplicationAddress);

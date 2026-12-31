@@ -18,4 +18,12 @@ P18_JOB_API int p18_jobs_address(P18Address* out);
 P18_JOB_API int p18_jobs_topology(P18Topology* out);
 #ifdef __cplusplus
 }
+static_assert(sizeof(P18Address) == 40, "P18Address ABI size mismatch");
+static_assert(offsetof(P18Address, largest_free) == 16 && offsetof(P18Address, largest_free) % 8 == 0,
+              "P18Address::largest_free ABI offset mismatch");
+static_assert(offsetof(P18Address, total_free) == 24 && offsetof(P18Address, total_free) % 8 == 0,
+              "P18Address::total_free ABI offset mismatch");
+static_assert(offsetof(P18Address, working_set) == 32 && offsetof(P18Address, working_set) % 8 == 0,
+              "P18Address::working_set ABI offset mismatch");
+static_assert(sizeof(P18Topology) == 20, "P18Topology ABI size mismatch");
 #endif
