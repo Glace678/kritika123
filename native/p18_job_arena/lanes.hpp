@@ -35,10 +35,17 @@ class Lanes {
             }
             seen = epoch;
             g.unlock();
-            std::uint32_t done = 0, id;
-            while (deque.steal(id)) {
-                fn(ctx, id);
-                ++done;
+            std::uint32_t done = 0, id = 0;
+            for (;;) {
+                const auto status = deque.steal_status(id);
+                if (status == StealStatus::ok) {
+                    fn(ctx, id);
+                    ++done;
+                } else if (status == StealStatus::abort) {
+                    std::this_thread::yield();
+                } else {
+                    break;
+                }
             }
             g.lock();
             stolen = done;
