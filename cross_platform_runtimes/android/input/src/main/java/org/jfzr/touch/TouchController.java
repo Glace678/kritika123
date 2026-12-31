@@ -26,6 +26,7 @@ public final class TouchController {
   private int size;
   private long active;
   private long eventTime = -1;
+  private boolean resyncPending;
   private long inputEpoch;
   private long serial;
   private long outer = -1;
@@ -61,6 +62,7 @@ public final class TouchController {
     Arrays.fill(role, -1);
     active = 0;
     eventTime = -1;
+    resyncPending = false;
     size = 0;
     head = 0;
     routes.cancel();
@@ -73,6 +75,7 @@ public final class TouchController {
     }
     cancel();
     layout = next;
+    resyncPending = true;
   }
 
   public void camera(double heading, double elevation) {
@@ -103,18 +106,25 @@ public final class TouchController {
     if (frame.timeMillis() < eventTime) {
       return false;
     }
-    if (frame.action() == TouchPacket.DOWN) {
+    int action = frame.action();
+    if (action == TouchPacket.DOWN) {
       return count == 1;
     }
     if (active == 0) {
-      return false;
+      return resyncPending && validResyncAction(action, count);
     }
-    if (frame.action() == TouchPacket.POINTER_DOWN) {
+    if (action == TouchPacket.POINTER_DOWN) {
       return (present ^ active) == (1L << frame.id(index)) && (present & active) == active;
     }
-    boolean lift = frame.action() == TouchPacket.UP && count == 1;
-    boolean partial = frame.action() == TouchPacket.POINTER_UP && count > 1;
-    return present == active && (lift || partial || frame.action() == TouchPacket.MOVE);
+    boolean lift = action == TouchPacket.UP && count == 1;
+    boolean partial = action == TouchPacket.POINTER_UP && count > 1;
+    return present == active && (lift || partial || action == TouchPacket.MOVE);
+  }
+
+  private static boolean validResyncAction(int action, int count) {
+    return action == TouchPacket.MOVE
+        || (action == TouchPacket.UP && count == 1)
+        || ((action == TouchPacket.POINTER_DOWN || action == TouchPacket.POINTER_UP) && count > 1);
   }
 
   public boolean dispatch(TouchPacket frame) {
@@ -129,8 +139,14 @@ public final class TouchController {
     }
     int action = frame.action();
     int selected = frame.id(frame.index());
-    if (action == TouchPacket.DOWN && active != 0) {
-      cancel();
+    if (action == TouchPacket.DOWN) {
+      if (active != 0) {
+        cancel();
+      }
+      resyncPending = false;
+    }
+    if (active == 0 && resyncPending) {
+      return resync(frame, action, selected);
     }
     eventTime = frame.timeMillis();
     for (int i = 0; i < frame.count(); ++i) {
@@ -146,6 +162,40 @@ public final class TouchController {
       return up(selected);
     }
     return true;
+  }
+
+  private boolean resync(TouchPacket frame, int action, int selected) {
+    resyncPending = false;
+    eventTime = frame.timeMillis();
+    int index = frame.index();
+    for (int i = 0; i < frame.count(); ++i) {
+      if (action == TouchPacket.POINTER_DOWN && i == index) {
+        continue;
+      }
+      rebind(frame.id(i), frame.x(i), frame.y(i));
+    }
+    if (action == TouchPacket.POINTER_DOWN) {
+      return down(selected, frame.x(index), frame.y(index));
+    }
+    if (action == TouchPacket.UP || action == TouchPacket.POINTER_UP) {
+      return up(selected);
+    }
+    return true;
+  }
+
+  private void rebind(int id, float px, float py) {
+    int hit = layout.hit(px, py);
+    int slot = PASSIVE;
+    if ((hit == STICK || hit == LOOK) && owner[hit] == -1) {
+      slot = hit;
+      owner[slot] = id;
+    }
+    active |= 1L << id;
+    role[id] = slot;
+    startX[id] = px;
+    startY[id] = py;
+    x[id] = px;
+    y[id] = py;
   }
 
   private boolean down(int id, float px, float py) {
