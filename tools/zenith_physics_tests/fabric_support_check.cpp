@@ -4,9 +4,11 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】不要以射线端点代替全段；反向穿越、饱和桶和相切均须保留。
 #include "fabric_solver.hpp"
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <numbers>
 #include <utility>
@@ -17,13 +19,98 @@ namespace
 {
 using namespace zenith::fabric;
 
-void check(bool ok, const char *reason, int seed)
+struct Counterexample
 {
-    if (!ok)
+    double actual = 0.;
+    double limit = 0.;
+    Vector a{};
+    Vector b{};
+    int index = -1;
+    bool hasMetric = false;
+    bool hasVectors = false;
+    bool hasIndex = false;
+
+    static Counterexample metric(double measured, double bound)
     {
-        std::fprintf(stderr, "%s seed=%d\n", reason, seed);
-        std::exit(1);
+        Counterexample info{};
+        info.actual = measured;
+        info.limit = bound;
+        info.hasMetric = true;
+        return info;
     }
+
+    static Counterexample vectors(Vector first, Vector second)
+    {
+        Counterexample info{};
+        info.a = first;
+        info.b = second;
+        info.hasVectors = true;
+        return info;
+    }
+
+    static Counterexample atIndex(int id, double measured = 0., double bound = 0., bool withMetric = false)
+    {
+        Counterexample info{};
+        info.index = id;
+        info.actual = measured;
+        info.limit = bound;
+        info.hasIndex = true;
+        info.hasMetric = withMetric;
+        return info;
+    }
+};
+
+void printJsonNumber(double value)
+{
+    if (std::isfinite(value))
+    {
+        std::fprintf(stderr, "%.17g", value);
+        return;
+    }
+    if (std::isnan(value))
+    {
+        std::fprintf(stderr, std::signbit(value) ? "\"-nan\"" : "\"nan\"");
+        return;
+    }
+    std::fprintf(stderr, std::signbit(value) ? "\"-inf\"" : "\"inf\"");
+}
+
+void printJsonVector(const char *name, Vector v)
+{
+    std::fprintf(stderr, ",\"%s\":[", name);
+    printJsonNumber(v.x);
+    std::fputc(',', stderr);
+    printJsonNumber(v.y);
+    std::fputc(',', stderr);
+    printJsonNumber(v.z);
+    std::fputc(']', stderr);
+}
+
+void check(bool ok, const char *reason, int seed, const char *stage, const Counterexample &info = {})
+{
+    if (ok)
+    {
+        return;
+    }
+    std::fprintf(stderr, "{\"reason\":\"%s\",\"seed\":%d,\"stage\":\"%s\"", reason, seed, stage);
+    if (info.hasIndex)
+    {
+        std::fprintf(stderr, ",\"index\":%d", info.index);
+    }
+    if (info.hasMetric)
+    {
+        std::fprintf(stderr, ",\"actual\":");
+        printJsonNumber(info.actual);
+        std::fprintf(stderr, ",\"limit\":");
+        printJsonNumber(info.limit);
+    }
+    if (info.hasVectors)
+    {
+        printJsonVector("a", info.a);
+        printJsonVector("b", info.b);
+    }
+    std::fprintf(stderr, "}\n");
+    std::exit(1);
 }
 
 struct Random
@@ -46,6 +133,8 @@ struct Random
 
 struct Summary
 {
+    int seeds = 0;
+    int collapses = 0;
     int boxes = 0;
     int retained = 0;
     int direct = 0;
@@ -59,7 +148,7 @@ struct Summary
 
     void print() const
     {
-        std::printf("{\"seeds\":10000,\"collapses\":20000,\"links\":595,");
+        std::printf("{\"seeds\":%d,\"collapses\":%d,\"links\":595,", seeds, collapses);
         std::printf("\"boxes\":%d,\"retained\":%d,\"direct\":%d,", boxes, retained, direct);
         std::printf("\"adjusted\":%d,\"original_overlap\":%d,\"negative\":%d,\"feasible\":%d,",
                     adjusted, original, controls, candidates);
@@ -92,13 +181,14 @@ void bins(Random &rng, int seed, Summary &report)
     }
     Envelope envelope{};
     envelope.build(bounds);
-    const unsigned mask = envelope.candidates(a, b);
-    check(mask == envelope.candidates(b, a), "asymmetric interval", seed);
+    const unsigned mask = envelope.candidates(envelope.endpoint(a), b);
+    check(mask == envelope.candidates(envelope.endpoint(b), a), "asymmetric interval", seed, "bins",
+          Counterexample::vectors(a, b));
     for (int i = 0; i < tubes; ++i)
     {
         const bool direct = !bounds[i].outside(a, b);
         const bool selected = mask & (1U << i);
-        check(!direct || selected, "lost candidate", seed);
+        check(!direct || selected, "lost candidate", seed, "bins", Counterexample::atIndex(i));
         report.direct += direct;
         report.retained += selected;
         ++report.boxes;
@@ -142,16 +232,20 @@ void benchmark(const Directions &grid, Relative before, Relative after, int seed
     }
     support.improve();
     const auto n = support.normal;
-    check(std::abs(n.norm() - 1.) < 1.e-10 && before.minimum(n) > 1., "unsafe witness", seed);
-    check(support.margin >= previous && support.margin == after.minimum(n), "worsened plane", seed);
+    check(std::abs(n.norm() - 1.) < 1.e-10 && before.minimum(n) > 1., "unsafe witness", seed, "benchmark",
+          Counterexample::metric(before.minimum(n), 1.));
+    check(support.margin >= previous && support.margin == after.minimum(n), "worsened plane", seed, "benchmark",
+          Counterexample::metric(support.margin, previous));
     report.better += support.margin > previous + 1.e-9;
     for (auto trial : grid)
     {
         if (std::min(before.a.dot(trial), before.b.dot(trial)) >= Support::safe)
         {
             const double value = std::min(after.a.dot(trial), after.b.dot(trial));
-            report.surplus = std::max(report.surplus, value - support.margin);
-            check(value <= support.margin + 1.e-9, "lost support candidate", seed);
+            const double delta = value - support.margin;
+            report.surplus = std::max(report.surplus, delta);
+            check(value <= support.margin + 1.e-12, "lost support candidate", seed, "benchmark",
+                  Counterexample::metric(delta, 1.e-12));
             ++report.candidates;
         }
     }
@@ -172,7 +266,8 @@ void sweepTrial(Random &rng, const Directions &grid, int seed, Summary &report)
         after = {before.a * -1., before.b * -1.};
     }
     benchmark(grid, before, after, seed, report);
-    check(classify(before, {before.a * -1., before.b * -1.}) == 0, "missed crossing", seed);
+    check(classify(before, {before.a * -1., before.b * -1.}) == 0, "missed crossing", seed, "sweepTrial",
+          Counterexample::vectors(before.a, before.b));
     ++report.controls;
     report.original += classify(before, after) == 0;
     Sweep test{};
@@ -187,10 +282,11 @@ void sweepTrial(Random &rng, const Directions &grid, int seed, Summary &report)
     report.adjusted += test.project({}, result, speed);
     const auto correction = result.scaled(test.inverse);
     const Relative solved{after.a + correction, after.b + correction};
-    check(classify(before, solved) == 1 && std::isfinite(speed.norm()), "unsafe path", seed);
+    check(classify(before, solved) == 1 && std::isfinite(speed.norm()), "unsafe path", seed, "sweepTrial",
+          Counterexample::vectors(solved.a, solved.b));
 }
 
-void collapsingAxis(int seed)
+void collapsingAxis(int seed, Summary &report)
 {
     const double z = 2. + seed / 10000.;
     for (const auto sign : {-1., 1.})
@@ -198,7 +294,11 @@ void collapsingAxis(int seed)
         const double x = 1. + sign * 2.e-7;
         const Relative before{{x, .7, -z}, {x, -.7, -z}};
         const Relative after{{x, -.7, z}, {x, .7, z}};
-        check(classify(before, after) == int(sign > 0), "collapsed capsule boundary", seed);
+        const int actual = classify(before, after);
+        const int expected = int(sign > 0);
+        check(actual == expected, "collapsed capsule boundary", seed, "collapsingAxis",
+              Counterexample::metric(actual, expected));
+        ++report.collapses;
     }
 }
 
@@ -209,7 +309,7 @@ void smallAngle(Random &rng, int seed, Summary &report)
     axis = axis * (sine / axis.norm());
     const auto q = Rotation{(seed % 3 ? 1. : -1.) * std::sqrt(1. - sine * sine), axis}.normalized();
     const auto error = (materialTurn(q) - logTurn(q)).norm();
-    check(error <= 2.e-15, "rotation series", seed);
+    check(error <= 2.e-16, "rotation series", seed, "smallAngle", Counterexample::metric(error, 2.e-16));
     report.angular = std::max(report.angular, error);
 }
 
@@ -242,32 +342,68 @@ void topology()
     }
     Pattern pattern{};
     pattern.connect(rest);
-    check(pattern.count == 595 && expected.size() == 595, "constraint count", 0);
+    check(pattern.count == 595 && expected.size() == 595, "constraint count", 0, "topology",
+          Counterexample::metric(pattern.count, 595.));
     for (int i = 0; i < pattern.count; ++i)
     {
         const auto &e = pattern.edges[i];
         const auto j = expected.find({e.a, e.b});
-        check(j != expected.end(), "missing or duplicate spring", i);
-        check(e.alpha == j->second / (tick * tick), "incorrect compliance", i);
-        check(e.rest == (rest[e.a] - rest[e.b]).norm(), "incorrect rest length", i);
+        check(j != expected.end(), "missing or duplicate spring", i, "topology", Counterexample::atIndex(i));
+        check(e.alpha == j->second / (tick * tick), "incorrect compliance", i, "topology",
+              Counterexample::atIndex(i, e.alpha, j->second / (tick * tick), true));
+        check(e.rest == (rest[e.a] - rest[e.b]).norm(), "incorrect rest length", i, "topology",
+              Counterexample::atIndex(i, e.rest, (rest[e.a] - rest[e.b]).norm(), true));
         expected.erase(j);
     }
-    check(expected.empty(), "unknown spring", 0);
+    check(expected.empty(), "unknown spring", 0, "topology", Counterexample::metric(expected.size(), 0.));
+}
+
+void runSeed(int seed, const Directions &grid, Summary &report)
+{
+    Random rng{static_cast<std::uint32_t>(seed) * 0x9e3779b9U};
+    bins(rng, seed, report);
+    sweepTrial(rng, grid, seed, report);
+    collapsingAxis(seed, report);
+    smallAngle(rng, seed, report);
+    ++report.seeds;
+}
+
+int parseSeed(int argc, char **argv)
+{
+    if (argc == 1)
+    {
+        return 0;
+    }
+    if (argc == 3 && std::strcmp(argv[1], "--seed") == 0)
+    {
+        char *end = nullptr;
+        const long parsed = std::strtol(argv[2], &end, 10);
+        if (end && *end == '\0' && parsed >= 1 && parsed <= 100000000)
+        {
+            return static_cast<int>(parsed);
+        }
+    }
+    check(false, "invalid arguments", 0, "cli");
+    return 0;
 }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    const int singleSeed = parseSeed(argc, argv);
     topology();
     Summary report{};
     const auto grid = directions();
-    for (int seed = 1; seed <= 10000; ++seed)
+    if (singleSeed > 0)
     {
-        Random rng{static_cast<std::uint32_t>(seed) * 0x9e3779b9U};
-        bins(rng, seed, report);
-        sweepTrial(rng, grid, seed, report);
-        collapsingAxis(seed);
-        smallAngle(rng, seed, report);
+        runSeed(singleSeed, grid, report);
+    }
+    else
+    {
+        for (int seed = 1; seed <= 10000; ++seed)
+        {
+            runSeed(seed, grid, report);
+        }
     }
     report.print();
 }
