@@ -2,6 +2,45 @@
 // 【上下游】两个口型编号与过渡比例进入；在 Canvas 上输出唇、齿与舌的教学示意。
 // 【不变量】没有按声音伪造角色表情标签，也不把低置信辅音显示为人工精确对齐。
 // 【修改指南】每行依次是半宽、开口、露齿、露舌，新增角色绑定必须获得对应形态资料。
+export const VISEME_SHAPES = Object.freeze([
+  "REST",
+  "MBP",
+  "FV",
+  "TH",
+  "TDN",
+  "SZ",
+  "SHCH",
+  "A",
+  "E",
+  "I",
+  "O",
+  "U"
+]);
+const VISEME_INDEX_BY_NAME = new Map(
+  VISEME_SHAPES.map((name, index) => [name, index])
+);
+export function resolveVisemeIndex(value) {
+  if (typeof value === "number") {
+    if (Number.isSafeInteger(value) && value >= 0 && value < VISEME_SHAPES.length) {
+      return value === 0 ? 0 : value;
+    }
+    return 0;
+  }
+  if (typeof value === "string") {
+    const index = VISEME_INDEX_BY_NAME.get(value.trim().toUpperCase());
+    return index === undefined ? 0 : index;
+  }
+  return 0;
+}
+export function clampUnitWeight(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  if (value >= 1) {
+    return 1;
+  }
+  return value;
+}
 const poses = [
   [48, 2, 0, 0],
   [50, 1, 0, 0],
@@ -17,14 +56,26 @@ const poses = [
   [23, 23, 0, 0.08]
 ];
 function ellipse(ctx, x, y, w, h, color) {
+  if (w < 0 || h < 0) {
+    return;
+  }
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 export function draw(canvas, a, b, t) {
-  const ctx = canvas.getContext("2d"),
-    v = poses[a].map((p, k) => p + (poses[b][k] - p) * t);
+  if (!canvas || typeof canvas.getContext !== "function") {
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return;
+  }
+  const from = poses[resolveVisemeIndex(a)];
+  const to = poses[resolveVisemeIndex(b)];
+  const weight = clampUnitWeight(t);
+  const v = from.map((p, k) => p + (to[k] - p) * weight);
   ctx.fillStyle = "#263141";
   ctx.fillRect(0, 0, 520, 268);
   ellipse(ctx, 260, 114, 111, 111, "#d4a68f");
