@@ -52,10 +52,11 @@ extern "C" int p18_pulse_push(void* p, P18Pulse x) {
       return 0;
     }
     auto& q = *static_cast<Queue*>(p);
-    if (void* w = q.witness.load(std::memory_order_acquire)) {
+    if (void* witness_ptr = q.witness.load(std::memory_order_acquire)) {
         const uint32_t slot = (x.action <= 2u) ? 0u : 1u;
         const uint8_t is_press = ((x.action & 1u) != 0u) ? 1u : 0u;
-        p18_witness_record_action(w, slot, is_press, x.at_ns);
+        p18_witness_record_action(witness_ptr, slot, is_press, x.at_ns);
+    }
     const uint64_t bit = (x.action <= 2u) ? (uint64_t{1} << 0) : (uint64_t{1} << 1);
     const bool is_up = (x.action == 2u || x.action == 4u);
     if (is_up) {
