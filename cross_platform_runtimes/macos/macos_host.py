@@ -5,10 +5,18 @@
 """
 import argparse
 import json
-import os
 import platform
 import shutil
 from pathlib import Path
+
+
+def _validate_path_text(label: str, raw: str) -> None:
+    if not raw:
+        raise ValueError(f"{label} must not be empty")
+    for ch in raw:
+        code = ord(ch)
+        if code < 0x20 or 0x7F <= code <= 0x9F:
+            raise ValueError(f"{label} contains forbidden control character: U+{code:04X}")
 
 
 def detect_runner(explicit_runner: str = "") -> tuple[str, str]:
@@ -33,6 +41,11 @@ def build_launch_plan(
     prefix: Path,
     runner_override: str = "",
 ) -> dict:
+    _validate_path_text("game_root", str(game_root))
+    _validate_path_text("prefix", str(prefix))
+    if runner_override:
+        _validate_path_text("runner_override", runner_override)
+
     is_arm64 = arch.lower() in ("arm64", "aarch64")
     if macos_major < 10:
         raise ValueError(f"Unsupported macOS major version: {macos_major}")
@@ -72,7 +85,10 @@ def main() -> int:
     parser.add_argument("--macos-major", type=int, default=15)
     parser.add_argument("--runner", default="")
     args = parser.parse_args()
-    plan = build_launch_plan(args.arch, args.macos_major, args.game_root, args.prefix, args.runner)
+    try:
+        plan = build_launch_plan(args.arch, args.macos_major, args.game_root, args.prefix, args.runner)
+    except ValueError as exc:
+        parser.error(str(exc))
     print(json.dumps(plan, ensure_ascii=False, indent=2))
     return 0
 
