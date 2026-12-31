@@ -4,12 +4,16 @@
 // 【修改指南】声学实验必须保留未遮挡参考轨，上传的是自产实验数据而非游戏原音效。
 #pragma once
 #include "l167_rt_guards.hpp"
+#include <algorithm>
+#include <cmath>
 #include "p18_haptics.hpp"
 #include "p18_paths.hpp"
 
 namespace zenith::acoustic18 {
 class RoomBus {
     static constexpr unsigned ring = 8192;
+    static constexpr unsigned ring_mask = ring - 1;
+    static_assert((ring & (ring - 1)) == 0);
     std::array<ThreeBand, 2> bands{};
     std::array<zenith::audio::DcBlocker, 2> dc_block{};
     std::array<std::array<float, ring>, 2> delay{};
@@ -23,7 +27,7 @@ class RoomBus {
             sample = 0.0;
         }
         delay[ch][pos] = static_cast<float>(sample);
-        unsigned p = (pos + ring - whole) % ring, q = (p + ring - 1) % ring;
+        unsigned p = (pos + ring - whole) & ring_mask, q = (p + ring - 1) & ring_mask;
         double reflected = delay[ch][p] * (1 - fraction) + delay[ch][q] * fraction;
         double mixed = bands[ch].run(sample, smoothed) + echoMix * reflected;
         if (!std::isfinite(mixed)) {
@@ -54,25 +58,32 @@ class RoomBus {
         return true;
     }
     void process(float* stereo, unsigned n) noexcept {
-        if (!ready || !result.rays) {
+        if (!ready || !result.rays || !stereo) {
             return;
         }
         constexpr double glide = .001040582;
-        double target = std::clamp((result.echo.meters - result.direct) * 48000. / sound_speed, 1.,
-                                   double(ring - 2));
+        double raw = (result.echo.meters - result.direct) * 48000. / sound_speed;
+        if (!std::isfinite(raw)) {
+            raw = 1.;
+        }
+        double target = std::clamp(raw, 1., double(ring - 2));
         for (unsigned j = 0; j < n; j++) {
             for (unsigned b = 0; b < 3; b++) {
                 smoothed[b] += glide * (result.gain[b] - smoothed[b]);
             }
             echoMix += glide * (result.echo.gain - echoMix);
             echoDelay += glide * (target - echoDelay);
+            if (!std::isfinite(echoDelay)) {
+                echoDelay = 1.0;
+            }
+            echoDelay = std::clamp(echoDelay, 1.0, double(ring - 2));
             unsigned whole = static_cast<unsigned>(echoDelay);
             double fraction = echoDelay - whole;
             for (unsigned ch = 0; ch < 2; ch++) {
                 auto& x = stereo[2 * j + ch];
                 x = process_channel(ch, x, whole, fraction);
             }
-            pos = (pos + 1) % ring;
+            pos = (pos + 1) & ring_mask;
             touch.feed(stereo[2 * j], stereo[2 * j + 1]);
         }
     }
