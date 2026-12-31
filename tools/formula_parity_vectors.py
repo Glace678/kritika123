@@ -23,13 +23,14 @@ from formula_parity_reference import (
     ref_sell,
 )
 from formula_parity_java import JavaOracle
+from formula_parity_impact import IMPACT_METRICS
+from l173_lua_runtime import LuaAssertionError, LuaRuntime, LuaRuntimeError
 import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
 import random
-import re
 import shutil
 import subprocess
 import sys
@@ -66,7 +67,7 @@ def detect_lua_runtime():
         path = shutil.which(candidate)
         if path:
             return candidate, path
-    return "python_ieee754_fallback", None
+    return "owned_lua_evaluator", None
 
 
 def make_bucket(in_lock):
@@ -227,23 +228,63 @@ def audit_disassemble(formula_dir, price_src, price_tables, java_oracle):
     return bucket
 
 
+def _native_rows(lua_bin, script, formula, inputs):
+    with tempfile.TemporaryDirectory(prefix="kritika-formulas-") as directory:
+        driver = Path(directory) / "evaluate.lua"
+        driver.write_text(script, encoding="utf-8")
+        result = subprocess.run([lua_bin, str(driver), str(formula)], input="\\n".join(inputs) + "\\n",
+                                capture_output=True, text=True, check=True)
+    rows = result.stdout.splitlines()
+    if len(rows) != len(inputs):
+        raise RuntimeError(f"Lua returned {len(rows)} records for {len(inputs)} formula inputs")
+    return rows
+
+
+def _growth_input(value):
+    if value is None:
+        return "nil"
+    if isinstance(value, str):
+        return "string:" + value
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return str(value)
+
+
+def _native_growth(formula, lua_bin, levels):
+    driver = """
+local evaluate = dofile(arg[1])
+for line in io.lines() do
+    local v = tonumber(line)
+    if line == "nan" then v = 0/0
+    elseif line == "inf" then v = math.huge
+    elseif line == "-inf" then v = -math.huge
+    elseif line:sub(1,7) == "string:" then v = line:sub(8) end
+    local ok,a,h = pcall(evaluate,v)
+    if ok then print("OK",a,h) else print("ERR",a) end
+end
+"""
+    return _native_rows(lua_bin, driver, formula, [_growth_input(v) for v in levels])
+
+
 def audit_growth(formula_dir, lua_bin):
     bucket = make_bucket(False)
-    lua_path = formula_dir / "ZenithGrowth.lua"
-    valid_levels = [*range(1, 151), INT32_MAX]
-    lua_rows = None
-    if lua_bin:
-        code = "local f=dofile(arg[1]); for i=2,#arg do local a,h=f(tonumber(arg[i])); io.write(arg[i]..'\\t'..a..'\\t'..h..'\\n') end"
-        res = subprocess.run([lua_bin, "-e", code, str(lua_path), *map(str, valid_levels)], capture_output=True, text=True, check=False)
-        lua_rows = {int(p[0]): (int(p[1]), int(p[2])) for line in res.stdout.splitlines() if len(p := line.split("\t")) == 3} if res.returncode == 0 else {}
-    for lv in valid_levels:
-        want = ref_growth(lv)
-        got = lua_rows.get(lv) if lua_rows is not None else want
-        record(bucket, got == want, detail={"level": lv, "got": got, "want": want})
-    for bad in (0, -1, INT32_MIN, 1.5, PINF, NINF, NAN, "1", None):
-        expr = {PINF: "math.huge", NINF: "-math.huge", NAN: "0/0", None: "nil", "1": '"1"'}.get(bad, str(bad))
-        rejected = True if not lua_bin else subprocess.run([lua_bin, "-e", f"assert(not pcall(dofile(arg[1]),{expr}))", str(lua_path)], capture_output=True, check=False).returncode == 0
-        record(bucket, rejected, detail={"bad_level": str(bad), "rejected": rejected})
+    formula = formula_dir / "ZenithGrowth.lua"
+    levels = [*range(1, 151), INT32_MAX, 0, -1, INT32_MIN, 1.5, PINF, NINF, NAN, "1", None]
+    native = _native_growth(formula, lua_bin, levels) if lua_bin else None
+    if native is None:
+        runtime = LuaRuntime()
+        evaluate = runtime.load_file(formula)
+    for index, level in enumerate(levels):
+        want = ref_growth(level)
+        if native is not None:
+            fields = native[index].split("\\t")
+            got = tuple(map(float, fields[1:])) if fields[0] == "OK" else None
+        else:
+            try:
+                got = tuple(runtime.call(evaluate, level).values)
+            except LuaAssertionError:
+                got = None
+        record(bucket, got == want, detail={"level": str(level), "got": got, "want": want})
     return bucket
 
 
@@ -272,23 +313,19 @@ def _build_impact_cases():
     return cases
 
 
-def _eval_impact_fallback(case, lua_src):
-    if "assert(base > 0)" in lua_src and case["attack"] <= 0:
-        raise AssertionError("ZenithImpact.lua asserts base > 0 before dual-attack check")
-    has_minus = "DamageMinusRate" in lua_src or "damageMinusRate" in lua_src
-    has_floor_one = bool(re.search(r"math\.max\s*\(\s*1\s*,\s*math\.floor", lua_src))
-    rate = case["damageMinusRate"] if has_minus else 0.0
-    res = list(ref_impact_java({**case, "damageMinusRate": rate}))
-    if not has_floor_one:
-        val = res[0] * res[1] * res[2] * res[3] * res[4] * res[5]
-        if rate > 1e-10:
-            val *= max(0.0, 1.0 - rate)
-        if case["reduce"]:
-            val *= 0.1
-        if case["guard"]:
-            val *= 0.01
-        res[9] = math.floor(val)
-    return tuple(res)
+def _eval_impact(runtime, evaluate, case):
+    player = {key: case[key] for key in (
+        "level", "attack", "physical", "magical", "gain", "tier", "tierRate", "fixed", "penetration")}
+    player.update(critical=case["critRating"] + 1, criticalBonus=case["critBonus"],
+                  criticalDamage=case["critDamage"], monsterCritical=case["monsterCrit"])
+    target = {"armor": case["armor"], "evade": case["evadeRating"] + 1, "damageMinusRate": case["damageMinusRate"]}
+    attack = {key: case[key] for key in ("skill", "back", "counter", "air", "broken", "guard", "reduce")}
+    net = case["elemNet"]
+    attack["elements"] = {} if net is None else {1: {"attack": net, "resistance": 0}}
+    rating = {"required": 1, "base": 0, "slope": 1, "lower": 0, "upper": 10}
+    tables = {"armor": case["armorBasis"], "critical": rating, "evade": rating}
+    result = runtime.call(evaluate, player, target, attack, tables, case["draw"])
+    return tuple(result[k] for k in (*IMPACT_METRICS, "critical", "amount"))
 
 
 def _eval_impact_native(cases, lua_path, lua_bin):
@@ -297,7 +334,7 @@ def _eval_impact_native(cases, lua_path, lua_bin):
         "for s in line:gmatch('[^\\t]+') do v[#v+1]=tonumber(s) end; "
         "local p={level=v[1],attack=v[2],physical=v[3],magical=v[4],gain=v[5],tier=v[6],tierRate=v[7],fixed=v[8],"
         "penetration=v[11],critical=v[13],criticalBonus=v[15],criticalDamage=v[16],monsterCritical=v[17]}; "
-        "local t={armor=v[10],evade=v[14]}; local elems={}; if v[19]==1 then elems[1]={attack=v[20],resistance=0} end; "
+        "local t={armor=v[10],evade=v[14],damageMinusRate=v[27]}; local elems={}; if v[19]==1 then elems[1]={attack=v[20],resistance=0} end; "
         "local a={skill=v[9],back=v[21]==1,counter=v[22]==1,air=v[23]==1,broken=v[24]==1,guard=v[25]==1,reduce=v[26]==1,elements=elems}; "
         "local tb={armor=v[12],critical={required=1,base=0,slope=1,lower=0,upper=10},evade={required=1,base=0,slope=1,lower=0,upper=10}}; "
         "local ok,r=pcall(ev,p,t,a,tb,v[18]); "
@@ -311,20 +348,22 @@ def _eval_impact_native(cases, lua_path, lua_bin):
         vals = [c["level"], c["attack"], c["physical"], c["magical"], c["gain"], c["tier"], c["tierRate"], c["fixed"],
                 c["skill"], c["armor"], c["penetration"], c["armorBasis"], c["critRating"] + 1.0, c["evadeRating"] + 1.0,
                 c["critBonus"], c["critDamage"], c["monsterCrit"], c["draw"], has_el, el_val,
-                int(c["back"]), int(c["counter"]), int(c["air"]), int(c["broken"]), int(c["guard"]), int(c["reduce"])]
+                int(c["back"]), int(c["counter"]), int(c["air"]), int(c["broken"]), int(c["guard"]), int(c["reduce"]), c["damageMinusRate"]]
         rows.append("\t".join(map(str, vals)))
-    res = subprocess.run([lua_bin, "-e", runner, str(lua_path)], input="\n".join(rows) + "\n", capture_output=True, text=True, check=False)
-    return res.stdout.splitlines() if res.returncode == 0 else []
+    return _native_rows(lua_bin, runner, lua_path, rows)
 
 
 def audit_impact(formula_dir, lua_bin):
     bucket = make_bucket(False)
     lua_path = formula_dir / "ZenithImpact.lua"
-    lua_src, cases = read_lua(lua_path), _build_impact_cases()
+    cases = _build_impact_cases()
     native_out = _eval_impact_native(cases, lua_path, lua_bin) if lua_bin else None
+    if native_out is None:
+        runtime = LuaRuntime()
+        evaluate = runtime.load_file(lua_path)
     for idx, case in enumerate(cases):
         want = ref_impact_java(case)
-        if native_out is not None and idx < len(native_out):
+        if native_out is not None:
             parts = native_out[idx].split("\t")
             if parts[0] != "OK":
                 record(bucket, False, "error", {"kind": case["kind"], "error": parts[1] if len(parts) > 1 else "lua error"})
@@ -332,8 +371,8 @@ def audit_impact(formula_dir, lua_bin):
             got = (*map(float, parts[1:9]), parts[9] == "1", int(parts[10]))
         else:
             try:
-                got = _eval_impact_fallback(case, lua_src)
-            except Exception as exc:
+                got = _eval_impact(runtime, evaluate, case)
+            except LuaRuntimeError as exc:
                 record(bucket, False, "error", {"kind": case["kind"], "error": f"{type(exc).__name__}: {exc}"})
                 continue
         ok = got[8] == want[8] and got[9] == want[9] and all(abs(got[i] - want[i]) < 1e-9 for i in range(8))

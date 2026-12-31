@@ -16,7 +16,8 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import l173_formula_parity_harness_pr115 as harness
+import formula_parity_five as harness
+import formula_parity_vectors as vectors
 
 
 def _apply_frozen_zenith_impact_fix(path):
@@ -103,6 +104,26 @@ class TestL173FormulaParityHarness(unittest.TestCase):
             self.assertFalse(report["passed"])
             by_file = {item["file"]: item for item in report["formulas"]}
             self.assertGreater(by_file["GetPrice.lua"]["drift"], 0)
+
+
+    def test_offline_vectors_execute_changed_formula_bodies(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            growth = root / "ZenithGrowth.lua"
+            # This still returns numbers for every input, including levels the contract rejects.
+            growth.write_text("local function baseline(level) return 17, 42 end\nreturn baseline\n",
+                              encoding="utf-8")
+            checked = vectors.audit_growth(root, None)
+            self.assertEqual((checked["vectors"], checked["mismatches"]), (160, 160))
+
+            impact = root / "ZenithImpact.lua"
+            original = (harness.DEFAULT_FORMULA_DIR / impact.name).read_text(encoding="utf-8")
+            self.assertEqual(original.count("value + 0.14"), 1)
+            impact.write_text(original.replace("value + 0.14", "value + 0.13"), encoding="utf-8")
+            checked = vectors.audit_impact(root, None)
+            self.assertEqual(checked["vectors"], 466)
+            self.assertGreater(checked["mismatches"], 100)
+            self.assertEqual(checked["errors"], 10)
 
 
 if __name__ == "__main__":
