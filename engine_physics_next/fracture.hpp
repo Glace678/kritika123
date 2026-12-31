@@ -38,6 +38,10 @@ struct Face
 
     void orient(Site normal)
     {
+        if (size < 3 || size > 32)
+        {
+            throw "invalid face size";
+        }
         Site center{};
         for (int i = 0; i < size; ++i)
         {
@@ -88,12 +92,20 @@ struct Poly
 
     void cut(Site normal, double dist, int peer)
     {
+        if (n < 0 || n > 28)
+        {
+            throw "invalid poly face count";
+        }
         Face rim{};
         rim.peer = peer;
         int out = 0;
         for (int i = 0; i < n; ++i)
         {
             const Face &poly = faces[i];
+            if (poly.size < 3 || poly.size > 32)
+            {
+                throw "invalid face size";
+            }
             Face result{};
             result.peer = poly.peer;
             Site a = poly.p[poly.size - 1];
@@ -130,11 +142,19 @@ struct Poly
 
     Site centroid(Site origin) const
     {
+        if (n < 0 || n > 28)
+        {
+            throw "invalid poly face count";
+        }
         double volume = 0;
         Site moment{};
         for (int i = 0; i < n; ++i)
         {
             const Face &face = faces[i];
+            if (face.size < 3 || face.size > 32)
+            {
+                throw "invalid face size";
+            }
             const Site a = face.p[0];
             for (int j = 1; j + 1 < face.size; ++j)
             {
@@ -200,14 +220,26 @@ struct Shard
 
     void compile(const Poly &poly, Site center)
     {
+        if (poly.n < 0 || poly.n > 28)
+        {
+            throw "invalid poly face count";
+        }
         std::array<Site, 64> unique;
         rest = {float(center.x), float(center.y), float(center.z)};
         for (int i = 0; i < poly.n; ++i)
         {
             const Face &f = poly.faces[i];
+            if (f.size < 3 || f.size > 32)
+            {
+                throw "invalid face size";
+            }
+            if (f.peer >= F)
+            {
+                throw "invalid peer index";
+            }
             if (f.peer >= 0)
             {
-                neighbors |= 1u << f.peer;
+                neighbors |= std::uint32_t{1} << f.peer;
             }
             for (int j = 1; j + 1 < f.size; ++j)
             {
@@ -256,6 +288,15 @@ struct Fracture
 
     static void build(Poly &cell, const Site *seeds, int owner, Site half)
     {
+        if (!seeds || owner < 0 || owner >= F)
+        {
+            throw "invalid fracture seed";
+        }
+        if (!(std::isfinite(half.x) && half.x > 0 && std::isfinite(half.y) && half.y > 0 &&
+              std::isfinite(half.z) && half.z > 0))
+        {
+            throw "invalid fracture bounds";
+        }
         cell.init(half);
         const auto a = seeds[owner];
         for (int j = 0; j < F; ++j)
