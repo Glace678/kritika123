@@ -6,6 +6,9 @@ package org.jfzr.p18.practice;
 
 import android.content.res.AssetManager;
 import android.net.Uri;
+import android.os.Build;
+import android.util.Log;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -20,10 +23,12 @@ final class PracticeAssets extends WebViewClient {
   static final String ENTRY = ORIGIN + "/index.html";
   private final AssetManager assets;
   private final PracticeHaptics haptics;
+  private final PracticeActivity host;
 
-  PracticeAssets(AssetManager assets, PracticeHaptics haptics) {
+  PracticeAssets(AssetManager assets, PracticeHaptics haptics, PracticeActivity host) {
     this.assets = assets;
     this.haptics = haptics;
+    this.host = host;
   }
 
   private static String type(String path) {
@@ -85,9 +90,27 @@ final class PracticeAssets extends WebViewClient {
 
   @Override
   public void onPageFinished(WebView view, String url) {
-    if (ENTRY.equals(url) && ENTRY.equals(view.getUrl())) {
+    if (host.isResumed() && ENTRY.equals(url) && ENTRY.equals(view.getUrl())) {
       haptics.connect(view);
       PracticeFacts.deliver(view);
+    }
+  }
+
+  @Override
+  public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+    boolean crashed = Build.VERSION.SDK_INT >= 26 && Api26.didCrash(detail);
+    if (crashed) {
+      Log.w("P18Practice", "WebView render process crashed; recovering host view");
+    } else {
+      Log.w("P18Practice", "WebView render process reclaimed by system; recovering host view");
+    }
+    host.handleRenderProcessGone(view);
+    return true;
+  }
+
+  private static final class Api26 {
+    static boolean didCrash(RenderProcessGoneDetail detail) {
+      return detail != null && detail.didCrash();
     }
   }
 }
