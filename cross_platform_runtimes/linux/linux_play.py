@@ -14,6 +14,7 @@ import stat
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from linux_host import detect, local_socket, tool
@@ -21,8 +22,33 @@ from linux_host import detect, local_socket, tool
 FILES = {
     "systemconfig.xml": "ce4b1d55d0af756ed2900ae3b52c33bed04751ab90cc676ef501c6f50da361b8",
     "WorldList.xml": "f3b1e497dad3b320fa3e8cf9ac141c05b20bb935795be443b12018d05df18fd3",
-    "PatchConfig.ini": "4000ac49ee52a1fb64370d51323ceef65d9f0e93ecf8e9a531ce78fbadd927c5",
+    "PatchConfig.ini": "7875f603b6dd692c4b73981c81c065e33b89d76ddfe967c04f9705e79b352bb8",
 }
+
+VOLUME_SPELLING_CHOICES = ("upper", "alternating", "backslash")
+
+PREFLIGHT_REMEDIATION = (
+    ("local display not confirmed", (
+        'run inside an active X11 or Wayland desktop session and verify: echo "$DISPLAY" "$WAYLAND_DISPLAY"',
+        'loginctl show-session "$XDG_SESSION_ID" -p Type',
+    )),
+    ("no local PulseAudio or PipeWire-Pulse evidence", (
+        "systemctl --user start pipewire-pulse.socket",
+        "pactl info",
+    )),
+    ("Wine not found in standard system directories", (
+        "sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install wine wine32 wine64",
+        "sudo pacman -S wine",
+    )),
+    ("requested DXVK prerequisites not observed", (
+        "sudo apt install vulkan-tools mesa-vulkan-drivers mesa-vulkan-drivers:i386 libvulkan1:i386",
+        "vulkaninfo --summary",
+    )),
+    ("neither a supported DXVK plan nor hardware OpenGL 3.3 was observed", (
+        "sudo apt install mesa-utils libgl1-mesa-dri libgl1-mesa-dri:i386 libgl1:i386",
+        "glxinfo -B && vulkaninfo --summary",
+    )),
+)
 
 
 def require(condition, reason):
@@ -160,6 +186,37 @@ class Plan:
     description: dict
 
 
+def remediation_commands(reason):
+    text = str(reason)
+    for pattern, commands in PREFLIGHT_REMEDIATION:
+        if pattern in text:
+            return list(commands)
+    return []
+
+
+def verify_volume_if_requested(args):
+    fields = (
+        getattr(args, "volume_inventory", None),
+        getattr(args, "volume_inventory_sha256", None),
+        getattr(args, "volume_index", None),
+        getattr(args, "volume_index_sha256", None),
+        getattr(args, "volume_spelling", None),
+    )
+    if not any(item is not None for item in fields):
+        return None
+    require(all(item is not None for item in fields),
+            "all --volume-* arguments must be supplied together")
+    import verify_volume
+    volume_args = SimpleNamespace(
+        inventory=fields[0],
+        inventory_sha256=fields[1],
+        index=fields[2],
+        index_sha256=fields[3],
+        spelling=fields[4],
+    )
+    return verify_volume.run(volume_args)
+
+
 def plan(args, host):
     require(os.geteuid() != 0, "non-root sessions only")
     require(sys.platform.startswith("linux") and host.display != "none", "local display not confirmed")
@@ -169,6 +226,7 @@ def plan(args, host):
     exe, config = verify_copy(args.isolated_copy, args.game_sha256, args.dxvk_sha256)
     new_state(args.new_state, exe.parent)
     renderer = rendering(kind, args, host)
+    volume_report = verify_volume_if_requested(args)
     argv = [str(loader)]
     if kind == "proton":
         argv.append("run")
@@ -177,10 +235,12 @@ def plan(args, host):
     info = host.report()
     info.update(engine=kind, requested_renderer=renderer, requested_rate_hz=48000,
                 rate_observed=host.pulse_hz == 48000, sync="runtime default", bridge_tested=False)
+    if volume_report is not None:
+        info["volume_check"] = volume_report
     return Plan(kind, renderer, tuple(argv), values, info)
 
 
-def arguments():
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description="Local compatibility plan; no installation or account access.")
     tasks = parser.add_subparsers(dest="action", required=True)
     tasks.add_parser("doctor", help="probe only; never load the game")
@@ -193,14 +253,25 @@ def arguments():
         item.add_argument("--steam", type=Path)
         item.add_argument("--dxvk-sha256")
         item.add_argument("--renderer", choices=("auto", "wined3d", "dxvk"), default="auto")
-    opts = parser.parse_args()
+        item.add_argument("--volume-inventory", type=Path)
+        item.add_argument("--volume-inventory-sha256")
+        item.add_argument("--volume-index", type=Path)
+        item.add_argument("--volume-index-sha256")
+        item.add_argument("--volume-spelling", choices=VOLUME_SPELLING_CHOICES)
+    opts = parser.parse_args(argv)
     if opts.action != "doctor" and (opts.proton is None) != (opts.steam is None):
         parser.error("--proton and --steam must be selected together")
+    if opts.action != "doctor":
+        vol = (opts.volume_inventory, opts.volume_inventory_sha256, opts.volume_index,
+               opts.volume_index_sha256, opts.volume_spelling)
+        if any(v is not None for v in vol) and not all(v is not None for v in vol):
+            parser.error("--volume-inventory, --volume-inventory-sha256, --volume-index, "
+                         "--volume-index-sha256, and --volume-spelling must be supplied together")
     return opts
 
 
-def main():
-    args = arguments()
+def main(argv=None):
+    args = arguments(argv)
     host = detect()
     if args.action == "doctor":
         print(json.dumps(host.report(), sort_keys=True))
@@ -214,8 +285,10 @@ def main():
         result = subprocess.run(selected.command, env=selected.environment, cwd=args.isolated_copy,
                                 stdin=subprocess.DEVNULL, check=False)
         return result.returncode
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, KeyError, OSError, RuntimeError) as exc:
         print("linux:", exc, file=sys.stderr)
+        for command in remediation_commands(exc):
+            print("remediation:", command, file=sys.stderr)
         return 2
 
 
