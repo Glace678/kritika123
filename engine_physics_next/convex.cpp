@@ -6,18 +6,72 @@
 #include "math3.hpp"
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <limits>
 
 namespace
 {
+float maxAbs(V v) { return std::max(std::abs(v.x), std::max(std::abs(v.y), std::abs(v.z))); }
+bool safe_unit(V v, V &out)
+{
+    const float peak = finite(v) ? maxAbs(v) : 0.f;
+    if (!(peak > 0.f) || !std::isfinite(peak))
+    {
+        return false;
+    }
+    int exp = 0;
+    std::frexp(peak, &exp);
+    const V scaled{std::ldexp(v.x, -exp), std::ldexp(v.y, -exp), std::ldexp(v.z, -exp)};
+    const float len2 = mag2(scaled);
+    if (!std::isfinite(len2) || !(len2 > 0.f))
+    {
+        return false;
+    }
+    const V normalized = scaled * (1.f / std::sqrt(len2));
+    const float unitLen2 = mag2(normalized);
+    if (!finite(normalized) || unitLen2 < 0.99f || unitLen2 > 1.01f)
+    {
+        return false;
+    }
+    out = normalized;
+    return true;
+}
+bool validOutput(V n, float depth)
+{
+    const float n2 = mag2(n);
+    return finite(n) && n2 >= 0.99f && n2 <= 1.01f && std::isfinite(depth) && depth >= 0.f;
+}
+struct Bounds { V lo, hi; };
 struct Hull
 {
     const float *v;
     int count;
+    V origin{0.f, 0.f, 0.f};
+    int scaleExp = 0;
+    bool normalized = false;
+    V rawPoint(int i) const { return {v[3 * i], v[3 * i + 1], v[3 * i + 2]}; }
     V point(int i) const
     {
-        return {v[3 * i], v[3 * i + 1], v[3 * i + 2]};
+        const V p = rawPoint(i);
+        if (!normalized)
+        {
+            return p;
+        }
+        const V s = p - origin;
+        return {std::ldexp(s.x, -scaleExp), std::ldexp(s.y, -scaleExp), std::ldexp(s.z, -scaleExp)};
+    }
+    Bounds bounds() const
+    {
+        V lo = rawPoint(0);
+        V hi = lo;
+        for (int i = 1; i < count; ++i)
+        {
+            const V p = rawPoint(i);
+            lo = low(lo, p);
+            hi = high(hi, p);
+        }
+        return {lo, hi};
     }
     V extreme(V d) const
     {
@@ -44,7 +98,7 @@ struct Hull
 
         for (int i = 0; i < count; ++i)
         {
-            if (!finite(point(i)))
+            if (!finite(rawPoint(i)))
             {
                 return false;
             }
@@ -53,6 +107,12 @@ struct Hull
         return true;
     }
 };
+bool boxesDisjoint(const Bounds &a, const Bounds &b)
+{
+    return a.hi.x < b.lo.x || b.hi.x < a.lo.x ||
+           a.hi.y < b.lo.y || b.hi.y < a.lo.y ||
+           a.hi.z < b.lo.z || b.hi.z < a.lo.z;
+}
 struct Minkowski
 {
     Hull a, b;
@@ -210,18 +270,27 @@ int epa(const Minkowski &support, const Simplex &simplex, float *out)
     {
         v.push_back(p);
     }
+    V baseNormal{};
+    if (!safe_unit(cross(v[1] - v[0], v[2] - v[0]), baseNormal) ||
+        std::abs(dot(v[3] - v[0], baseNormal)) <= 1e-6f)
+    {
+        return -2;
+    }
 
     Scratch<Face, 256> faces;
     auto add = [&](int a, int b, int c) {
-        V n = cross(v[b] - v[a], v[c] - v[a]);
-        if (mag2(n) < 1e-18f)
+        const V raw = cross(v[b] - v[a], v[c] - v[a]);
+        V n{};
+        if (maxAbs(raw) < 1e-9f || !safe_unit(raw, n))
         {
             return;
         }
-
-        n = unit(n);
         float h = dot(n, v[a]);
-        if (h < 0)
+        if (!std::isfinite(h))
+        {
+            return;
+        }
+        if (h < 0.f)
         {
             n = -n;
             h = -h;
@@ -241,6 +310,10 @@ int epa(const Minkowski &support, const Simplex &simplex, float *out)
         V p = support(f.n);
         if (dot(f.n, p) - f.distance < 1e-5f)
         {
+            if (!validOutput(f.n, f.distance))
+            {
+                return -2;
+            }
             out[0] = f.n.x;
             out[1] = f.n.y;
             out[2] = f.n.z;
@@ -281,6 +354,57 @@ int epa(const Minkowski &support, const Simplex &simplex, float *out)
     }
     return -2;
 }
+int configureNormalization(Minkowski &support)
+{
+    const Bounds aBounds = support.a.bounds();
+    const Bounds bBounds = support.b.bounds();
+    const V lo = low(aBounds.lo, bBounds.lo);
+    const V hi = high(aBounds.hi, bBounds.hi);
+    const V origin{lo.x * 0.5f + hi.x * 0.5f, lo.y * 0.5f + hi.y * 0.5f, lo.z * 0.5f + hi.z * 0.5f};
+    const V halfSpan{hi.x * 0.5f - lo.x * 0.5f, hi.y * 0.5f - lo.y * 0.5f, hi.z * 0.5f - lo.z * 0.5f};
+    const float halfExtent = maxAbs(halfSpan);
+    if (halfExtent >= 5e-3f && halfExtent <= 5e1f && maxAbs(origin) <= 1e2f)
+    {
+        return 1;
+    }
+    if (boxesDisjoint(aBounds, bBounds))
+    {
+        return 0;
+    }
+    if (!(halfExtent > 0.f) || !std::isfinite(halfExtent))
+    {
+        return -2;
+    }
+    int scaleExp = 0;
+    std::frexp(halfExtent, &scaleExp);
+    for (Hull *h : {&support.a, &support.b})
+    {
+        h->origin = origin;
+        h->scaleExp = scaleExp;
+        h->normalized = true;
+    }
+    return 1;
+}
+int finishHit(const Minkowski &support, const Simplex &s, float *out)
+{
+    float candidate[4]{};
+    const int rc = epa(support, s, candidate);
+    if (rc != 1)
+    {
+        return rc;
+    }
+    const V normal{candidate[0], candidate[1], candidate[2]};
+    const float depth = support.a.normalized ? std::ldexp(candidate[3], support.a.scaleExp) : candidate[3];
+    if (!validOutput(normal, depth))
+    {
+        return -2;
+    }
+    out[0] = normal.x;
+    out[1] = normal.y;
+    out[2] = normal.z;
+    out[3] = depth;
+    return 1;
+}
 } // namespace
 
 extern "C" int kp_convex(const float *a, int na, const float *b, int nb, float *out)
@@ -290,7 +414,11 @@ extern "C" int kp_convex(const float *a, int na, const float *b, int nb, float *
     {
         return -1;
     }
-
+    const int prep = configureNormalization(support);
+    if (prep != 1)
+    {
+        return prep;
+    }
     try
     {
         Simplex s;
@@ -302,13 +430,11 @@ extern "C" int kp_convex(const float *a, int na, const float *b, int nb, float *
             {
                 return 0;
             }
-
             s.push(p);
             if (s.advance(d))
             {
-                return epa(support, s, out);
+                return finishHit(support, s, out);
             }
-
             if (!finite(d) || mag2(d) < 1e-20f)
             {
                 return -2;
