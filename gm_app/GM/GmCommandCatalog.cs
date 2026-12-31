@@ -1,4 +1,4 @@
-﻿// 【模块职责】授权 GM 操作与选择。
+// 【模块职责】授权 GM 操作与选择。
 // 【上游入口与下游输出】窗口事件驱动 Connection 向授权服务 api/ 发请求，结果回传界面。
 // 【线程模型与不变量】UI 更新与后台请求分离，旧连接流不能当作当前响应；不写真实存档。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改传输约定须用 IsolatedTransport 夹具复核，不连接真实账户。
@@ -18,12 +18,32 @@ namespace Kritika
 {
 internal sealed partial class GMApp
 {
+    internal static bool ShouldBlockWrite(Connection connection, out string reason)
+    {
+        reason = null;
+        if (connection == null)
+        {
+            return true;
+        }
+        if (connection.ClientReadOnlyLock)
+        {
+            reason = "当前处于客户端只读安全锁，请先解锁后再执行写操作";
+            return true;
+        }
+        return !connection.CanWrite;
+    }
+
     void RunQuickGm(string form, string label)
     {
         int id = generation;
         var connection = active;
-        if (connection == null || !connection.CanWrite)
+        string blockReason;
+        if (ShouldBlockWrite(connection, out blockReason))
         {
+            if (blockReason != null)
+            {
+                info.Text = blockReason;
+            }
             return;
         }
 
@@ -34,7 +54,7 @@ internal sealed partial class GMApp
             {
                 Json res = connection.Call("gm", form);
                 Post(id, delegate {
-                    gmBtn.Enabled = backupBtn.Enabled = true;
+                    SyncWriteButtons();
                     ReadView(null);
                     info.Text = label + " 已完成 · 审计 #" +
                                 (res.ContainsKey("auditId") ? Convert.ToString(res["auditId"]) : "OK");
@@ -44,7 +64,7 @@ internal sealed partial class GMApp
             {
                 string msg = Error(error);
                 Post(id, delegate {
-                    gmBtn.Enabled = backupBtn.Enabled = true;
+                    SyncWriteButtons();
                     info.Text = label + " 失败：" + msg;
                 });
             }
@@ -53,8 +73,13 @@ internal sealed partial class GMApp
     void OpenGmDialog()
     {
         var connection = active;
-        if (connection == null || !connection.CanWrite)
+        string blockReason;
+        if (ShouldBlockWrite(connection, out blockReason))
         {
+            if (blockReason != null)
+            {
+                info.Text = blockReason;
+            }
             return;
         }
 
@@ -99,30 +124,33 @@ internal sealed partial class GMApp
 
     int GetDefaultGmOperation(string role)
     {
+        return ResolveDefaultGmOperation(selected, role);
+    }
+
+    internal static int ResolveDefaultGmOperation(int tabIndex, string role)
+    {
         int defaultIndex = 0;
-        if (selected == 4)
+        if (tabIndex == 4)
         {
             defaultIndex = 3;
         }
-        else if (selected == 1)
+        else if (tabIndex == 1)
         {
             defaultIndex = 4;
         }
-        else if (selected == 3 || selected == 9)
+        else if (tabIndex == 9)
         {
             defaultIndex = 6;
         }
-
-        else if (selected == 5)
+        else if (tabIndex == 5)
         {
             defaultIndex = 8;
         }
-        else if (selected == 6 && role == "SUPER_ADMIN")
+        else if (tabIndex == 6 && role == "SUPER_ADMIN")
         {
             defaultIndex = 9;
         }
-
-        else if (selected == 7 && role == "SUPER_ADMIN")
+        else if (tabIndex == 7 && role == "SUPER_ADMIN")
         {
             defaultIndex = 10;
         }
