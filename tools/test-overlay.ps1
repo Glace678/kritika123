@@ -1,5 +1,9 @@
-﻿[CmdletBinding()]
-param()
+﻿# 【职责】以本机合成目录复核普通安装和恢复账本、路径及文本编码。
+# 【入口】默认完整已有回归；JournalOnly 只跑独立小型正常安装及恢复。
+# 【不变量】所有测试源和目标在自有新临时目录，不接触真实游戏、原件或用户账号。
+# 【复核】保持原入口，原始字节、拒绝边界和恢复前后对照。
+[CmdletBinding()]
+param([switch]$JournalOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $root = Join-Path ([IO.Path]::GetTempPath()) ('kritika-overlay-test-' + [Guid]::NewGuid().ToString('N'))
@@ -21,6 +25,107 @@ function Must-Fail([scriptblock]$cmd) {
     }
     Verify $failed 'Expected a safe refusal.'
 }
+function New-JournalFixture([string]$Source, [string]$Work) {
+    $overlay = Join-Path $Work 'journal-overlay'
+    $game = Join-Path $Work 'journal-game'
+    $null = [IO.Directory]::CreateDirectory((Join-Path $overlay 'tools'))
+    $null = [IO.Directory]::CreateDirectory($game)
+    foreach ($relative in @('apply-to-local.ps1', 'rollback-local.ps1', 'tools/overlay-common.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $Source $relative) -Destination (Join-Path $overlay $relative)
+    }
+    $config = ('<config><publisher_tencent><accountid value=""/></publisher_tencent>' +
+        '<autologin><id value=""/><password value=""/></autologin></config>')
+    Write-Test (Join-Path $overlay 'tools/templates/systemconfig.xml') $config
+    Write-Test (Join-Path $overlay 'kritika_test/systemconfig.xml') 'synthetic legacy file, never install'
+    Write-Test (Join-Path $overlay 'kritika_test/owned.txt') 'new owned bytes'
+    Write-Test (Join-Path $overlay 'Resource/Owned/new.txt') 'new resource'
+    $entries = [ordered]@{
+        'Resource/Owned/new.txt' = 'Resource/Owned/new.txt'
+        'kritika_test/owned.txt' = 'kritika_test/owned.txt'
+        'kritika_test/systemconfig.xml' = 'tools/templates/systemconfig.xml'
+    }
+    $lines = foreach ($relative in $entries.Keys) {
+        $sha = (Get-FileHash -LiteralPath (Join-Path $overlay $entries[$relative])).Hash.ToLowerInvariant()
+        "$sha  $relative"
+    }
+    [IO.File]::WriteAllLines((Join-Path $overlay 'overlay.sha256'), [string[]]$lines)
+    $localConfig = $config.Replace('value=""', 'value="synthetic"')
+    $local = Join-Path $game 'kritika_test/owned.txt'
+    $record = Join-Path $game 'kritika_test/systemconfig.xml'
+    $keep = Join-Path $game 'Resource/keep.txt'
+    Write-Test $local 'old owned bytes'
+    Write-Test $record $localConfig
+    Write-Test $keep 'unrelated local file'
+    return [pscustomobject]@{
+        Overlay = $overlay
+        Game = $game
+        Local = $local
+        Record = $record
+        Keep = $keep
+        NewFile = (Join-Path $game 'Resource/Owned/new.txt')
+        Before = (Get-FileHash -LiteralPath $local).Hash
+        ConfigBefore = (Get-FileHash -LiteralPath $record).Hash
+    }
+}
+
+function Test-JournalConflicts($Fixture, [string]$Rollback, [string]$Backup, [string]$Manifest) {
+    $game = $Fixture.Game
+    $installed = [IO.File]::ReadAllBytes($Fixture.Local)
+    $newSha = (Get-FileHash -LiteralPath $Fixture.NewFile).Hash
+    [IO.File]::AppendAllText($Fixture.Local, 'later local edit')
+    Must-Fail { & $Rollback -GameRoot $game -BackupDir $Backup }
+    Verify ([IO.File]::ReadAllText($Fixture.Local).EndsWith('later local edit')) 'Local edit lost.'
+    Verify ((Get-FileHash -LiteralPath $Fixture.NewFile).Hash -ceq $newSha) 'Conflict partially restored files.'
+    [IO.File]::WriteAllBytes($Fixture.Local, $installed)
+    $oldCopy = Join-Path $Backup 'original/kritika_test/owned.txt'
+    $oldBytes = [IO.File]::ReadAllBytes($oldCopy)
+    [IO.File]::AppendAllText($oldCopy, 'damaged synthetic copy')
+    Must-Fail { & $Rollback -GameRoot $game -BackupDir $Backup }
+    Verify ((Get-FileHash -LiteralPath $Fixture.NewFile).Hash -ceq $newSha) 'Damaged backup partially restored.'
+    [IO.File]::WriteAllBytes($oldCopy, $oldBytes)
+    $manifestBytes = [IO.File]::ReadAllBytes($Manifest)
+    $journal = Get-Content -Raw -LiteralPath $Manifest | ConvertFrom-Json
+    $journal.createdDirectories += 'Resource/Unrelated'
+    [IO.File]::WriteAllText($Manifest, ($journal | ConvertTo-Json -Depth 5))
+    Must-Fail { & $Rollback -GameRoot $game -BackupDir $Backup }
+    Verify ((Get-FileHash -LiteralPath $Fixture.NewFile).Hash -ceq $newSha) 'Invalid directory partially restored.'
+    [IO.File]::WriteAllBytes($Manifest, $manifestBytes)
+}
+
+function Test-JournalOnly([string]$Source, [string]$Work) {
+    $fixture = New-JournalFixture $Source $Work
+    $game = $fixture.Game
+    $apply = Join-Path $fixture.Overlay 'apply-to-local.ps1'
+    $rollback = Join-Path $fixture.Overlay 'rollback-local.ps1'
+    & $apply -GameRoot $game -DryRun | Out-Null
+    Verify (!(Test-Path (Join-Path $game 'overlay-backups'))) 'Dry preview wrote.'
+    & $apply -GameRoot $game | Out-Null
+    $file = @(Get-ChildItem (Join-Path $game 'overlay-backups') -Recurse -File -Filter 'manifest.json')
+    Verify ($file.Count -eq 1) 'Expected exactly one journal.'
+    $manifest = $file[0].FullName
+    $backup = $file[0].DirectoryName
+    $journal = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
+    Verify ($journal.state -eq 'installed' -and $journal.files.Count -eq 3) 'Invalid installed journal.'
+    Verify ($journal.createdDirectories.Count -eq 1 -and
+        $journal.createdDirectories[0] -eq 'Resource/Owned') 'Wrong new parents.'
+    Verify ([IO.File]::ReadAllText($fixture.Local) -ceq 'new owned bytes') 'Expected installed bytes.'
+    Verify ([IO.File]::ReadAllText($fixture.Record).Contains('value="synthetic"')) 'Synthetic marker lost.'
+    & $rollback -GameRoot $game -BackupDir $backup -DryRun | Out-Null
+    Verify ([IO.File]::Exists($fixture.NewFile)) 'Dry rollback wrote.'
+    Test-JournalConflicts $fixture $rollback $backup $manifest
+    & $rollback -GameRoot $game -BackupDir $backup | Out-Null
+    Verify ((Get-FileHash -LiteralPath $fixture.Local).Hash -ceq $fixture.Before) 'Original file lost.'
+    Verify ((Get-FileHash -LiteralPath $fixture.Record).Hash -ceq $fixture.ConfigBefore) 'Original config lost.'
+    Verify (![IO.Directory]::Exists((Join-Path $game 'Resource/Owned'))) 'New empty directory retained.'
+    Verify ([IO.File]::ReadAllText($fixture.Keep) -ceq 'unrelated local file') 'User file changed.'
+    & $rollback -GameRoot $game -BackupDir $backup | Out-Null
+    $sourcePath = Join-Path $fixture.Overlay 'kritika_test/owned.txt'
+    [IO.File]::AppendAllText($sourcePath, 'synthetic corruption')
+    Must-Fail { & $apply -GameRoot $game -DryRun }
+    Write-Output ('PASS ordinary overlay journal exact install, three refusals, ' +
+        'dry-run and rollback, checksum rejection.')
+}
+
 # These checks also run on Windows PowerShell 5.1; use its parser when hosted there.
 function Test-ScriptBytes([string]$Tree) {
     $scripts = @(Get-ChildItem -LiteralPath $Tree -Recurse -File -Filter '*.ps1')
@@ -110,6 +215,10 @@ function Test-FreshCheckout([string]$Source, [string]$Work) {
         " BOM/CRLF scripts parsed, install, exact rollback, checksum rejection.")
 }
 try {
+    if ($JournalOnly) {
+        Test-JournalOnly $repo $root
+        return
+    }
     $null = Test-ScriptBytes $repo
     # If 5.1 is installed, ask that exact runtime to parse every script in addition
     # to our current-host AST/token checks. Never call a different executable on PATH.

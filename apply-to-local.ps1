@@ -18,6 +18,61 @@ function Overlay-Source([string]$Relative) {
     }
     return (Checked-Child $repo $Relative)
 }
+function Get-NewOverlayParents([string]$Game, $Expected) {
+    $newParents = @{}
+    foreach ($rel in $Expected.Keys) {
+        foreach ($parent in (Overlay-RelativeParents $rel)) {
+            if (![IO.Directory]::Exists((Checked-Child $Game $parent))) {
+                $newParents[$parent] = $true
+            }
+        }
+    }
+    return ($newParents.Keys | Sort-Object)
+}
+
+function Prepare-OverlayFile([string]$Game, [string]$Backup, [string]$Relative, [string]$Sha) {
+    $src = Overlay-Source $Relative
+    $dst = Checked-Child $Game $Relative
+    $old = File-Sha $dst
+    $stage = Checked-Child $Backup ('staged/' + $Relative)
+    Install-Bytes $src $stage
+    if ((File-Sha $stage) -cne $Sha) {
+        throw "Source changed while preparing: $Relative"
+    }
+    if ($null -ne $old) {
+        $copy = Checked-Child $Backup ('original/' + $Relative)
+        Install-Bytes $dst $copy
+        if ((File-Sha $copy) -cne $old) {
+            throw "Local file changed while backing up: $Relative"
+        }
+        if ($Relative -ceq 'kritika_test/systemconfig.xml') {
+            Preserve-LocalLogin $copy $stage
+        }
+    }
+    return [ordered]@{
+        path = $Relative
+        before = $old
+        after = (File-Sha $stage)
+    }
+}
+
+function Install-OverlayJournal([string]$Game, [string]$Backup, $Entries) {
+    foreach ($e in $Entries) {
+        $dst = Checked-Child $Game $e.path
+        if ((File-Sha $dst) -cne $e.before) {
+            throw ("Local file changed before installation: " + $e.path)
+        }
+        if ($e.before -ceq $e.after) {
+            continue
+        }
+        $stage = Checked-Child $Backup ('staged/' + $e.path)
+        Install-Bytes $stage $dst
+        if ((File-Sha $dst) -cne $e.after) {
+            throw ("Post-copy verification failed: " + $e.path)
+        }
+    }
+}
+
 $expected = @{}
 foreach ($line in [IO.File]::ReadAllLines((Join-Path $repo 'overlay.sha256'))) {
     if ($line -cnotmatch '^([a-f0-9]{64})  (.+)$') {
@@ -60,7 +115,7 @@ if ($DryRun) {
 $lock = Open-OverlayLock $game
 try {
     Assert-ClientIdle $game
-    $id = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N')
+    $id = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + (New-OverlayToken)
     $backup = Checked-Child $game ('overlay-backups/' + $id)
     $null = [IO.Directory]::CreateDirectory($backup)
     $journal = [ordered]@{
@@ -70,59 +125,15 @@ try {
         files = @()
         createdDirectories = @()
     }
-    $newParents = @{}
-    foreach ($rel in $expected.Keys) {
-        foreach ($parent in (Overlay-RelativeParents $rel)) {
-            $dir = Checked-Child $game $parent
-            if (![IO.Directory]::Exists($dir)) {
-                $newParents[$parent] = $true
-            }
-        }
-    }
-    $journal.createdDirectories = @($newParents.Keys | Sort-Object)
+    $journal.createdDirectories = @(Get-NewOverlayParents $game $expected)
     $file = Join-Path $backup 'manifest.json'
     foreach ($rel in ($expected.Keys | Sort-Object)) {
-        $src = Overlay-Source $rel
-        $dst = Checked-Child $game $rel
-        $old = File-Sha $dst
-        $stage = Checked-Child $backup ('staged/' + $rel)
-        Install-Bytes $src $stage
-        if ((File-Sha $stage) -cne $expected[$rel]) {
-            throw "Source changed while preparing: $rel"
-        }
-        if ($null -ne $old) {
-            $copy = Checked-Child $backup ('original/' + $rel)
-            Install-Bytes $dst $copy
-            if ((File-Sha $copy) -cne $old) {
-                throw "Local file changed while backing up: $rel"
-            }
-            if ($rel -ceq 'kritika_test/systemconfig.xml') {
-                Preserve-LocalLogin $copy $stage
-            }
-        }
-        $journal.files += [ordered]@{
-            path = $rel
-            before = $old
-            after = (File-Sha $stage)
-        }
+        $journal.files += (Prepare-OverlayFile $game $backup $rel $expected[$rel])
     }
     $journal.state = 'staged'
     Save-Journal $file $journal
     try {
-        foreach ($e in $journal.files) {
-            $dst = Checked-Child $game $e.path
-            if ((File-Sha $dst) -cne $e.before) {
-                throw ("Local file changed before installation: " + $e.path)
-            }
-            if ($e.before -ceq $e.after) {
-                continue
-            }
-            $stage = Checked-Child $backup ('staged/' + $e.path)
-            Install-Bytes $stage $dst
-            if ((File-Sha $dst) -cne $e.after) {
-                throw ("Post-copy verification failed: " + $e.path)
-            }
-        }
+        Install-OverlayJournal $game $backup $journal.files
         $journal.state = 'installed'
         Save-Journal $file $journal
     } catch {

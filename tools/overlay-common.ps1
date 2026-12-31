@@ -46,15 +46,22 @@ function File-Sha([string]$File) {
     }
     return $null
 }
+function New-OverlayToken {
+    # The full 128-bit GUID is encoded into 22 filename-safe characters.
+    $bytes = [Guid]::NewGuid().ToByteArray()
+    $encoded = [Convert]::ToBase64String($bytes)
+    return $encoded.TrimEnd([char]'=').Replace('+', '-').Replace('/', '_')
+}
+
 function Install-Bytes([string]$Src, [string]$Dst) {
     $dir = [IO.Path]::GetDirectoryName($Dst)
     $null = [IO.Directory]::CreateDirectory($dir)
-    $tmp = Join-Path $dir ('.overlay-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $tmp = Join-Path $dir ('.o-' + (New-OverlayToken) + '.tmp')
     try {
         [IO.File]::Copy($Src, $tmp, $false)
         if ([IO.File]::Exists($Dst)) {
             # File.Replace requires a nonempty backup path on some .NET hosts.
-            $replaced = $tmp + '.prior'
+            $replaced = $tmp + '.p'
             [IO.File]::Replace($tmp, $Dst, $replaced)
             if ([IO.File]::Exists($replaced)) {
                 [IO.File]::Delete($replaced)
@@ -102,7 +109,7 @@ function Preserve-LocalLogin([string]$Old, [string]$Stage) {
 }
 function Save-Journal([string]$File, $Journal) {
     $data = $Journal | ConvertTo-Json -Depth 5
-    $tmp = $File + '.' + [Guid]::NewGuid().ToString('N')
+    $tmp = $File + '.' + (New-OverlayToken)
     [IO.File]::WriteAllText($tmp, $data, (New-Object Text.UTF8Encoding($false)))
     try {
         Install-Bytes $tmp $File

@@ -5,6 +5,65 @@
 [CmdletBinding()]
 param([Parameter(Mandatory = $true)][string]$BackupDir, [string]$GameRoot = 'E:\疾风之刃', [switch]$DryRun)
 . (Join-Path $PSScriptRoot 'tools/overlay-common.ps1')
+function Get-RollbackParents([string]$Game, [string]$Backup, $Entries) {
+    $seen = @{}
+    $allowedParents = @{}
+    foreach ($e in $Entries) {
+        Validate-Rel $e.path
+        if ($seen.ContainsKey($e.path) -or $e.after -cnotmatch '^[0-9a-f]{64}$' -or ($null -ne $e.before -and `
+            $e.before -cnotmatch '^[0-9a-f]{64}$')) {
+            throw 'Invalid backup manifest.'
+        }
+        $seen[$e.path] = $true
+        foreach ($parent in (Overlay-RelativeParents $e.path)) {
+            $allowedParents[$parent] = $true
+        }
+        $dst = Checked-Child $Game $e.path
+        $now = File-Sha $dst
+        if ($now -cne $e.after -and $now -cne $e.before) {
+            throw ('Modified after installation; keeping local changes: ' + $e.path)
+        }
+        if ($null -ne $e.before -and (File-Sha (Checked-Child $Backup ('original/' + $e.path))) -cne $e.before) {
+            throw ('Damaged backup: ' + $e.path)
+        }
+    }
+    return $allowedParents
+}
+
+function Restore-OverlayEntries([string]$Game, [string]$Backup, $Entries, [switch]$DryRun) {
+    foreach ($e in $Entries) {
+        $dst = Checked-Child $Game $e.path
+        $now = File-Sha $dst
+        if ($now -ceq $e.before) {
+            continue
+        }
+        if ($now -cne $e.after) {
+            throw ('Concurrent change; stopping: ' + $e.path)
+        }
+        if ($DryRun) {
+            Write-Output ('[DRY-RUN] restore ' + $e.path)
+            continue
+        }
+        if ($null -eq $e.before) {
+            [IO.File]::Delete($dst)
+        } else {
+            Install-Bytes (Checked-Child $Backup ('original/' + $e.path)) $dst
+        }
+        if ((File-Sha $dst) -cne $e.before) {
+            throw ('Rollback verification failed: ' + $e.path)
+        }
+    }
+}
+
+function Remove-EmptyOverlayParents([string]$Game, $Created) {
+    foreach ($parent in ($Created | Sort-Object -Property Length -Descending)) {
+        $dir = Checked-Child $Game $parent
+        if ([IO.Directory]::Exists($dir) -and [IO.Directory]::GetFileSystemEntries($dir).Length -eq 0) {
+            [IO.Directory]::Delete($dir, $false)
+        }
+    }
+}
+
 $game = Resolve-OverlayRoot $GameRoot
 $backup = Resolve-OverlayRoot $BackupDir
 $backupParent = Checked-Child $game 'overlay-backups'
@@ -23,27 +82,7 @@ try {
         'rolled-back')) {
         throw 'Unsupported or unrelated backup.'
     }
-    $seen = @{}
-    $allowedParents = @{}
-    foreach ($e in $journal.files) {
-        Validate-Rel $e.path
-        if ($seen.ContainsKey($e.path) -or $e.after -cnotmatch '^[0-9a-f]{64}$' -or ($null -ne $e.before -and `
-            $e.before -cnotmatch '^[0-9a-f]{64}$')) {
-            throw 'Invalid backup manifest.'
-        }
-        $seen[$e.path] = $true
-        foreach ($parent in (Overlay-RelativeParents $e.path)) {
-            $allowedParents[$parent] = $true
-        }
-        $dst = Checked-Child $game $e.path
-        $now = File-Sha $dst
-        if ($now -cne $e.after -and $now -cne $e.before) {
-            throw ('Modified after installation; keeping local changes: ' + $e.path)
-        }
-        if ($null -ne $e.before -and (File-Sha (Checked-Child $backup ('original/' + $e.path))) -cne $e.before) {
-            throw ('Damaged backup: ' + $e.path)
-        }
-    }
+    $allowedParents = Get-RollbackParents $game $backup $journal.files
     $created = @()
     if ($journal.version -eq 2) {
         $created = @($journal.createdDirectories)
@@ -55,36 +94,9 @@ try {
             $null = Checked-Child $game $parent
         }
     }
-    foreach ($e in $journal.files) {
-        $dst = Checked-Child $game $e.path
-        $now = File-Sha $dst
-        if ($now -ceq $e.before) {
-            continue
-        }
-        if ($now -cne $e.after) {
-            throw ('Concurrent change; stopping: ' + $e.path)
-        }
-        if ($DryRun) {
-            Write-Output ('[DRY-RUN] restore ' + $e.path)
-            continue
-        }
-        if ($null -eq $e.before) {
-            [IO.File]::Delete($dst)
-        }
-        else {
-            Install-Bytes (Checked-Child $backup ('original/' + $e.path)) $dst
-        }
-        if ((File-Sha $dst) -cne $e.before) {
-            throw ('Rollback verification failed: ' + $e.path)
-        }
-    }
+    Restore-OverlayEntries $game $backup $journal.files -DryRun:$DryRun
     if (!$DryRun) {
-        foreach ($parent in ($created | Sort-Object -Property Length -Descending)) {
-            $dir = Checked-Child $game $parent
-            if ([IO.Directory]::Exists($dir) -and [IO.Directory]::GetFileSystemEntries($dir).Length -eq 0) {
-                [IO.Directory]::Delete($dir, $false)
-            }
-        }
+        Remove-EmptyOverlayParents $game $created
     }
     if (!$DryRun) {
         $journal.state = 'rolled-back'
