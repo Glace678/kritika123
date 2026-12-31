@@ -15,14 +15,62 @@ const cross = (a, b) => [
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
+function normalizeForward(raw) {
+  if (
+    !Array.isArray(raw) ||
+    raw.length < 3 ||
+    !Number.isFinite(raw[0]) ||
+    !Number.isFinite(raw[1]) ||
+    !Number.isFinite(raw[2])
+  ) {
+    return [0, 0, 1];
+  }
+  const len = Math.hypot(raw[0], raw[1], raw[2]);
+  if (!Number.isFinite(len) || len <= 1e-9) {
+    return [0, 0, 1];
+  }
+  return [raw[0] / len, raw[1] / len, raw[2] / len];
+}
+function safeEye(raw) {
+  if (!Array.isArray(raw) || raw.length < 3) {
+    return [0, 0, 0];
+  }
+  const out = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    if (Number.isFinite(raw[i])) {
+      out[i] = raw[i];
+    }
+  }
+  return out;
+}
+function buildRightAxis(fwd) {
+  const axes = [
+    [0, 1, 0],
+    [0, 0, 1],
+    [1, 0, 0],
+  ];
+  for (const axis of axes) {
+    const raw = cross(axis, fwd);
+    const d = Math.hypot(raw[0], raw[1], raw[2]);
+    if (d >= 1e-6) {
+      return [raw[0] / d, raw[1] / d, raw[2] / d];
+    }
+  }
+  return [1, 0, 0];
+}
+function normalizeUp(fwd, right) {
+  const raw = cross(fwd, right);
+  const len = Math.hypot(raw[0], raw[1], raw[2]);
+  return [raw[0] / len, raw[1] / len, raw[2] / len];
+}
 function camera(f) {
-  const raw = cross([0, 1, 0], f.forward),
-    d = Math.hypot(...raw),
-    right = raw.map((x) => x / d),
-    up = cross(f.forward, right);
+  const fwd = normalizeForward(f.forward),
+    eye = safeEye(f.eye),
+    right = buildRightAxis(fwd),
+    up = normalizeUp(fwd, right);
   return (world) => {
-    const v = world.map((x, i) => x - f.eye[i]);
-    return [dot(v, right), dot(v, up), dot(v, f.forward)];
+    const v = world.map((x, i) => x - eye[i]);
+    return [dot(v, right), dot(v, up), dot(v, fwd)];
   };
 }
 function projection(v, f) {
