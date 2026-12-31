@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import PurePosixPath
 import zipfile
+import zlib
 
 import numpy as np
 from p9_native_clip import animation, pose, skeleton
@@ -26,45 +27,78 @@ class Motion:
     report: dict
 
 
+ALLOWED_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+CHUNK_BYTES = 64 * 1024
+MAX_DESCRIPTOR_BYTES = 8 * 1024 * 1024
+MAX_TOTAL_EXTRACTED = 32 * 1024 * 1024
+
+
 def require(valid, detail):
     if not valid:
         raise ValueError(detail)
 
 
-def checked_member(bundle, directory, info):
+def _read_bounded_member(bundle, info, limit):
+    require(info.compress_type in ALLOWED_COMPRESSION, "Unsupported bundle compression")
+    require(limit >= 0 and info.file_size <= limit, "Bundle member exceeds byte limit")
+    chunks = []
+    total = 0
+    try:
+        with bundle.open(info, "r") as stream:
+            while chunk := stream.read(CHUNK_BYTES):
+                total += len(chunk)
+                require(total <= limit, "Bundle member exceeds byte limit")
+                require(total <= info.file_size, "Bundle member size mismatch")
+                chunks.append(chunk)
+            decomp = getattr(stream, "_decompressor", None)
+            if decomp is not None and (not decomp.eof or decomp.unconsumed_tail):
+                raise ValueError("Bundle member exceeds byte limit")
+    except (zipfile.BadZipFile, zlib.error) as exc:
+        raise ValueError("Corrupted or oversized bundle member") from exc
+    payload = b"".join(chunks)
+    require(len(payload) == info.file_size, "Bundle member size mismatch")
+    return payload
+
+
+def checked_member(bundle, directory, info, max_bytes=MAX_FILE_BYTES):
     basename = info["filename"]
     file = PurePosixPath(basename)
     valid_file = file.name == basename and len(file.parts) == 1 and basename not in (".", "..")
     require(valid_file, "Unexpected member path")
     member = bundle.getinfo(str(directory / file))
     require(not member.is_dir() and member.file_size == info["size"] <= MAX_FILE_BYTES, "Unexpected member size")
-    data = bundle.read(member)
+    data = _read_bounded_member(bundle, member, min(MAX_FILE_BYTES, max_bytes))
     found = hashlib.sha256(data).hexdigest()
     require(found == info["sha256"], "Native asset does not match its descriptor")
     return data
 
 
-def descriptor(bundle, name):
+def descriptor(bundle, name, max_bytes=MAX_DESCRIPTOR_BYTES):
     path = PurePosixPath(name)
     require(not path.is_absolute() and ".." not in path.parts, "Use explicit in-archive safe member")
     require(name.endswith("_owner_rig_descriptor.json"), "Provide the owner descriptor")
     entry = bundle.getinfo(name)
-    require(128 <= entry.file_size <= 8 * 1024 * 1024, "Unexpected descriptor size")
-    data = bundle.read(entry)
+    require(128 <= entry.file_size <= MAX_DESCRIPTOR_BYTES, "Unexpected descriptor size")
+    data = _read_bounded_member(bundle, entry, min(MAX_DESCRIPTOR_BYTES, max_bytes))
     record = json.loads(data.decode("utf-8"))
     require(path.parent.name == record["character"], "Wrong directory for descriptor")
     return path.parent, record, hashlib.sha256(data).hexdigest()
 
 
 def load(path, entry):
+    remaining = MAX_TOTAL_EXTRACTED
     with zipfile.ZipFile(path, "r") as bundle:
-        directory, record, checksum = descriptor(bundle, entry)
+        directory, record, checksum = descriptor(bundle, entry, max_bytes=min(MAX_DESCRIPTOR_BYTES, remaining))
+        remaining -= bundle.getinfo(entry).file_size
         files = record["source_files"]
         for name in ("bone", "mesh", "anim"):
             require(name in files, "Absent sibling asset")
-        bone = checked_member(bundle, directory, files["bone"])
-        mesh = checked_member(bundle, directory, files["mesh"])
-        clip = checked_member(bundle, directory, files["anim"])
+        bone = checked_member(bundle, directory, files["bone"], max_bytes=min(MAX_FILE_BYTES, remaining))
+        remaining -= len(bone)
+        mesh = checked_member(bundle, directory, files["mesh"], max_bytes=min(MAX_FILE_BYTES, remaining))
+        remaining -= len(mesh)
+        clip = checked_member(bundle, directory, files["anim"], max_bytes=min(MAX_FILE_BYTES, remaining))
+        remaining -= len(clip)
     model = read_surface(mesh)
     bones, parents, inverse, inspection = skeleton(bone, record["skeleton"], clip)
     header = record["animation"]["parsed_anim"]
