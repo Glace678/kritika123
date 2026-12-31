@@ -128,7 +128,9 @@ struct Navigator
             if (hit.face != none && std::abs(view.forward.dot(hit.normal)) < .72)
             {
                 const double strength = (1. - hit.t) * (1. - hit.t);
-                integral += strength * view.forward.cross(hit.normal).y;
+                // 机位位于 pivot - forward * length，增大 yaw 使机位沿 -right 移动，
+                // 取负号可按右手定则将机位沿墙面外法线推离侧墙。
+                integral -= strength * view.forward.cross(hit.normal).y;
             }
         }
         return 8. * integral / 16.;
