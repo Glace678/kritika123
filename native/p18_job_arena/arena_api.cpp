@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <new>
 
 #include "../../zenith/audio/p18_geometry.hpp"
@@ -14,6 +15,7 @@
 namespace {
 using zenith::acoustic18::Mesh;
 using zenith::acoustic18::V;
+static_assert(sizeof(P18JobFacts) == 40, "P18JobFacts ABI layout must remain 40 bytes");
 struct Runtime {
     explicit Runtime(unsigned n) : lanes(n) {}
     p18::jobs::Lanes lanes;
@@ -21,7 +23,15 @@ struct Runtime {
     Mesh mesh;
     std::uint64_t frame{};
     bool ready{};
+    int last_error{P18_JOBS_OK};
 };
+bool mul_size(std::size_t count, std::size_t elem_size, std::size_t& out) noexcept {
+    if (elem_size != 0 && count > (std::numeric_limits<std::size_t>::max)() / elem_size) {
+        return false;
+    }
+    out = count * elem_size;
+    return true;
+}
 struct Batch {
     const Mesh* mesh;
     const double* rays;
@@ -68,36 +78,58 @@ int p18_jobs_scene(void* h, const double* xyz, unsigned nv, const uint32_t* face
     }
     auto& r = *static_cast<Runtime*>(h);
     r.ready = r.mesh.build(xyz, nv, faces, nt);
+    r.last_error = r.ready ? P18_JOBS_OK : P18_JOBS_ERR_INVALID_ARG;
     return r.ready;
 }
 int p18_jobs_rays(void* h, const double* rays, unsigned n, unsigned grain, uint32_t* masks,
                   P18JobFacts* f) {
-    if (!h || !masks || !f || f->bytes != sizeof(*f) || grain < 64 || grain > 256 ||
-        !valid_rays(rays, n)) {
+    if (!h) {
       return 0;
     }
     auto& r = *static_cast<Runtime*>(h);
-    if (!r.ready) {
+    if (!masks || !f || f->bytes != sizeof(*f) || grain < 64 || grain > 256 ||
+        !valid_rays(rays, n)) {
+      r.last_error = P18_JOBS_ERR_INVALID_ARG;
       return 0;
     }
-    const unsigned jobs = (n + grain - 1) / grain;
+    if (!r.ready) {
+      r.last_error = P18_JOBS_ERR_NOT_READY;
+      return 0;
+    }
+    const unsigned jobs = (n - 1u) / grain + 1u;
+    std::size_t masks_bytes = 0;
+    std::size_t visits_bytes = 0;
+    if (!mul_size(static_cast<std::size_t>(n), sizeof(*masks), masks_bytes) ||
+        !mul_size(static_cast<std::size_t>(jobs), sizeof(unsigned), visits_bytes)) {
+      r.last_error = P18_JOBS_ERR_OVERFLOW;
+      return 0;
+    }
     r.arena.begin(r.frame);
-    auto* m = static_cast<uint32_t*>(r.arena.get(n * sizeof(*masks)));
-    auto* v = static_cast<unsigned*>(r.arena.get(jobs * sizeof(unsigned)));
+    auto* m = static_cast<uint32_t*>(r.arena.get(masks_bytes));
+    auto* v = static_cast<unsigned*>(r.arena.get(visits_bytes));
     if (!m || !v) {
+      r.last_error = P18_JOBS_ERR_ARENA_OOM;
       return 0;
     }
     Batch b{&r.mesh, rays, n, grain, m, v};
     p18::jobs::Counts c{};
     if (!r.lanes.run(jobs, slice, &b, false, c)) {
+      r.last_error = P18_JOBS_ERR_LANE_FAILED;
       return 0;
     }
     std::uint64_t visits = 0;
     for (unsigned i = 0; i < jobs; i++) {
       visits += v[i];
     }
-    std::memcpy(masks, m, n * sizeof(*masks));
+    std::memcpy(masks, m, masks_bytes);
     *f = {sizeof(*f), c.owner, c.stolen, r.lanes.lockfree(), r.arena.water(), ++r.frame, visits};
+    r.last_error = P18_JOBS_OK;
     return 1;
+}
+int p18_jobs_last_error(const void* h) {
+    if (!h) {
+      return P18_JOBS_ERR_INVALID_ARG;
+    }
+    return static_cast<const Runtime*>(h)->last_error;
 }
 }
