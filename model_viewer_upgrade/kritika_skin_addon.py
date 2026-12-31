@@ -34,6 +34,7 @@ if __package__:
         skin_stream,
         stream,
         struct,
+        validate_matrix4x4,
         validate_size,
     )
 else:
@@ -61,6 +62,7 @@ else:
         skin_stream,
         stream,
         struct,
+        validate_matrix4x4,
         validate_size,
     )
 
@@ -140,7 +142,7 @@ def gltf_primitive(mesh, part, palette, mapping, buffer, derived):
             wi.append([x / sum(w) for x in w] + [0.0] * (4 - len(w)))
         attrs["JOINTS_0"] = a(ji, 4, "H", 5123, "VEC4", 34962)
         attrs["WEIGHTS_0"] = a(wi, 4, "f", 5126, "VEC4", 34962)
-    wide = len(ordered) > 65536
+    wide = len(ordered) >= 65536
     index_format, component_type = ("I", 5125) if wide else ("H", 5123)
     indices = a(
         [(vmap[v],) for v in part], 1, index_format, component_type, "SCALAR", 34963
@@ -172,22 +174,25 @@ def attach_skin(doc, mesh, nodes, roots, buffers):
             nodes[1 + mapping[p]].setdefault("children", []).append(this)
     skin = {"joints": [1 + mapping[k] for k in ids]}
     if inverse is not None:
-        require(
-            all(
-                k in inverse and len(inverse[k]) == 16 and all(map(math.isfinite, inverse[k]))
-                for k in ids
-            ),
-            "invalid separately verified inverse-bind matrices",
-        )
+        require(isinstance(inverse, dict), "invalid separately verified inverse-bind matrices")
         # An inverse matrix alone does not define the viewer's rest hierarchy.
         local = mesh.get("verified_local_bind_matrices", {})
         require(
-            all(k in local and len(local[k]) == 16 and all(map(math.isfinite, local[k])) for k in ids),
+            isinstance(local, dict),
             "verified local bind matrices also required for native rest transforms",
         )
+        validated_inverse = []
         for k in ids:
-            nodes[1 + mapping[k]]["matrix"] = local[k]
-        skin["inverseBindMatrices"] = buffers.accessor([inverse[k] for k in ids], 16, "f", 5126, "MAT4")
+            require(k in inverse, "invalid separately verified inverse-bind matrices")
+            validated_inverse.append(validate_matrix4x4(inverse[k], f"inverse-bind matrix {k}"))
+            require(
+                k in local,
+                "verified local bind matrices also required for native rest transforms",
+            )
+            nodes[1 + mapping[k]]["matrix"] = list(
+                validate_matrix4x4(local[k], f"local-bind matrix {k}")
+            )
+        skin["inverseBindMatrices"] = buffers.accessor(validated_inverse, 16, "f", 5126, "MAT4")
     doc["skins"] = [skin]
     doc["extras"]["inverse_bind_source"] = (
         "verified_matrices" if inverse else "not mapped; identity preview only"
