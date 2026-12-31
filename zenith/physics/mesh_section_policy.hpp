@@ -9,8 +9,13 @@ struct SectionRange {
   template <class Valid>
   bool classify(std::span<const KpuSurfaceVertex> verts, const double *p,
                 std::vector<double> &dist, uint32_t &ties, Valid valid) {
+    if (verts.empty()) {
+      return false;
+    }
+    positive = false;
+    negative = false;
     const long double norm = std::hypot(p[0], p[1], p[2]);
-    double span = 0, nearest = std::numeric_limits<double>::infinity();
+    double span = 0, maxCoord = 0, nearest = std::numeric_limits<double>::infinity();
     for (const auto &v : verts) {
       if (!valid(v)) {
         return false;
@@ -31,10 +36,14 @@ struct SectionRange {
       }
       for (int j = 0; j < 3; j++) {
         span = std::max(span, std::abs(v.xyz[j] - verts[0].xyz[j]));
+        maxCoord = std::max(maxCoord, std::abs(v.xyz[j]));
       }
     }
     if (ties && positive && negative) {
-      const double shift = std::min(nearest * .125, span * 1e-8);
+      const double ulpFloor =
+          16 * std::numeric_limits<double>::epsilon() * std::max(1.0, maxCoord);
+      const double baseShift = std::min(nearest * .125, span * 1e-8);
+      const double shift = std::min(nearest * .25, std::max(baseShift, ulpFloor));
       for (auto &d : dist) {
         d += shift;
       }

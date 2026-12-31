@@ -163,8 +163,39 @@ struct Cutter
         out.perturbed = 0;
     }
 
+    bool classifyV1(std::span<const Vertex> points, double offset)
+    {
+        for (const auto &point : points)
+        {
+            if (!valid(point))
+            {
+                return false;
+            }
+            const double delta = out.normal.dot(load(point.xyz)) - offset;
+            range.positive |= delta > 0;
+            range.negative |= delta < 0;
+            distance.push_back(delta);
+        }
+        if (range.positive && range.negative)
+        {
+            for (double &delta : distance)
+            {
+                if (std::abs(delta) < 1.e-6)
+                {
+                    delta = 1.e-6;
+                    out.perturbed++;
+                }
+            }
+        }
+        return true;
+    }
+
     bool classify(std::span<const Vertex> points, const double *plane)
     {
+        if (points.empty())
+        {
+            return false;
+        }
         const Vector normal = load(plane);
         if (!bounded(normal) || normal.norm() < 1.e-12 || !(std::abs(plane[3]) <= 1.e12))
         {
@@ -177,25 +208,12 @@ struct Cutter
         const double offset = plane[3] / normal.norm();
         origin = load(points[0].xyz);
         distance.reserve(points.size());
+        range = {};
         if (consistent)
         {
             return range.classify(points, plane, distance, out.perturbed, valid);
         }
-        for (const auto &point : points)
-        {
-            if (!valid(point))
-            {
-                return false;
-            }
-            double delta = out.normal.dot(load(point.xyz)) - offset;
-            if (std::abs(delta) < 1.e-6)
-            {
-                delta = 1.e-6;
-                out.perturbed++;
-            }
-            distance.push_back(delta);
-        }
-        return true;
+        return classifyV1(points, offset);
     }
 
     Index intersection(Index a, Index b, Index edge)
@@ -297,7 +315,7 @@ struct Cutter
         {
             return -1;
         }
-        if (consistent && !(range.positive && range.negative))
+        if (!(range.positive && range.negative))
         {
             return -2;
         }
