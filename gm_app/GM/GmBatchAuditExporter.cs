@@ -7,7 +7,7 @@ using System.Collections.Generic;
 
 namespace Kritika
 {
-internal static class GmBatchAuditExporter
+internal static partial class GmBatchAuditExporter
 {
     internal const int MaxCommandLength = 24500;
 
