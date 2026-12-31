@@ -51,52 +51,114 @@ struct Sweep
     unsigned gjk = 0;
 };
 
+struct SweepBounds
+{
+    Vector relative{};
+    double angular = 0;
+    double speed = 0;
+    double epsilon = 0;
+};
+
+inline bool isValidTravel(const Travel &travel)
+{
+    if (travel.local.empty() || !isFiniteVector(travel.center) || !isFiniteVector(travel.delta) ||
+        !isFiniteVector(travel.turn) || !isFiniteRotation(travel.start) ||
+        !std::isfinite(travel.radius) || travel.radius < 0.)
+    {
+        return false;
+    }
+    const double normSquared = travel.start.norm2();
+    if (!std::isfinite(normSquared) || !(normSquared > 0))
+    {
+        return false;
+    }
+    for (const Vector &point : travel.local)
+    {
+        if (!isFiniteVector(point))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool computeSweepBounds(const Travel &a, const Travel &b, double skin, SweepBounds &out)
+{
+    if (!isValidTravel(a) || !isValidTravel(b) || !std::isfinite(skin) || skin < 0.)
+    {
+        return false;
+    }
+    out.relative = a.delta - b.delta;
+    out.angular = a.turn.norm() * a.radius + b.turn.norm() * b.radius;
+    out.speed = out.relative.norm() + out.angular;
+    const double scale = 1. + a.center.maxAbs() + b.center.maxAbs() + a.radius + b.radius + out.speed;
+    out.epsilon = std::max(1.e-12, 128 * std::numeric_limits<double>::epsilon() * scale);
+    return isFiniteVector(out.relative) && std::isfinite(out.angular) && std::isfinite(out.speed) &&
+           std::isfinite(scale) && std::isfinite(out.epsilon);
+}
+
+inline bool advanceSweepStep(const SweepBounds &bounds, Vector normal, double skin,
+                             unsigned step, Sweep &result)
+{
+    const double remaining = 1 - result.fraction;
+    const double closure = std::max(0., -bounds.relative.dot(normal)) + bounds.angular;
+    const double gap = result.lower - skin;
+    if (!std::isfinite(closure) || !std::isfinite(gap))
+    {
+        result.status = -1;
+        return false;
+    }
+    if (gap > remaining * closure || bounds.speed == 0)
+    {
+        result.status = 0;
+        result.fraction = 1;
+        return false;
+    }
+    const double dt = step < 12 ? gap / bounds.speed : gap / closure;
+    if (!(dt > 0 && result.fraction + dt > result.fraction))
+    {
+        return false;
+    }
+    result.fraction = std::min(1., result.fraction + dt);
+    return true;
+}
+
 // A、B 两点的相对平移与两端圆周位移之和是形状间距的 Lipschitz 界。
 // 当几何近乎擦边时，再用当前支撑平面证明剩余区间不可能相交或安全推进更多。
 inline Sweep sweep(const Travel &a, const Travel &b, double skin)
 {
-    const Vector relative = a.delta - b.delta;
-    const double angular = a.turn.norm() * a.radius + b.turn.norm() * b.radius;
-    const double speed = relative.norm() + angular;
-    const double scale = 1. + a.center.maxAbs() + b.center.maxAbs() + a.radius + b.radius + speed;
-    const double epsilon = std::max(1.e-12, 128 * std::numeric_limits<double>::epsilon() * scale);
+    SweepBounds bounds{};
+    if (!computeSweepBounds(a, b, skin, bounds))
+    {
+        return {};
+    }
     Sweep result{};
     for (unsigned i = 0; i < 96; ++i)
     {
-        const auto d = distance(a.at(result.fraction), b.at(result.fraction), epsilon);
+        const auto d = distance(a.at(result.fraction), b.at(result.fraction), bounds.epsilon);
         result.gjk += d.iterations;
         result.advances = i + 1;
-        if (i == 0 || d.upper > 4 * epsilon)
+        if (!isValidDistance(d))
+        {
+            result.status = -1;
+            return result;
+        }
+        if (i == 0 || d.upper > 4 * bounds.epsilon)
         {
             result.normal = d.normal;
         }
         result.point = d.point;
-        result.lower = std::max(0., d.lower - epsilon);
+        result.lower = std::max(0., d.lower - bounds.epsilon);
         result.upper = d.upper;
-        if (d.upper <= skin + 4 * epsilon)
+        if (d.upper <= skin + 4 * bounds.epsilon)
         {
             result.status = 1;
             return result;
         }
-        if (result.lower <= skin)
+        if (result.lower <= skin || !advanceSweepStep(bounds, d.normal, skin, i, result))
         {
             return result;
         }
-        const double remaining = 1 - result.fraction;
-        const double closure = std::max(0., -relative.dot(d.normal)) + angular;
-        const double gap = result.lower - skin;
-        if (gap > remaining * closure || speed == 0)
-        {
-            result.status = 0;
-            result.fraction = 1;
-            return result;
-        }
-        const double dt = i < 12 ? gap / speed : gap / closure;
-        if (!(dt > 0 && result.fraction + dt > result.fraction))
-        {
-            return result;
-        }
-        result.fraction = std::min(1., result.fraction + dt);
     }
     return result;
 }
