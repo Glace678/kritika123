@@ -6,6 +6,7 @@
 
 from collections import Counter
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -49,9 +50,54 @@ def checkouts(server):
     return roots
 
 
-def lint_pair(server):
-    """Only the current paired feature branches can select the WinCloud lint baseline."""
+def phase22_ancestor(root, older, newer):
+    check = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", older, newer],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return check.returncode == 0
+
+
+def published_feature(root, side, frozen):
+    ref = "refs/heads/feat/p22-wincloud-" + side
+    tracking = "refs/remotes/origin/feat/p22-wincloud-" + side
+    cached = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", tracking],
+                            capture_output=True, text=True, check=False)
+    if cached.returncode == 0 and phase22_ancestor(root, frozen, cached.stdout.strip()):
+        return
+    # Detached published checkpoints may be ahead of the local tracking ref.
+    # Read only the original feature ref; never fetch, reset or switch a checkout.
+    try:
+        remote = subprocess.run(
+            ["git", "-C", str(root), "ls-remote", "--heads", "origin", ref],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("feature ref verification timed out: " + side) from error
+    fields = remote.stdout.split()
+    if (remote.returncode != 0 or len(fields) != 2 or fields[1] != ref
+            or not re.fullmatch("[0-9a-f]{40}", fields[0])
+            or not phase22_ancestor(root, frozen, fields[0])):
+        raise ValueError("detached snapshot is not verified on the Phase 22 feature ref: " + side)
+
+
+def detached_phase22(roots, frozen_heads):
+    for side, expected in zip(("server", "client"), frozen_heads):
+        root = roots[side]
+        if (not re.fullmatch("[0-9a-f]{40}", expected)
+                or git(root, "branch", "--show-current")
+                or git(root, "rev-parse", "HEAD") != expected):
+            raise ValueError("detached Phase 22 HEAD does not match the explicit SHA: " + side)
+        if not phase22_ancestor(root, WINCLOUD_LINT_BASES[side], expected):
+            raise ValueError("missing Phase 21 baseline ancestry: " + side)
+        published_feature(root, side, expected)
+
+
+def lint_pair(server, frozen_heads=None):
+    """Allow either named paired features or explicit detached published checkpoints."""
     roots = {"client": CLIENT, "server": server.resolve(strict=True)}
+    if frozen_heads is not None:
+        detached_phase22(roots, frozen_heads)
+        return roots, WINCLOUD_LINT_BASES
     if git(CLIENT, "branch", "--show-current") != "feat/p22-wincloud-client":
         return checkouts(server), BASES
     for side, root in roots.items():
@@ -97,7 +143,7 @@ def lint_reports(roots, output, bases=BASES, deep=False):
 
 
 def run_lint(args):
-    roots, bases = lint_pair(args.server_root)
+    roots, bases = lint_pair(args.server_root, getattr(args, "phase22_detached_heads", None))
     if args.inventory_only:
         from .p18_ops_index import inventory
 
@@ -205,7 +251,10 @@ def wincloud_verification(args):
         raise ValueError("choose the Windows gate or the historical evidence audit, not both")
     if (workspace / "kritika123").resolve(strict=True) != CLIENT:
         raise ValueError("workspace does not own this checkout")
-    roots, bases = lint_pair(workspace / "kritika_zero")
+    frozen_heads = getattr(args, "phase22_detached_heads", None)
+    roots, bases = lint_pair(workspace / "kritika_zero", frozen_heads)
+    if frozen_heads and any(git(root, "status", "--porcelain") for root in roots.values()):
+        raise ValueError("native verification of an explicit detached pair requires clean checkouts")
     if bases != WINCLOUD_LINT_BASES:
         raise ValueError("the native verifier requires the paired Phase 22 branches")
     if not args.catalog or not args.catalog.is_dir():
@@ -236,8 +285,8 @@ def wincloud_verification(args):
 def verify(args):
     if args.win11_workspace:
         return wincloud_verification(args)
-    if args.catalog or args.scratch_root or args.current_python:
-        raise ValueError("--catalog, --scratch-root and --current-python require --win11-workspace")
+    if args.catalog or args.scratch_root or args.current_python or getattr(args, "phase22_detached_heads", None):
+        raise ValueError("Windows-specific options require --win11-workspace")
     if args.plan:
         return {
             "status": "plan_only_not_run",
@@ -284,12 +333,18 @@ def verify(args):
     }
 
 
+def detached_head_arguments(parser):
+    parser.add_argument("--phase22-detached-heads", nargs=2, metavar=("SERVER_SHA", "CLIENT_SHA"),
+                        help="explicit published detached Phase 22 server/client commit pair")
+
+
 def qa_commands(commands):
     lint = commands.add_parser(
         "lint-all", help="串行运行两仓真实 AST 门禁；有违规就非零退出"
     )
     lint.add_argument("--server-root", type=Path, required=True)
     lint.add_argument("--output", type=Path, required=True)
+    detached_head_arguments(lint)
     lint.add_argument(
         "--inventory-only",
         action="store_true",
@@ -300,6 +355,7 @@ def qa_commands(commands):
         "verify-all", help="阶段三执行双仓 AST，核对 60+75 项实际记录及原始证据"
     )
     check.add_argument("--plan", action="store_true")
+    detached_head_arguments(check)
     check.add_argument("--win11-workspace", type=Path, help="在已配对的 Phase 22 双仓运行真实 Windows 总验")
     check.add_argument("--catalog", type=Path, help="明文 XML 基线；只读")
     check.add_argument("--scratch-root", type=Path, help="进程 TEMP 下现有的专属子进程暂存父目录，不移动回执")
