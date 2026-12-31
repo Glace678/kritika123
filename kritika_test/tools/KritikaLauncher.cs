@@ -68,50 +68,62 @@ internal static partial class Program
         string baseDir = InstallDirectory(AppDomain.CurrentDomain.BaseDirectory);
         try
         {
-            if (args.Length == 3 && args[0] == "--p9-frame-report")
-            {
-                return ThermalMonitor.FrameReport(args[1], args[2]);
-            }
-
-            if (args.Length == 1 && args[0] == "--settings")
-            {
-                Application.EnableVisualStyles();
-                OpenPlayerSettings(baseDir);
-                return 0;
-            }
-
-            LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
-            if (flags.P6Health)
-            {
-                return RunHealthOnly(baseDir, flags);
-            }
-            if (flags.P6Combo != null)
-            {
-                return RunP6Combo(baseDir, flags);
-            }
-
-            if (!string.IsNullOrEmpty(flags.CompatReportOut))
-            {
-                return RunCompatReport(baseDir, flags);
-            }
-
-            if (!string.IsNullOrEmpty(flags.PerfDiagnoseOut))
-            {
-                return RunPerfDiagnose(baseDir, flags);
-            }
-
-            if (flags.SelfTest)
-            {
-                return RunSelfTest(baseDir, flags.SelfTestOut);
-            }
-
-            return RunWithDesktop(baseDir, flags);
+            L153ProcessBoundaryGuard.VerifyBeforeLaunch(baseDir, args);
+            return DispatchCommand(baseDir, args);
+        }
+        catch (L153BoundaryViolationException boundaryError)
+        {
+            Console.Error.WriteLine(boundaryError.Message);
+            ShowError("启动器进程边界校验未通过：\r\n" + boundaryError.Message);
+            return 9;
         }
         catch (Exception error)
         {
             ShowError("启动器设置或参数无效：\r\n" + error.Message);
             return 9;
         }
+    }
+
+    private static int DispatchCommand(string baseDir, string[] args)
+    {
+        if (args.Length == 3 && args[0] == "--p9-frame-report")
+        {
+            return ThermalMonitor.FrameReport(args[1], args[2]);
+        }
+
+        if (args.Length == 1 && args[0] == "--settings")
+        {
+            Application.EnableVisualStyles();
+            OpenPlayerSettings(baseDir);
+            return 0;
+        }
+
+        LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
+        if (flags.P6Health)
+        {
+            return RunHealthOnly(baseDir, flags);
+        }
+        if (flags.P6Combo != null)
+        {
+            return RunP6Combo(baseDir, flags);
+        }
+
+        if (!string.IsNullOrEmpty(flags.CompatReportOut))
+        {
+            return RunCompatReport(baseDir, flags);
+        }
+
+        if (!string.IsNullOrEmpty(flags.PerfDiagnoseOut))
+        {
+            return RunPerfDiagnose(baseDir, flags);
+        }
+
+        if (flags.SelfTest)
+        {
+            return RunSelfTest(baseDir, flags.SelfTestOut);
+        }
+
+        return RunWithDesktop(baseDir, flags);
     }
 
     private static int RunWithDesktop(string root, LaunchOptions flags)
