@@ -18,6 +18,7 @@ MIRROR = HERE.parent / "Resource/Common/Script/Formula/ZenithImpact.lua"
 SCRIPT = HERE / "zenith_impact_rows.lua"
 CLASS = "org.jfzr.combat.ZenithImpactProbe"
 ROWS = 10000
+BOUNDARY_ROWS = 24
 METRICS = ("power", "skill", "defense", "criticalScale", "element", "tactical", "chance", "criticalLimit")
 
 
@@ -79,6 +80,20 @@ def sample(seed, data):
     return values + cr + ev
 
 
+def boundary_sample(seed, number, data):
+    row = sample(seed, data)
+    category, slot = divmod(number, 8)
+    if category == 0:
+        rates = (0.0, 1e-10, math.nextafter(1e-10, 1.0), 0.1, 0.25, 0.5, 1.0, 1.1)
+        return row + [rates[slot]]
+    if category == 1:
+        row[3:10] = [8, 0, 0, 0, 0, 0, 0]
+        row[10], row[11], row[20] = 0.05, 240000, 48
+    else:
+        row[3:6] = [0, 1280 + 17 * slot, 1710 - 13 * slot]
+    return row + [0.0]
+
+
 def rating(value, fields):
     basis, start, slope, low, high = fields
     return min(high, max(low, start + slope * (value / basis - 1)))
@@ -118,11 +133,13 @@ def reference(row):
             tactic += bonus
     factors = [power, row[10], defense, factor, elemental(row), tactic]
     damage = math.prod(factors)
+    if len(row) == 37 and row[36] > 1e-10:
+        damage *= max(0.0, 1.0 - row[36])
     if row[20] & 32:
         damage *= 0.1
     if row[20] & 16:
         damage *= 0.01
-    return factors + [chance, limit], int(critical), math.floor(damage)
+    return factors + [chance, limit], int(critical), max(1, math.floor(damage))
 
 
 def compare(values, expected, seed, maxima):
@@ -147,6 +164,7 @@ def inspect(out, first):
     maxima = [0.0] * len(METRICS)
     between = [0.0] * len(METRICS)
     comparisons = 0
+    projection_only = 0
     flags = set()
     levels = set()
     with paths[0].open("r") as rows, paths[1].open("r") as java, paths[2].open("r") as lua:
@@ -155,15 +173,23 @@ def inspect(out, first):
             row[20] = int(row[20])
             expected = reference(row)
             seed = first + comparisons
-            require(len(row) == 36 and row[0] == seed and 0 <= expected[2] < 2 ** 53, "vector range")
-            compare(lhs.split(), expected, seed, maxima)
-            compare(rhs.split(), expected, seed, maxima)
-            cross_check(lhs.split(), rhs.split(), seed, between)
+            require(len(row) == (36 if comparisons < ROWS else 37) and row[0] == seed and 0 <= expected[2] < 2 ** 53, "vector range")
+            left, right = lhs.split(), rhs.split()
+            if len(row) == 37:
+                status = left.pop()
+                wanted = "projection_only" if row[3] == 0 else "settled"
+                require(status == wanted, f"Java gameplay admission mismatch {seed}: {status}")
+                projection_only += status == "projection_only"
+            compare(left, expected, seed, maxima)
+            compare(right, expected, seed, maxima)
+            cross_check(left, right, seed, between)
             flags.add(row[20])
             levels.add(int(row[1]))
             comparisons += 1
-    require(comparisons == ROWS and flags == set(range(64)) and levels == set(range(1, 71)), "missing coverage")
-    return dict(first=first, count=comparisons, levels=len(levels), flags=len(flags),
+    require(comparisons == ROWS + BOUNDARY_ROWS and flags == set(range(64)) and levels == set(range(1, 71)), "missing coverage")
+    require(projection_only == 8, "actual settlement vs panel preview coverage")
+    return dict(first=first, count=comparisons, actual_settlements=comparisons - projection_only,
+                preview_only_actual_rejections=projection_only, historical=ROWS, boundary=BOUNDARY_ROWS, levels=len(levels), flags=len(flags),
                 max_abs=dict(zip(METRICS, maxima)), java_lua_max_abs=dict(zip(METRICS, between)),
                 sha256={p.name: digest(p) for p in paths})
 
@@ -181,6 +207,9 @@ def cold(args, cp, directory, table, start):
     with source.open("x", encoding="ascii", newline="\n") as stream:
         for seed in range(start, start + ROWS):
             stream.write("\t".join(map(str, sample(seed, table))) + "\n")
+        for index in range(BOUNDARY_ROWS):
+            row = boundary_sample(start + ROWS + index, index, table)
+            stream.write("\t".join(map(str, row)) + "\n")
     command = ["java", "-Xms64m", "-Xmx384m", "-Djava.io.tmpdir=" + str(directory), "-cp", cp,
                CLASS, str(args.resource_root), str(source), str(directory / "java.tsv")]
     java = execute(command, directory, "probe.log", "java")

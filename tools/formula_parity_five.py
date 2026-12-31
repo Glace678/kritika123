@@ -1,4 +1,4 @@
-# 【模块职责】在 L173 写锁内执行五份核心 Lua 公式跨端对表门禁，并量化锁定 ZenithImpact 漂移。
+# 【模块职责】在 L173 写锁内执行五份核心 Lua 公式跨端对表门禁，并量化核查自有 ZenithImpact 镜像。
 # 【上游入口与下游输出】命令行直接运行；读取 Resource/Common/Script/Formula/*.lua 并输出 JSON 报告。
 # 【线程模型与不变量】单进程确定性纯计算，不修改任何公式或数据库；默认放行锁外已知漂移，--strict-all 严格拦截。
 # 【安全修改指南（供人类与轻量 AI 阅读）】严禁擅自调整原版六乘区系数；修改后运行单测并验证默认与严格双模式。
@@ -28,27 +28,12 @@ from l173_lua_runtime import LuaAssertionError, LuaRuntime, LuaRuntimeError
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FORMULA_DIR = REPO_ROOT / "Resource/Common/Script/Formula"
 FROZEN_FIX_CONTRACT = (
-    {
-        "id": "zero_attack_dual_pm",
-        "lua_lines": "L10-L22",
-        "java_source": "PlayerStatusCalculator.java:L84-L98",
-        "change": "Remove early assert(base > 0) at line 12; keep assert(result > 0) at line 20.",
-    },
-    {
-        "id": "damage_minus_rate",
-        "lua_lines": "L99-L105",
-        "java_source": "ZenithImpact.java:L129-L132",
-        "change": (
-            "Before line 100, read target.damageMinusRate (or 0); "
-            "if > 1e-10 multiply by math.max(0, 1 - minusRate)."
-        ),
-    },
-    {
-        "id": "sub_one_damage",
-        "lua_lines": "L110",
-        "java_source": "ZenithImpact.java:L142",
-        "change": "Replace amount = math.floor(value) with amount = math.max(1, math.floor(value)).",
-    },
+    {"id": "zero_attack_dual_pm", "authority": "PlayerStatusCalculator.zenithPower",
+     "invariant": "Panel projection uses a positive physical/magical pair; the normal battle entry still requires base attack."},
+    {"id": "damage_minus_rate", "authority": "ZenithImpact.evaluate",
+     "invariant": "Apply the target reduction above 1e-10, before guard and stance."},
+    {"id": "sub_one_damage", "authority": "ZenithImpact.evaluate",
+     "invariant": "Valid PvE damage never rounds down below one."},
 )
 
 

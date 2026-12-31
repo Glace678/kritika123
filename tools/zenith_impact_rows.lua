@@ -23,13 +23,13 @@ local function decode(line)
         v[count] = assert(tonumber(token))
         count = count + 1
     end
-    assert(count == 36)
+    assert(count == 36 or count == 37)
     local player = {
         level = v[1], attack = v[3], physical = v[4], magical = v[5], gain = v[6],
         tier = v[7], tierRate = v[8], fixed = v[9], penetration = v[12], critical = v[13],
         criticalBonus = v[15], criticalDamage = v[16], monsterCritical = v[17]
     }
-    local target = {armor = v[11], evade = v[14]}
+    local target = {armor = v[11], evade = v[14], damageMinusRate = v[36]}
     local hit = {
         skill = v[10], back = flag(v[20], 1), counter = flag(v[20], 2), air = flag(v[20], 4),
         broken = flag(v[20], 8), guard = flag(v[20], 16), reduce = flag(v[20], 32), elements = {}

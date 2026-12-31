@@ -140,7 +140,7 @@ def _halloween_units(item_id):
 def ref_disassemble(item_id, level, grade, tables):
     if not isinstance(item_id, str) or not is_finite_num(level):
         return None
-    lv = int(math.floor(level))
+    valid_level = level == math.floor(level)
     common, equip, rates = tables["CommonItemPrice"], tables["EquipmentPrice"], tables["ItemPriceRateByGrade"]
     if "Event_Halloween_TreasureBox_" in item_id:
         units = _halloween_units(item_id)
@@ -149,18 +149,24 @@ def ref_disassemble(item_id, level, grade, tables):
     elif "Treasure_Rg07" in item_id:
         return 6000
     elif "TreasureBox" in item_id or "StageBox_RgEx_St07" in item_id:
-        return 10 * math.floor(common[lv]) if lv in common else None
+        if not valid_level:
+            return 1
+        return 10 * math.floor(common[level]) if level in common else None
     elif "CraftGamble" in item_id:
-        return math.floor(common[lv]) if lv in common else None
+        if not valid_level:
+            return 1
+        return math.floor(common[level]) if level in common else None
     elif any(k in item_id for k in ("GoldGamble", "LottoGamble", "MedalGamble")):
         return 10
+    if not valid_level:
+        return 1
     if grade not in rates:
         return None
     base = 1
-    if lv >= 65 and grade != "RARE":
-        if lv not in equip:
+    if level >= 65 and grade != "RARE":
+        if level not in equip:
             return None
-        base = math.floor(equip[lv] * rates["LEGENDARY"] * 1.2)
+        base = math.floor(equip[level] * rates["LEGENDARY"] * 1.2)
     return max(1, math.floor(base / 1.2 * rates[grade] / rates["LEGENDARY"] * 0.3))
 
 

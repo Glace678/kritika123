@@ -232,7 +232,7 @@ def _native_rows(lua_bin, script, formula, inputs):
     with tempfile.TemporaryDirectory(prefix="kritika-formulas-") as directory:
         driver = Path(directory) / "evaluate.lua"
         driver.write_text(script, encoding="utf-8")
-        result = subprocess.run([lua_bin, str(driver), str(formula)], input="\\n".join(inputs) + "\\n",
+        result = subprocess.run([lua_bin, str(driver), str(formula)], input="\n".join(inputs) + "\n",
                                 capture_output=True, text=True, check=True)
     rows = result.stdout.splitlines()
     if len(rows) != len(inputs):
@@ -277,7 +277,7 @@ def audit_growth(formula_dir, lua_bin):
     for index, level in enumerate(levels):
         want = ref_growth(level)
         if native is not None:
-            fields = native[index].split("\\t")
+            fields = native[index].split("\t")
             got = tuple(map(float, fields[1:])) if fields[0] == "OK" else None
         else:
             try:

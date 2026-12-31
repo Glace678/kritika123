@@ -1,6 +1,6 @@
 -- 【模块职责】单机六乘区的 Lua 5.1 数值镜像，独立纯函数，不向原版全局表安装替换。
 -- 【上游入口与下游输出】传入已确认的面板、技能段、姿态及同级表参数；返回各段系数与取整伤害。
--- 【线程模型与不变量】无隐式随机源，每次只消费调用方给定的一次暴击抽样；不使用客户端报伤。
+-- 【线程模型与不变量】面板投影不代表实际战斗已接纳角色；无隐式随机源，每次只消费调用方给定的一次暴击抽样；不使用客户端报伤。
 -- 【安全修改指南（供人类与轻量 AI 阅读）】修改后用 verify-overlay-parity.py 的专用审计模式核对真实 Java。
 local function finite(number)
     assert(type(number) == "number" and number == number and math.abs(number) < math.huge)
@@ -9,7 +9,6 @@ end
 
 local function attackPower(player)
     local base = finite(player.attack)
-    assert(base > 0)
     local physical = finite(player.physical)
     local magical = finite(player.magical)
     if physical > 0 and magical > 0 then
@@ -97,6 +96,10 @@ local function evaluate(source, target, attack, tables, draw)
     local element = elementScale(attack.elements)
     local tactical = tactics(attack)
     local value = finite(power * skill * defense * factor * element * tactical)
+    local minusRate = finite(target.damageMinusRate or 0)
+    if minusRate > 1e-10 then
+        value = finite(value * math.max(0, 1 - minusRate))
+    end
     if attack.reduce then
         value = value * 0.1
     end
@@ -107,7 +110,7 @@ local function evaluate(source, target, attack, tables, draw)
     return {
         power = power, skill = skill, defense = defense, criticalScale = factor, element = element,
         tactical = tactical, chance = chance, criticalLimit = limit, critical = draw < chance,
-        amount = math.floor(value)
+        amount = math.max(1, math.floor(value))
     }
 end
 
