@@ -18,14 +18,28 @@ namespace Kritika
 {
 internal sealed partial class GMApp
 {
+    internal const string UnauthorizedMessage = "凭据无效或会话已过期，已自动清除本地会话。";
 
     internal sealed class Connection
     {
+        public static readonly TimeSpan DefaultIdleTtl = TimeSpan.FromMinutes(30);
+        public static readonly TimeSpan DefaultAbsoluteTtl = TimeSpan.FromHours(8);
+
+        readonly object credentialLock = new object();
+        int unauthorizedNotified;
+
         public readonly Uri Root;
         public readonly CookieContainer Cookies = new CookieContainer();
         public volatile HttpWebRequest Stream;
         public volatile bool Stopped;
         public string Role, Csrf, Mode;
+        public DateTime IssuedUtc;
+        public DateTime LastActivityUtc;
+        public TimeSpan IdleTtl = DefaultIdleTtl;
+        public TimeSpan AbsoluteTtl = DefaultAbsoluteTtl;
+        public Func<DateTime> UtcNow;
+        public Action OnUnauthorized;
+
         public bool Practice
         {
             get {
@@ -39,11 +53,88 @@ internal sealed partial class GMApp
             }
         }
         public Connection(Uri root)
+            : this(root, null)
+        {
+        }
+        public Connection(Uri root, Func<DateTime> utcNow)
         {
             Root = root;
+            UtcNow = utcNow ?? DefaultUtcNow;
+            DateTime now = CurrentUtc();
+            IssuedUtc = now;
+            LastActivityUtc = now;
+        }
+        static DateTime DefaultUtcNow()
+        {
+            return DateTime.UtcNow;
+        }
+        DateTime CurrentUtc()
+        {
+            Func<DateTime> clock = UtcNow;
+            return clock != null ? clock() : DateTime.UtcNow;
+        }
+        public bool IsExpired(DateTime utcNow)
+        {
+            bool idleExpired = IdleTtl > TimeSpan.Zero && (utcNow - LastActivityUtc) >= IdleTtl;
+            bool absoluteExpired = AbsoluteTtl > TimeSpan.Zero && (utcNow - IssuedUtc) >= AbsoluteTtl;
+            return idleExpired || absoluteExpired;
+        }
+        public void ClearCredentials()
+        {
+            lock (credentialLock)
+            {
+                Stopped = true;
+                Csrf = null;
+                Role = null;
+                Mode = null;
+                ExpireCookies(Root);
+                ExpireCookies(new Uri(Root, "api/"));
+            }
+        }
+        void ExpireCookies(Uri uri)
+        {
+            if (uri == null)
+            {
+                return;
+            }
+
+            CookieCollection items = Cookies.GetCookies(uri);
+            foreach (Cookie item in items)
+            {
+                item.Value = string.Empty;
+                item.Expired = true;
+            }
+        }
+        void HandleUnauthorized()
+        {
+            ClearCredentials();
+            if (Interlocked.Exchange(ref unauthorizedNotified, 1) != 0)
+            {
+                return;
+            }
+
+            Action callback = OnUnauthorized;
+            if (callback != null)
+            {
+                callback();
+            }
+        }
+        void EnsureNotExpired()
+        {
+            if (IsExpired(CurrentUtc()))
+            {
+                HandleUnauthorized();
+                throw new UnauthorizedAccessException(UnauthorizedMessage);
+            }
+        }
+        static bool IsUnauthorizedResponse(WebException error)
+        {
+            var response = error.Response as HttpWebResponse;
+            return response != null && (int)response.StatusCode == 401;
         }
         public HttpWebRequest Request(string suffix)
         {
+            EnsureNotExpired();
             var request = (HttpWebRequest)WebRequest.Create(new Uri(Root, "api/" + suffix));
             request.Proxy = null;
             request.AllowAutoRedirect = false;
@@ -57,26 +148,44 @@ internal sealed partial class GMApp
             var request = Request(path);
             if (form != null)
             {
-                request.Method = "POST";
-                request.ContentType = "application/x-www-form-urlencoded";
-                if (Csrf != null)
+                WriteFormBody(request, form);
+            }
+            try
+            {
+                using (var reply = request.GetResponse())
                 {
-                    request.Headers.Add("X-P9-CSRF", Csrf);
-                }
-
-                var payload = Encoding.UTF8.GetBytes(form);
-                request.ContentLength = payload.Length;
-                using (Stream uploadStream = request.GetRequestStream())
-                {
-                    uploadStream.Write(payload, 0, payload.Length);
+                    LastActivityUtc = CurrentUtc();
+                    using (var responseReader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8))
+                    {
+                        return Decode(responseReader.ReadToEnd());
+                    }
                 }
             }
-            using (var reply = request.GetResponse())
+            catch (WebException error)
             {
-                using (var responseReader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8))
+                if (IsUnauthorizedResponse(error))
                 {
-                    return Decode(responseReader.ReadToEnd());
+                    HandleUnauthorized();
                 }
+
+                throw;
+            }
+        }
+        void WriteFormBody(HttpWebRequest request, string form)
+        {
+            request.Method = "POST";
+            request.ContentType = "application/x-www-form-urlencoded";
+            string csrf = Csrf;
+            if (csrf != null)
+            {
+                request.Headers.Add("X-P9-CSRF", csrf);
+            }
+
+            var payload = Encoding.UTF8.GetBytes(form);
+            request.ContentLength = payload.Length;
+            using (Stream uploadStream = request.GetRequestStream())
+            {
+                uploadStream.Write(payload, 0, payload.Length);
             }
         }
     }
@@ -139,37 +248,49 @@ internal sealed partial class GMApp
             GmViewDiagnostics.CallbackUnavailable();
         }
     }
-    static string Error(Exception error)
+    internal static string Error(Exception error)
     {
+        if (error is UnauthorizedAccessException)
+        {
+            return UnauthorizedMessage;
+        }
+
         var web = error as WebException;
         if (web == null || web.Response == null)
         {
             return "连接失败。请核对服务器地址与启动状态。";
         }
 
-        using (var response = (HttpWebResponse)web.Response)
+        var response = web.Response as HttpWebResponse;
+        if (response == null)
         {
-            if ((int)response.StatusCode == 403)
+            return "连接失败。请核对服务器地址与启动状态。";
+        }
+
+        using (response)
+        {
+            int statusCode = (int)response.StatusCode;
+            if (statusCode == 403)
             {
                 return "当前身份或模式无权执行此操作。";
             }
 
-            if ((int)response.StatusCode == 401)
+            if (statusCode == 401)
             {
-                return "凭据无效或会话已过期。";
+                return UnauthorizedMessage;
             }
 
-            if ((int)response.StatusCode == 400)
+            if (statusCode == 400)
             {
                 return "参数校验未通过，请核对输入范围。";
             }
 
-            if ((int)response.StatusCode == 429)
+            if (statusCode == 429)
             {
                 return "请求频繁，请稍后重试。";
             }
 
-            return "HTTP " + (int)response.StatusCode;
+            return "HTTP " + statusCode;
         }
     }
     void Link()
@@ -190,56 +311,81 @@ internal sealed partial class GMApp
             return;
         }
         int id = ++generation;
+        connection.OnUnauthorized = delegate
+        {
+            Post(id, delegate
+            {
+                Disconnect(UnauthorizedMessage, false);
+            });
+        };
         login.Enabled = false;
         string form = "user=" + Url(user.Text) + "&password=" + Url(password.Text);
         password.Clear();
-        ThreadPool.QueueUserWorkItem(delegate {
-            try
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            AuthenticateAsync(connection, id, form);
+        });
+    }
+    void AuthenticateAsync(Connection connection, int id, string form)
+    {
+        try
+        {
+            var result = connection.Call("login", form);
+            connection.Role = (string)result["role"];
+            connection.Csrf = (string)result["csrf"];
+            connection.Mode = (string)result["mode"];
+            Post(id, delegate
             {
-                var result = connection.Call("login", form);
-                connection.Role = (string)result["role"];
-                connection.Csrf = (string)result["csrf"];
-                connection.Mode = (string)result["mode"];
-                Post(id, delegate {
-                    active = connection;
-                    lab.Visible = connection.Practice;
-                    lab.Enabled = true;
-                    gmBtn.Visible = connection.CanWrite;
-                    gmBtn.Enabled = connection.CanWrite;
-                    login.Enabled = refresh.Enabled = true;
-                    login.Text = "退出";
-                    AcceptButton = refresh;
-                    user.Enabled = server.Enabled = password.Enabled = false;
-                    for (int tabIndex = 0; tabIndex < tabs.Length; tabIndex++)
-                    {
-                        tabs[tabIndex].Enabled = connection.Role != "VIEWER" || tabIndex == 0 ||
-                                                 tabIndex == 4 || tabIndex == 5 || tabIndex == 8;
-                    }
+                ApplyLoginSuccess(connection, id);
+            });
+        }
+        catch (Exception error)
+        {
+            connection.ClearCredentials();
+            string msg = Error(error);
+            Post(id, delegate
+            {
+                login.Enabled = true;
+                info.Text = msg;
+            });
+        }
+    }
+    void ApplyLoginSuccess(Connection connection, int id)
+    {
+        active = connection;
+        lab.Visible = connection.Practice;
+        lab.Enabled = true;
+        gmBtn.Visible = connection.CanWrite;
+        gmBtn.Enabled = connection.CanWrite;
+        backupBtn.Enabled = connection.CanWrite && connection.Role == "SUPER_ADMIN";
+        login.Enabled = refresh.Enabled = true;
+        login.Text = "退出";
+        AcceptButton = refresh;
+        user.Enabled = server.Enabled = password.Enabled = false;
+        for (int tabIndex = 0; tabIndex < tabs.Length; tabIndex++)
+        {
+            tabs[tabIndex].Enabled = connection.Role != "VIEWER" || tabIndex == 0 ||
+                                     tabIndex == 4 || tabIndex == 5 || tabIndex == 8;
+        }
 
-                    SelectTab(0);
-                    ThreadPool.QueueUserWorkItem(delegate
-                    {
-                        Listen(connection, id);
-                    });
-                });
-            }
-            catch (Exception error)
-            {
-                string msg = Error(error);
-                Post(id, delegate {
-                    login.Enabled = true;
-                    info.Text = msg;
-                });
-            }
+        SelectTab(0);
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            Listen(connection, id);
         });
     }
     void Disconnect()
+    {
+        Disconnect("已断开", true);
+    }
+    void Disconnect(string statusText, bool notifyServer)
     {
         ++generation;
         var connection = active;
         active = null;
         if (connection != null)
         {
+            connection.OnUnauthorized = null;
             connection.Stopped = true;
             var eventStream = connection.Stream;
             if (eventStream != null)
@@ -247,22 +393,43 @@ internal sealed partial class GMApp
                 eventStream.Abort();
             }
 
-            ThreadPool.QueueUserWorkItem(delegate {
-                try
+            if (notifyServer)
+            {
+                ThreadPool.QueueUserWorkItem(delegate
                 {
-                    connection.Call("logout", "");
-                }
-                catch (WebException error)
-                {
-                    GmViewDiagnostics.DisconnectUnconfirmed();
-                    Error(error);
-                }
-                catch (Exception)
-                {
-                    GmViewDiagnostics.DisconnectUnconfirmed();
-                }
-            });
+                    LogoutConnectionAsync(connection);
+                });
+            }
+            else
+            {
+                connection.ClearCredentials();
+            }
         }
+
+        ResetDisconnectedUi(statusText);
+    }
+    internal static void LogoutConnectionAsync(Connection connection)
+    {
+        try
+        {
+            connection.Call("logout", "");
+        }
+        catch (WebException error)
+        {
+            GmViewDiagnostics.DisconnectUnconfirmed();
+            Error(error);
+        }
+        catch (Exception)
+        {
+            GmViewDiagnostics.DisconnectUnconfirmed();
+        }
+        finally
+        {
+            connection.ClearCredentials();
+        }
+    }
+    void ResetDisconnectedUi(string statusText)
+    {
         login.Enabled = user.Enabled = password.Enabled = server.Enabled = true;
         login.Text = "连接";
         AcceptButton = login;
@@ -272,7 +439,8 @@ internal sealed partial class GMApp
         }
 
         lab.Visible = gmBtn.Visible = backupBtn.Visible = false;
-        info.Text = "已断开";
+        lab.Enabled = gmBtn.Enabled = backupBtn.Enabled = false;
+        info.Text = statusText;
         refresh.Enabled = false;
         grid.Columns.Clear();
         live.Clear();
