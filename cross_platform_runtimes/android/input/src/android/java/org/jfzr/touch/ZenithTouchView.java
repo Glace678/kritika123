@@ -26,6 +26,10 @@ public final class ZenithTouchView extends View {
   private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final TouchCommand preview = new TouchCommand();
   private final String[] legends = {"1", "2", "3", "4", "5", "●", "↗"};
+  private final float[] editRelX = new float[STICK];
+  private final float[] editRelY = new float[STICK];
+  private final float[] editRelR = new float[STICK];
+  private int editedMask;
   private int insetLeft;
   private int insetTop;
   private int insetRight;
@@ -62,8 +66,56 @@ public final class ZenithTouchView extends View {
     if (!ready) {
       throw new IllegalStateException("no safe display area");
     }
-    controller.resize(controller.layout().edited(slot, x, y, radius));
+    TouchLayout current = controller.layout();
+    TouchLayout updated = current.edited(slot, x, y, radius);
+    recordEdit(current, slot, x, y, radius);
+    controller.resize(updated);
     invalidate();
+  }
+
+  private void recordEdit(TouchLayout layout, int slot, float x, float y, float radius) {
+    float width = layout.right - layout.left;
+    float height = layout.bottom - layout.top;
+    float dimension = Math.min(height, width * .90f);
+    editRelX[slot] = (x - layout.left) / width;
+    editRelY[slot] = (y - layout.top) / height;
+    editRelR[slot] = radius / dimension;
+    editedMask |= 1 << slot;
+  }
+
+  private TouchLayout rebuildLayout(float left, float top, float right, float bottom) {
+    TouchLayout rebuilt = new TouchLayout(left, top, right, bottom);
+    if (editedMask == 0) {
+      return rebuilt;
+    }
+    float width = right - left;
+    float height = bottom - top;
+    float dimension = Math.min(height, width * .90f);
+    for (int slot = 0; slot < STICK; ++slot) {
+      if ((editedMask & (1 << slot)) == 0) {
+        continue;
+      }
+      rebuilt = applySavedEdit(rebuilt, slot, left, top, width, height, dimension);
+    }
+    return rebuilt;
+  }
+
+  private TouchLayout applySavedEdit(
+      TouchLayout target,
+      int slot,
+      float left,
+      float top,
+      float width,
+      float height,
+      float dimension) {
+    float x = left + editRelX[slot] * width;
+    float y = top + editRelY[slot] * height;
+    float radius = editRelR[slot] * dimension;
+    try {
+      return target.edited(slot, x, y, radius);
+    } catch (IllegalArgumentException ignored) {
+      return target;
+    }
   }
 
   public void pause() {
@@ -74,9 +126,19 @@ public final class ZenithTouchView extends View {
   private void updateBounds() {
     int right = getWidth() - insetRight;
     int bottom = getHeight() - insetBottom;
-    ready = Math.min((right - insetLeft) * .90f, bottom - insetTop) >= 64.f;
+    boolean nextReady = Math.min((right - insetLeft) * .90f, bottom - insetTop) >= 64.f;
+    TouchLayout current = controller.layout();
+    if (nextReady == ready
+        && (!nextReady
+            || (current.left == insetLeft
+                && current.top == insetTop
+                && current.right == right
+                && current.bottom == bottom))) {
+      return;
+    }
+    ready = nextReady;
     if (ready) {
-      controller.resize(new TouchLayout(insetLeft, insetTop, right, bottom));
+      controller.resize(rebuildLayout(insetLeft, insetTop, right, bottom));
     } else {
       controller.cancel();
     }
@@ -149,9 +211,25 @@ public final class ZenithTouchView extends View {
     super.onDetachedFromWindow();
   }
 
+  static boolean isTouchAction(int action) {
+    return action == MotionEvent.ACTION_DOWN
+        || action == MotionEvent.ACTION_UP
+        || action == MotionEvent.ACTION_MOVE
+        || action == MotionEvent.ACTION_CANCEL
+        || action == MotionEvent.ACTION_POINTER_DOWN
+        || action == MotionEvent.ACTION_POINTER_UP;
+  }
+
   @SuppressLint("ClickableViewAccessibility")
   @Override
   public boolean onTouchEvent(MotionEvent event) {
+    if (event == null) {
+      return false;
+    }
+    int action = event.getActionMasked();
+    if (!isTouchAction(action)) {
+      return false;
+    }
     if (!ready || !isEnabled()) {
       pause();
       return false;
@@ -159,7 +237,7 @@ public final class ZenithTouchView extends View {
     long before = controller.lastSerial();
     packet.event = event;
     try {
-      if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+      if (action == MotionEvent.ACTION_MOVE) {
         for (int i = 0; i < event.getHistorySize(); ++i) {
           packet.history = i;
           if (!controller.dispatch(packet)) {
