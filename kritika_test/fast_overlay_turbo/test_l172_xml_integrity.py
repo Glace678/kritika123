@@ -88,6 +88,24 @@ class TestL172XmlIntegrityGate(unittest.TestCase):
                     build_table(out)
                 self.assertEqual(out.read_bytes(), before)
 
+    def test_unsuccessful_overlay_publish_keeps_the_last_visible_release(self) -> None:
+        tools = TURBO_DIR.parent / "tools"
+        with patch.object(sys, "path", [str(tools), *sys.path]):
+            publish = runpy.run_path(str(tools / "build-turbo-overlay.py"))["_swap_staging_dir"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release = root / "output"
+            release.mkdir()
+            (release / "version").write_bytes(b"previous")
+            with self.assertRaises(OSError):
+                publish(root / "missing-stage", release)
+            self.assertEqual((release / "version").read_bytes(), b"previous")
+            # Previous process stopped between moving the release and publishing its replacement.
+            release.rename(root / "output.old")
+            with self.assertRaises(OSError):
+                publish(root / "missing-stage", release)
+            self.assertEqual((release / "version").read_bytes(), b"previous")
+
     def test_real_directory_baseline_lock_passes_with_exact_10_anomalies(self) -> None:
         findings = gate.audit_directory(TURBO_DIR)
         passed, matched, unexpected = gate.evaluate_findings(findings, strict=False)

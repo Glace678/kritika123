@@ -24,11 +24,13 @@ Why this accelerates client loading dramatically without modifying any .exe/.dll
 
 from __future__ import annotations
 
+import argparse
 import concurrent.futures
 import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -40,13 +42,10 @@ from turbo_xml_compaction import (
 )
 
 GAME_ROOT = Path(r"e:\疾风之刃")
-RES_COMMON_DB = GAME_ROOT / "Resource" / "Common" / "Database"
-FAST_OV = GAME_ROOT / "kritika_test" / "fast_overlay"
 FAST_OV_P4 = GAME_ROOT / "kritika_test" / "fast_overlay_p4"
-OUT_ROOT = GAME_ROOT / "kritika_test" / "fast_overlay_turbo"
 
-def build_gpu_table(dst_path: Path) -> tuple[int, int]:
-    raw = (FAST_OV_P4 / "PerformanceStateReferenceTable.xml").read_bytes()
+def build_gpu_table(dst_path: Path, preset_root: Path | None = None) -> tuple[int, int]:
+    raw = ((preset_root or FAST_OV_P4) / "PerformanceStateReferenceTable.xml").read_bytes()
     root = ET.fromstring(raw)
     for vendor, name in (("AMD", "amd radeon(tm) graphics"), ("Etc", "gameviewer virtual display adapter")):
         groups = root.findall(f"./PerformanceStateReferenceTable/{vendor}")
@@ -151,31 +150,32 @@ def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
     }
 
 
-def stage_turbo_extras(stage):
+def stage_turbo_extras(stage: Path, game_root: Path):
+    overlays = game_root / "kritika_test"
     # NOTE: Do NOT place FontConfig.txt here without FontConfig_zh-Hans.txt — Scaleform resolves
     # FontConfig_<lang>.txt relative to the directory containing FontConfig.txt (already served by path_6=fast_overlay_p4).
     for preset in ("DefaultHigh.xml", "DefaultMedium.xml", "DefaultLow.xml"):
-        shutil.copy2(FAST_OV_P4 / preset, stage / preset)
+        shutil.copy2(overlays / "fast_overlay_p4" / preset, stage / preset)
     (stage / "Database").mkdir(parents=True, exist_ok=True)
 
-    black_bik = GAME_ROOT / "Resource" / "AppleMain" / "UI2" / "Movie" / "black.bik"
+    black_bik = game_root / "Resource" / "AppleMain" / "UI2" / "Movie" / "black.bik"
     if black_bik.is_file():
         for rel_bik in (Path("UI2/Movie/Intro.bik"), Path("Movie/Intro.bik")):
             dst_bik = stage / rel_bik
             dst_bik.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(black_bik, dst_bik)
 
-    drop_raw = (FAST_OV / "Database" / "DropRuleInfos.xml").read_bytes()
+    drop_raw = (overlays / "fast_overlay" / "Database" / "DropRuleInfos.xml").read_bytes()
     drop_clean = strip_leading_prolog(decode_xml_bytes(drop_raw))
     drop_min = compact_xml_spacing(drop_clean).strip()
     (stage / "Database" / "DropRuleInfos.xml").write_bytes(drop_min.encode("utf-8"))
 
 
-def compact_database_jobs(stage):
+def compact_database_jobs(stage: Path, db_root: Path):
     jobs: list[tuple[str, str]] = []
     skipped_drop = 0
-    for src in RES_COMMON_DB.rglob("*.xml"):
-        rel = src.relative_to(RES_COMMON_DB)
+    for src in db_root.rglob("*.xml"):
+        rel = src.relative_to(db_root)
         low = rel.as_posix().lower()
         if low == "dropruleinfos.xml" or "droprules" in low:
             skipped_drop += 1
@@ -217,11 +217,11 @@ def _write_turbo_manifest(
         "saved_bytes": total_orig - total_new,
         "ratio_percent": round(total_new * 100.0 / max(1, total_orig), 2),
         "gpu_table_bytes": {"before": gpu_orig, "after": gpu_new},
-        "extras": [
+        "extras": [name for name in (
             "PerformanceStateReferenceTable.xml", "DefaultHigh.xml", "DefaultMedium.xml",
             "DefaultLow.xml", "Database/DropRuleInfos.xml", "Database/ActionCommandList_Turbo.xml",
             "Database/OverrideCommandList_Turbo.xml", "UI2/Movie/Intro.bik", "Movie/Intro.bik",
-        ],
+        ) if (stage / name).is_file()],
     }
     (stage / "turbo_manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -230,43 +230,51 @@ def _write_turbo_manifest(
 
 
 def _swap_staging_dir(stage: Path, out_root: Path) -> None:
-    backup = out_root.parent / (out_root.name + ".old")
-    if backup.exists():
-        shutil.rmtree(backup)
+    backup = out_root.with_name(out_root.name + ".old")
+    if backup.exists() and not out_root.exists():
+        backup.rename(out_root)
     if out_root.exists():
+        if backup.exists():
+            shutil.rmtree(backup)
         out_root.rename(backup)
-    stage.rename(out_root)
+    try:
+        stage.rename(out_root)
+    except OSError:
+        if backup.exists() and not out_root.exists():
+            backup.rename(out_root)
+        raise
     if backup.exists():
         shutil.rmtree(backup)
 
 
-def main() -> int:
-    t0 = time.perf_counter()
-    if not RES_COMMON_DB.is_dir():
-        print(f"ERROR: Missing {RES_COMMON_DB}", file=sys.stderr)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build a lossless Turbo overlay without changing Resource.")
+    parser.add_argument("--game-root", type=Path, default=GAME_ROOT, help="Parent of Resource and kritika_test")
+    root = parser.parse_args(argv).game_root.resolve()
+    database = root / "Resource" / "Common" / "Database"
+    overlays = root / "kritika_test"
+    out_root = overlays / "fast_overlay_turbo"
+    if not database.is_dir():
+        print(f"ERROR: Missing {database}", file=sys.stderr)
         return 1
 
-    stage = OUT_ROOT.parent / (OUT_ROOT.name + ".staging")
-    if stage.exists():
-        shutil.rmtree(stage)
-    stage.mkdir(parents=True, exist_ok=True)
-
-    gpu_orig, gpu_new = build_gpu_table(stage / "PerformanceStateReferenceTable.xml")
-    print(f"[GPU Table] {gpu_orig:,} B -> {gpu_new:,} B (UTF-8 minified, RTX 5060 Ti + AMD + GameViewer)")
-
-    stage_turbo_extras(stage)
-    jobs, skipped_drop, total_orig, total_new, modes = compact_database_jobs(stage)
-    acl_stats = optimize_action_command_lists(stage / "Database")
-    print(f"[ActionList Split] {acl_stats}")
-
-    elapsed = time.perf_counter() - t0
-    manifest = _write_turbo_manifest(
-        stage, elapsed, len(jobs), skipped_drop, modes, acl_stats, total_orig, total_new, (gpu_orig, gpu_new)
-    )
-    _swap_staging_dir(stage, OUT_ROOT)
+    t0 = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="fast_overlay_turbo.staging-", dir=overlays) as tmp:
+        stage = Path(tmp)
+        gpu_orig, gpu_new = build_gpu_table(stage / "PerformanceStateReferenceTable.xml", overlays / "fast_overlay_p4")
+        print(f"[GPU Table] {gpu_orig:,} B -> {gpu_new:,} B")
+        stage_turbo_extras(stage, root)
+        jobs, skipped_drop, total_orig, total_new, modes = compact_database_jobs(stage, database)
+        acl_stats = optimize_action_command_lists(stage / "Database")
+        print(f"[ActionList Split] {acl_stats}")
+        elapsed = time.perf_counter() - t0
+        manifest = _write_turbo_manifest(
+            stage, elapsed, len(jobs), skipped_drop, modes, acl_stats, total_orig, total_new, (gpu_orig, gpu_new)
+        )
+        _swap_staging_dir(stage, out_root)
 
     print(f"\n=== TURBO OVERLAY BUILD COMPLETE ({elapsed:.2f}s) ===")
-    print(f"  Output         : {OUT_ROOT}")
+    print(f"  Output         : {out_root}")
     print(f"  XMLs processed : {len(jobs)} | modes={modes}")
     print(f"  Original size  : {total_orig / 1024 / 1024:.2f} MB")
     print(f"  Turbo size     : {total_new / 1024 / 1024:.2f} MB ({manifest['ratio_percent']}%)")
