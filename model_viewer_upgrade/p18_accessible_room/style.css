@@ -30,6 +30,20 @@ input {
 }
 button {
   padding: 0.5rem 1rem;
+  background: #223846;
+  color: #ecf1e9;
+  border: 1px solid #60747b;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button:hover:not([aria-disabled="true"]) {
+  background: #2b4657;
+}
+button[aria-disabled="true"] {
+  background: #1b2c37;
+  color: #c9d9d0;
+  border: 1px dashed #60747b;
+  cursor: not-allowed;
 }
 a:focus-visible,
 input:focus-visible,

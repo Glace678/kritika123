@@ -23,9 +23,14 @@
     >
     <label
       >补偿强度
-      <input id="strength" type="range" min="0" max="100" step="1" /><output
-        id="percent"
-      ></output
+      <input
+        id="strength"
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        aria-valuetext="100%"
+      /><output id="percent" for="strength"></output
     ></label>
     <label
       ><input
@@ -34,7 +39,7 @@
       />在支持的显示层使用柔和变化（可能拖慢快速明暗切换）</label
     >
     <button id="apply" type="button">应用到本机</button>
-    <p role="status" id="state">读取本机设置。</p>
+    <p role="status" id="state" aria-atomic="true">读取本机设置。</p>
     <figure>
       <img
         id="frame"
