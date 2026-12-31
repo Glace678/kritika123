@@ -4,26 +4,62 @@
  * 【安全修改指南（供人类与轻量 AI 阅读）】环境补偿依赖真正积分的 E 表，禁止随手拟合一个常数填入。
  */
 
+#ifndef CEL_SPECULAR_CAP
+#define CEL_SPECULAR_CAP 16.0
+#endif
+
+#ifndef CEL_FP16_MAX
+#define CEL_FP16_MAX 65504.0
+#endif
+
+float celSanitizeFinite(float value, float lowerBound, float upperBound) {
+    if (isnan(value)) {
+        return lowerBound;
+    }
+    if (isinf(value)) {
+        return value > 0.0 ? upperBound : lowerBound;
+    }
+    return clamp(value, lowerBound, upperBound);
+}
+
+float3 celSanitizeRgb(float3 rgb, float upperBound) {
+    return float3(
+        celSanitizeFinite(rgb.r, 0.0, upperBound),
+        celSanitizeFinite(rgb.g, 0.0, upperBound),
+        celSanitizeFinite(rgb.b, 0.0, upperBound)
+    );
+}
+
 float smithVisible(float cosine, float alpha) {
-    float first = alpha * alpha;
-    float denominator = cosine + sqrt(first + (1.0 - first) * cosine * cosine);
-    return (2.0 * cosine) / denominator;
+    float safeCos = celSanitizeFinite(cosine, 0.0, 1.0);
+    float safeAlpha = celSanitizeFinite(alpha, 0.02, 1.0);
+    float first = safeAlpha * safeAlpha;
+    float denominator = max(safeCos + sqrt(first + (1.0 - first) * safeCos * safeCos), 1e-6);
+    return (2.0 * safeCos) / denominator;
 }
 
 float3 kullaConty(float eIn, float eOut, float eAverage, float3 spectralAverage) {
-    float denominator = max(0.000001, 1.0 - eAverage);
-    float normalization = (1.0 - eIn) * (1.0 - eOut) / (3.141592653589793 * denominator);
-    float3 scattering = spectralAverage * spectralAverage * eAverage /
-        (float3(1.0, 1.0, 1.0) - spectralAverage * (1.0 - eAverage));
+    float safeIn = celSanitizeFinite(eIn, 0.0, 1.0);
+    float safeOut = celSanitizeFinite(eOut, 0.0, 1.0);
+    float safeAvg = celSanitizeFinite(eAverage, 0.0, 1.0);
+    float3 safeSpec = celSanitizeRgb(spectralAverage, 1.0);
+    float denominator = max(1e-6, 1.0 - safeAvg);
+    float normalization = (1.0 - safeIn) * (1.0 - safeOut) / (3.141592653589793 * denominator);
+    float3 scatterDenom = max(
+        float3(1e-6, 1e-6, 1e-6),
+        float3(1.0, 1.0, 1.0) - safeSpec * (1.0 - safeAvg)
+    );
+    float3 scattering = safeSpec * safeSpec * safeAvg / scatterDenom;
     return normalization * scattering;
 }
 
 float3 reflectiveSample(float4 incidence, float4 tables) {
-    float ndotl = incidence.x;
-    float ndotv = incidence.z;
-    float alpha = incidence.w;
+    float ndotl = celSanitizeFinite(incidence.x, -1.0, 1.0);
+    float phi = (isnan(incidence.y) || isinf(incidence.y)) ? 0.0 : incidence.y;
+    float ndotv = celSanitizeFinite(incidence.z, -1.0, 1.0);
+    float alpha = celSanitizeFinite(incidence.w, 0.02, 1.0);
     float lens = sqrt(max(0.0, 1.0 - ndotl * ndotl));
-    float3 light = float3(lens * cos(incidence.y), lens * sin(incidence.y), ndotl);
+    float3 light = float3(lens * cos(phi), lens * sin(phi), ndotl);
     float3 view = float3(sqrt(max(0.0, 1.0 - ndotv * ndotv)), 0.0, ndotv);
     float3 normal = float3(0.0, 0.0, 1.0);
     float3 tangent = float3(1.0, 0.0, 0.0);
@@ -39,21 +75,32 @@ float3 reflectiveSample(float4 incidence, float4 tables) {
     float3 baseFresnel = float3(.18,.25,.30);
     float ndoth = clamp(halfVector.z, 0.0, 1.0);
     float currentF = clamp(dot(halfVector, view), 0.0, 1.0);
-    float geometry = smithVisible(ndotl,alpha) * smithVisible(ndotv,alpha);
-    float shape = valid * geometry * gGXNormal(ndoth,alpha) / max(0.000001,4.0*ndotl*ndotv);
-    float3 single = shape * schlick(currentF,baseFresnel);
+    float3 single = float3(0.0, 0.0, 0.0);
+    if (valid > 0.0 && ndotl > 0.0 && ndotv > 0.0) {
+        float geometry = smithVisible(ndotl, alpha) * smithVisible(ndotv, alpha);
+        float shape = geometry * gGXNormal(ndoth, alpha) / max(1e-6, 4.0 * ndotl * ndotv);
+        single = min(
+            shape * schlick(currentF, baseFresnel),
+            float3(CEL_SPECULAR_CAP, CEL_SPECULAR_CAP, CEL_SPECULAR_CAP)
+        );
+    }
     float3 spectralAverage = baseFresnel + (float3(1.0,1.0,1.0)-baseFresnel) / 21.0;
-    float3 multi = kullaConty(tables.x,tables.y,tables.z,spectralAverage);
-    float3 nonSpecular = .44*diffuse + .09*skin*float3(.93,.20,.15) + .10*hair + .06*tables.w*float3(.94,.78,.45);
-    return nonSpecular / 3.141592653589793 + .31*(single + multi);
+    float3 multi = kullaConty(tables.x, tables.y, tables.z, spectralAverage);
+    float safeAmbient = celSanitizeFinite(tables.w, 0.0, CEL_FP16_MAX);
+    float3 nonSpecular = .44*diffuse + .09*skin*float3(.93,.20,.15) + .10*hair + .06*safeAmbient*float3(.94,.78,.45);
+    return celSanitizeRgb(nonSpecular / 3.141592653589793 + .31*(single + multi), CEL_FP16_MAX);
 }
 
 float3 cinematicHueFilm(float3 rgb, float stopsLow, float stopsHigh) {
-    float peak = max(rgb.r,max(rgb.g,rgb.b));
+    float3 safeRgb = celSanitizeRgb(rgb, CEL_FP16_MAX);
+    float peak = max(safeRgb.r, max(safeRgb.g, safeRgb.b));
     if (peak <= 0.0) {
-        return float3(0.0,0.0,0.0);
+        return float3(0.0, 0.0, 0.0);
     }
-    float t = clamp((log2(peak)-stopsLow)/(stopsHigh-stopsLow),0.0,1.0);
-    float toeShoulder = t*t*t*(10.0 + t*(-15.0 + 6.0*t));
-    return rgb * (toeShoulder / peak);
+    float safeLow = celSanitizeFinite(stopsLow, -64.0, 64.0);
+    float safeHigh = celSanitizeFinite(stopsHigh, -64.0, 64.0);
+    float span = max(safeHigh - safeLow, 1e-4);
+    float t = clamp((log2(peak) - safeLow) / span, 0.0, 1.0);
+    float toeShoulder = t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+    return celSanitizeRgb(safeRgb * (toeShoulder / peak), CEL_FP16_MAX);
 }

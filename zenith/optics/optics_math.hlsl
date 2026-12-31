@@ -61,11 +61,32 @@ float pcssPenumbra(float receiver, float meanBlocker, float sourceRadius) {
     return sourceRadius * (receiver - meanBlocker) / meanBlocker;
 }
 
+float opticsSanitizeFinite(float value, float lowerBound, float upperBound) {
+    if (isnan(value)) {
+        return lowerBound;
+    }
+    if (isinf(value)) {
+        return value > 0.0 ? upperBound : lowerBound;
+    }
+    return clamp(value, lowerBound, upperBound);
+}
+
 float3 hueShoulder(float3 hdr, float whiteExposure) {
-    float peak = max(hdr.r, max(hdr.g, hdr.b));
+    float3 safeHdr = float3(
+        opticsSanitizeFinite(hdr.r, 0.0, 65504.0),
+        opticsSanitizeFinite(hdr.g, 0.0, 65504.0),
+        opticsSanitizeFinite(hdr.b, 0.0, 65504.0)
+    );
+    float peak = max(safeHdr.r, max(safeHdr.g, safeHdr.b));
     if (peak <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
-    float mapped = peak / (peak + whiteExposure);
-    return hdr * (mapped / peak);
+    float safeExposure = opticsSanitizeFinite(whiteExposure, 1e-4, 65504.0);
+    float mapped = peak / (peak + safeExposure);
+    float scale = mapped / peak;
+    return float3(
+        opticsSanitizeFinite(safeHdr.r * scale, 0.0, 65504.0),
+        opticsSanitizeFinite(safeHdr.g * scale, 0.0, 65504.0),
+        opticsSanitizeFinite(safeHdr.b * scale, 0.0, 65504.0)
+    );
 }
