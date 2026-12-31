@@ -12,6 +12,13 @@ let record = null,
   raf = 0,
   activeActuator = null;
 
+function clampFinite(value, min, max, fallback = 0) {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, value));
+}
+
 function resetMotor() {
   if (activeActuator?.reset) {
     activeActuator.reset().catch(() => {
@@ -38,7 +45,19 @@ function draw(time) {
   }
   const all = record.haptics,
     d = record.input_frames / record.sr;
-  const peak = Math.max(0.009, ...all.flatMap((x) => x.slice(1, 4)));
+  let peak = 0.009;
+  for (let i = 0; i < all.length; i++) {
+    const row = all[i];
+    if (!row) {
+      continue;
+    }
+    for (let k = 1; k <= 3; k++) {
+      const val = row[k];
+      if (Number.isFinite(val) && val > peak) {
+        peak = val;
+      }
+    }
+  }
   for (let k = 0; k < 3; k++) {
     c.strokeStyle = ["#ffc386", "#8dd6bf", "#c3adff"][k];
     c.lineWidth = 2;
@@ -76,8 +95,8 @@ function frame() {
 }
 function pulse(i) {
   last = i;
-  const power = Number(el("strength").value) / 100;
-  if (power === 0 || document.hidden) {
+  const power = clampFinite(Number(el("strength").value), 0, 100, 0) / 100;
+  if (power <= 0 || document.hidden) {
     return;
   }
   const pad = Array.from(navigator.getGamepads?.() || []).find(
@@ -87,14 +106,19 @@ function pulse(i) {
     el("device").textContent = "未检测到支持标准双马达的手柄；未发出振动。";
     return;
   }
-  activeActuator = pad.vibrationActuator;
   const v = record.haptics[i];
+  if (!v) {
+    return;
+  }
+  const rawStrong = Number.isFinite(v[4]) ? v[4] : 0;
+  const rawWeak = Number.isFinite(v[5]) ? v[5] : 0;
+  activeActuator = pad.vibrationActuator;
   activeActuator
     .playEffect("dual-rumble", {
       duration: 40,
       startDelay: 0,
-      strongMagnitude: v[4] * power,
-      weakMagnitude: v[5] * power,
+      strongMagnitude: clampFinite(rawStrong * power, 0, 1, 0),
+      weakMagnitude: clampFinite(rawWeak * power, 0, 1, 0),
     })
     .then(() => {
       el("device").textContent = "已请求系统双马达；网页不能测量真实振幅。";
@@ -144,8 +168,9 @@ async function choose() {
   }
 }
 el("strength").oninput = () => {
-  el("pct").textContent = el("strength").value + "%";
-  if (Number(el("strength").value) === 0) {
+  const pct = clampFinite(Number(el("strength").value), 0, 100, 0);
+  el("pct").textContent = pct + "%";
+  if (pct === 0) {
     resetMotor();
   }
 };
