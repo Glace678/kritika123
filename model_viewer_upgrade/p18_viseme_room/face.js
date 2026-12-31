@@ -2,6 +2,36 @@
 // 【上下游】两个口型编号与过渡比例进入；在 Canvas 上输出唇、齿与舌的教学示意。
 // 【不变量】没有按声音伪造角色表情标签，也不把低置信辅音显示为人工精确对齐。
 // 【修改指南】每行依次是半宽、开口、露齿、露舌，新增角色绑定必须获得对应形态资料。
+export const VISEME_SHAPES = Object.freeze([
+  "REST",
+  "MBP",
+  "FV",
+  "TH",
+  "TDN",
+  "SZ",
+  "SHCH",
+  "A",
+  "E",
+  "I",
+  "O",
+  "U"
+]);
+const SHAPE_INDEX = new Map(VISEME_SHAPES.map((name, idx) => [name, idx]));
+export function resolveVisemeIndex(value) {
+  if (typeof value === "number") {
+    if (Number.isInteger(value) && value >= 0 && value < VISEME_SHAPES.length) {
+      return value;
+    }
+    return 0;
+  }
+  if (typeof value === "string") {
+    const mapped = SHAPE_INDEX.get(value.trim().toUpperCase());
+    if (mapped !== undefined) {
+      return mapped;
+    }
+  }
+  return 0;
+}
 const poses = [
   [48, 2, 0, 0],
   [50, 1, 0, 0],
@@ -23,8 +53,14 @@ function ellipse(ctx, x, y, w, h, color) {
   ctx.fill();
 }
 export function draw(canvas, a, b, t) {
-  const ctx = canvas.getContext("2d"),
-    v = poses[a].map((p, k) => p + (poses[b][k] - p) * t);
+  const ctx = canvas.getContext("2d");
+  const fromPose = poses[resolveVisemeIndex(a)];
+  const toPose = poses[resolveVisemeIndex(b)];
+  let blend = 0;
+  if (Number.isFinite(t)) {
+    blend = Math.max(0, Math.min(1, t));
+  }
+  const v = fromPose.map((p, k) => p + (toPose[k] - p) * blend);
   ctx.fillStyle = "#263141";
   ctx.fillRect(0, 0, 520, 268);
   ellipse(ctx, 260, 114, 111, 111, "#d4a68f");
