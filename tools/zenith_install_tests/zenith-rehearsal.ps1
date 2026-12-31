@@ -7,10 +7,12 @@
 param(
     [string]$Rehearsal,
     [string]$ManifestSha256,
-    [ValidateSet('Install', 'Rollback')][string]$Operation
+    [ValidateSet('Install', 'Rollback')][string]$Operation,
+    [switch]$Idempotent,
+    [switch]$SimulatePostMoveFailure
 )
 
-Set-StrictMode -Version 2
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-Real([IO.FileSystemInfo]$Entry) {
@@ -87,6 +89,20 @@ function Assert-Payload([string]$Tree, $Plan) {
     if ($count -ne $Plan.Count) { throw 'Incomplete payload.' }
 }
 
+function Clear-ReadOnlyTree([string]$Root) {
+    $rootItem = Get-Item -LiteralPath $Root -Force
+    Assert-Real $rootItem
+    if ($rootItem.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        $rootItem.Attributes = ($rootItem.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly))
+    }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Root -Recurse -Force)) {
+        Assert-Real $entry
+        if ($entry.Attributes -band [IO.FileAttributes]::ReadOnly) {
+            $entry.Attributes = ($entry.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly))
+        }
+    }
+}
+
 function Invoke-Transition([string]$Box, [string]$Game, $Plan) {
     $from = $Box
     $to = $Game
@@ -94,16 +110,38 @@ function Invoke-Transition([string]$Box, [string]$Game, $Plan) {
         $from = $Game
         $to = $Box
     }
-    if (!(Test-Path -LiteralPath (Join-Path $from 'ZenithTools'))) { throw 'No generation in source.' }
+    $sourcePath = Join-Path -Path $from -ChildPath 'ZenithTools'
+    $destination = Join-Path -Path $to -ChildPath 'ZenithTools'
+    if (!(Test-Path -LiteralPath $sourcePath)) {
+        if ($Idempotent -and (Test-Path -LiteralPath $destination)) {
+            $existingDest = Existing-Node $to 'ZenithTools' $true
+            Assert-Payload $existingDest $Plan
+            Write-Output ($Operation + ' already applied (idempotent). verified. Rehearsal only. Files: ' + $Plan.Count)
+            return
+        }
+        throw 'No generation in source.'
+    }
     $source = Existing-Node $from 'ZenithTools' $true
-    $destination = Join-Path $to 'ZenithTools'
-    foreach ($item in Get-ChildItem -LiteralPath $to -Force) {
+    foreach ($item in @(Get-ChildItem -LiteralPath $to -Force)) {
         if ($item.Name -ieq 'ZenithTools') { throw 'Destination exists.' }
     }
     Assert-Payload $source $Plan
+    Clear-ReadOnlyTree $source
     [IO.Directory]::Move($source, $destination)
-    Assert-Payload (Existing-Node $to 'ZenithTools' $true) $Plan
-    if (Test-Path -LiteralPath $source) { throw 'Unexpected second copy.' }
+    try {
+        if ($SimulatePostMoveFailure) {
+            throw 'Simulated post-move verification failure.'
+        }
+        Assert-Payload (Existing-Node $to 'ZenithTools' $true) $Plan
+        if (Test-Path -LiteralPath $source) { throw 'Unexpected second copy.' }
+    } catch {
+        $verifyError = $_
+        if ((Test-Path -LiteralPath $destination) -and !(Test-Path -LiteralPath $source)) {
+            Clear-ReadOnlyTree $destination
+            [IO.Directory]::Move($destination, $source)
+        }
+        throw $verifyError
+    }
     Write-Output ($Operation + ' verified. Rehearsal only. Files: ' + $Plan.Count)
 }
 
