@@ -1,4 +1,4 @@
-﻿// 【模块职责】GM 操作对话框与参数编码。
+// 【模块职责】GM 操作对话框与参数编码。
 // 【上游入口与下游输出】窗口事件驱动 Connection 向授权服务 api/ 发请求，结果回传界面。
 // 【线程模型与不变量】UI 更新与后台请求分离，旧连接流不能当作当前响应；不写真实存档。
 // 【安全修改指南（供人类与轻量 AI 阅读）】改传输约定须用 IsolatedTransport 夹具复核，不连接真实账户。
@@ -35,57 +35,184 @@ internal sealed partial class GMApp
             pick.Items.AddRange(names.ToArray());
             pick.SelectedIndex = Math.Min(defaultOperation, names.Count - 1);
             var fields = new FlowLayoutPanel { Width = 610, Height = 265, AutoScroll = true };
-            var go = new Button { DialogResult = DialogResult.OK };
+            var go = new Button();
             Style(go, "立即执行");
             go.ForeColor = Mint;
             var cancel = new Button { DialogResult = DialogResult.Cancel };
             Style(cancel, "取消");
             var inputs = new Dictionary<string, Control>();
-            Action<string, string, string> addBox = (key, fieldLabel, fieldValue) =>
-            {
-                var textField = new TextBox();
-                StyleInput(textField, 170, fieldValue);
-                fields.Controls.Add(new Label { Text = fieldLabel, Width = 125, Margin = new Padding(4, 9, 0, 0),
-                                                ForeColor = Color.WhiteSmoke });
-                inputs[key] = textField;
-                fields.Controls.Add(textField);
-            };
-            Action<string, string, string[]> addDrop = (key, fieldLabel, items) =>
-            {
-                var choiceField = new ComboBox { Width = 170, DropDownStyle = ComboBoxStyle.DropDownList,
-                                        BackColor = Night, ForeColor = Color.White };
-                choiceField.Items.AddRange(items);
-                if (choiceField.Items.Count > 0)
-                {
-                    choiceField.SelectedIndex = 0;
-                }
-
-                fields.Controls.Add(new Label { Text = fieldLabel, Width = 125, Margin = new Padding(4, 9, 0, 0),
-                                                ForeColor = Color.WhiteSmoke });
-                inputs[key] = choiceField;
-                fields.Controls.Add(choiceField);
-            };
-            Action rebuild = delegate
-            {
-                fields.Controls.Clear();
-                inputs.Clear();
-                PopulateGmFields(operations[pick.SelectedIndex], selectedValues, fields, inputs, addBox, addDrop);
-            };
+            string confirmedForm = null;
+            string confirmedLabel = null;
+            Action rebuild = CreateFieldRebuilder(operations, pick, selectedValues, fields, inputs);
             pick.SelectedIndexChanged += delegate
             {
                 rebuild();
             };
+            go.Click += delegate
+            {
+                string action = operations[pick.SelectedIndex];
+                string label = names[pick.SelectedIndex];
+                string form = EncodeGmForm(action, inputs);
+                if (TryConfirmDialogSubmission(dialog, action, label, form))
+                {
+                    confirmedForm = form;
+                    confirmedLabel = label;
+                    dialog.DialogResult = DialogResult.OK;
+                    dialog.Close();
+                }
+            };
             root.Controls.AddRange(new Control[] { pick, fields, go, cancel });
             dialog.Controls.Add(root);
             rebuild();
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(confirmedForm))
             {
                 return;
             }
 
-            string action = operations[pick.SelectedIndex];
-            RunQuickGm(EncodeGmForm(action, inputs), names[pick.SelectedIndex]);
+            RunQuickGm(confirmedForm, confirmedLabel, true);
         }
+    }
+
+    static Action CreateFieldRebuilder(List<string> operations, ComboBox pick, GmSelection selectedValues,
+        FlowLayoutPanel fields, Dictionary<string, Control> inputs)
+    {
+        Action<string, string, string> addBox = (key, fieldLabel, fieldValue) =>
+        {
+            var textField = new TextBox();
+            StyleInput(textField, 170, fieldValue);
+            fields.Controls.Add(new Label { Text = fieldLabel, Width = 125, Margin = new Padding(4, 9, 0, 0),
+                                            ForeColor = Color.WhiteSmoke });
+            inputs[key] = textField;
+            fields.Controls.Add(textField);
+        };
+        Action<string, string, string[]> addDrop = (key, fieldLabel, items) =>
+        {
+            var choiceField = new ComboBox { Width = 170, DropDownStyle = ComboBoxStyle.DropDownList,
+                                             BackColor = Night, ForeColor = Color.White };
+            choiceField.Items.AddRange(items);
+            if (choiceField.Items.Count > 0)
+            {
+                choiceField.SelectedIndex = 0;
+            }
+
+            fields.Controls.Add(new Label { Text = fieldLabel, Width = 125, Margin = new Padding(4, 9, 0, 0),
+                                            ForeColor = Color.WhiteSmoke });
+            inputs[key] = choiceField;
+            fields.Controls.Add(choiceField);
+        };
+        return delegate
+        {
+            fields.Controls.Clear();
+            inputs.Clear();
+            PopulateGmFields(operations[pick.SelectedIndex], selectedValues, fields, inputs, addBox, addDrop);
+        };
+    }
+
+    bool TryConfirmDialogSubmission(Form dialog, string action, string label, string form)
+    {
+        Dictionary<string, string> parsedFields = GmCommandGuard.ParseForm(form);
+        string validationError;
+        if (!GmCommandGuard.ValidateRequiredFields(action, parsedFields, out validationError))
+        {
+            MessageBox.Show(dialog, validationError, "参数校验未通过", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        return ConfirmGmAction(dialog, action, label, parsedFields);
+    }
+
+    bool ConfirmGmAction(IWin32Window owner, string action, string label, Dictionary<string, string> fields)
+    {
+        string target = GmCommandGuard.ExtractTarget(action, fields);
+        string expected = GmCommandGuard.ExpectedToken(action, target);
+        if (string.IsNullOrEmpty(expected))
+        {
+            return false;
+        }
+
+        using (var confirmDialog = new Form())
+        {
+            ConfigureConfirmDialog(confirmDialog, label);
+            var summaryBox = CreateConfirmSummaryBox(GmCommandGuard.BuildSummary(action, label, fields));
+            var promptLabel = new Label
+            {
+                Width = 510,
+                Height = 36,
+                ForeColor = Amber,
+                Margin = new Padding(0, 8, 0, 4),
+                Text = "请手动输入确认口令/目标以解锁执行（禁止粘贴）：" + expected
+            };
+            var tokenBox = CreateConfirmInputBox();
+            var confirmBtn = new Button { Enabled = false };
+            Style(confirmBtn, "确认执行");
+            confirmBtn.ForeColor = Amber;
+            var cancelBtn = new Button { DialogResult = DialogResult.Cancel };
+            Style(cancelBtn, "取消");
+            tokenBox.TextChanged += delegate
+            {
+                confirmBtn.Enabled = GmCommandGuard.EvaluateConfirmation(action, target, tokenBox.Text);
+            };
+            confirmBtn.Click += delegate
+            {
+                if (GmCommandGuard.EvaluateConfirmation(action, target, tokenBox.Text))
+                {
+                    confirmDialog.DialogResult = DialogResult.OK;
+                    confirmDialog.Close();
+                }
+            };
+            var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16) };
+            layout.Controls.AddRange(new Control[] { summaryBox, promptLabel, tokenBox, confirmBtn, cancelBtn });
+            confirmDialog.Controls.Add(layout);
+            confirmDialog.CancelButton = cancelBtn;
+            return confirmDialog.ShowDialog(owner) == DialogResult.OK;
+        }
+    }
+
+    void ConfigureConfirmDialog(Form confirmDialog, string label)
+    {
+        confirmDialog.Text = "高危 GM 指令二次强确认 · " + label;
+        confirmDialog.Size = new Size(560, 360);
+        confirmDialog.BackColor = Night;
+        confirmDialog.ForeColor = Mint;
+        confirmDialog.Font = Font;
+        confirmDialog.StartPosition = FormStartPosition.CenterParent;
+        confirmDialog.FormBorderStyle = FormBorderStyle.FixedDialog;
+        confirmDialog.MaximizeBox = false;
+        confirmDialog.MinimizeBox = false;
+    }
+
+    static TextBox CreateConfirmSummaryBox(string summary)
+    {
+        return new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Width = 510,
+            Height = 148,
+            BackColor = Slate,
+            ForeColor = Color.WhiteSmoke,
+            BorderStyle = BorderStyle.FixedSingle,
+            Text = summary
+        };
+    }
+
+    static TextBox CreateConfirmInputBox()
+    {
+        var tokenBox = new TextBox { ShortcutsEnabled = false };
+        StyleInput(tokenBox, 510, "");
+        tokenBox.ContextMenu = new ContextMenu();
+        tokenBox.KeyDown += (sender, eventArgs) =>
+        {
+            bool isPaste = (eventArgs.Control && eventArgs.KeyCode == Keys.V) ||
+                           (eventArgs.Shift && eventArgs.KeyCode == Keys.Insert);
+            if (isPaste)
+            {
+                eventArgs.SuppressKeyPress = true;
+                eventArgs.Handled = true;
+            }
+        };
+        return tokenBox;
     }
 
     static void PopulateGmFields(string action, GmSelection selection, FlowLayoutPanel fields,
@@ -102,7 +229,7 @@ internal sealed partial class GMApp
             addBox("vip_step", "VIP(留空不改)", "");
             break;
         case "send_mail":
-            addBox("owner", "角色 ID(0=全服)", selection.Id != "" ? selection.Id : "0");
+            addBox("owner", "角色 ID(0=全服)", string.IsNullOrEmpty(selection.Id) ? "" : selection.Id);
             addBox("title", "邮件标题", "GM 发放奖励");
             addBox("message", "邮件正文", "自建服管理员发放");
             addBox("gold", "附带金币", "0");
@@ -180,6 +307,102 @@ internal sealed partial class GMApp
             formData.Append("&").Append(entry.Key).Append("=").Append(Url(fieldValue));
         }
         return formData.ToString();
+    }
+}
+
+internal static partial class GmCommandGuard
+{
+    internal static string ExtractTarget(string action, Dictionary<string, string> fields)
+    {
+        string act = (action ?? "").Trim();
+        switch (act)
+        {
+        case "edit_character":
+        case "mute":
+            return ReadField(fields, "id");
+        case "send_mail":
+            return ReadField(fields, "owner");
+        case "recall_mail":
+            return ReadField(fields, "mail_id");
+        case "kick":
+        case "ban":
+            return ReadField(fields, "target_value");
+        case "unban":
+            return ReadField(fields, "ban_id");
+        case "rates":
+            return ReadField(fields, "key");
+        case "broadcast":
+            return ReadField(fields, "message");
+        case "rollback":
+            return ReadField(fields, "token");
+        default:
+            return "";
+        }
+    }
+
+    internal static bool ValidateRequiredFields(string action, Dictionary<string, string> fields,
+        out string errorMessage)
+    {
+        string act = (action ?? "").Trim();
+        if (!IsKnownWriteAction(act))
+        {
+            errorMessage = "未识别的 GM 写指令：" + act;
+            return false;
+        }
+
+        if (act == "backup")
+        {
+            errorMessage = "";
+            return true;
+        }
+
+        if (act == "rates")
+        {
+            return RequireNonEmpty(fields, "key", "配置项", out errorMessage) &&
+                   RequireNonEmpty(fields, "value", "新数值", out errorMessage);
+        }
+
+        return ValidateSingleTargetField(act, fields, out errorMessage);
+    }
+
+    private static bool ValidateSingleTargetField(string act, Dictionary<string, string> fields,
+        out string errorMessage)
+    {
+        switch (act)
+        {
+        case "edit_character":
+        case "mute":
+            return RequireNonEmpty(fields, "id", "角色 ID", out errorMessage);
+        case "send_mail":
+            return RequireNonEmpty(fields, "owner", "目标角色 ID（全服请显式填写 0）", out errorMessage);
+        case "recall_mail":
+            return RequireNonEmpty(fields, "mail_id", "邮件 ID", out errorMessage);
+        case "kick":
+        case "ban":
+            return RequireNonEmpty(fields, "target_value", "目标标识", out errorMessage);
+        case "unban":
+            return RequireNonEmpty(fields, "ban_id", "封禁记录 ID", out errorMessage);
+        case "broadcast":
+            return RequireNonEmpty(fields, "message", "全服公告内容", out errorMessage);
+        case "rollback":
+            return RequireNonEmpty(fields, "token", "回滚令牌", out errorMessage);
+        default:
+            errorMessage = "未识别的 GM 写指令：" + act;
+            return false;
+        }
+    }
+
+    private static bool RequireNonEmpty(Dictionary<string, string> fields, string key, string fieldTitle,
+        out string errorMessage)
+    {
+        if (string.IsNullOrEmpty(ReadField(fields, key)))
+        {
+            errorMessage = fieldTitle + "不能为空，请显式填写后再执行。";
+            return false;
+        }
+
+        errorMessage = "";
+        return true;
     }
 }
 }
