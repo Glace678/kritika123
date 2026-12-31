@@ -5,6 +5,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
@@ -16,16 +17,29 @@ using Json = System.Collections.Generic.Dictionary<string, object>;
 
 namespace Kritika
 {
+internal sealed class CircuitOpenException : WebException
+{
+    internal CircuitOpenException(string message) : base(message, WebExceptionStatus.RequestCanceled) { }
+}
 internal sealed partial class GMApp
 {
 
     internal sealed class Connection
     {
+        internal const int ViewTimeoutMs = 2500, EventStreamTimeoutMs = 8000, ReadBudgetMs = 2800;
+        internal const int RetryBackoffBaseMs = 120, RetryBackoffJitterMs = 61, MinRetryTimeoutMs = 250;
+        internal const int CircuitFailureThreshold = 3, CircuitOpenDurationMs = 5000;
         public readonly Uri Root;
         public readonly CookieContainer Cookies = new CookieContainer();
         public volatile HttpWebRequest Stream;
         public volatile bool Stopped;
         public string Role, Csrf, Mode;
+        private HttpWebRequest activeViewRequest;
+        private int viewSequence, consecutiveFailures;
+        private readonly object breakerLock = new object();
+        private readonly int circuitOpenDurationMs;
+        private long circuitOpenUntilMs;
+        private bool halfOpenProbeInFlight;
         public bool Practice
         {
             get {
@@ -38,45 +52,138 @@ internal sealed partial class GMApp
                 return (Role == "SUPER_ADMIN" || Role == "GM_OPERATOR") && Mode == "read-write";
             }
         }
-        public Connection(Uri root)
-        {
-            Root = root;
-        }
+        public Connection(Uri root) : this(root, CircuitOpenDurationMs) { }
+        internal Connection(Uri root, int openDurationMs) { Root = root; circuitOpenDurationMs = openDurationMs; }
+        static bool IsEventStream(string suffix) { return string.Equals(suffix, "events", StringComparison.Ordinal); }
+        static bool IsViewPath(string path) { return path != null && path.StartsWith("view?", StringComparison.Ordinal); }
+        static long NowMs() { return (long)(Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency); }
         public HttpWebRequest Request(string suffix)
+        {
+            return CreateRequest(suffix, IsEventStream(suffix) ? EventStreamTimeoutMs : ViewTimeoutMs);
+        }
+        HttpWebRequest CreateRequest(string suffix, int timeoutMs)
         {
             var request = (HttpWebRequest)WebRequest.Create(new Uri(Root, "api/" + suffix));
             request.Proxy = null;
             request.AllowAutoRedirect = false;
-            request.Timeout = request.ReadWriteTimeout = 8000;
+            request.Timeout = request.ReadWriteTimeout = timeoutMs;
             request.CookieContainer = Cookies;
             request.ServicePoint.ConnectionLimit = 6;
             return request;
         }
+        internal void AbortActiveView()
+        {
+            Interlocked.Increment(ref viewSequence);
+            var previous = Interlocked.Exchange(ref activeViewRequest, null);
+            if (previous != null) previous.Abort();
+        }
         public Json Call(string path, string form)
         {
-            var request = Request(path);
-            if (form != null)
+            bool isView = IsViewPath(path), canRetry = form == null && !IsEventStream(path);
+            int myViewSeq = isView ? Interlocked.Increment(ref viewSequence) : 0;
+            bool isProbe = EnterCircuit();
+            long startMs = NowMs();
+            int timeoutMs = ViewTimeoutMs;
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                request.Method = "POST";
-                request.ContentType = "application/x-www-form-urlencoded";
-                if (Csrf != null)
+                try
                 {
-                    request.Headers.Add("X-P9-CSRF", Csrf);
+                    var result = ExecuteAttempt(path, form, timeoutMs, isView, myViewSeq);
+                    FinishCircuit(isProbe, 1);
+                    return result;
                 }
-
-                var payload = Encoding.UTF8.GetBytes(form);
-                request.ContentLength = payload.Length;
-                using (Stream uploadStream = request.GetRequestStream())
+                catch (Exception error)
                 {
-                    uploadStream.Write(payload, 0, payload.Length);
+                    if (IsCancelledByCaller(error, isView, myViewSeq)) { FinishCircuit(isProbe, 0); throw; }
+                    if (IsClientHttpError(error)) { FinishCircuit(isProbe, 1); throw; }
+                    if (TryPrepareRetry(error, canRetry, attempt, startMs, out timeoutMs)) continue;
+                    FinishCircuit(isProbe, -1);
+                    throw;
                 }
             }
-            using (var reply = request.GetResponse())
+            throw new InvalidOperationException("Unreachable retry loop exit.");
+        }
+        Json ExecuteAttempt(string path, string form, int timeoutMs, bool isView, int myViewSeq)
+        {
+            if (Stopped || (isView && Interlocked.CompareExchange(ref viewSequence, 0, 0) != myViewSeq))
+                throw new WebException("只读视图请求已被新请求替代。", WebExceptionStatus.RequestCanceled);
+            var request = CreateRequest(path, timeoutMs);
+            if (isView)
             {
+                var previous = Interlocked.Exchange(ref activeViewRequest, request);
+                if (previous != null && !ReferenceEquals(previous, request)) previous.Abort();
+            }
+            try
+            {
+                WriteFormBody(request, form);
+                using (var reply = request.GetResponse())
                 using (var responseReader = new StreamReader(reply.GetResponseStream(), Encoding.UTF8))
-                {
                     return Decode(responseReader.ReadToEnd());
-                }
+            }
+            finally
+            {
+                if (isView) Interlocked.CompareExchange(ref activeViewRequest, null, request);
+            }
+        }
+        void WriteFormBody(HttpWebRequest request, string form)
+        {
+            if (form == null) return;
+            request.Method = "POST";
+            request.ContentType = "application/x-www-form-urlencoded";
+            if (Csrf != null) request.Headers.Add("X-P9-CSRF", Csrf);
+            var payload = Encoding.UTF8.GetBytes(form);
+            request.ContentLength = payload.Length;
+            using (Stream uploadStream = request.GetRequestStream())
+                uploadStream.Write(payload, 0, payload.Length);
+        }
+        bool TryPrepareRetry(Exception error, bool canRetry, int attempt, long startMs, out int nextTimeoutMs)
+        {
+            nextTimeoutMs = 0;
+            if (!canRetry || attempt > 0 || Stopped || (!(error is WebException) && !(error is IOException)))
+                return false;
+            int backoffMs = RetryBackoffBaseMs + (int)(NowMs() % RetryBackoffJitterMs);
+            if (ReadBudgetMs - (int)(NowMs() - startMs) - backoffMs < MinRetryTimeoutMs)
+                return false;
+            var web = error as WebException;
+            if (web != null && web.Response != null) web.Response.Close();
+            Thread.Sleep(backoffMs);
+            nextTimeoutMs = Math.Max(100, Math.Min(ViewTimeoutMs, ReadBudgetMs - (int)(NowMs() - startMs)));
+            return true;
+        }
+        bool IsCancelledByCaller(Exception error, bool isView, int myViewSeq)
+        {
+            if (isView && Interlocked.CompareExchange(ref viewSequence, 0, 0) != myViewSeq) return true;
+            var web = error as WebException;
+            return web != null && web.Status == WebExceptionStatus.RequestCanceled;
+        }
+        static bool IsClientHttpError(Exception error)
+        {
+            var web = error as WebException;
+            var response = web != null ? web.Response as HttpWebResponse : null;
+            if (response == null) return false;
+            int code = (int)response.StatusCode;
+            return code >= 400 && code < 500;
+        }
+        bool EnterCircuit()
+        {
+            lock (breakerLock)
+            {
+                if (circuitOpenUntilMs == 0) return false;
+                if (NowMs() < circuitOpenUntilMs || halfOpenProbeInFlight)
+                    throw new CircuitOpenException("服务连续超时，已触发熔断保护，请稍后重试。");
+                halfOpenProbeInFlight = true;
+                return true;
+            }
+        }
+        void FinishCircuit(bool isProbe, int outcome)
+        {
+            lock (breakerLock)
+            {
+                if (isProbe) halfOpenProbeInFlight = false;
+                if (outcome > 0) { consecutiveFailures = 0; circuitOpenUntilMs = 0; return; }
+                if (outcome == 0) return;
+                if (isProbe || ++consecutiveFailures >= CircuitFailureThreshold)
+                    circuitOpenUntilMs = NowMs() + circuitOpenDurationMs;
             }
         }
     }
@@ -141,9 +248,17 @@ internal sealed partial class GMApp
     }
     static string Error(Exception error)
     {
+        if (error is CircuitOpenException)
+        {
+            return error.Message;
+        }
         var web = error as WebException;
         if (web == null || web.Response == null)
         {
+            if (web != null && web.Status == WebExceptionStatus.Timeout)
+            {
+                return "请求超时，请检查服务响应或稍后重试。";
+            }
             return "连接失败。请核对服务器地址与启动状态。";
         }
 
@@ -246,6 +361,7 @@ internal sealed partial class GMApp
             {
                 eventStream.Abort();
             }
+            connection.AbortActiveView();
 
             ThreadPool.QueueUserWorkItem(delegate {
                 try
