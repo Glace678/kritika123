@@ -6,12 +6,16 @@
 
 package org.jfzr.touch;
 
+import java.util.Arrays;
+
 public final class TouchRoutes {
+  private static final int INFLIGHT = 4;
   private final int[][] actions = new int[TouchLayout.SKILLS][];
   private final int[] phase = new int[TouchLayout.SKILLS];
-  private final int[] requested = new int[TouchLayout.SKILLS];
-  private final long[] sequence = new long[TouchLayout.SKILLS];
-  private final long[] issued = new long[TouchLayout.SKILLS];
+  private final int[][] requested = new int[TouchLayout.SKILLS][INFLIGHT];
+  private final long[][] sequence = new long[TouchLayout.SKILLS][INFLIGHT];
+  private final long[][] issued = new long[TouchLayout.SKILLS][INFLIGHT];
+  private final int[] cursor = new int[TouchLayout.SKILLS];
   private final long[] until = new long[TouchLayout.SKILLS];
   private final int windowMillis;
 
@@ -57,24 +61,38 @@ public final class TouchRoutes {
   }
 
   void request(int slot, long serial, long time) {
-    sequence[slot] = serial;
-    requested[slot] = phase(slot, time);
-    issued[slot] = time;
+    int index = cursor[slot];
+    sequence[slot][index] = serial;
+    requested[slot][index] = phase(slot, time);
+    issued[slot][index] = time;
+    cursor[slot] = (index + 1) % INFLIGHT;
   }
 
   boolean accept(int slot, long serial, long time) {
-    if (slot < 0 || slot >= actions.length || serial <= 0 || sequence[slot] != serial) {
+    if (slot < 0 || slot >= actions.length || serial <= 0) {
       return false;
     }
-    if (time < issued[slot]) {
+    long[] slotSeq = sequence[slot];
+    int match = -1;
+    for (int k = 0; k < INFLIGHT; ++k) {
+      if (slotSeq[k] == serial) {
+        match = k;
+        break;
+      }
+    }
+    if (match < 0 || time < issued[slot][match]) {
       return false;
     }
-    if (time - issued[slot] > windowMillis || time > Long.MAX_VALUE - windowMillis) {
-      sequence[slot] = 0;
+    if (time - issued[slot][match] > windowMillis || time > Long.MAX_VALUE - windowMillis) {
+      slotSeq[match] = 0;
       return false;
     }
-    sequence[slot] = 0;
-    phase[slot] = (requested[slot] + 1) % actions[slot].length;
+    for (int i = 0; i < INFLIGHT; ++i) {
+      if (slotSeq[i] <= serial) {
+        slotSeq[i] = 0;
+      }
+    }
+    phase[slot] = (requested[slot][match] + 1) % actions[slot].length;
     until[slot] = time + windowMillis;
     return true;
   }
@@ -82,7 +100,8 @@ public final class TouchRoutes {
   void cancel() {
     for (int i = 0; i < actions.length; ++i) {
       until[i] = 0;
-      sequence[i] = 0;
+      cursor[i] = 0;
+      Arrays.fill(sequence[i], 0);
     }
   }
 }
