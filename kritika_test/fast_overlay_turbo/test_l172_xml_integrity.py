@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import runpy
+import xml.etree.ElementTree as ET
+from unittest.mock import patch
 import shutil
 import subprocess
 import sys
@@ -29,6 +32,31 @@ def _copy_turbo_xmls(dst: Path) -> None:
 
 
 class TestL172XmlIntegrityGate(unittest.TestCase):
+    def test_action_lists_route_real_commands_and_publish_only_valid_manifests(self) -> None:
+        tools = TURBO_DIR.parent / "tools"
+        with patch.object(sys, "path", [str(tools), *sys.path]):
+            build_lists = runpy.run_path(str(tools / "build-turbo-overlay.py"))["optimize_action_command_lists"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "ActionList.xml"
+            manifest.write_text('<allm><ActionList><item value="real.xml"/><!--<item value="ghost.xml"/>-->'
+                                '<item value="empty.xml"/></ActionList></allm>', encoding="utf-8")
+            (root / "real.xml").write_bytes('<allm><OverrideCommands><item/></OverrideCommands></allm>'.encode("utf-16"))
+            (root / "empty.xml").write_text('<allm><ActionCommands><!--empty--></ActionCommands></allm>', encoding="utf-8")
+            config = root / "DBList.xml"
+            config.write_text('<allm><ActionCommandListFilePath value="old"/></allm>', encoding="utf-8")
+            original = manifest.read_bytes()
+            with self.assertRaises(ValueError):
+                build_lists(root)
+            self.assertEqual(manifest.read_bytes(), original)
+            self.assertFalse((root / "ActionCommandList_Turbo.xml").exists())
+            config.write_text('<allm><ActionCommandListFilePath value="old"/>'
+                              '<OverrideCommandListFilePath value="old"/></allm>', encoding="utf-8")
+            stats = build_lists(root)
+            self.assertEqual((stats["action_list_orig"], stats["action_command_files"], stats["override_command_files"]), (2, 0, 1))
+            items = ET.parse(root / "OverrideCommandList_Turbo.xml").findall("./ActionList/item")
+            self.assertEqual([item.attrib["value"] for item in items], ["real.xml"])
+
     def test_real_directory_baseline_lock_passes_with_exact_10_anomalies(self) -> None:
         findings = gate.audit_directory(TURBO_DIR)
         passed, matched, unexpected = gate.evaluate_findings(findings, strict=False)

@@ -32,10 +32,12 @@ import shutil
 import sys
 import time
 from pathlib import Path
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import quoteattr
 
 from turbo_xml_compaction import (
     compact_xml_spacing, decode_xml_bytes, minify_xml_lossless, strip_leading_prolog,
-    process_one_xml, semantic_signature, xml_signature,
+    process_one_xml, semantic_signature,
 )
 
 GAME_ROOT = Path(r"e:\疾风之刃")
@@ -76,69 +78,90 @@ def build_gpu_table(dst_path: Path) -> tuple[int, int]:
     return (len(raw), len(out_bytes))
 
 
+def _command_sections(path: Path) -> set[str]:
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as exc:
+        raise ValueError(f"Invalid action XML: {path}") from exc
+    return {
+        node.tag for node in root.iter()
+        if node.tag in {"ActionCommands", "OverrideCommands"}
+        and (len(node) or (node.text and node.text.strip()))
+    }
+
+
 def _classify_action_items(db_root: Path, raw_items: list[str]) -> tuple[list[str], list[str], list[str]]:
-    dedup_items: list[str] = []
-    seen_low: set[str] = set()
-    cmd_items: list[str] = []
-    ovr_items: list[str] = []
-
-    for val in raw_items:
-        low = val.lower()
-        if low in seen_low:
+    ordered: list[str] = []
+    commands: list[str] = []
+    overrides: list[str] = []
+    seen: set[str] = set()
+    classified: dict[Path, set[str]] = {}
+    for value in raw_items:
+        key = value.lower()
+        if key in seen:
             continue
-        seen_low.add(low)
-        dedup_items.append(val)
-
-        rel = val.split("|", 1)[0].lstrip("/")
+        seen.add(key)
+        ordered.append(value)
+        rel = value.split("|", 1)[0].lstrip("/")
         if rel.lower().startswith("database/"):
-            rel = rel[len("database/") :]
-        fp = db_root / rel
-        if not fp.exists():
-            # Keep if external/missing just in case
-            cmd_items.append(val)
-            ovr_items.append(val)
-            continue
-        s = fp.read_text(encoding="utf-8", errors="ignore")
-        m_ac = re.search(r"<ActionCommands\b[^/>]*>(.*?)</ActionCommands>", s, re.S)
-        if m_ac and m_ac.group(1).strip():
-            cmd_items.append(val)
-        m_oc = re.search(r"<OverrideCommands\b[^/>]*>(.*?)</OverrideCommands>", s, re.S)
-        if m_oc and m_oc.group(1).strip():
-            ovr_items.append(val)
-    return dedup_items, cmd_items, ovr_items
+            rel = rel[len("database/"):]
+        path = db_root / rel
+        if path not in classified:
+            # Missing sources may be supplied by a different overlay; keep both routes.
+            classified[path] = _command_sections(path) if path.is_file() else {"ActionCommands", "OverrideCommands"}
+        if "ActionCommands" in classified[path]:
+            commands.append(value)
+        if "OverrideCommands" in classified[path]:
+            overrides.append(value)
+    return ordered, commands, overrides
 
 
-def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
-    """Deduplicate ActionList.xml and split ActionCommandList/OverrideCommandList in DBList.xml
-    so the engine only parses files that actually contain non-empty commands (215 and 1 vs 2776)."""
-    al_path = db_root / "ActionList.xml"
-    dbl_path = db_root / "DBList.xml"
-    al_txt = al_path.read_text(encoding="utf-8")
-    raw_items = re.findall(r'<item\b[^>]*value="([^"]+)"[^>]*/?>', al_txt)
-    dedup_items, cmd_items, ovr_items = _classify_action_items(db_root, raw_items)
+def _action_list_xml(items: list[str]) -> bytes:
+    body = "".join(f"<item value={quoteattr(value)}/>" for value in items)
+    return f'<allm version="(0,0)"><ActionList type="array">{body}</ActionList></allm>'.encode("utf-8")
 
-    def _emit_list(items: list[str]) -> str:
-        body = "".join(f'<item value="{v}"/>' for v in items)
-        return f'<allm version="(0,0)"><ActionList type="array">{body}</ActionList></allm>'
 
-    al_path.write_bytes(_emit_list(dedup_items).encode("utf-8"))
-    (db_root / "ActionCommandList_Turbo.xml").write_bytes(_emit_list(cmd_items).encode("utf-8"))
-    (db_root / "OverrideCommandList_Turbo.xml").write_bytes(_emit_list(ovr_items).encode("utf-8"))
-
-    dbl_txt = dbl_path.read_text(encoding="utf-8")
-    dbl_txt2 = dbl_txt
-    for tag, fname in (
+def _route_command_lists(text: str) -> str:
+    expected = ET.fromstring(text)
+    for tag, filename in (
         ("ActionCommandListFilePath", "ActionCommandList_Turbo.xml"),
         ("OverrideCommandListFilePath", "OverrideCommandList_Turbo.xml"),
     ):
-        dbl_txt2 = re.sub(rf'(<{tag}\b[^>]*value=")[^"]*(")', rf"\1/Database/{fname}\2", dbl_txt2, count=1)
-    assert xml_signature(dbl_txt2) == xml_signature(dbl_txt), "DBList.xml signature changed!"
-    dbl_path.write_bytes(dbl_txt2.encode("utf-8"))
+        nodes = list(expected.iter(tag))
+        if len(nodes) != 1 or "value" not in nodes[0].attrib:
+            raise ValueError(f"DBList.xml must declare exactly one {tag} value")
+        route = f"/Database/{filename}"
+        if nodes[0].get("value") == route:
+            continue
+        nodes[0].set("value", route)
+        pattern = rf"""(<{tag}\b[^>]*?\svalue\s*=\s*)(["'])(.*?)\2"""
+        text = re.sub(pattern, lambda m: m[1] + m[2] + route + m[2], text, count=1, flags=re.S)
+    if semantic_signature(text) != semantic_signature(ET.tostring(expected, encoding="unicode")):
+        raise ValueError("DBList.xml command routing did not change exactly the two declared fields")
+    return text
+
+
+def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
+    """Partition real action records without counting XML comments, CDATA or file encoding bytes as commands."""
+    action_file = db_root / "ActionList.xml"
+    db_file = db_root / "DBList.xml"
+    source = ET.parse(action_file).getroot()
+    actions = source if source.tag == "ActionList" else source.find("ActionList")
+    if actions is None:
+        raise ValueError("ActionList.xml is missing its ActionList")
+    raw_items = [item.attrib["value"] for item in actions.findall("item")]
+    ordered, commands, overrides = _classify_action_items(db_root, raw_items)
+    routes = _route_command_lists(decode_xml_bytes(db_file.read_bytes()))
+    # Validate both authored inputs before publishing any generated list into the staging tree.
+    action_file.write_bytes(_action_list_xml(ordered))
+    (db_root / "ActionCommandList_Turbo.xml").write_bytes(_action_list_xml(commands))
+    (db_root / "OverrideCommandList_Turbo.xml").write_bytes(_action_list_xml(overrides))
+    db_file.write_bytes(routes.encode("utf-8"))
     return {
         "action_list_orig": len(raw_items),
-        "action_list_dedup": len(dedup_items),
-        "action_command_files": len(cmd_items),
-        "override_command_files": len(ovr_items),
+        "action_list_dedup": len(ordered),
+        "action_command_files": len(commands),
+        "override_command_files": len(overrides),
     }
 
 
