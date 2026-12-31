@@ -40,6 +40,7 @@
       buttons.ex = p(edge + radius, edge + radius);
     }
     const cancel = p(xRight, edge + radius + (fingers >= 3 ? 56 : 0));
+    const stickRadius = Math.min(h - 2 * edge, (w - 2 * edge) * 0.90) * 0.115;
     return {
       w,
       h,
@@ -47,6 +48,7 @@
       fingers,
       buttons,
       cancel,
+      stickRadius,
       home: p(Math.min(w * 0.22, 106), yBottom - 25),
       positive: left ? -1 : 1,
       playable: w >= 304 && h >= 216
@@ -125,7 +127,7 @@
       }
     }
     const rightX = layout.left ? layout.w - point.x : point.x;
-    if (rightX < layout.w * 0.4 && point.y > layout.h * 0.44) {
+    if (rightX < layout.w * 0.5) {
       return "stick";
     }
     return "camera";
@@ -145,15 +147,20 @@
     const slot = best / len < 0.42 ? 0 : dots.indexOf(best) + 1;
     return { cancel: false, slot, x: dx / len, y: dy / len };
   }
-  function axis(origin, point) {
-    const dx = point.x - origin.x,
-      dy = point.y - origin.y,
-      length = Math.hypot(dx, dy);
-    const mag = cap((length - 5.4) / 39.6, 0, 1);
-    if (!mag) {
-      return { x: 0, y: 0 };
+  function axis(origin, point, layout) {
+    const r = layout && Number.isFinite(layout.stickRadius) && layout.stickRadius > 0
+      ? layout.stickRadius
+      : 45;
+    const dx = (point.x - origin.x) / r,
+      dz = (origin.y - point.y) / r,
+      rawMagnitude = Math.hypot(dx, dz);
+    if (rawMagnitude <= 0.10) {
+      return { x: 0, y: 0, z: 0, rawMagnitude };
     }
-    return { x: (dx / length) * mag, y: (dy / length) * mag };
+    const scale = Math.min(1, (rawMagnitude - 0.10) / 0.90) / rawMagnitude;
+    const mx = dx * scale,
+      mz = dz * scale;
+    return { x: mx, y: mz, z: mz, rawMagnitude };
   }
   window.P18Layout = { make, pick, aim, axis, relocate, restoreButtons, heading, names, radius, cap, insideSafe };
 }

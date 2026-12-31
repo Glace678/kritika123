@@ -70,7 +70,7 @@
     }
     const dt = (at - motionAt) / 1000;
     model.pos.x = L.cap(model.pos.x + model.axis.x * dt, -2, 2);
-    model.pos.y = L.cap(model.pos.y + model.axis.y * dt, -1.2, 1.2);
+    model.pos.y = L.cap(model.pos.y - model.axis.y * dt, -1.2, 1.2);
     motionAt = at;
   }
   function changeAxis(x, y) {
@@ -144,8 +144,9 @@
     }
   }
   function repeat(serialIn) {
-    const at = now() + 300;
-    if (!c.accept(serialIn, at)) {
+    const t = now();
+    const at = t + 300;
+    if (!c.accept(serialIn, at, t)) {
       return;
     }
     function wake() {
@@ -228,12 +229,23 @@
     return { x: x - r.left, y: y - r.top };
   }
   function begin(id, p) {
+    const t = now();
     if (!editing) {
-      return c.begin(id, p, now());
+      if (c.active.has(id)) {
+        const stale = c.active.get(id);
+        c.end(id, stale.last, t, true);
+        if (window.PointerEvent && svg.hasPointerCapture && svg.hasPointerCapture(id)) {
+          svg.releasePointerCapture(id);
+        }
+      }
+      return c.begin(id, p, t);
+    }
+    if (touches.has(id)) {
+      touches.delete(id);
     }
     const k = L.pick(c.layout, p);
     if (!Object.prototype.hasOwnProperty.call(c.layout.buttons, k)
-        || touches.has(id) || Array.from(touches.values()).includes(k)) {
+        || Array.from(touches.values()).includes(k)) {
       return false;
     }
     touches.set(id, k);
@@ -279,7 +291,7 @@
       return true;
     }
     if (phase === "move") {
-      c.move(id, p);
+      c.move(id, p, now());
     } else {
       c.end(id, p, now(), phase === "cancel");
     }
