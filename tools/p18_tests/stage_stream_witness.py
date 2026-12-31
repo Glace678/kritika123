@@ -9,10 +9,12 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -27,6 +29,20 @@ from kritika_client_toolkit.fast_streaming import chd_hash
 from PIL import Image, ImageChops, ImageStat
 
 
+def atomic_write_text(dst, text):
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", dir=dst.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out_fh:
+            out_fh.write(text)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def command(args):
     out = subprocess.run(
         list(map(str, args)), capture_output=True, text=True, timeout=6
@@ -38,51 +54,57 @@ def command(args):
 
 def refuse_damaged_reuse(source, cache):
     """同源增量不可对损坏的实际缓存报成功，也不能改写上一次的代次指针。"""
-    pointer = (cache / "current.json").read_bytes()
-    generation = cache / json.loads(pointer)["id"]
-    for name in ("pages.bin", "doors.tsv"):
-        target = generation / name
-        original = target.read_bytes()
-        changed = bytes([original[0] ^ 1]) + original[1:]
-        target.write_bytes(changed)
-        try:
+    with tempfile.TemporaryDirectory(prefix="p18-stage-damage-") as tmpdir:
+        scratch_cache = Path(tmpdir) / "cache"
+        shutil.copytree(cache, scratch_cache)
+        pointer = (scratch_cache / "current.json").read_bytes()
+        generation = scratch_cache / json.loads(pointer)["id"]
+        for name in ("pages.bin", "doors.tsv"):
+            target = generation / name
+            original = target.read_bytes()
+            target.write_bytes(bytes([original[0] ^ 1]) + original[1:])
             try:
-                bake.build(source, cache, True)
+                bake.build(source, scratch_cache, True)
             except ValueError:
-                assert (cache / "current.json").read_bytes() == pointer
+                assert (scratch_cache / "current.json").read_bytes() == pointer
             else:
-                raise AssertionError("reported a damaged Stage cache as successfully reused: " + name)
-        finally:
+                raise AssertionError(
+                    "reported a damaged Stage cache as successfully reused: " + name
+                )
             target.write_bytes(original)
 
 
-def proof_cache(d):
-    src = d / "source"
-    fork = d / "fork"
-    cache = d / "cache"
-    marker = fork / "Database/Stage/P18Private/Marker.xml"
+def proof_cache(d, cache_dir=None):
+    src = Path(d) / "source"
+    orig_fork = Path(d) / "fork"
     start = time.perf_counter()
-    cold = bake.build(fork, cache, False)
-    noop = bake.build(fork, cache, True)
-    refuse_damaged_reuse(fork, cache)
-    before = marker.stat()
-    one = marker.read_bytes()
-    if one.count(b"fixture-A") != 1:
-        raise ValueError("expected independently authored A fixture")
-    marker.write_bytes(one.replace(b"fixture-A", b"fixture-B"))
-    os.utime(marker, ns=(before.st_atime_ns, before.st_mtime_ns))
-    dirty = bake.build(fork, cache, True)
-    assert (
-        dirty["generation"] != cold["generation"]
-        and dirty["rebuilt"] == 1
-        and noop["rebuilt"] == 0
-    )
-    assert (
-        marker.stat().st_size == len(one)
-        and marker.stat().st_mtime_ns == before.st_mtime_ns
-    )
-    with Store(cache) as store:
-        facts = readback_facts(store, src, dirty)
+    with tempfile.TemporaryDirectory(prefix="p18-stage-fork-") as tmpdir:
+        work_root = Path(tmpdir)
+        fork = work_root / "fork"
+        shutil.copytree(orig_fork, fork)
+        cache = Path(cache_dir) if cache_dir is not None else (work_root / "cache")
+        marker = fork / "Database/Stage/P18Private/Marker.xml"
+        cold = bake.build(fork, cache, False)
+        noop = bake.build(fork, cache, True)
+        refuse_damaged_reuse(fork, cache)
+        before = marker.stat()
+        one = marker.read_bytes()
+        if one.count(b"fixture-A") != 1:
+            raise ValueError("expected independently authored A fixture")
+        marker.write_bytes(one.replace(b"fixture-A", b"fixture-B"))
+        os.utime(marker, ns=(before.st_atime_ns, before.st_mtime_ns))
+        dirty = bake.build(fork, cache, True)
+        assert (
+            dirty["generation"] != cold["generation"]
+            and dirty["rebuilt"] == 1
+            and noop["rebuilt"] == 0
+        )
+        assert (
+            marker.stat().st_size == len(one)
+            and marker.stat().st_mtime_ns == before.st_mtime_ns
+        )
+        with Store(cache) as store:
+            facts = readback_facts(store, src, dirty)
     return {
         "cold": cold,
         "noop": noop,
@@ -153,7 +175,7 @@ def source_gate(s):
     return chosen, list(points[chosen])[0], len(cross), len(local)
 
 
-def run_hint(d, java, store, gate, position, velocity):
+def run_hint(d, java, store, gate, position, velocity, cache_dir=None):
     x, z = position
     dx, dz = velocity
     py = domain.hint(store.meta, *gate, x, z, dx, dz)
@@ -162,8 +184,9 @@ def run_hint(d, java, store, gate, position, velocity):
         java, "-XX:ActiveProcessorCount=2", "-cp", classes, "org.jfzr.physics.StagePreloadHintService",
         store.folder / "doors.tsv", store.meta["gate_table_sha256"], *gate, x, z, dx, dz,
     ]).splitlines()
+    cache = Path(cache_dir) if cache_dir is not None else (d / "cache")
     cli = command([
-        sys.executable, TOOLS / "kritika_ctl.py", "stage-stream", "hint", "--cache", d / "cache",
+        sys.executable, TOOLS / "kritika_ctl.py", "stage-stream", "hint", "--cache", cache,
         "--stage", gate[0], "--sector", gate[1], "--gate", gate[2],
         "--position", x, z, "--velocity", dx, dz,
     ])
@@ -194,11 +217,15 @@ def hint_cases(gx, gz):
     ]
 
 
-def hints(d, java):
-    with Store(d / "cache") as store:
+def hints(d, java, cache_dir=None):
+    cache = Path(cache_dir) if cache_dir is not None else (Path(d) / "cache")
+    with Store(cache) as store:
         gate, pos, cross, local = source_gate(store)
         checks = hint_cases(*pos)
-        rows = [run_hint(d, java, store, gate, pos, vector) for pos, vector, _ in checks]
+        rows = [
+            run_hint(d, java, store, gate, pos, vector, cache_dir=cache)
+            for pos, vector, _ in checks
+        ]
         assert [row["eligible"] for row in rows] == [want for _, _, want in checks], rows
         assert abs(rows[4]["heading"] - rows[5]["heading"]) < 1e-15
         return {
@@ -208,11 +235,15 @@ def hints(d, java):
         }
 
 
-def oracle(d):
-    with Store(d / "cache") as s:
-        keys = d / "keys.txt"
-        keys.write_text("\n".join(sorted(s.meta["files"])) + "\n")
-        out = command([d / "chd_oracle", s.folder / "keys.chd", keys, "1808"])
+def oracle(d, cache_dir=None):
+    cache = Path(cache_dir) if cache_dir is not None else (Path(d) / "cache")
+    with Store(cache) as s:
+        with tempfile.TemporaryDirectory(prefix="p18-stage-oracle-") as tmpdir:
+            keys = Path(tmpdir) / "keys.txt"
+            keys.write_text(
+                "\n".join(sorted(s.meta["files"])) + "\n", encoding="utf-8"
+            )
+            out = command([Path(d) / "chd_oracle", s.folder / "keys.chd", keys, "1808"])
         ls = out.splitlines()
         a, b = (list(map(int, x.split()[2:])) for x in ls[1:])
         assert len(a) == len(b) == 1024
@@ -227,6 +258,7 @@ def oracle(d):
 
 
 def texture(d):
+    d = Path(d)
     original = (d / "gli-srgb-original.dds").read_bytes()
     assert (
         sha(original)
@@ -239,28 +271,30 @@ def texture(d):
     struct.pack_into("<I", head, 20, sz)
     struct.pack_into("<I", head, 28, 1)
     struct.pack_into("<I", head, 108, 0x1000)
-    source = d / "single-copy.dds"
-    source.write_bytes(bytes(head) + original[start : start + sz])
     native = d / "mip_bake"
-    target = d / "recomputed.dds"
-    r = json.loads(
-        command(
-            [
-                sys.executable,
-                TOOLS / "kritika_ctl.py",
-                "color-mip",
-                "--source",
-                source,
-                "--encoder",
-                native,
-                "--encoder-sha",
-                sha(native.read_bytes()),
-                "--output",
-                target,
-            ]
+    with tempfile.TemporaryDirectory(prefix="p18-stage-texture-") as tmpdir:
+        work = Path(tmpdir)
+        source = work / "single-copy.dds"
+        source.write_bytes(bytes(head) + original[start : start + sz])
+        target = work / "recomputed.dds"
+        r = json.loads(
+            command(
+                [
+                    sys.executable,
+                    TOOLS / "kritika_ctl.py",
+                    "color-mip",
+                    "--source",
+                    source,
+                    "--encoder",
+                    native,
+                    "--encoder-sha",
+                    sha(native.read_bytes()),
+                    "--output",
+                    target,
+                ]
+            )
         )
-    )
-    baked = target.read_bytes()
+        baked = target.read_bytes()
     at, ls = color.layout(baked)
     assert ls == levels and at == start and baked[128:148] == original[128:148]
     errs = []
@@ -288,19 +322,23 @@ def main():
     start = time.perf_counter()
     d = a.directory
     out = {}
-    checks = {
-        "cache": lambda: proof_cache(d),
-        "hints": lambda: hints(d, a.java),
-        "native_chd": lambda: oracle(d),
-        "texture": lambda: texture(d),
-    }
-    for key, fn in checks.items():
-        try:
-            out[key] = fn()
-        except Exception as e:
-            out[key] = {"failure": str(e)[-600:], "error_type": type(e).__name__}
-        out["seconds"] = time.perf_counter() - start
-        (d / "proof.json").write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    with tempfile.TemporaryDirectory(prefix="p18-stage-stream-") as tmpdir:
+        work_cache = Path(tmpdir) / "cache"
+        checks = {
+            "cache": lambda: proof_cache(d, cache_dir=work_cache),
+            "hints": lambda: hints(d, a.java, cache_dir=work_cache),
+            "native_chd": lambda: oracle(d, cache_dir=work_cache),
+            "texture": lambda: texture(d),
+        }
+        for key, fn in checks.items():
+            try:
+                out[key] = fn()
+            except Exception as e:
+                out[key] = {"failure": str(e)[-600:], "error_type": type(e).__name__}
+            out["seconds"] = time.perf_counter() - start
+            atomic_write_text(
+                d / "proof.json", json.dumps(out, indent=2, allow_nan=False) + "\n"
+            )
     print(json.dumps(out, allow_nan=False))
 
 

@@ -9,12 +9,29 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from math import sqrt, tan
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 TOOLS = Path(__file__).resolve().parents[1]
+
+
+def atomic_copy(src, dst):
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", dir=dst.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out_fh, Path(src).open("rb") as in_fh:
+            shutil.copyfileobj(in_fh, out_fh)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def separation(a, b, box):
@@ -146,37 +163,48 @@ def diff(a, b):
     return int(np.any(np.abs(a.astype(int) - b.astype(int)) > 8, axis=2).sum())
 
 
-def browser(a):
+def browser(a, gallery_dir=None, capture_path=None):
     from playwright.sync_api import sync_playwright, expect
 
-    with sync_playwright() as pw:
-        b = pw.chromium.launch(executable_path=str(a.chromium), args=["--disable-gpu"])
-        page = b.new_page(viewport={"width": 1000, "height": 755})
-        errors = []
-        external = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on(
-            "request",
-            lambda r: external.append(r.url)
-            if r.url.startswith(("http:", "https:"))
-            else None,
+    gallery_root = Path(gallery_dir) if gallery_dir is not None else (a.out / "gallery")
+    with tempfile.TemporaryDirectory(prefix="p18-camera-capture-") as tmpdir:
+        target_capture = (
+            Path(capture_path)
+            if capture_path is not None
+            else (Path(tmpdir) / "camera-gallery.png")
         )
-        page.goto((a.out / "gallery/index.html").resolve().as_uri())
-        expect(page.locator("#status")).to_have_attribute("data-frame", "0")
-        initial = view(page)
-        page.locator("#room").select_option("1")
-        page.locator("#frame").fill("28")
-        expect(page.locator("#status")).to_have_attribute("data-frame", "28")
-        switched = view(page)
-        page.locator("#labels").check()
-        labels = view(page)
-        page.screenshot(path=str(a.out / "camera-gallery.png"))
-        version = b.version
-        b.close()
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(
+                executable_path=str(a.chromium), args=["--disable-gpu"]
+            )
+            try:
+                page = b.new_page(viewport={"width": 1000, "height": 755})
+                errors = []
+                external = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on(
+                    "request",
+                    lambda r: external.append(r.url)
+                    if r.url.startswith(("http:", "https:"))
+                    else None,
+                )
+                page.goto((gallery_root / "index.html").resolve().as_uri())
+                expect(page.locator("#status")).to_have_attribute("data-frame", "0")
+                initial = view(page)
+                page.locator("#room").select_option("1")
+                page.locator("#frame").fill("28")
+                expect(page.locator("#status")).to_have_attribute("data-frame", "28")
+                switched = view(page)
+                page.locator("#labels").check()
+                labels_img = view(page)
+                page.screenshot(path=str(target_capture))
+                version = b.version
+            finally:
+                b.close()
     return {
         "version": version,
         "scene_and_pose_changed_pixels": diff(initial, switched),
-        "caption_switch_changed_pixels": diff(switched, labels),
+        "caption_switch_changed_pixels": diff(switched, labels_img),
         "page_errors": errors,
         "external_requests": len(external),
     }
@@ -223,6 +251,11 @@ def check_record_stream(path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--record-stream", type=Path, help="Check an existing native text stream without a browser")
+    p.add_argument(
+        "--keep-artifacts",
+        action="store_true",
+        help="Persist camera-gallery.png into --out via atomic copy",
+    )
     for k in ("program", "chromium", "out"):
         p.add_argument("--" + k, type=Path)
     a = p.parse_args()
@@ -233,28 +266,34 @@ def main():
         p.error("Full gallery requires --program, --chromium and --out")
     t = time.perf_counter()
     sha = sha256(a.program.read_bytes()).hexdigest()
-    cmd = [
-        sys.executable,
-        str(TOOLS / "kritika_ctl.py"),
-        "camera-gallery",
-        "--program",
-        str(a.program),
-        "--program-sha",
-        sha,
-        "--output",
-        str(a.out / "gallery"),
-    ]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-    if done.returncode:
-        raise ValueError(done.stderr[-500:])
-    rows = json.loads((a.out / "gallery/gallery.json").read_text())
+    with tempfile.TemporaryDirectory(prefix="p18-camera-gallery-") as tmpdir:
+        work = Path(tmpdir)
+        gallery_dir = work / "gallery"
+        capture_path = work / "camera-gallery.png"
+        cmd = [
+            sys.executable,
+            str(TOOLS / "kritika_ctl.py"),
+            "camera-gallery",
+            "--program",
+            str(a.program),
+            "--program-sha",
+            sha,
+            "--output",
+            str(gallery_dir),
+        ]
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        if done.returncode:
+            raise ValueError(done.stderr[-500:])
+        rows = json.loads((gallery_dir / "gallery.json").read_text(encoding="utf-8"))
+        browser_info = browser(a, gallery_dir=gallery_dir, capture_path=capture_path)
+        capture_digest = sha256(capture_path.read_bytes()).hexdigest()
+        if a.keep_artifacts:
+            atomic_copy(capture_path, a.out / "camera-gallery.png")
     r = {
         "rooms": [room(s) for s in rows],
-        "browser": browser(a),
+        "browser": browser_info,
         "program_sha256": sha,
-        "capture_sha256": sha256(
-            (a.out / "camera-gallery.png").read_bytes()
-        ).hexdigest(),
+        "capture_sha256": capture_digest,
         "seconds": time.perf_counter() - t,
     }
     print(json.dumps(r, allow_nan=False, indent=2))
