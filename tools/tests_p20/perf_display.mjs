@@ -7,9 +7,8 @@ import { checkReportCases } from "./perf_report_cases.mjs";
 import { createServer } from "node:http";
 import { Meter, Probes, Ring } from "../../model_viewer_upgrade/p18_sparring/perf_meter.js";
 import { FrameGraph, performanceHud } from "../../model_viewer_upgrade/p18_sparring/perf_hud.js";
-
+import { validateHudSnapshot, verifyMalformedReportRejection } from "./test_l185_report_schema.mjs";
 import { registerHooks } from "node:module";
-
 // The workshop serves this real first-party module under an absolute browser URL.
 const prefsFile = new URL("../../model_viewer_upgrade/p18_accessible_room/prefs.js", import.meta.url).href;
 const webRoutes = registerHooks({
@@ -111,6 +110,7 @@ for (let i = 0; i < 452; i++) {
     assert.deepEqual(report.net[key], view.net[key]);
   }
 }
+validateHudSnapshot(meter.current());
 console.log("frame graph: all x/y coordinates, scrolling/steady traces, and report-to-display equality pass");
 
 function checkFrameClockEpochs() {
@@ -231,6 +231,7 @@ async function checkVisibilityAndReport() {
   await pane.report();
   assert.equal(pane.frozen.authoritative_owner, null,
     "a failed fresh report cannot present the last owner's sample as current");
+  validateHudSnapshot(pane.frozen, { requireSnapshotFields: true });
   const notice = document.getElementById("perf-notice");
   assert.match(notice.textContent, /未响应/);
   const frozen = pane.frozen;
@@ -245,10 +246,11 @@ async function checkVisibilityAndReport() {
   notice.textContent = "operator notice";
   await pane.report();
   assert.equal(notice.textContent, "operator notice", "unrelated status remains visible");
+  validateHudSnapshot(pane.frozen, { requireSnapshotFields: true });
 }
 await checkVisibilityAndReport();
 await checkReportCases(visibleHudFixture, nativeFetch);
-
+verifyMalformedReportRejection();
 console.log("paused/hidden guard, next visible guard, single in-flight report and fresh report pass");
 
 function checkRecentProbeAttempts() {
