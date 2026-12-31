@@ -50,8 +50,18 @@ def ancestors(roots, parents):
     return np.asarray(sorted(closure), dtype=np.intp)
 
 
+def _parse_tree(blob, code):
+    require(len(blob) >= 8, "Truncated FE126 binary payload")
+    try:
+        return tree(blob, code)
+    except (struct.error, IndexError, KeyError, TypeError) as exc:
+        raise ValueError("Malformed FE126 SB4 tree") from exc
+
+
 def linked_parents(blob, labels, parents):
-    links = tree(blob, 8246869).children[2].children
+    root = _parse_tree(blob, 8246869)
+    require(len(root.children) >= 3, "Missing animation attachment node")
+    links = root.children[2].children
     require(len(links) == len(labels), "Source attachment count")
     linked = parents.copy()
     ignored = []
@@ -74,14 +84,22 @@ def link_target(blob, node, original_parent):
     frame, target = node.children[0].entries
     if frame.name_hash != 11938137 or target.name_hash != 481004 or len(frame.vec_a) != 1:
         return None
-    if len(target.vec_a) != 1 or struct.unpack_from("<I", blob, frame.vec_a[0])[0] != 0:
+    if len(target.vec_a) != 1 or frame.vec_a[0] + 4 > len(blob):
         return None
-    return binary_names(blob, target.vec_a)[0]
+    if struct.unpack_from("<I", blob, frame.vec_a[0])[0] != 0:
+        return None
+    try:
+        resolved = binary_names(blob, target.vec_a)
+    except (struct.error, IndexError, UnicodeDecodeError, TypeError) as exc:
+        raise ValueError("Malformed attachment target name") from exc
+    return resolved[0] if resolved else None
 
 
 def raw_stream(blob, header, info, key, storage, slots):
     field = header["data"][key]
-    start = info[CHANNELS[key]] + 4 + (16 if field["nested_count"] is not None else 0)
+    tag = CHANNELS[key]
+    require(tag in info, "Missing required SB4 tag")
+    start = info[tag] + 4 + (16 if field["nested_count"] is not None else 0)
     frame_count = header["counts"]["frame"] if storage else 1
     width = LAYOUTS[key.rsplit("_", 1)[1]][0]
     raw = np.frombuffer(blob, dtype="<f4", offset=start, count=field["bytes"] // 4)
@@ -93,7 +111,8 @@ def raw_stream(blob, header, info, key, storage, slots):
 
 
 def selected_tracks(blob, header, subset):
-    header_tree = tree(blob, 8246869)
+    header_tree = _parse_tree(blob, 8246869)
+    require(all(len(entry.vec_a) >= 1 for entry in header_tree.entries), "Empty animation header entry")
     offsets = {entry.name_hash: entry.vec_a[0] for entry in header_tree.entries}
     remap = np.asarray(header["remapping"])
     arrays = []
@@ -151,11 +170,20 @@ def project_pose(bone_blob, clip_blob, spine, clip, source, focus):
     refined_parents = np.asarray([by_joint[parent] if parent != -1 else -1 for parent in parents[subset]])
     original_indices = np.asarray(ordered, dtype=np.intp)[subset]
     output = replace(source, bones=np.asarray([by_joint[bone] for bone in mapped_face], dtype=np.int64))
-    matrix_table = tree(bone_blob, 33094894).children[1].entries[0].vec_a
+    bone_tree = _parse_tree(bone_blob, 33094894)
+    require(len(bone_tree.children) >= 2 and len(bone_tree.children[1].entries) >= 1, "Missing skeleton matrix node")
+    matrix_table = bone_tree.children[1].entries[0].vec_a
+    require(all(0 <= int(index) < len(matrix_table) for index in original_indices),
+            "Skeleton matrix index out of range")
     raw_selected = [matrix_table[index] for index in original_indices]
     ref_values = spine["reference_matrices_row_major"]
+    require(all(0 <= int(index) < len(ref_values) for index in original_indices),
+            "Reference matrix index out of range")
     reference = {"reference_matrices_row_major": [ref_values[index] for index in original_indices]}
-    _, _, _, _, _, inverse, residual = quantized_bind(bone_blob, reference, raw_selected, refined_parents)
+    try:
+        _, _, _, _, _, inverse, residual = quantized_bind(bone_blob, reference, raw_selected, refined_parents)
+    except (struct.error, IndexError, KeyError, TypeError) as exc:
+        raise ValueError("Invalid skeleton bind matrix payload") from exc
     skin = pose(refined_parents, *arrays) @ inverse
     require(np.isfinite(skin).all(), "Nonfinite face-only pose")
     names = tuple(clip["bone_table"][index] for index in subset)

@@ -24,41 +24,77 @@ CHANNELS = {"dyn_rot": 18854571, "dyn_pos": 36183766, "dyn_scale": 18177110,
 LAYOUTS = {"rot": (4, 3843412), "pos": (3, 21172607), "scale": (3, 2691661)}
 
 
-def number(data, at):
-    return struct.unpack_from("<I", data, at)[0]
+def _tag_offset(tags, label):
+    if label not in tags:
+        raise ValueError("Missing required SB4 tag")
+    return tags[label]
+
+
+def _unpack(fmt, data, offset, limit=None):
+    bound = len(data) if limit is None else min(limit, len(data))
+    needed = struct.calcsize(fmt)
+    require(offset >= 0 and offset + needed <= bound, "Binary unpack out of bounds")
+    try:
+        return struct.unpack_from(fmt, data, offset)
+    except struct.error as exc:
+        raise ValueError("Binary unpack failed") from exc
+
+
+def _parse_tree(data, code):
+    require(len(data) >= 8, "Truncated FE126 binary payload")
+    try:
+        return tree(data, code)
+    except (struct.error, IndexError, KeyError, TypeError) as exc:
+        raise ValueError("Malformed FE126 SB4 tree") from exc
+
+
+def _read_names(data, offsets):
+    try:
+        return names(data, offsets)
+    except (struct.error, IndexError, UnicodeDecodeError, TypeError) as exc:
+        raise ValueError("Malformed FE126 name table") from exc
+
+
+def number(data, at, limit=None):
+    return _unpack("<I", data, at, limit)[0]
 
 
 def metadata(data):
-    body = tree(data, 8246869)
+    body = _parse_tree(data, 8246869)
     tags = {record.name_hash: record.vec_a[0] for record in body.entries if len(record.vec_a) == 1}
-    require(len(tags) == len(body.entries), "Uncertain animation tag map")
+    require(len(tags) == len(body.entries) and len(tags) > 0, "Uncertain animation tag map")
     limit = number(data, 4)
+    require(20 < limit <= len(data), "Animation payload limit out of bounds")
     require(min(tags.values()) >= 20 and max(tags.values()) < limit, "Animation tag out of main data")
     children = body.children
-    bone_table = names(data, children[1].entries[0].vec_a)
-    counts = {key: number(data, tags[label]) for key, label in COUNTS.items()}
+    require(len(children) >= 2 and len(children[1].entries) >= 1, "Missing animation bone table node")
+    bone_table = _read_names(data, children[1].entries[0].vec_a)
+    counts = {key: number(data, _tag_offset(tags, label), limit) for key, label in COUNTS.items()}
     frame_count, bone_count = counts["frame"], counts["bone"]
     valid_counts = 0 < frame_count <= 1000 and 0 < bone_count <= 512 and len(bone_table) == bone_count
     require(valid_counts, "Animation counts")
-    version = number(data, 12)
+    version = number(data, 12, limit)
     require(version in (5, 6), "Uncalibrated animation payload form")
     nested = version == 6
-    remap_at = tags[30362205]
-    require(number(data, remap_at) == bone_count * 4, "Wrong remap size")
+    remap_at = _tag_offset(tags, 30362205)
+    require(number(data, remap_at, limit) == bone_count * 4, "Wrong remap size")
+    require(remap_at + 4 + bone_count * 4 <= limit, "Remap table out of main data")
     remap = np.frombuffer(data, dtype="<u4", count=bone_count, offset=remap_at + 4)
     fields = {}
     for key, tag in CHANNELS.items():
-        fields[key] = field_metadata(data, key, tags[tag], counts, nested, limit)
+        fields[key] = field_metadata(data, key, _tag_offset(tags, tag), counts, nested, limit)
     if not nested:
-        matching = all(number(data, tags[tag]) == counts[key] for key, tag in STATIC.items())
+        matching = all(number(data, _tag_offset(tags, tag), limit) == counts[key] for key, tag in STATIC.items())
         require(matching, "Static count disagreement")
-    fps = struct.unpack_from("<f", data, tags[12444261])[0]
+    fps = _unpack("<f", data, _tag_offset(tags, 12444261), limit)[0]
     require(np.isfinite(fps) and 0 < fps <= 144, "Uncalibrated frame rate")
-    return {"counts": counts, "fps": fps, "play_mode": number(data, tags[8448793]), "bone_table": bone_table,
+    play_mode = number(data, _tag_offset(tags, 8448793), limit)
+    return {"counts": counts, "fps": fps, "play_mode": play_mode, "bone_table": bone_table,
             "remapping": remap.tolist(), "data": fields, "field2": limit, "hard_ok": True}
 
 
 def field_metadata(data, key, offset, counts, nested, limit):
+    require(len(data) >= 8 and 0 <= limit <= len(data), "Invalid animation stream bounds")
     width, tag = LAYOUTS[key.rsplit("_", 1)[1]]
     the_count = counts.get(key, counts["bone"] - counts["dyn_" + key.rsplit("_", 1)[1]])
     require(the_count >= 0, "More dynamic channels than bones")
@@ -66,23 +102,28 @@ def field_metadata(data, key, offset, counts, nested, limit):
     all_values = the_count * counts["frame"] if key.startswith("dyn_") else the_count
     at = offset
     if nested:
-        variant, zero_first, zero_second, declared = struct.unpack_from("<4I", data, offset)
+        variant, zero_first, zero_second, declared = _unpack("<4I", data, offset, limit)
         proper_type = variant == tag and zero_first == zero_second == 0 and declared == all_values
         require(proper_type, "Unknown typed stream")
         at += 16
-    size = number(data, at)
+    size = number(data, at, limit)
     require(size == all_values * width * 4 and at + 4 + size <= limit, "Incorrect stream byte extent")
     return {"count": the_count, "bytes": size, "nested_count": all_values if nested else None,
             "variant_hash": tag}
 
 
 def bone_metadata(data):
-    structure = tree(data, 33094894)
+    structure = _parse_tree(data, 33094894)
+    limit = number(data, 4)
+    require(20 < limit <= len(data), "Skeleton payload limit out of bounds")
+    require(len(structure.children) >= 3, "Incomplete skeleton SB4 structure")
+    require(all(len(item.entries) >= 1 for item in structure.children[:3]), "Empty skeleton SB4 node")
     offsets = [item.entries[0].vec_a for item in structure.children[:3]]
-    joints = names(data, offsets[0])
-    require(len(joints) == len(set(joints)) == len(offsets[1]) == len(offsets[2]), "Unresolved skeleton table")
-    relations = [struct.unpack_from("<i", data, offset)[0] for offset in offsets[2]]
-    entries = [struct.unpack_from("<16f", data, offset + 12) for offset in offsets[1]]
+    joints = _read_names(data, offsets[0])
+    require(len(joints) > 0 and len(joints) == len(set(joints)) == len(offsets[1]) == len(offsets[2]),
+            "Unresolved skeleton table")
+    relations = [_unpack("<i", data, offset, limit)[0] for offset in offsets[2]]
+    entries = [_unpack("<16f", data, offset + 12, limit) for offset in offsets[1]]
     affine = np.asarray(entries).reshape(-1, 4, 4)
     require(np.isfinite(affine).all() and np.allclose(affine[:, :, 3], [0, 0, 0, 1]), "Uncertain bind convention")
     require(not np.allclose(affine[:, 3], [0, 0, 0, 1]), "Unidentifiable identity-only bind convention")
@@ -154,8 +195,11 @@ def loose_motion(folder, entries, mesh_name, bone_name, clip_name):
     spine = bone_metadata(skeleton_blob)
     clip = metadata(clip_blob)
     require(spine["names"] == clip["bone_table"], "Clip does not match the selected bone table")
-    bones, parents, inverse, report = skeleton(skeleton_blob, spine, clip_blob)
-    arrays, masks, tracks = animation(clip_blob, clip, bones)
+    try:
+        bones, parents, inverse, report = skeleton(skeleton_blob, spine, clip_blob)
+        arrays, masks, tracks = animation(clip_blob, clip, bones)
+    except (struct.error, IndexError, KeyError, TypeError) as exc:
+        raise ValueError("Invalid native skeleton or animation payload") from exc
     transforms = pose(parents, *arrays) @ inverse
     valid_bind = source.has_skin and source.bones.max() < len(bones) and np.isfinite(transforms).all()
     require(valid_bind, "Invalid source bind")

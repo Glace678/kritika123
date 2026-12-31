@@ -8,7 +8,9 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import PurePosixPath
+import struct
 import zipfile
+import zlib
 
 import numpy as np
 from p9_native_clip import animation, pose, skeleton
@@ -31,16 +33,27 @@ def require(valid, detail):
         raise ValueError(detail)
 
 
+def _read_member(bundle, entry):
+    try:
+        return bundle.read(entry)
+    except (zlib.error, EOFError, RuntimeError) as exc:
+        raise ValueError("Corrupted or unreadable ZIP member") from exc
+
+
 def checked_member(bundle, directory, info):
-    basename = info["filename"]
+    require(isinstance(info, dict), "Invalid member descriptor")
+    basename = info.get("filename")
+    size = info.get("size")
+    digest = info.get("sha256")
+    require(isinstance(basename, str) and type(size) is int and isinstance(digest, str), "Invalid member metadata")
     file = PurePosixPath(basename)
     valid_file = file.name == basename and len(file.parts) == 1 and basename not in (".", "..")
     require(valid_file, "Unexpected member path")
     member = bundle.getinfo(str(directory / file))
-    require(not member.is_dir() and member.file_size == info["size"] <= MAX_FILE_BYTES, "Unexpected member size")
-    data = bundle.read(member)
+    require(not member.is_dir() and member.file_size == size <= MAX_FILE_BYTES, "Unexpected member size")
+    data = _read_member(bundle, member)
     found = hashlib.sha256(data).hexdigest()
-    require(found == info["sha256"], "Native asset does not match its descriptor")
+    require(found == digest, "Native asset does not match its descriptor")
     return data
 
 
@@ -50,9 +63,14 @@ def descriptor(bundle, name):
     require(name.endswith("_owner_rig_descriptor.json"), "Provide the owner descriptor")
     entry = bundle.getinfo(name)
     require(128 <= entry.file_size <= 8 * 1024 * 1024, "Unexpected descriptor size")
-    data = bundle.read(entry)
-    record = json.loads(data.decode("utf-8"))
-    require(path.parent.name == record["character"], "Wrong directory for descriptor")
+    data = _read_member(bundle, entry)
+    try:
+        record = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("Invalid descriptor JSON") from exc
+    require(isinstance(record, dict), "Descriptor root must be an object")
+    require(isinstance(record.get("source_files"), dict), "Descriptor source_files must be an object")
+    require(path.parent.name == record.get("character"), "Wrong directory for descriptor")
     return path.parent, record, hashlib.sha256(data).hexdigest()
 
 
@@ -66,9 +84,13 @@ def load(path, entry):
         mesh = checked_member(bundle, directory, files["mesh"])
         clip = checked_member(bundle, directory, files["anim"])
     model = read_surface(mesh)
-    bones, parents, inverse, inspection = skeleton(bone, record["skeleton"], clip)
-    header = record["animation"]["parsed_anim"]
-    arrays, masks, tracks = animation(clip, header, bones)
+    require(len(bone) >= 8 and len(clip) >= 8, "Truncated FE126 binary payload")
+    try:
+        bones, parents, inverse, inspection = skeleton(bone, record["skeleton"], clip)
+        header = record["animation"]["parsed_anim"]
+        arrays, masks, tracks = animation(clip, header, bones)
+    except (struct.error, IndexError, KeyError, TypeError) as exc:
+        raise ValueError("Invalid native skeleton or animation payload") from exc
     require(model.has_skin and 0 <= int(model.bones.min()) <= int(model.bones.max()) < len(bones), "Unbound mesh")
     fps = float(header["fps"])
     require(np.isfinite(fps) and 0 < fps <= 144.0, "Unsourced clip frame rate")
