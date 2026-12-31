@@ -1,6 +1,6 @@
-﻿# 【模块职责】解析本机计时与 PresentMon 导出；不负责启动程序或修改游戏配置。
+# 【模块职责】解析本机计时与 PresentMon 导出；不负责启动程序或修改游戏配置。
 # 【上下游】bench-client-perf.ps1 调用标记读取、百分位和低帧函数；所有时长来自输入，未读到不补零。
-# 【线程模型与不变量】每份日志独立游标；按原始行数选主交换链，最终只对其数值时长排序一次。
+# 【线程模型与不变量】每份日志独立游标；按有效样本数选主交换链，显式分类统计脏样本并保留大卡顿尖峰。
 # 【修改指南】先跑现有入口 -SelfTest。软渲染或离线样本不是实体显卡性能。
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -147,15 +147,41 @@ function Get-ClientPerfMarkerNames {
     return $markRegex.Keys
 }
 
-function Get-FrameDurationMs($Row) {
+function New-InvalidSampleCounts {
+    return [ordered]@{
+        total = 0
+        negative = 0
+        zero = 0
+        nan_or_non_numeric = 0
+        infinity = 0
+    }
+}
+
+function Resolve-FrameDurationSample($Row) {
     $field = $Row.PSObject.Properties['MsBetweenPresents']
     if ($null -eq $field) { $field = $Row.PSObject.Properties['FrameTime'] }
-    $value = 0.0
-    if ($null -ne $field -and [double]::TryParse($field.Value, [Globalization.NumberStyles]::Float,
-        [Globalization.CultureInfo]::InvariantCulture, [ref]$value) -and $value -gt 0 -and
-        ![double]::IsInfinity($value)) {
-        return $value
+    if ($null -eq $field -or $null -eq $field.Value) {
+        return @{ valid = $false; reason = 'nan_or_non_numeric'; value = $null }
     }
+    $raw = ([string]$field.Value).Trim()
+    $value = 0.0
+    $parsed = [double]::TryParse($raw, [Globalization.NumberStyles]::Float,
+        [Globalization.CultureInfo]::InvariantCulture, [ref]$value)
+    if (!$parsed) {
+        if ($raw -match '^(?i)[+-]?inf(?:inity)?$') {
+            return @{ valid = $false; reason = 'infinity'; value = $null }
+        }
+        return @{ valid = $false; reason = 'nan_or_non_numeric'; value = $null }
+    }
+    if ([double]::IsNaN($value)) {
+        return @{ valid = $false; reason = 'nan_or_non_numeric'; value = $null }
+    }
+    if ([double]::IsInfinity($value)) {
+        return @{ valid = $false; reason = 'infinity'; value = $null }
+    }
+    if ($value -lt 0) { return @{ valid = $false; reason = 'negative'; value = $null } }
+    if ($value -eq 0) { return @{ valid = $false; reason = 'zero'; value = $null } }
+    return @{ valid = $true; reason = $null; value = $value }
 }
 
 function Get-SlowestFractionFps($Sorted, [double]$Fraction) {
@@ -172,11 +198,75 @@ function Get-OrderedFrameRank($Sorted, [double]$Fraction) {
     return [Math]::Round($Sorted[$index], 3)
 }
 
-function Frame-Summary([string]$Path) {
+function Select-DominantSwapChain($Groups) {
+    # Equal valid-sample chains use an explicit case-insensitive name order, independent of CSV row order.
+    $winner = $null
+    foreach ($key in $Groups.Keys) {
+        $candCount = $Groups[$key].samples.Count
+        if ($null -eq $winner -or $candCount -gt $Groups[$winner].samples.Count -or
+            ($candCount -eq $Groups[$winner].samples.Count -and
+             [StringComparer]::OrdinalIgnoreCase.Compare([string]$key, [string]$winner) -lt 0)) {
+            $winner = $key
+        }
+    }
+    return $winner
+}
+
+function Format-FrameSummaryResult($Samples, [int]$ObservedSwapchains, [double]$StutterThresholdMs, $Invalid, [int]$TotalRows) {
+    $threshold = [Math]::Round($StutterThresholdMs, 3)
+    if (!$Samples.Count) {
+        return [ordered]@{
+            slowest_point_one_percent_fps = $null
+            samples = 0
+            observed_swapchains = $ObservedSwapchains
+            p50_ms = $null
+            p95_ms = $null
+            p99_ms = $null
+            max_ms = $null
+            avg_fps = $null
+            slowest_one_percent_fps = $null
+            stutter_threshold_ms = $threshold
+            stutter_frames = 0
+            stutter_frame_ratio = $null
+            invalid_samples = $Invalid
+            total_rows = $TotalRows
+        }
+    }
+    $Samples.Sort()
+    $sum = 0.0
+    $stutterFrames = 0
+    foreach ($sample in $Samples) {
+        $sum += $sample
+        if ($sample -gt $StutterThresholdMs) { $stutterFrames++ }
+    }
+    $pointOne = $null
+    if ($Samples.Count -ge 1000) { $pointOne = Get-SlowestFractionFps $Samples 0.001 }
+    return [ordered]@{
+        slowest_point_one_percent_fps = $pointOne
+        samples = $Samples.Count
+        observed_swapchains = $ObservedSwapchains
+        p50_ms = Get-OrderedFrameRank $Samples 0.50
+        p95_ms = Get-OrderedFrameRank $Samples 0.95
+        p99_ms = Get-OrderedFrameRank $Samples 0.99
+        max_ms = [Math]::Round($Samples[$Samples.Count - 1], 3)
+        avg_fps = [Math]::Round(1000.0 / ($sum / $Samples.Count), 2)
+        slowest_one_percent_fps = Get-SlowestFractionFps $Samples 0.01
+        stutter_threshold_ms = $threshold
+        stutter_frames = $stutterFrames
+        stutter_frame_ratio = [Math]::Round($stutterFrames / [double]$Samples.Count, 6)
+        invalid_samples = $Invalid
+        total_rows = $TotalRows
+    }
+}
+
+function Frame-Summary([string]$Path, [double]$StutterThresholdMs = 33.333) {
     if (!$Path -or ![IO.File]::Exists($Path)) { return $null }
     $groups = @{}
     $hasAddresses = $false
+    $totalRows = 0
+    $invalid = New-InvalidSampleCounts
     Import-Csv -LiteralPath $Path | ForEach-Object {
+        $totalRows++
         $address = $_.PSObject.Properties['SwapChainAddress']
         $key = ''
         if ($null -ne $address) {
@@ -188,32 +278,53 @@ function Frame-Summary([string]$Path) {
         }
         $group = $groups[$key]
         $group.rows++
-        $duration = Get-FrameDurationMs $_
-        if ($null -ne $duration) { $group.samples.Add($duration) }
-    }
-    if (!$groups.Count) { return $null }
-    # Equal-sized chains use an explicit case-insensitive name order, independent of CSV row order.
-    $winner = $null
-    foreach ($key in $groups.Keys) {
-        if ($null -eq $winner -or $groups[$key].rows -gt $groups[$winner].rows -or
-            ($groups[$key].rows -eq $groups[$winner].rows -and
-             [StringComparer]::OrdinalIgnoreCase.Compare([string]$key, [string]$winner) -lt 0)) {
-            $winner = $key
+        $parsed = Resolve-FrameDurationSample $_
+        if ($parsed.valid) {
+            $group.samples.Add($parsed.value)
+        } else {
+            $invalid.total++
+            $invalid[$parsed.reason]++
         }
     }
-    $samples = $groups[$winner].samples
-    if (!$samples.Count) { return $null }
-    $samples.Sort()
-    $pointOne = $null
-    if ($samples.Count -ge 1000) { $pointOne = Get-SlowestFractionFps $samples 0.001 }
-    return [ordered]@{
-        slowest_point_one_percent_fps = $pointOne
-        samples = $samples.Count
-        observed_swapchains = $(if ($hasAddresses) { $groups.Count } else { 0 })
-        p50_ms = Get-OrderedFrameRank $samples 0.50
-        p95_ms = Get-OrderedFrameRank $samples 0.95
-        p99_ms = Get-OrderedFrameRank $samples 0.99
-        slowest_one_percent_fps = Get-SlowestFractionFps $samples 0.01
+    if (!$totalRows -or !$groups.Count) { return $null }
+    $winner = Select-DominantSwapChain $groups
+    $observed = $(if ($hasAddresses) { $groups.Count } else { 0 })
+    return Format-FrameSummaryResult $groups[$winner].samples $observed $StutterThresholdMs $invalid $totalRows
+}
+
+function Test-ClientFrameDirtyCases([string]$File) {
+    [IO.File]::WriteAllLines($File, [string[]]@(
+        'MsBetweenPresents', '16', '300', '-5', '0', 'NaN', 'abc', 'Infinity', '-Infinity'
+    ))
+    $dirty = Frame-Summary $File
+    if ($dirty.samples -ne 2 -or $dirty.total_rows -ne 8 -or $dirty.max_ms -ne 300 -or
+        $dirty.stutter_frames -ne 1 -or $dirty.stutter_frame_ratio -ne 0.5 -or
+        $dirty.invalid_samples.total -ne 6 -or $dirty.invalid_samples.negative -ne 1 -or
+        $dirty.invalid_samples.zero -ne 1 -or $dirty.invalid_samples.nan_or_non_numeric -ne 2 -or
+        $dirty.invalid_samples.infinity -ne 2) {
+        throw 'Dirty sample classification or 300ms spike preservation failed.'
+    }
+    $hijack = New-Object 'System.Collections.Generic.List[string]'
+    $hijack.Add('SwapChainAddress,MsBetweenPresents')
+    for ($i = 0; $i -lt 499; $i++) { $hijack.Add('0xBAD,NaN') }
+    $hijack.Add('0xBAD,8')
+    for ($i = 0; $i -lt 400; $i++) { $hijack.Add('0xGOOD,16.6') }
+    [IO.File]::WriteAllLines($File, $hijack.ToArray())
+    $elected = Frame-Summary $File
+    if ($elected.samples -ne 400 -or $elected.max_ms -ne 16.6 -or $elected.total_rows -ne 900 -or
+        $elected.invalid_samples.total -ne 499 -or $elected.invalid_samples.nan_or_non_numeric -ne 499) {
+        throw 'Dirty swapchain hijacked dominant swapchain election.'
+    }
+    [IO.File]::WriteAllLines($File, [string[]]@('MsBetweenPresents', '-1', '0', 'NaN', 'Infinity'))
+    $allDirty = Frame-Summary $File
+    if ($null -eq $allDirty -or $allDirty.samples -ne 0 -or $allDirty.total_rows -ne 4 -or
+        $null -ne $allDirty.p50_ms -or $null -ne $allDirty.max_ms -or $null -ne $allDirty.avg_fps -or
+        $null -ne $allDirty.stutter_frame_ratio -or $allDirty.invalid_samples.total -ne 4) {
+        throw 'All-dirty CSV diagnostic summary failed.'
+    }
+    [IO.File]::WriteAllLines($File, [string[]]@('MsBetweenPresents'))
+    if ($null -ne (Frame-Summary $File)) {
+        throw 'Empty CSV should still return null.'
     }
 }
 
@@ -221,7 +332,8 @@ function Test-ClientFrameMetrics([string]$Directory) {
     $file = Join-Path $Directory 'frames.csv'
     [IO.File]::WriteAllLines($file, [string[]]@('FrameTime', '2.5', '4', '0', '10'))
     $f = Frame-Summary $file
-    if ($f.samples -ne 3 -or $f.p50_ms -ne 4 -or $f.p99_ms -ne 10 -or $f.slowest_one_percent_fps -ne 100) {
+    if ($f.samples -ne 3 -or $f.p50_ms -ne 4 -or $f.p99_ms -ne 10 -or $f.max_ms -ne 10 -or
+        $f.slowest_one_percent_fps -ne 100 -or $f.total_rows -ne 4 -or $f.invalid_samples.zero -ne 1) {
         throw 'Frame-stat arithmetic failed.'
     }
     $capture = New-Object 'System.Collections.Generic.List[string]'
@@ -235,8 +347,12 @@ function Test-ClientFrameMetrics([string]$Directory) {
     $record = Frame-Summary $file
     if ($record.observed_swapchains -ne 2 -or $record.samples -ne 1000 -or
         $record.p50_ms -ne 500 -or $record.p95_ms -ne 950 -or $record.p99_ms -ne 990 -or
-        $record.slowest_one_percent_fps -ne [Math]::Round(1000/995.5, 2) -or $record.slowest_point_one_percent_fps -ne 1) {
+        $record.max_ms -ne 1000 -or $record.stutter_frames -ne 967 -or
+        $record.invalid_samples.nan_or_non_numeric -ne 1 -or
+        $record.slowest_one_percent_fps -ne [Math]::Round(1000/995.5, 2) -or
+        $record.slowest_point_one_percent_fps -ne 1) {
         throw 'Dominant-chain 1%/0.1% statistics changed.'
     }
+    Test-ClientFrameDirtyCases $file
 }
 Export-ModuleMember -Function New-Reader,Read-Markers,Trace-Values,Percentile,Frame-Summary,Get-ClientPerfMarkerNames,Test-ClientFrameMetrics
