@@ -5,14 +5,15 @@ import io
 from pathlib import Path
 import re, tempfile
 from threading import Lock
+from urllib.parse import urlsplit
 
 BASE = "/zenith/accessibility/"
 ROOT = Path(__file__).resolve().parent / "p18_accessible_room"
 ASSETS = {
     "": ("index.html", "text/html; charset=utf-8"),
-    "prefs.js": ("prefs.js", "application/javascript"),
-    "room.js": ("room.js", "application/javascript"),
-    "style.css": ("style.css", "text/css"),
+    "prefs.js": ("prefs.js", "application/javascript; charset=utf-8"),
+    "room.js": ("room.js", "application/javascript; charset=utf-8"),
+    "style.css": ("style.css", "text/css; charset=utf-8"),
 }
 FRAME = re.compile(
     r"sample/(standard|protan|deutan|tritan)/(0|[1-9][0-9]?|100)/(soft|ordinary)\.png"
@@ -81,9 +82,18 @@ class Lab:
 
 
 def get(h):
-    if not h.path.startswith(BASE):
+    parsed = urlsplit(h.path)
+    path = parsed.path
+    if path == BASE.rstrip("/"):
+        location = BASE + (f"?{parsed.query}" if parsed.query else "")
+        h.send_response(301)
+        h.send_header("Location", location)
+        h.send_header("Content-Length", "0")
+        h.end_headers()
+        return True
+    if not path.startswith(BASE):
         return False
-    key = h.path[len(BASE) :]
+    key = path[len(BASE) :]
     if key in ASSETS:
         n, m = ASSETS[key]
         h.reply((ROOT / n).read_bytes(), m)
