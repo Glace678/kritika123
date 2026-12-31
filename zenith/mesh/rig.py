@@ -85,8 +85,12 @@ def posed(surface, transforms):
         raise ValueError("Expected a verified skinned source and transform per bone")
     if surface.bones.max() >= len(transforms) or surface.bones.min() < 0:
         raise ValueError("Unresolved palette")
+    if not np.isfinite(surface.positions).all():
+        raise ValueError("Expected finite mesh positions")
     current = surface.weights @ transforms[surface.bones].reshape(len(surface.bones), 16)
     matrices = current.reshape(len(surface.positions), 4, 4)
+    if not np.isfinite(matrices).all():
+        raise ValueError("Expected finite skin pose matrices")
     if not np.allclose(matrices[:, 3], [0, 0, 0, 1], rtol=0, atol=1e-6):
         raise ValueError("Nonaffine skin pose")
     linear = matrices[:, :3, :3]

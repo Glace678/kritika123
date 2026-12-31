@@ -27,7 +27,11 @@ def label_projection(spine, clip, source_bones):
     parents = spine["hierarchy"]
     require(all(-1 <= parent < index for index, parent in enumerate(parents)), "Unsupported source hierarchy")
     missing = set(range(len(names))) - crosswalk.keys()
-    require(missing.isdisjoint(parents) and missing.isdisjoint(source_bones), "Missing non-leaf or used bone")
+    require(missing.isdisjoint(parents), "Missing non-leaf or used bone")
+    require(
+        all(0 <= int(bone) < len(names) and int(bone) in crosswalk for bone in source_bones),
+        "Unbound mesh bone index",
+    )
     old_parents = np.asarray(parents)[ordered]
     clip_parents = np.asarray([crosswalk[parent] if parent >= 0 else -1 for parent in old_parents])
     return ordered, crosswalk, clip_parents, sorted(missing)
