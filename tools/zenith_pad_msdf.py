@@ -61,7 +61,7 @@ def raster(rgb, uv, width, height, top, bottom, edge):
         for x in range(width):
             at = y * stride + x
             d = table[at]
-            footprint = max(abs(table[at + 1] - d) + abs(table[at + stride] - d), .001)
+            footprint = min(2.5, max(abs(table[at + 1] - d) + abs(table[at + stride] - d), .001))
             inside = unit(.5 + d / footprint)
             shape = unit(.5 + (d + 1.4) / footprint)
             pixels.extend(coverage(fill, edge, inside, shape))

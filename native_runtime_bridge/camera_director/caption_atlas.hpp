@@ -69,9 +69,9 @@ inline void pixel(int glyph, Point p, std::uint8_t *rgb)
     constexpr unsigned masks[]{63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 896};
     // The slanted outline is fixed for every pixel of the first-party atlas.
     static const Segment segments[]{
-        {{5., 5.}, {27., 5.}}, {{27., 6.}, {27., 23.}}, {{27., 25.}, {27., 42.}},
-        {{5., 43.}, {27., 43.}}, {{5., 25.}, {5., 42.}}, {{5., 6.}, {5., 23.}},
-        {{5., 24.}, {27., 24.}}, {{23., 4.}, {8., 24.}}, {{7., 24.}, {25., 24.}},
+        {{6., 5.}, {26., 5.}}, {{26., 6.}, {26., 23.}}, {{26., 25.}, {26., 42.}},
+        {{6., 43.}, {26., 43.}}, {{6., 25.}, {6., 42.}}, {{6., 6.}, {6., 23.}},
+        {{6., 24.}, {26., 24.}}, {{23., 4.}, {8., 24.}}, {{7., 24.}, {25., 24.}},
         {{24., 24.}, {9., 44.}},
     };
     double distance[]{-8., -8., -8.};
@@ -135,9 +135,9 @@ struct Text
             // Match the occupied box's exact right edge before the host rounds to whole pixels.
             glyph.rect[2] = i + 1 == length ? label.center[0] + span * .5 : start + step * (i + 1);
             glyph.rect[3] = label.center[1] + half;
-            glyph.uv[0] = id / double(glyphs);
+            glyph.uv[0] = (id * width + .5) / double(width * glyphs);
             glyph.uv[1] = 0.;
-            glyph.uv[2] = (id + 1) / double(glyphs);
+            glyph.uv[2] = ((id + 1) * width - .5) / double(width * glyphs);
             glyph.uv[3] = 1.;
             glyph.top = label.top;
             glyph.bottom = label.bottom;
