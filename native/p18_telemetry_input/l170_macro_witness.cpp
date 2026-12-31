@@ -1,6 +1,6 @@
 // 【职责】实现双缓冲 O(1) 遥测见证器（Welford 方差、零抖动连发、轨迹熵与链式 HMAC-SHA256）。
 // 【上下游】生产者热路径调用 record_*，消费者低频调用 seal_epoch，风控侧调用 verify_epoch。
-// 【不变量】热路径零堆分配、无锁等待、单调戳防下溢；双缓冲以原子索引 acquire/release 切换。
+// 【不变量】热路径零堆分配、无锁等待、单调戳防下溢；单原子字 seq_cst 状态机双缓冲交接（单封口消费者，引用计数支持多生产者扩展）。
 // 【修改指南】验证须过 l170-macro-witness-test 与 pacing-witness；严禁在热路径拦截输入。
 #include "l170_macro_witness.h"
 
@@ -29,6 +29,15 @@ constexpr double kLowDirEntropyBits = 0.65;
 constexpr double kLowStepEntropyBits = 0.55;
 constexpr uint32_t kLinearRunThreshold = 24u;
 constexpr size_t kCanonicalEpochBytes = 144u;
+constexpr uint64_t kActiveBit = uint64_t{1} << 63;
+constexpr uint64_t kSlot0Inc = uint64_t{1};
+constexpr uint64_t kSlot1Inc = uint64_t{1} << 31;
+constexpr uint64_t kSlotCountMask = (uint64_t{1} << 31) - 1u;
+uint32_t state_active_idx(uint64_t s) noexcept { return static_cast<uint32_t>(s >> 63); }
+uint64_t state_slot_inc(uint32_t idx) noexcept { return (idx == 0u) ? kSlot0Inc : kSlot1Inc; }
+uint64_t state_slot_count(uint64_t s, uint32_t idx) noexcept {
+    return (idx == 0u) ? (s & kSlotCountMask) : ((s >> 31) & kSlotCountMask);
+}
 
 struct WelfordStat {
     uint32_t n = 0;
@@ -66,8 +75,7 @@ struct SlotStats {
     bool is_down = false;
 };
 
-struct EpochBuffer {
-    alignas(64) std::atomic<uint32_t> writing{0};
+struct alignas(64) EpochBuffer {
     uint64_t window_start_ns = 0;
     uint64_t window_end_ns = 0;
     uint64_t last_motion_ns = 0;
@@ -106,26 +114,30 @@ struct WitnessState {
     uint8_t key[32]{};
     uint8_t prev_digest[32]{};
     uint64_t seq = 0;
-    alignas(64) std::atomic<uint32_t> active_idx{0};
+    alignas(64) std::atomic<uint64_t> state{0};
     EpochBuffer buf[2]{};
 };
 
 struct ProducerGuard {
     WitnessState& w;
-    uint32_t idx;
+    uint32_t idx = 0;
 
     explicit ProducerGuard(WitnessState& state) noexcept : w(state) {
-        idx = w.active_idx.load(std::memory_order_acquire) & 1u;
-        w.buf[idx].writing.store(1u, std::memory_order_release);
-        const uint32_t current = w.active_idx.load(std::memory_order_acquire) & 1u;
-        if (current != idx) {
-            w.buf[idx].writing.store(0u, std::memory_order_release);
-            idx = current;
-            w.buf[idx].writing.store(1u, std::memory_order_release);
+        uint64_t cur = w.state.load(std::memory_order_relaxed);
+        for (;;) {
+            const uint32_t slot = state_active_idx(cur);
+            const uint64_t desired = cur + state_slot_inc(slot);
+            if (w.state.compare_exchange_weak(cur, desired, std::memory_order_seq_cst,
+                                              std::memory_order_relaxed)) {
+                idx = slot;
+                break;
+            }
         }
     }
 
-    ~ProducerGuard() noexcept { w.buf[idx].writing.store(0u, std::memory_order_release); }
+    ~ProducerGuard() noexcept {
+        w.state.fetch_sub(state_slot_inc(idx), std::memory_order_seq_cst);
+    }
     EpochBuffer& buffer() noexcept { return w.buf[idx]; }
 };
 
@@ -386,14 +398,13 @@ extern "C" int p18_witness_seal_epoch(void* witness, P18WitnessEpoch* out_epoch)
         return 0;
     }
     auto& w = *static_cast<WitnessState*>(witness);
-    const uint32_t frozen_idx = w.active_idx.load(std::memory_order_relaxed) & 1u;
-    const uint32_t next_idx = frozen_idx ^ 1u;
-    w.buf[next_idx].reset();
-    w.active_idx.store(next_idx, std::memory_order_release);
-    while (w.buf[frozen_idx].writing.load(std::memory_order_acquire) != 0u) {
+    uint64_t cur = w.state.fetch_xor(kActiveBit, std::memory_order_seq_cst);
+    const uint32_t frozen_idx = state_active_idx(cur);
+    while (state_slot_count(cur, frozen_idx) != 0u) {
+        cur = w.state.load(std::memory_order_seq_cst);
     }
 
-    const EpochBuffer& frozen = w.buf[frozen_idx];
+    EpochBuffer& frozen = w.buf[frozen_idx];
     P18WitnessEpoch ep{};
     ep.version = P18_WITNESS_VERSION;
     ep.seq = ++w.seq;
@@ -415,6 +426,7 @@ extern "C" int p18_witness_seal_epoch(void* witness, P18WitnessEpoch* out_epoch)
     serialize_canonical(ep, canonical);
     p18::l170::hmac_sha256(w.key, 32, canonical, kCanonicalEpochBytes, ep.digest);
     std::memcpy(w.prev_digest, ep.digest, 32);
+    frozen.reset();
     *out_epoch = ep;
     return 1;
 }

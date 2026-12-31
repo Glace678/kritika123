@@ -16,6 +16,8 @@ $(OUT)/pacing-witness: $(SOURCES) $(HEADERS) pacing_witness.cpp
 	$(CXX) $(FLAGS) $(SOURCES) pacing_witness.cpp -o "$@"
 $(OUT)/l170-macro-witness-test: $(SOURCES) $(HEADERS) l170_macro_witness_test.cpp
 	$(CXX) $(FLAGS) $(SOURCES) l170_macro_witness_test.cpp -o "$@"
+$(OUT)/l170-macro-witness-tsan: $(SOURCES) $(HEADERS) l170_macro_witness_test.cpp
+	$(CXX) $(FLAGS) -fsanitize=thread -fno-omit-frame-pointer -g $(SOURCES) l170_macro_witness_test.cpp -o "$@"
 $(OUT)/l170-focus-probe: $(SOURCES) $(HEADERS) l170_focus_probe.cpp
 	$(CXX) $(FLAGS) $(SOURCES) l170_focus_probe.cpp -o "$@"
 $(OUT)/l170-pacing-selftest: $(SOURCES) $(HEADERS) l170_pacing_selftest.cpp
