@@ -279,12 +279,31 @@ inline Lane loadPair(const KpuWaterCell *source)
     return _mm512_maskz_insertf64x4(255, _mm512_castpd256_pd512(first), next, 1);
 }
 
-// 对连续八格同时计算允许传播速度，非法深度、地形或干区动量直接拒绝整步。
-inline double maxWave(const KpuWaterCell *grid, int count)
+inline Mask activeMask(const uint8_t *mask, int index)
+{
+    if (!mask)
+    {
+        return 255;
+    }
+    unsigned bits = 0;
+    for (int k = 0; k < 8; ++k)
+    {
+        bits |= unsigned(mask[index + k] != 0) << k;
+    }
+    return static_cast<Mask>(bits);
+}
+
+// 对连续八格同时计算允许传播速度，非法深度、地形或干区动量直接拒绝整步；掩码为零的空洞跳过校验。
+inline double maxWave(const KpuWaterCell *grid, int count, const uint8_t *mask = nullptr)
 {
     Lane peak{};
     for (int index = 0; index < count; index += 8)
     {
+        const Mask active = activeMask(mask, index);
+        if (!active)
+        {
+            continue;
+        }
         const auto start = grid + index;
         const Pack cells = transpose({loadPair(start), loadPair(start + 1),
                                       loadPair(start + 2), loadPair(start + 3)});
@@ -294,17 +313,19 @@ inline double maxWave(const KpuWaterCell *grid, int count)
         const Mask ordered = equal(cells.normal, cells.normal) & equal(cells.lateral, cells.lateral);
         const Mask finite = ordered & less(flux, fill(std::numeric_limits<double>::infinity()));
         const Mask valid = boundedHeight & boundedBed & finite;
-        if (valid != 255 || less(cells.height, Lane{}) || (equal(cells.height, Lane{}) & ~equal(flux, Lane{})))
+        const Mask wet = less(fill(dryDepth), cells.height) & active;
+        const Mask dryFlux = less(Lane{}, flux) & static_cast<Mask>(~wet);
+        if ((valid & active) != active || (less(cells.height, Lane{}) & active) || (dryFlux & active))
         {
             return -1;
         }
-        if (!less(Lane{}, cells.height))
+        if (!(less(Lane{}, cells.height) & active))
         {
             continue;
         }
-        const Mask wet = less(fill(dryDepth), cells.height);
         const Lane speed = _mm512_maskz_div_pd(wet, flux, cells.height);
-        peak = maximum(peak, speed + _mm512_maskz_sqrt_pd(255, gravity * cells.height));
+        const Lane wave = _mm512_maskz_sqrt_pd(active, gravity * cells.height);
+        peak = maximum(peak, _mm512_maskz_add_pd(active, speed, wave));
     }
     alignas(64) double result[8];
     _mm512_store_pd(result, peak);
@@ -340,8 +361,8 @@ inline bool commit(const Bundle &strip, int index, Pack state, Flow low, Flow hi
     const Lane right = high.normal - high.leftPressure;
     state.normal += lambda * (left - right - pressure);
     state.lateral += lambda * (low.lateral - high.lateral);
-    const Lane combined = state.normal + state.lateral + state.height;
-    const Mask finite = less(absValue(combined), fill(std::numeric_limits<double>::max()));
+    const Lane combined = state.height + state.normal + state.lateral;
+    const Mask finite = less(absValue(combined), fill(std::numeric_limits<double>::infinity()));
     if (finite != 255 || less(state.height, Lane{}))
     {
         return false;

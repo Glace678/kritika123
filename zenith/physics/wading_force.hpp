@@ -26,7 +26,7 @@ struct WaveBound
         {
             return upper;
         }
-        return maxWave(lake.data, lake.width * lake.height);
+        return maxWave(lake.data, lake.width * lake.height, lake.mask);
     }
 };
 
