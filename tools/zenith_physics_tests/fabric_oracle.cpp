@@ -103,9 +103,61 @@ Quadratic product(Point a, Point b, Point c, Point d)
     return {a.dot(c), (a.dot(d) + b.dot(c)) * .5, b.dot(d)};
 }
 
+bool finitePoint(const Point &p)
+{
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+bool finiteSegment(const Segment &segment)
+{
+    return finitePoint(segment.first) && finitePoint(segment.second);
+}
+
+bool finiteArray(const double *values, int count)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        if (!std::isfinite(values[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool finiteFrameGeometry(const KpuFabricFrame &frame)
+{
+    if (!finiteArray(frame.origin, 3))
+    {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!finiteArray(frame.basis[i], 3))
+        {
+            return false;
+        }
+    }
+    for (int j = 0; j < KPU_FABRIC_CAGES; ++j)
+    {
+        if (!finiteArray(frame.tubes[j], 6))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool nonpositive(const Quadratic &value)
 {
-    return std::max({value[0], value[1], value[2]}) <= 0;
+    for (const double v : value)
+    {
+        if (!(std::isfinite(v) && v <= 0.))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool certified(const Segment &start, const Segment &end)
@@ -138,7 +190,14 @@ bool certified(const Segment &start, const Segment &end)
             terms[i + j] += factors[i] * factors[j] * value;
         }
     }
-    return *std::min_element(terms, terms + 5) >= 0;
+    for (const double term : terms)
+    {
+        if (!(std::isfinite(term) && term >= 0.))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 int inspect(const Segment &start, const Segment &end, Report &result, int depth)
@@ -176,6 +235,10 @@ int inspect(const Segment &start, const Segment &end, Report &result, int depth)
 int verify(const Segment &start, const Segment &end, Report &result)
 {
     ++result.queries;
+    if (!finiteSegment(start) || !finiteSegment(end))
+    {
+        return -1;
+    }
     const Point a = start.first;
     const Point b = start.second;
     const Point c = end.first;
@@ -264,7 +327,15 @@ void compare(const KpuFabricFrame &old, const KpuFabricFrame &now, Report &repor
 extern "C" int fabric_audit(const KpuFabricFrame *old, const KpuFabricFrame *now,
                             const KpuFabricPose *source, Report *report)
 {
-    if (!old || !now || !source || !report || !markers(*now, *source, *report))
+    if (!old || !now || !source || !report)
+    {
+        return -1;
+    }
+    if (!finiteFrameGeometry(*old) || !finiteFrameGeometry(*now))
+    {
+        return -2;
+    }
+    if (!markers(*now, *source, *report))
     {
         return -1;
     }
@@ -320,7 +391,7 @@ extern "C" int fabric_control(std::uint32_t seed)
 
 extern "C" int fabric_relative_check(const double *values)
 {
-    if (!values)
+    if (!values || !finiteArray(values, 12))
     {
         return -2;
     }
