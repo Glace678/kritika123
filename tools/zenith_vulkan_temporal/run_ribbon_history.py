@@ -112,8 +112,17 @@ def main():
     evidence.mkdir()
     build(opts, compiled)
     values = collect(opts, evidence, compiled)
+    summary = {
+        "worst_local_current": max(row["values"]["current"] for row in values),
+        "worst_local_gles": max(row["values"]["gles"] for row in values),
+        "min_exposed_psnr_current": min(row["exposed_psnr"]["current"] for row in values),
+        "min_exposed_ssim_current": min(row["exposed_ssim"]["current"] for row in values),
+        "max_roi_clamping_violation_current": max(
+            row["roi_clamping_violation_rate"]["current"] for row in values
+        ),
+    }
     report = {"scope": "authored raster and actual Linux temporal shaders", "formal_acceptance": False,
-              "tools": identify(opts), "runs": values}
+              "tools": identify(opts), "audit_summary": summary, "runs": values}
     output = json.dumps(report, indent=2, sort_keys=True) + "\n"
     (root / "independent.json").write_text(output, encoding="utf-8")
     print(output, end="")

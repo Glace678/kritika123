@@ -22,6 +22,106 @@ HEIGHT = 52
 STARTS = (6, 10, 14, 18, 22, 26, 30)
 PLANES = ("currentColor", "oldColor", "velocity", "currentDepth", "oldDepth")
 V3 = ctypes.c_double * 3
+PSNR_CEILING_DB = 120.0
+EXPOSED_PSNR_MIN_DB = 45.0
+EXPOSED_SSIM_MIN = 0.99
+LOCAL_WORST_LIMIT = 0.005
+CLAMPING_EPS = 1e-4
+YCOCG_MATRIX = np.asarray([[0.25, 0.5, 0.25], [0.5, 0.0, -0.5], [-0.25, 0.5, -0.25]], dtype=np.float64)
+
+
+def require_finite(array, label):
+    values = np.asarray(array, dtype=np.float64)
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"non-finite {label}")
+    return values
+
+
+def _finite_bound(current, candidate, label, take_max):
+    a, b = float(current), float(candidate)
+    if not (np.isfinite(a) and np.isfinite(b)):
+        raise ValueError(f"non-finite {label}")
+    if take_max:
+        return a if a >= b else b
+    return a if a <= b else b
+
+
+def safe_local_ratio(delta_max, contrast, mask, label):
+    if not np.any(mask):
+        return 0.0
+    numer = require_finite(delta_max[mask], f"{label} residual")
+    denom = require_finite(contrast[mask], f"{label} contrast")
+    if np.any(denom <= 0.0):
+        raise ValueError(f"non-positive contrast denominator in {label}")
+    return float(np.max(require_finite(numer / denom, f"{label} local ratio")))
+
+
+def to_ycocg(rgb):
+    return require_finite(rgb, "rgb") @ YCOCG_MATRIX.T
+
+
+def _metric_inputs(actual, target, data_range, tag):
+    span = float(data_range)
+    if not np.isfinite(span) or span <= 0.0:
+        raise ValueError(f"invalid {tag} data_range")
+    lhs, rhs = require_finite(actual, f"{tag} actual"), require_finite(target, f"{tag} target")
+    if lhs.shape != rhs.shape or lhs.size == 0:
+        raise ValueError(f"invalid {tag} input shape")
+    return lhs, rhs, span
+
+
+def compute_psnr(actual, target, data_range=1.0):
+    lhs, rhs, span = _metric_inputs(actual, target, data_range, "PSNR")
+    mse = float(np.mean((lhs - rhs) ** 2))
+    return PSNR_CEILING_DB if mse <= 0.0 else min(PSNR_CEILING_DB, float(10.0 * np.log10((span * span) / mse)))
+
+
+def _ssim_terms(lhs, rhs, c1, c2, axes):
+    mu_x, mu_y = np.mean(lhs, axis=axes, keepdims=True), np.mean(rhs, axis=axes, keepdims=True)
+    dx, dy = lhs - mu_x, rhs - mu_y
+    return float(np.mean(((2.0 * mu_x * mu_y + c1) * (2.0 * np.mean(dx * dy, axis=axes, keepdims=True) + c2))
+                         / ((mu_x * mu_x + mu_y * mu_y + c1)
+                            * (np.mean(dx * dx, axis=axes, keepdims=True) + np.mean(dy * dy, axis=axes, keepdims=True) + c2))))
+
+
+def compute_ssim(actual, target, data_range=1.0, window_size=7):
+    lhs, rhs, span = _metric_inputs(actual, target, data_range, "SSIM")
+    c1, c2 = (0.01 * span) ** 2, (0.03 * span) ** 2
+    if lhs.ndim == 3:
+        win = min(int(window_size), lhs.shape[0], lhs.shape[1])
+        win = win if win % 2 == 1 else max(1, win - 1)
+        wx = np.lib.stride_tricks.sliding_window_view(lhs, (win, win), axis=(0, 1))
+        wy = np.lib.stride_tricks.sliding_window_view(rhs, (win, win), axis=(0, 1))
+        score = _ssim_terms(wx, wy, c1, c2, (-2, -1))
+    else:
+        score = _ssim_terms(lhs, rhs, c1, c2, (0,))
+    return float(require_finite(score, "SSIM score"))
+
+
+def interior_mask(region):
+    padded = np.pad(np.asarray(region, dtype=np.bool_), 1, mode="edge")
+    return np.all(np.lib.stride_tricks.sliding_window_view(padded, (3, 3)), axis=(-2, -1))
+
+
+def compute_clamping_violation_rate(output_rgb, current_rgb, motion=None, fast_at=8.0,
+                                    mask=None, eps=CLAMPING_EPS):
+    out_y, cur_y = to_ycocg(output_rgb), to_ycocg(current_rgb)
+    if out_y.shape != cur_y.shape or cur_y.ndim != 3 or cur_y.shape[2] != 3:
+        raise ValueError("clamping check requires matching (H, W, 3) RGB arrays")
+    padded = np.pad(cur_y, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    centered = np.lib.stride_tricks.sliding_window_view(padded, (3, 3), axis=(0, 1)) - cur_y[:, :, :, None, None]
+    mean_d = np.mean(centered, axis=(-2, -1))
+    sigma = np.sqrt(np.maximum(0.0, np.mean(centered * centered, axis=(-2, -1)) - mean_d * mean_d))
+    mu = cur_y + mean_d
+    speed = (np.zeros(cur_y.shape[:2], dtype=np.float64) if motion is None else
+             np.clip(np.linalg.norm(require_finite(motion, "motion"), axis=-1) / float(fast_at), 0.0, 1.0))
+    gamma = (1.25 - 0.5 * speed)[..., None]
+    low, high = np.minimum(cur_y, mu - gamma * sigma) - float(eps), np.maximum(cur_y, mu + gamma * sigma) + float(eps)
+    violated = np.any((out_y < low) | (out_y > high), axis=-1)
+    if mask is None:
+        return float(np.mean(violated))
+    sel = np.asarray(mask, dtype=np.bool_)
+    return float(np.mean(violated[sel])) if np.any(sel) else 0.0
 
 
 class Sample(ctypes.Structure):
@@ -128,40 +228,132 @@ def vulkan(base, work, api, scene, mode):
     return image, completed.stderr.strip()
 
 
+def _measure_mode_tick(output, frame, ref_rgb, exposed, vacated, previous_contrast, scale, roi_inner, name):
+    out_rgb, cur_rgb = require_finite(output[:, :, :3], f"{name} output"), frame[:, :, :3]
+    delta = np.abs(out_rgb - ref_rgb)
+    ref_span, full_span = max(1.0, float(np.max(np.abs(ref_rgb)))), max(1.0, float(np.max(np.abs(cur_rgb))))
+    has_exp = bool(np.any(exposed))
+    return {"maxRecentlyVacated": float(np.max(delta[exposed]) / scale) if has_exp else 0.0,
+            "maxJustVacated": float(np.max(delta[vacated]) / scale) if np.any(vacated) else 0.0,
+            "localRatio": safe_local_ratio(delta.max(axis=2), previous_contrast, exposed, name),
+            "exposedPsnr": compute_psnr(out_rgb[exposed], ref_rgb[exposed], ref_span) if has_exp else PSNR_CEILING_DB,
+            "exposedSsim": compute_ssim(out_rgb[exposed], ref_rgb[exposed], ref_span) if has_exp else 1.0,
+            "fullPsnr": compute_psnr(out_rgb, cur_rgb, full_span),
+            "fullSsim": compute_ssim(out_rgb, cur_rgb, full_span),
+            "clampingViolationRate": compute_clamping_violation_rate(out_rgb, cur_rgb, frame[:, :, 4:6]),
+            "roiClampingViolationRate": compute_clamping_violation_rate(out_rgb, cur_rgb, frame[:, :, 4:6], mask=roi_inner)}
+
+
 def measure(outputs, frames, ref, duration):
-    last = np.zeros((HEIGHT, WIDTH), dtype=np.bool_)
-    recently = last.copy()
-    previous_contrast = np.zeros((HEIGHT, WIDTH), dtype=np.float64)
-    local_peak = {name: 0.0 for name in outputs}
-    residual = {}
+    frames_f, ref_rgb = require_finite(frames, "frames"), require_finite(ref[:, :, :3], "ref")
+    scale = float(np.max(np.abs(frames_f[:, :, :, :3] - ref_rgb)))
+    if not np.isfinite(scale) or scale <= 0.0:
+        raise ValueError("invalid contrast scale")
+    last = np.zeros(frames_f.shape[1:3], dtype=np.bool_)
+    recently, previous_contrast = last.copy(), np.zeros(frames_f.shape[1:3], dtype=np.float64)
+    roi_inner = interior_mask(np.any(frames_f[..., 7] != 0, axis=0))
+    specs = (("local_worst", "localRatio", 0.0, True), ("worst", "maxRecentlyVacated", 0.0, True),
+             ("exposed_psnr", "exposedPsnr", PSNR_CEILING_DB, False), ("exposed_ssim", "exposedSsim", 1.0, False),
+             ("full_frame_psnr", "fullPsnr", PSNR_CEILING_DB, False), ("full_frame_ssim", "fullSsim", 1.0, False),
+             ("clamping_violation_rate", "clampingViolationRate", 0.0, True),
+             ("roi_clamping_violation_rate", "roiClampingViolationRate", 0.0, True))
+    agg = {k: {n: init for n in outputs} for k, _, init, _ in specs}
     per_frame = []
-    scale = float(np.max(np.abs(frames[:, :, :, :3] - ref[:, :, :3])))
-    for tick, frame in enumerate(frames):
+    for tick, frame in enumerate(frames_f):
         mask = frame[:, :, 7] != 0
-        vacated = last & ~mask
-        exposed = recently & ~mask
+        vacated, exposed = last & ~mask, recently & ~mask
         row = {"v": int(vacated.sum()), "old": int(exposed.sum())}
         for name, series in outputs.items():
-            output = series[tick]
-            delta = np.abs(output[:, :, :3] - ref[:, :, :3])
-            peak = float(delta[exposed].max(initial=0) / scale)
-            local_error = delta.max(axis=2)[exposed] / previous_contrast[exposed]
-            local_peak[name] = max(local_peak[name], float(local_error.max(initial=0)))
-            just_peak = float(delta[vacated].max(initial=0) / scale)
-            row[name] = {"maxRecentlyVacated": peak, "maxJustVacated": just_peak}
-            residual[name] = max(residual.get(name, 0), peak)
+            m = _measure_mode_tick(series[tick], frame, ref_rgb, exposed, vacated,
+                                   previous_contrast, scale, roi_inner, name)
+            row[name] = m
+            for out_key, src_key, _, is_max in specs:
+                agg[out_key][name] = _finite_bound(agg[out_key][name], m[src_key], f"{name} {out_key}", is_max)
         per_frame.append(row)
-        contrast = np.abs(frame[:, :, :3] - ref[:, :, :3]).max(axis=2)
-        previous_contrast[mask] = np.maximum(previous_contrast[mask], contrast[mask])
-        recently |= mask
-        last = mask
+        previous_contrast[mask] = np.maximum(previous_contrast[mask], np.abs(frame[:, :, :3] - ref_rgb).max(axis=2)[mask])
+        recently, last = recently | mask, mask
     if max(row["v"] for row in per_frame) < 12:
         raise ValueError("no nontrivial vacated surfaces")
-    pixels = np.linalg.norm(frames[:, :, :, 4:6], axis=-1)
+    pixels = np.linalg.norm(frames_f[:, :, :, 4:6], axis=-1)
     if float(pixels.max()) < 8 or duration <= 0:
         raise ValueError("no rapid sweep")
-    return {"basis": scale, "worst": residual, "local_worst": local_peak, "frames": per_frame,
-            "peakForegroundMotion": float(pixels.max()), "seconds": duration}
+    return {"basis": scale, "frames": per_frame, "peakForegroundMotion": float(pixels.max()),
+            "seconds": duration, **agg}
+
+
+def whip_pan_scene(width=WIDTH, height=HEIGHT):
+    y, x = np.indices((height, width))
+    bg = np.stack((0.12 + 0.03 * np.sin(x * 0.6), 0.16 + 0.03 * np.cos(y * 0.5),
+                   0.24 + 0.02 * np.sin((x + y) * 0.4)), axis=2).astype("f4")
+    prior, current = bg.copy(), bg.copy()
+    band = (y >= height // 4) & (y < (3 * height) // 4)
+    old_m, new_m = band & (x >= 10) & (x < 22), band & (x >= 38) & (x < 50)
+    prior[old_m], current[new_m] = [4.5, 0.45, 0.18], [4.5, 0.45, 0.18]
+    motion = np.zeros((height, width, 4), dtype="f4")
+    motion[:, :, 0], motion[:, :, 3] = 28.0, 1.0
+    depth, old_d = np.full((height, width), 0.80, dtype="f4"), np.full((height, width), 0.80, dtype="f4")
+    depth[new_m], old_d[old_m] = 0.28, 0.28
+    return prior, current, motion, depth, old_d, old_m & ~new_m
+
+
+def foreground_jump_scene(width=WIDTH, height=HEIGHT):
+    y, x = np.indices((height, width))
+    bg = np.stack((0.10 + 0.02 * np.cos(x * 0.5), 0.14 + 0.02 * np.sin(y * 0.6),
+                   0.20 + 0.02 * np.cos((x - y) * 0.3)), axis=2).astype("f4")
+    prior, current = bg.copy(), bg.copy()
+    block = (y >= 12) & (y < 36) & (x >= 20) & (x < 44)
+    prior[block], current[block] = [0.22, 0.25, 0.30], [0.18, 6.4, 8.8]
+    motion = np.zeros((height, width, 4), dtype="f4")
+    motion[block, 0], motion[:, :, 3] = 12.0, 1.0
+    depth, old_d = np.full((height, width), 0.78, dtype="f4"), np.full((height, width), 0.78, dtype="f4")
+    depth[block], old_d[block] = 0.22, 0.62
+    return prior, current, motion, depth, old_d, block
+
+
+def inject_artificial_ghosting(current_rgb, history_rgb, exposed_mask, mode):
+    cur, hist = require_finite(current_rgb, "current_rgb").copy(), require_finite(history_rgb, "history_rgb")
+    weights = {"wrong_blend_weight": 0.65, "no_depth_rejection": 0.80, "unclamped_history": 0.90}
+    if mode in weights:
+        sel, alpha = np.asarray(exposed_mask, dtype=np.bool_), weights[mode]
+        cur[sel] = (1.0 - alpha) * cur[sel] + alpha * hist[sel]
+        return cur
+    if mode == "low_pass_blur":
+        padded = np.pad(cur, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        return np.mean(np.lib.stride_tricks.sliding_window_view(padded, (5, 5), axis=(0, 1)), axis=(-2, -1))
+    raise ValueError(f"unknown ghosting mode: {mode}")
+
+
+def evaluate_audit_gates(local_worst, exposed_psnr, exposed_ssim, clamping_violation_rate):
+    checks = ((local_worst >= LOCAL_WORST_LIMIT, f"local_worst={local_worst:.6f}>={LOCAL_WORST_LIMIT}"),
+              (exposed_psnr < EXPOSED_PSNR_MIN_DB, f"exposed_psnr={exposed_psnr:.2f}<{EXPOSED_PSNR_MIN_DB}"),
+              (exposed_ssim < EXPOSED_SSIM_MIN, f"exposed_ssim={exposed_ssim:.6f}<{EXPOSED_SSIM_MIN}"),
+              (clamping_violation_rate > 0.0, f"clamping_violation_rate={clamping_violation_rate:.6f}>0"))
+    failures = [msg for failed, msg in checks if failed]
+    return not failures, failures
+
+
+def audit_synthetic_controls():
+    modes, detected, details = ("wrong_blend_weight", "no_depth_rejection", "unclamped_history", "low_pass_blur"), 0, {}
+    for label, scene in (("whip_pan", whip_pan_scene()), ("foreground_jump", foreground_jump_scene())):
+        prior, current, motion, _, _, exposed = scene
+        contrast, span = np.maximum(np.abs(prior - current).max(axis=2), 1e-3), max(1.0, float(np.max(np.abs(current))))
+        clean_ok, _ = evaluate_audit_gates(0.0, compute_psnr(current[exposed], current[exposed], span),
+                                           compute_ssim(current[exposed], current[exposed], span),
+                                           compute_clamping_violation_rate(current, current, motion[:, :, :2]))
+        if not clean_ok:
+            raise ValueError(f"clean synthetic control failed: {label}")
+        for mode in modes:
+            corrupted = inject_artificial_ghosting(current, prior, exposed, mode)
+            passed, reasons = evaluate_audit_gates(
+                safe_local_ratio(np.abs(corrupted - current).max(axis=2), contrast, exposed, f"{label}:{mode}"),
+                compute_psnr(corrupted[exposed], current[exposed], span),
+                compute_ssim(corrupted[exposed], current[exposed], span),
+                compute_clamping_violation_rate(corrupted, current, motion[:, :, :2]))
+            details[f"{label}:{mode}"], detected = {"detected": not passed, "reasons": reasons}, detected + int(not passed)
+    total = len(modes) * 2
+    if detected != total:
+        raise ValueError(f"artificial ghosting detection rate {detected}/{total} < 100%")
+    return {"total": total, "detected": detected, "detection_rate": detected / total, "cases": details}
 
 
 def capture(client, base, sub, report, points, case):
@@ -215,6 +407,7 @@ def run(client, base, destination, case):
     if identity != 0 or np.any(outputs["current-only"][:, :, :, 3] != 0):
         raise ValueError("current-only incorrect")
     report.update(measure(outputs, inputs, ref, (STARTS[-1] - STARTS[0]) / 240))
+    report["synthetic_controls"] = audit_synthetic_controls()
     report["cpu_gbuffer_sha256"] = hashlib.sha256(inputs.tobytes()).hexdigest()
     report["cross_backend_max_abs"] = float(np.max(np.abs(outputs["current"] - outputs["gles"])))
     names = ("current.spv", "quad.spv", "motion.so", "unclipped.spv", "draw")
@@ -246,8 +439,10 @@ def run(client, base, destination, case):
     report["raw_sha256"] = sha(out)
     (sub / "receipt.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
     print(report["case"], report["pid"], report["vulkan_device"], report["worst"],
-          "local", report["local_worst"], report["cross_backend_max_abs"],
-          "motion", report["peakForegroundMotion"], "raw", out.stat().st_size)
+          "local", report["local_worst"], "psnr", report["exposed_psnr"],
+          "ssim", report["exposed_ssim"], "clamp", report["clamping_violation_rate"],
+          report["cross_backend_max_abs"], "motion", report["peakForegroundMotion"],
+          "raw", out.stat().st_size)
 
 
 if __name__ == "__main__":

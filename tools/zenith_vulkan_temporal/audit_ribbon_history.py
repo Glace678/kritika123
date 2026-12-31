@@ -28,11 +28,89 @@ SOURCES = {
 BUILDS = {"current.spv", "quad.spv", "motion.so", "unclipped.spv", "draw", "ribbon_history.py"}
 MEMBERS = {"region", "input", "ref", "control_keys", "native_ribbon",
            "current", "current-only", "no-depth", "no-ray", "neither", "gles"}
+PSNR_CEILING_DB = 120.0
+EXPOSED_PSNR_MIN_DB = 45.0
+EXPOSED_SSIM_MIN = 0.99
+LOCAL_WORST_LIMIT = 0.005
+CLAMPING_EPS = 1e-4
+YCOCG_MATRIX = np.asarray([[0.25, 0.5, 0.25], [0.5, 0.0, -0.5], [-0.25, 0.5, -0.25]], dtype=np.float64)
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def require_finite(array, label):
+    values = np.asarray(array, dtype=np.float64)
+    require(bool(np.all(np.isfinite(values))), f"non-finite {label}")
+    return values
+
+
+def compute_psnr(actual, target, data_range=1.0):
+    span = float(data_range)
+    require(np.isfinite(span) and span > 0.0, "invalid PSNR data_range")
+    lhs = require_finite(actual, "psnr actual")
+    rhs = require_finite(target, "psnr target")
+    require(lhs.shape == rhs.shape and lhs.size > 0, "invalid PSNR shape")
+    mse = float(np.mean((lhs - rhs) ** 2))
+    require(np.isfinite(mse), "non-finite PSNR mse")
+    if mse <= 0.0:
+        return PSNR_CEILING_DB
+    return min(PSNR_CEILING_DB, float(10.0 * np.log10((span * span) / mse)))
+
+
+def compute_ssim(actual, target, data_range=1.0):
+    span = float(data_range)
+    require(np.isfinite(span) and span > 0.0, "invalid SSIM data_range")
+    lhs = require_finite(actual, "ssim actual")
+    rhs = require_finite(target, "ssim target")
+    require(lhs.shape == rhs.shape and lhs.size > 0, "invalid SSIM shape")
+    c1, c2 = (0.01 * span) ** 2, (0.03 * span) ** 2
+    mu_x, mu_y = np.mean(lhs, axis=0), np.mean(rhs, axis=0)
+    dx, dy = lhs - mu_x, rhs - mu_y
+    var_x, var_y = np.mean(dx * dx, axis=0), np.mean(dy * dy, axis=0)
+    cov_xy = np.mean(dx * dy, axis=0)
+    num = (2.0 * mu_x * mu_y + c1) * (2.0 * cov_xy + c2)
+    den = (mu_x * mu_x + mu_y * mu_y + c1) * (var_x + var_y + c2)
+    score = float(np.mean(num / den))
+    require(np.isfinite(score), "non-finite SSIM score")
+    return score
+
+
+def _interior_mask(region):
+    padded = np.pad(np.asarray(region, dtype=np.bool_), 1, mode="edge")
+    return np.all(np.lib.stride_tricks.sliding_window_view(padded, (3, 3)), axis=(-2, -1))
+
+
+def roi_clamping_violation_rate(region, output_seq, frame_seq, eps=CLAMPING_EPS):
+    inner = _interior_mask(region)
+    if not np.any(inner):
+        return 0.0
+    h, w = region.shape
+    worst = 0.0
+    for tick in range(frame_seq.shape[0]):
+        cur_2d = np.zeros((h, w, 3), dtype=np.float64)
+        out_2d = np.zeros((h, w, 3), dtype=np.float64)
+        vel_2d = np.zeros((h, w, 2), dtype=np.float64)
+        cur_2d[region] = frame_seq[tick, :, :3]
+        out_2d[region] = output_seq[tick, :, :3]
+        vel_2d[region] = frame_seq[tick, :, 4:6]
+        cur_y = cur_2d @ YCOCG_MATRIX.T
+        out_y = out_2d @ YCOCG_MATRIX.T
+        padded = np.pad(cur_y, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        patches = np.lib.stride_tricks.sliding_window_view(padded, (3, 3), axis=(0, 1))
+        centered = patches - cur_y[:, :, :, None, None]
+        mean_d = np.mean(centered, axis=(-2, -1))
+        sigma = np.sqrt(np.maximum(0.0, np.mean(centered * centered, axis=(-2, -1)) - mean_d * mean_d))
+        mu = cur_y + mean_d
+        speed = np.clip(np.linalg.norm(vel_2d, axis=-1) / 8.0, 0.0, 1.0)
+        gamma = (1.25 - 0.5 * speed)[..., None]
+        low = np.minimum(cur_y, mu - gamma * sigma) - float(eps)
+        high = np.maximum(cur_y, mu + gamma * sigma) + float(eps)
+        violated = np.any((out_y < low) | (out_y > high), axis=-1)
+        worst = max(worst, float(np.mean(violated[inner])))
+    return worst
 
 
 def validate_raw(raw):
@@ -45,8 +123,7 @@ def validate_raw(raw):
         require(sum(child.file_size for child in children) <= 1024 * 1024, "unbounded raw tensors")
 
 
-def verify(root, frozen, build, tool, index):
-    where = root / f"fixed-case-{index}"
+def _verify_receipt_hashes(where, frozen, build, tool, index):
     receipt = json.loads((where / "receipt.json").read_text())
     require(receipt["case"] == index, "bound case ordinal")
     raw = where / "raw.npz"
@@ -55,16 +132,58 @@ def verify(root, frozen, build, tool, index):
     require(set(receipt["source"]) == SOURCES, "source list changed")
     require(set(receipt["build"]) == BUILDS, "build list changed")
     require(receipt["client"] == str(frozen), "frozen input root")
-    client = frozen
     for name, expected in receipt["source"].items():
-        require(expected == digest(client / name), "same pinned source")
+        require(expected == digest(frozen / name), "same pinned source")
     for name, expected in receipt["build"].items():
         origin = tool if name == "ribbon_history.py" else build
         require(expected == digest(origin / name), "same built artifact")
-    values = {}
+    return receipt, raw
+
+
+def _recompute_method(method, picture, frames, region, exposed, backdrop, greatest, ref_span):
+    require(picture.shape == frames.shape[:2] + (4,), "same backend footprint")
+    pic = require_finite(picture, f"{method} image")
+    residual = np.abs(pic[..., :3] - backdrop).max(axis=2)
+    denom = require_finite(greatest[exposed], f"{method} contrast")
+    require(bool(np.all(denom > 0.0)), f"non-positive contrast denominator in {method}")
+    ratio = require_finite(residual[exposed] / denom, f"{method} local ratio")
+    local_score = float(np.max(ratio))
+    min_psnr, min_ssim = PSNR_CEILING_DB, 1.0
+    for tick in range(frames.shape[0]):
+        sel = exposed[tick]
+        if not np.any(sel):
+            continue
+        min_psnr = min(min_psnr, compute_psnr(pic[tick, sel, :3], backdrop[0, sel], ref_span))
+        min_ssim = min(min_ssim, compute_ssim(pic[tick, sel, :3], backdrop[0, sel], ref_span))
+    roi_clamp = roi_clamping_violation_rate(region, pic, frames)
+    return local_score, min_psnr, min_ssim, roi_clamp
+
+
+def _verify_thresholds(receipt, values, exp_psnr, exp_ssim, roi_clamp):
+    require(values["current"] < LOCAL_WORST_LIMIT and values["gles"] < LOCAL_WORST_LIMIT,
+            "GV-40 strict residual")
+    require(values["no-depth"] >= LOCAL_WORST_LIMIT and values["neither"] >= LOCAL_WORST_LIMIT,
+            "missing depth fails")
+    require(exp_psnr["current"] >= EXPOSED_PSNR_MIN_DB and exp_psnr["gles"] >= EXPOSED_PSNR_MIN_DB,
+            "strict exposed PSNR")
+    require(exp_ssim["current"] >= EXPOSED_SSIM_MIN and exp_ssim["gles"] >= EXPOSED_SSIM_MIN,
+            "strict exposed SSIM")
+    require(roi_clamp["current"] == 0.0 and roi_clamp["gles"] == 0.0, "strict ROI clamping violation rate")
+    for neg in ("no-depth", "neither"):
+        neg_failed = (values[neg] >= LOCAL_WORST_LIMIT or exp_psnr[neg] < EXPOSED_PSNR_MIN_DB
+                      or exp_ssim[neg] < EXPOSED_SSIM_MIN)
+        require(neg_failed, f"negative control {neg} must fail")
+    if "clamping_violation_rate" in receipt:
+        rates = receipt["clamping_violation_rate"]
+        require(rates["current"] == 0.0 and rates["gles"] == 0.0, "strict full-frame clamping rate")
+
+
+def verify(root, frozen, build, tool, index):
+    where = root / f"fixed-case-{index}"
+    receipt, raw = _verify_receipt_hashes(where, frozen, build, tool, index)
+    values, exp_psnr, exp_ssim, roi_clamp = {}, {}, {}, {}
     with np.load(raw, allow_pickle=False) as clip:
-        region = clip["region"]
-        frames = clip["input"]
+        region, frames = clip["region"], clip["input"]
         require(region.shape == (52, 80) and region.dtype == np.bool_, "authored measurement region")
         require(np.isfinite(frames).all() and np.isin(frames[..., 7], (0, 1)).all(), "finite owned pixels")
         require(frames.shape == (7, int(np.count_nonzero(region)), 8), "raw tensor footprint")
@@ -77,24 +196,33 @@ def verify(root, frozen, build, tool, index):
         exposed = np.vstack((np.zeros_like(old[0]), old[:-1])) & ~mask
         just = mask[:-1] & ~mask[1:]
         require(np.count_nonzero(just) > 60 and np.count_nonzero(exposed) > 120, "nontrivial visibility change")
-        backdrop = clip["ref"][None, ..., :3]
+        backdrop = require_finite(clip["ref"][None, ..., :3], "ref backdrop")
+        ref_span = max(1.0, float(np.max(np.abs(backdrop))))
         contrast = np.abs(frames[..., :3] - backdrop).max(axis=2)
-        greatest = np.maximum.accumulate(np.where(mask, contrast, 0), axis=0)
+        greatest = np.maximum.accumulate(np.where(mask, contrast, 0.0), axis=0)
         for method in ["current", "no-depth", "no-ray", "neither", "gles"]:
-            picture = clip[method]
-            require(picture.shape == frames.shape[:2] + (4,), "same backend footprint")
-            require(np.isfinite(picture).all(), "finite image")
-            residual = np.abs(picture[..., :3] - backdrop).max(axis=2)
-            score = (residual[exposed] / greatest[exposed]).max()
+            score, psnr, ssim, clamp = _recompute_method(
+                method, clip[method], frames, region, exposed, backdrop, greatest, ref_span)
             require(np.isclose(score, receipt["local_worst"][method], rtol=1e-5, atol=1e-10),
                     "independent score matches")
-            values[method] = float(score)
-        require(values["current"] < .005 and values["gles"] < .005, "GV-40 strict residual")
-        require(values["no-depth"] >= .005 and values["neither"] >= .005, "missing depth fails")
+            if "exposed_psnr" in receipt:
+                require(np.isclose(psnr, receipt["exposed_psnr"][method], rtol=1e-5, atol=1e-6),
+                        "independent exposed_psnr matches")
+            if "exposed_ssim" in receipt:
+                require(np.isclose(ssim, receipt["exposed_ssim"][method], rtol=1e-5, atol=1e-6),
+                        "independent exposed_ssim matches")
+            if "roi_clamping_violation_rate" in receipt:
+                require(np.isclose(clamp, receipt["roi_clamping_violation_rate"][method],
+                                   rtol=1e-5, atol=1e-10), "independent roi clamping matches")
+            values[method], exp_psnr[method], exp_ssim[method], roi_clamp[method] = score, psnr, ssim, clamp
+        _verify_thresholds(receipt, values, exp_psnr, exp_ssim, roi_clamp)
         require(np.max(np.abs(clip["current"] - clip["gles"])) < 3e-6, "backend pixel agreement")
         require("SwiftShader" in receipt["vulkan_device"], "SwiftShader renderer")
         values.update(roi=int(region.sum()), samples=int(exposed.sum()), new=int(just.sum()))
-    return dict(pid=receipt["pid"], case=index, values=values, start=receipt["start_ns"], end=receipt["end_ns"])
+    return dict(pid=receipt["pid"], case=index, values=values, exposed_psnr=exp_psnr,
+                exposed_ssim=exp_ssim, roi_clamping_violation_rate=roi_clamp,
+                clamping_violation_rate=receipt.get("clamping_violation_rate", {}),
+                start=receipt["start_ns"], end=receipt["end_ns"])
 
 
 def review(root, frozen, build, tool):
