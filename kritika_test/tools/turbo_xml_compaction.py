@@ -243,10 +243,35 @@ def compact_candidate(txt, txt_clean):
     return txt_clean, "utf8_only_mismatch_fallback"
 
 
+def _xml_encoding(raw: bytes) -> str:
+    if raw.startswith((b"\xff\xfe\0\0", b"\0\0\xfe\xff")):
+        return "utf-32"
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    if len(raw) >= 4:
+        # XML may open with an element, a declaration or legal leading whitespace.
+        start = b"< \t\r\n"
+        if raw[0] in start and raw[1:4] == b"\0\0\0":
+            return "utf-32-le"
+        if raw[:3] == b"\0\0\0" and raw[3] in start:
+            return "utf-32-be"
+        if raw[0] in start and raw[1] == raw[3] == 0:
+            return "utf-16-le"
+        if raw[0] == raw[2] == 0 and raw[1] in start:
+            return "utf-16-be"
+    return "utf-8-sig"
+
+
 def decode_xml_bytes(raw: bytes) -> str:
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return raw.decode("utf-16")
-    return raw.decode("utf-8-sig")
+    return raw.decode(_xml_encoding(raw))
+
+
+def parse_xml_root(raw: bytes) -> ET.Element:
+    encoding = _xml_encoding(raw)
+    # Expat handles legacy declared byte encodings itself, but not UTF-32.
+    if encoding.startswith("utf-32"):
+        return ET.fromstring(raw.decode(encoding))
+    return ET.fromstring(raw)
 
 
 def strip_leading_prolog(text: str) -> str:

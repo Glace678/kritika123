@@ -38,7 +38,7 @@ from xml.sax.saxutils import quoteattr
 
 from turbo_xml_compaction import (
     compact_xml_spacing, decode_xml_bytes, minify_xml_lossless, strip_leading_prolog,
-    process_one_xml, semantic_signature,
+    process_one_xml, parse_xml_root, semantic_signature,
 )
 
 GAME_ROOT = Path(r"e:\疾风之刃")
@@ -46,7 +46,7 @@ FAST_OV_P4 = GAME_ROOT / "kritika_test" / "fast_overlay_p4"
 
 def build_gpu_table(dst_path: Path, preset_root: Path | None = None) -> tuple[int, int]:
     raw = ((preset_root or FAST_OV_P4) / "PerformanceStateReferenceTable.xml").read_bytes()
-    root = ET.fromstring(raw)
+    root = parse_xml_root(raw)
     for vendor, name in (("AMD", "amd radeon(tm) graphics"), ("Etc", "gameviewer virtual display adapter")):
         groups = root.findall(f"./PerformanceStateReferenceTable/{vendor}")
         if len(groups) != 1:
@@ -70,7 +70,7 @@ def build_gpu_table(dst_path: Path, preset_root: Path | None = None) -> tuple[in
 
 def _command_sections(path: Path) -> set[str]:
     try:
-        root = ET.parse(path).getroot()
+        root = parse_xml_root(path.read_bytes())
     except ET.ParseError as exc:
         raise ValueError(f"Invalid action XML: {path}") from exc
     return {
@@ -130,7 +130,7 @@ def optimize_action_command_lists(db_root: Path) -> dict[str, int]:
     """Partition real action records without counting XML comments, CDATA or file encoding bytes as commands."""
     action_file = db_root / "ActionList.xml"
     db_file = db_root / "DBList.xml"
-    source = ET.parse(action_file).getroot()
+    source = parse_xml_root(action_file.read_bytes())
     actions = source if source.tag == "ActionList" else source.find("ActionList")
     if actions is None:
         raise ValueError("ActionList.xml is missing its ActionList")

@@ -32,6 +32,30 @@ def _copy_turbo_xmls(dst: Path) -> None:
 
 
 class TestL172XmlIntegrityGate(unittest.TestCase):
+    def test_overlay_encodings_preserve_the_same_authored_fields(self) -> None:
+        import codecs
+        tools = TURBO_DIR.parent / "tools"
+        with patch.object(sys, "path", [str(tools), *sys.path]):
+            api = runpy.run_path(str(tools / "turbo_xml_compaction.py"))
+        document = '  <allm><item value="雪与🌊">混合 &amp; text</item></allm>'
+        formats = (
+            ("utf-8", b""), ("utf-8", codecs.BOM_UTF8),
+            ("utf-16-le", b""), ("utf-16-le", codecs.BOM_UTF16_LE),
+            ("utf-16-be", b""), ("utf-16-be", codecs.BOM_UTF16_BE),
+            ("utf-32-le", b""), ("utf-32-le", codecs.BOM_UTF32_LE),
+            ("utf-32-be", b""), ("utf-32-be", codecs.BOM_UTF32_BE),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "source.xml", Path(tmp) / "out.xml"
+            for encoding, bom in formats:
+                with self.subTest(encoding=encoding, bom=bom):
+                    original = bom + document.encode(encoding)
+                    src.write_bytes(original)
+                    api["process_one_xml"]((str(src), str(out)))
+                    self.assertEqual(out.read_bytes(), document.strip().encode())
+                    self.assertEqual(ET.tostring(api["parse_xml_root"](original)), ET.tostring(ET.parse(out).getroot()))
+                    self.assertEqual(src.read_bytes(), original)
+
     def test_action_lists_route_real_commands_and_publish_only_valid_manifests(self) -> None:
         tools = TURBO_DIR.parent / "tools"
         with patch.object(sys, "path", [str(tools), *sys.path]):
