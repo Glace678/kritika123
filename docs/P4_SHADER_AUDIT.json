@@ -1,4 +1,79 @@
 {
+  "face_sdf_audit": {
+    "advisories": [
+      {
+        "code": "UNBOUNDED_EDGE_GAIN",
+        "detail": "EdgeGain lacks a positive lower-bound guard (e.g. max(EdgeGain, 0.001))",
+        "parameter": "EdgeGain",
+        "severity": "advisory"
+      }
+    ],
+    "blocking": false,
+    "bytes": 895,
+    "checks": {
+      "all_samplers_have_register": false,
+      "edge_gain_guarded": false,
+      "ps_3_0_paired_with_vs_3_0": false
+    },
+    "passes": [
+      {
+        "pass": "Face",
+        "pixel_entry": "FacePS",
+        "pixel_profile": "ps_3_0",
+        "technique": "HD",
+        "vertex_entry": null,
+        "vertex_profile": null
+      },
+      {
+        "pass": "Face",
+        "pixel_entry": "FacePS",
+        "pixel_profile": "ps_2_0",
+        "technique": "Eco",
+        "vertex_entry": null,
+        "vertex_profile": null
+      }
+    ],
+    "path": "shaders/p9_face_sdf.fx",
+    "post_unlock_patch_checklist": [
+      "Pair technique HD pass Face (ps_3_0) with a vs_3_0 VertexShader",
+      "Bind explicit sampler registers: leftSDF : register(s0), rightSDF : register(s1)",
+      "Guard EdgeGain with a positive lower bound such as max(EdgeGain, 0.001)"
+    ],
+    "read_only": true,
+    "samplers": [
+      {
+        "name": "leftSDF",
+        "register": null,
+        "type": "sampler2D"
+      },
+      {
+        "name": "rightSDF",
+        "register": null,
+        "type": "sampler2D"
+      }
+    ],
+    "sha256": "e00d7f107a92b5124b0a085b0422c55ab4113c66f8f05fca78e1693d27cec472",
+    "source_preserved": true,
+    "status": "WARN",
+    "warnings": [
+      {
+        "code": "MISSING_VS_3_0_FOR_PS_3_0",
+        "detail": "D3D9 ps_3_0 pass must pair with a vs_3_0 VertexShader instead of fixed-function pipeline",
+        "pass": "Face",
+        "severity": "warning",
+        "technique": "HD"
+      },
+      {
+        "code": "MISSING_SAMPLER_REGISTER",
+        "detail": "Samplers lack explicit : register(sN) bindings required by external host texture contract",
+        "samplers": [
+          "leftSDF",
+          "rightSDF"
+        ],
+        "severity": "warning"
+      }
+    ]
+  },
   "schema": 1,
   "scope": "original FX sources only; exact engine runtime/GPU output is not simulated",
   "shader_files": {
