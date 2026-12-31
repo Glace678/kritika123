@@ -76,18 +76,64 @@ function Read-ConfiguredPorts([string]$SerDir) {
     }
     return $p
 }
-function World-Ok($x, [int]$WsPort = 23333) {
-    $nodes = $x.SelectNodes('/allm/WorldStatusServerList/item/WorldStatusServiceAddress')
-    if (!$nodes.Count) {
-        return $false
+function Read-Utf16LeText([byte[]]$Bytes) {
+    if ($Bytes.Length -lt 4 -or ($Bytes.Length % 2) -ne 0 -or $Bytes[0] -ne 255 -or $Bytes[1] -ne 254) {
+        throw 'Invalid or missing UTF-16LE BOM.'
     }
-    foreach ($n in $nodes) {
-        $v = $n.GetAttribute('value')
-        if (!(Allowed-Target $v) -or $v -notmatch (':' + $WsPort + '$')) {
-            return $false
+    return (New-Object Text.UnicodeEncoding($false, $true, $true)).GetString($Bytes, 2, $Bytes.Length - 2)
+}
+function Read-StrictUtf8Text([byte[]]$Bytes) {
+    $off = 0
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 239 -and $Bytes[1] -eq 187 -and $Bytes[2] -eq 191) {
+        $off = 3
+    }
+    return (New-Object Text.UTF8Encoding($false, $true)).GetString($Bytes, $off, $Bytes.Length - $off)
+}
+function Test-LoopbackHostPort([string]$Value, [int]$ExpectedPort) {
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value -match '://|[\s/@?#]') { return $false }
+    if ($Value -notmatch '^(?:\[([^\]]+)\]|([^:\[\]]+)):(\d+)$') { return $false }
+    $hostPart = if ($Matches.ContainsKey(1)) { $Matches[1] } else { $Matches[2] }
+    $portVal = 0
+    if (![int]::TryParse($Matches[3], [ref]$portVal) -or $portVal -ne $ExpectedPort) { return $false }
+    return (Local-HostName $hostPart)
+}
+function Get-TypedChildValue($Parent, [string]$Tag, [string]$ExpectedType) {
+    $nodes = $Parent.SelectNodes($Tag)
+    if ($null -eq $nodes -or $nodes.Count -ne 1) { return $null }
+    $n = $nodes.Item(0)
+    if ($n.GetAttribute('type') -cne $ExpectedType -or !$n.HasAttribute('value')) { return $null }
+    return $n.GetAttribute('value')
+}
+function Inspect-WorldList($x, [int]$WsPort = 23333) {
+    $lists = $x.SelectNodes('/allm/WorldStatusServerList')
+    if ($null -eq $x.DocumentElement -or $x.DocumentElement.LocalName -cne 'allm' -or `
+        $null -eq $lists -or $lists.Count -ne 1 -or $lists.Item(0).GetAttribute('type') -cne 'array') {
+        return [pscustomobject]@{ ok = $false; world_numbers = @(); reason = 'Invalid WorldList.xml root or array schema.' }
+    }
+    $children = $lists.Item(0).SelectNodes('*')
+    if ($null -eq $children -or $children.Count -lt 1) {
+        return [pscustomobject]@{ ok = $false; world_numbers = @(); reason = 'WorldStatusServerList has no world items.' }
+    }
+    $nums = New-Object 'Collections.Generic.List[int]'
+    foreach ($item in $children) {
+        if ($item.LocalName -cne 'item' -or $item.GetAttribute('type') -cne 'WorldStatusServiceInfo') {
+            return [pscustomobject]@{ ok = $false; world_numbers = @(); reason = 'Unexpected WorldList.xml item schema.' }
         }
+        $numStr = Get-TypedChildValue $item 'WorldNumber' 'int'
+        $nameStr = Get-TypedChildValue $item 'WorldName' 'wstring'
+        $addrStr = Get-TypedChildValue $item 'WorldStatusServiceAddress' 'wstring'
+        if ($null -eq $numStr -or $numStr -notmatch '^\d+$' -or [string]::IsNullOrWhiteSpace($nameStr)) {
+            return [pscustomobject]@{ ok = $false; world_numbers = @(); reason = 'Missing or invalid WorldNumber/WorldName schema.' }
+        }
+        if ($null -eq $addrStr -or !(Test-LoopbackHostPort $addrStr $WsPort)) {
+            return [pscustomobject]@{ ok = $false; world_numbers = @(); reason = 'WorldStatusServiceAddress must be loopback host:port without URI scheme.' }
+        }
+        $nums.Add([int]$numStr)
     }
-    return $true
+    return [pscustomobject]@{ ok = $true; world_numbers = $nums.ToArray(); reason = 'Valid WorldList.xml schema and loopback host:port.' }
+}
+function World-Ok($x, [int]$WsPort = 23333) {
+    return (Inspect-WorldList $x $WsPort).ok
 }
 function System-Ok($x, [int]$GwPort = 23332) {
     foreach ($path in @('/config/gateway/ip', '/config/publisher_tencent/serverip')) {
@@ -114,37 +160,50 @@ function System-Ok($x, [int]$GwPort = 23332) {
     }
     return $true
 }
-function Patch-Ok([string]$s) {
+function Inspect-PatchConfig([string]$s) {
     $section = ''
-    $world = 0
+    $worldCount = 0
+    $langCount = 0
+    $worldId = $null
     foreach ($line in [regex]::Split($s, '\r?\n')) {
         $t = $line.Trim()
-        if (!$t -or $t.StartsWith(';') -or $t.StartsWith('#')) {
-            continue
-        }
+        if (!$t -or $t.StartsWith(';') -or $t.StartsWith('#')) { continue }
         if ($t -match '^\[([^\]]+)\]$') {
-            $section = $Matches[1]
+            $section = $Matches[1].Trim()
+            if (@('Language', 'World') -notcontains $section) {
+                return [pscustomobject]@{ ok = $false; world_id = $null; reason = 'Non-whitelisted INI section.' }
+            }
             continue
         }
         if ($t -notmatch '^([^=]+)=(.*)$') {
-            return $false
+            return [pscustomobject]@{ ok = $false; world_id = $null; reason = 'Malformed INI line.' }
         }
         $key = $Matches[1].Trim()
         $v = $Matches[2].Trim()
         if ($section -ieq 'World' -and $key -ieq 'Current') {
-            $world++
+            $worldCount++
             if ($v -notmatch '^\d+$') {
-                return $false
+                return [pscustomobject]@{ ok = $false; world_id = $null; reason = 'Invalid numeric [World] Current value.' }
             }
+            $worldId = [int]$v
+            continue
         }
-        if ($key -match 'url|host|address|endpoint|server|(^|_)ip$' -or `
-            $v -match '://|^\d{1,3}(\.\d{1,3}){3}(:\d+)?$') {
-            if (!(Allowed-Target $v)) {
-                return $false
+        if ($section -ieq 'Language' -and $key -ieq 'Current') {
+            $langCount++
+            if ($langCount -gt 1 -or $v -notmatch '^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{2,8})*$') {
+                return [pscustomobject]@{ ok = $false; world_id = $null; reason = 'Invalid or duplicate [Language] Current value.' }
             }
+            continue
         }
+        return [pscustomobject]@{ ok = $false; world_id = $null; reason = 'Non-whitelisted INI key.' }
     }
-    return $world -eq 1
+    if ($worldCount -ne 1) {
+        return [pscustomobject]@{ ok = $false; world_id = $null; reason = 'Expected exactly one [World] Current entry.' }
+    }
+    return [pscustomobject]@{ ok = $true; world_id = $worldId; reason = 'Valid UTF-16LE BOM and whitelisted PatchConfig.ini.' }
+}
+function Patch-Ok([string]$s) {
+    return (Inspect-PatchConfig $s).ok
 }
 function Flags-FromLog([string]$Tail) {
     $hits = [ordered]@{}
@@ -266,9 +325,19 @@ if ($SelfTest) {
         throw 'Loopback fixture'
     }
     $nl = [Environment]::NewLine
-    if (!(Patch-Ok ('[World]' + $nl + 'Current=2')) -or (Patch-Ok ('[World]' + $nl + 'Current=2' + $nl + 'Server=https://outside.example'))) {
+    if (!(Patch-Ok ('[Language]' + $nl + 'Current=en-en' + $nl + '[World]' + $nl + 'Current=1')) -or `
+        (Patch-Ok ('[World]' + $nl + 'Current=1' + $nl + 'CustomMirror=127.0.0.1')) -or `
+        (Patch-Ok ('[Patch]' + $nl + 'Current=1'))) {
         throw 'Patch fixture'
     }
+    $goodWorld = Parse-XmlText '<allm><WorldStatusServerList type="array"><item type="WorldStatusServiceInfo"><WorldNumber type="int" value="1"/><WorldName type="wstring" value="Local"/><WorldStatusServiceAddress type="wstring" value="127.0.0.1:23333"/></item></WorldStatusServerList></allm>'
+    $httpWorld = Parse-XmlText '<allm><WorldStatusServerList type="array"><item type="WorldStatusServiceInfo"><WorldNumber type="int" value="1"/><WorldName type="wstring" value="Local"/><WorldStatusServiceAddress type="wstring" value="http://127.0.0.1:23333"/></item></WorldStatusServerList></allm>'
+    if (!(World-Ok $goodWorld 23333) -or (World-Ok $httpWorld 23333)) {
+        throw 'World fixture'
+    }
+    $badUtf8 = $false
+    try { $null = Read-StrictUtf8Text ([byte[]](0xFF, 0xFE, 0x3C)) } catch { $badUtf8 = $true }
+    if (!$badUtf8) { throw 'Invalid UTF-8 accepted' }
     $flags = Flags-FromLog 'fatal access violation; synthetic login not emitted'
     if ($flags.fatal -ne 1 -or $flags.exception -ne 1) {
         throw 'Log fixture'
@@ -300,25 +369,34 @@ foreach ($port in @($cfgPorts.game, $cfgPorts.gateway, $cfgPorts.worldstatus)) {
     }
     Mark ('loopback_' + $port) (Bool-Status $ok) 'Only the literal IPv4 loopback was probed.'
 }
+$worldInfo = $null
+$patchInfo = $null
 foreach ($name in @('WorldList.xml', 'PatchConfig.ini', 'systemconfig.xml')) {
     try {
-        $txt = [IO.File]::ReadAllText((Bounded-Path (Join-Path $dir $name) 4194304))
+        $rawBytes = [IO.File]::ReadAllBytes((Bounded-Path (Join-Path $dir $name) 4194304))
         switch ($name) {
             'WorldList.xml' {
-                $ok = World-Ok (Parse-XmlText $txt) $cfgPorts.worldstatus
+                $worldInfo = Inspect-WorldList (Parse-XmlText (Read-StrictUtf8Text $rawBytes)) $cfgPorts.worldstatus
+                Mark $name (Bool-Status $worldInfo.ok) $worldInfo.reason
             }
             'PatchConfig.ini' {
-                $ok = Patch-Ok $txt
+                $patchInfo = Inspect-PatchConfig (Read-Utf16LeText $rawBytes)
+                Mark $name (Bool-Status $patchInfo.ok) $patchInfo.reason
             }
             'systemconfig.xml' {
-                $ok = System-Ok (Parse-XmlText $txt) $cfgPorts.gateway
+                $ok = System-Ok (Parse-XmlText (Read-StrictUtf8Text $rawBytes)) $cfgPorts.gateway
+                Mark $name (Bool-Status $ok) 'Strict UTF-8 and local gateway/endpoint check; values are not echoed.'
             }
         }
-        Mark $name (Bool-Status $ok) `
-            'Expected local endpoints or numeric patch world selector; values are not echoed.'
     } catch {
-        Mark $name 'fail' 'Missing, ambiguous or malformed configuration.'
+        Mark $name 'fail' 'Missing, invalid encoding/BOM, or malformed configuration.'
     }
+}
+if ($null -ne $worldInfo -and $worldInfo.ok -and $null -ne $patchInfo -and $patchInfo.ok -and `
+    ($worldInfo.world_numbers -contains $patchInfo.world_id)) {
+    Mark 'world_id_consistency' 'pass' 'PatchConfig.ini [World] Current matches a WorldList.xml WorldNumber.'
+} else {
+    Mark 'world_id_consistency' 'fail' 'PatchConfig.ini [World] Current does not match WorldList.xml WorldNumber.'
 }
 $win = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 try {
