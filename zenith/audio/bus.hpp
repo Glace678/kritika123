@@ -106,6 +106,7 @@ struct EchoSpace {
 
 class Mixer {
     static constexpr unsigned slots = voice_slots;
+    static constexpr unsigned fade_samples = 96;
     Mode mode;
     Binaural ears;
     std::unique_ptr<PairSpace> seat_space;
@@ -116,6 +117,25 @@ class Mixer {
     unsigned active{};
     unsigned rejected{};
     unsigned invalid{};
+    float last_left_{0.0f};
+    float last_right_{0.0f};
+    unsigned fade_in_remaining_{0};
+
+    void fade_out(float* out, unsigned frames) noexcept {
+        const unsigned count = std::min(frames, fade_samples);
+        const float denom = static_cast<float>(count);
+        for (unsigned pos = 0; pos < count; ++pos) {
+            const float scale = static_cast<float>(count - 1 - pos) / denom;
+            out[pos * 2] = last_left_ * scale;
+            out[pos * 2 + 1] = last_right_ * scale;
+        }
+        if (count < frames) {
+            std::fill_n(out + count * 2, (frames - count) * 2, 0.0f);
+        }
+        last_left_ = 0.0f;
+        last_right_ = 0.0f;
+        fade_in_remaining_ = fade_samples;
+    }
 
     double pulse() noexcept {
         double amount = 0;
@@ -241,7 +261,11 @@ public:
         }
         bool legal = (channels == 2 && mode != Mode::source) || (channels == 1 && mode == Mode::source);
         if (!input || !legal || target != 2 || (channels == 1 && input == out)) {
-            std::fill_n(out, frames * static_cast<unsigned>(target), 0.0f);
+            if (target == 2 && std::abs(last_left_) + std::abs(last_right_) > 1e-6f) {
+                fade_out(out, frames);
+            } else {
+                std::fill_n(out, frames * static_cast<unsigned>(target), 0.0f);
+            }
             ++invalid;
             return;
         }
@@ -257,14 +281,24 @@ public:
                 right = 0;
                 ++invalid;
             }
-            if (mode == Mode::pass) {
-                out[pos * 2] = static_cast<float>(std::clamp(left, -1.0, 1.0));
-                out[pos * 2 + 1] = static_cast<float>(std::clamp(right, -1.0, 1.0));
-                continue;
+            float out_left = static_cast<float>(std::clamp(left, -1.0, 1.0));
+            float out_right = static_cast<float>(std::clamp(right, -1.0, 1.0));
+            if (mode != Mode::pass) {
+                Stereo result = render(left, right);
+                out_left = limit(dc_block[0].process(result.left));
+                out_right = limit(dc_block[1].process(result.right));
             }
-            Stereo result = render(left, right);
-            out[pos * 2] = limit(dc_block[0].process(result.left));
-            out[pos * 2 + 1] = limit(dc_block[1].process(result.right));
+            if (fade_in_remaining_ > 0) {
+                const float gain = static_cast<float>(fade_samples - fade_in_remaining_ + 1) /
+                                   static_cast<float>(fade_samples);
+                out_left *= gain;
+                out_right *= gain;
+                --fade_in_remaining_;
+            }
+            out[pos * 2] = out_left;
+            out[pos * 2 + 1] = out_right;
+            last_left_ = out_left;
+            last_right_ = out_right;
         }
         compact();
     }
