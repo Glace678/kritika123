@@ -20,6 +20,10 @@ struct Biquad {
         a2 = (1 - alpha) / den;
         h1 = h2 = 0.;
     }
+    void reset() noexcept {
+        h1 = 0.;
+        h2 = 0.;
+    }
     double run(double x) noexcept {
         double y = b0 * x + h1;
         h1 = b1 * x - a1 * y + h2;
@@ -39,10 +43,21 @@ struct LR4 {
         h1.set(hz, q, true);
         h2 = h1;
     }
+    void reset() noexcept {
+        l1.reset();
+        l2.reset();
+        h1.reset();
+        h2.reset();
+    }
     Pair split(double x) noexcept { return {l2.run(l1.run(x)), h2.run(h1.run(x))}; }
 };
 struct ThreeBand {
     LR4 lower{250.}, upper{2200.}, phase{2200.};
+    void reset() noexcept {
+        lower.reset();
+        upper.reset();
+        phase.reset();
+    }
     double run(double x, const std::array<double, 3>& g) noexcept {
         const auto a = lower.split(x), b = upper.split(a.high), c = phase.split(a.low);
         return (c.low + c.high) * g[0] + b.low * g[1] + b.high * g[2];
