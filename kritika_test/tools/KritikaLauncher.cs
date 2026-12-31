@@ -66,6 +66,7 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         string baseDir = InstallDirectory(AppDomain.CurrentDomain.BaseDirectory);
+        L153AtomicTransaction.RecoverPendingBackups(baseDir);
         try
         {
             if (args.Length == 3 && args[0] == "--p9-frame-report")

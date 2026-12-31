@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Xml;
 
 namespace KritikaOfflineLauncher
@@ -60,8 +61,9 @@ public static class P20LauncherChoicesRegression
         OptionalFiles(root);
         Power();
         FrameTails();
+        L153Transactions(root);
         return "LAUNCHER_CHOICES_OK: default-read=0 writes, off/on persisted, "
-            + "game XML isolated, AC/thermal policy OK";
+            + "game XML isolated, AC/thermal policy OK, L153 atomic tx OK";
     }
 
     private static void OptionalFiles(string root)
@@ -137,6 +139,202 @@ public static class P20LauncherChoicesRegression
         Need(PacingPower.ForegroundPriority(false, 0) == ProcessPriorityClass.High, "cold AC");
         Need(PacingPower.ForegroundPriority(true, 0) == ProcessPriorityClass.AboveNormal, "battery");
         Need(PacingPower.ForegroundPriority(false, 2) == ProcessPriorityClass.AboveNormal, "hot AC");
+    }
+
+    private static void L153Transactions(string root)
+    {
+        string txDir = Path.Combine(root, "l153-tx");
+        Directory.CreateDirectory(txDir);
+        string beforeDiag = LocalFallbackDiagnostics.Summary();
+        L153FaultDiagnostics.Reset();
+
+        TestL153NormalAndStageRejections(txDir);
+        TestL153DiskFullInjection(txDir);
+        TestL153AvLockRetryAndTimeout(txDir);
+        TestL153PostCommitRollback(txDir);
+        TestL153StartupRecovery(txDir);
+
+        string snapshot = L153FaultDiagnostics.FormatSnapshot();
+        Need(!snapshot.Contains(txDir) && !snapshot.Contains("option.xml"),
+             "L153 snapshot leaked local path");
+        Need(LocalFallbackDiagnostics.Summary() == beforeDiag,
+             "L153 transaction polluted LocalFallbackDiagnostics.Summary");
+        L153FaultDiagnostics.Reset();
+    }
+
+    private static void TestL153NormalAndStageRejections(string txDir)
+    {
+        string target = Path.Combine(txDir, "option.xml");
+        byte[] original = Encoding.UTF8.GetBytes("<Option version='1'/>");
+        byte[] updated = Encoding.UTF8.GetBytes("<Option version='2'/>");
+        byte[] brokenXml = Encoding.UTF8.GetBytes("<Option><Unclosed>");
+
+        L153AtomicTransaction.Commit(
+            target, original, L153AtomicTransaction.ComputeSha256(original),
+            L153AtomicTransaction.ValidateXmlBytes);
+        Need(BytesSame(File.ReadAllBytes(target), original), "L153 initial commit content mismatch");
+        Need(Directory.GetFiles(txDir).Length == 1, "L153 initial commit left residue");
+
+        byte[] wrongHash = new byte[32];
+        bool hashFailed = ExpectIoFailure(() => L153AtomicTransaction.Commit(
+            target, updated, wrongHash, L153AtomicTransaction.ValidateXmlBytes));
+        Need(hashFailed, "L153 hash mismatch did not fail");
+        Need(BytesSame(File.ReadAllBytes(target), original), "L153 hash mismatch altered target");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_STAGE_HASH_MISMATCH) == 1L,
+             "L153_TX_STAGE_HASH_MISMATCH not recorded");
+
+        bool xmlFailed = ExpectIoFailure(() => L153AtomicTransaction.Commit(
+            target, brokenXml, null, L153AtomicTransaction.ValidateXmlBytes));
+        Need(xmlFailed, "L153 invalid XML did not fail");
+        Need(BytesSame(File.ReadAllBytes(target), original), "L153 invalid XML altered target");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_STAGE_XML_INVALID) == 1L,
+             "L153_TX_STAGE_XML_INVALID not recorded");
+        Need(Directory.GetFiles(txDir).Length == 1, "L153 stage rejection left residue");
+    }
+
+    private static void TestL153DiskFullInjection(string txDir)
+    {
+        string target = Path.Combine(txDir, "option.xml");
+        byte[] original = File.ReadAllBytes(target);
+        byte[] next = Encoding.UTF8.GetBytes("<Option version='3'/>");
+        long beforeDiskFull = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_DISK_FULL);
+        long beforeRollback = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK);
+
+        bool fullFailed = ExpectIoFailure(() => L153AtomicTransaction.CommitInternal(
+            target, next, null, L153AtomicTransaction.ValidateXmlBytes,
+            (stage, dst, bak) =>
+            {
+                throw new IOException("simulated disk full", unchecked((int)0x80070070));
+            },
+            null));
+        Need(fullFailed, "L153 disk full did not fail");
+        Need(BytesSame(File.ReadAllBytes(target), original), "L153 disk full altered target");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_DISK_FULL) == beforeDiskFull + 1L,
+             "L153_TX_DISK_FULL not recorded");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK) == beforeRollback + 1L,
+             "L153 disk full rollback not recorded");
+        Need(Directory.GetFiles(txDir).Length == 1, "L153 disk full left residue");
+    }
+
+    private static void TestL153AvLockRetryAndTimeout(string txDir)
+    {
+        string target = Path.Combine(txDir, "option.xml");
+        byte[] original = File.ReadAllBytes(target);
+        byte[] v4 = Encoding.UTF8.GetBytes("<Option version='4'/>");
+        byte[] v5 = Encoding.UTF8.GetBytes("<Option version='5'/>");
+
+        int transientCalls = 0;
+        L153AtomicTransaction.CommitInternal(
+            target, v4, null, L153AtomicTransaction.ValidateXmlBytes,
+            (stage, dst, bak) =>
+            {
+                transientCalls++;
+                if (transientCalls <= 2)
+                {
+                    throw new IOException("simulated AV lock", unchecked((int)0x80070020));
+                }
+                File.Replace(stage, dst, bak, true);
+            },
+            null);
+        Need(transientCalls == 3, "L153 transient lock did not retry");
+        Need(BytesSame(File.ReadAllBytes(target), v4), "L153 transient lock did not commit");
+        Need(Directory.GetFiles(txDir).Length == 1, "L153 transient lock left residue");
+
+        long beforeTimeout = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_AV_LOCK_TIMEOUT);
+        long beforeRollback = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK);
+        int sustainedCalls = 0;
+        bool lockedOut = ExpectIoFailure(() => L153AtomicTransaction.CommitInternal(
+            target, v5, null, L153AtomicTransaction.ValidateXmlBytes,
+            (stage, dst, bak) =>
+            {
+                sustainedCalls++;
+                throw new IOException("sustained AV lock", unchecked((int)0x80070020));
+            },
+            null));
+        Need(lockedOut && sustainedCalls == 5, "L153 sustained lock retry count mismatch");
+        Need(BytesSame(File.ReadAllBytes(target), v4) && !BytesSame(v4, original),
+             "L153 sustained lock altered target");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_AV_LOCK_TIMEOUT) == beforeTimeout + 1L,
+             "L153_TX_AV_LOCK_TIMEOUT not recorded");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK) == beforeRollback + 1L,
+             "L153 sustained lock rollback not recorded");
+        Need(Directory.GetFiles(txDir).Length == 1, "L153 sustained lock left residue");
+    }
+
+    private static void TestL153PostCommitRollback(string txDir)
+    {
+        string target = Path.Combine(txDir, "option.xml");
+        byte[] before = File.ReadAllBytes(target);
+        byte[] next = Encoding.UTF8.GetBytes("<Option version='6'/>");
+        long beforeRollback = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK);
+
+        bool postFailed = ExpectIoFailure(() => L153AtomicTransaction.CommitInternal(
+            target, next, null, L153AtomicTransaction.ValidateXmlBytes,
+            null,
+            path =>
+            {
+                throw new IOException("simulated post-commit failure");
+            }));
+        Need(postFailed, "L153 post-commit failure did not throw");
+        Need(BytesSame(File.ReadAllBytes(target), before), "L153 post-commit rollback failed");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK) == beforeRollback + 1L,
+             "L153 post-commit rollback fault code missing");
+        Need(Directory.GetFiles(txDir).Length == 1, "L153 post-commit rollback left residue");
+    }
+
+    private static void TestL153StartupRecovery(string txDir)
+    {
+        string recDir = Path.Combine(txDir, "recovery");
+        Directory.CreateDirectory(recDir);
+        string missingTarget = Path.Combine(recDir, "missing.xml");
+        string emptyTarget = Path.Combine(recDir, "empty.xml");
+        string healthyTarget = Path.Combine(recDir, "healthy.xml");
+        byte[] missingBackup = Encoding.UTF8.GetBytes("<Option id='restored-missing'/>");
+        byte[] emptyBackup = Encoding.UTF8.GetBytes("<Option id='restored-empty'/>");
+        byte[] healthyBytes = Encoding.UTF8.GetBytes("<Option id='healthy'/>");
+
+        File.WriteAllBytes(missingTarget + ".l153.bak.aaa111", missingBackup);
+        File.WriteAllBytes(emptyTarget, new byte[0]);
+        File.WriteAllBytes(emptyTarget + ".l153.bak.bbb222", emptyBackup);
+        File.WriteAllBytes(healthyTarget, healthyBytes);
+        File.WriteAllBytes(healthyTarget + ".l153.bak.ccc333", missingBackup);
+        File.WriteAllBytes(Path.Combine(recDir, "orphan.xml.l153.stage.ddd444"), missingBackup);
+
+        int restored = L153AtomicTransaction.RecoverPendingBackups(recDir);
+        Need(restored == 2, "L153 startup recovery count mismatch");
+        Need(BytesSame(File.ReadAllBytes(missingTarget), missingBackup), "missing target not restored");
+        Need(BytesSame(File.ReadAllBytes(emptyTarget), emptyBackup), "empty target not restored");
+        Need(BytesSame(File.ReadAllBytes(healthyTarget), healthyBytes), "healthy target overwritten");
+        Need(Directory.GetFiles(recDir, "*.l153.*").Length == 0, "L153 recovery left residue");
+    }
+
+    private static bool ExpectIoFailure(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+    }
+
+    private static bool BytesSame(byte[] left, byte[] right)
+    {
+        if (left == null || right == null || left.Length != right.Length)
+        {
+            return false;
+        }
+        for (int index = 0; index < left.Length; index++)
+        {
+            if (left[index] != right[index])
+            {
+                return false;
+            }
+        }
+        return true;
     }
 }
 }
