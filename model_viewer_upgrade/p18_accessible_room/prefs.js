@@ -6,22 +6,32 @@ function storageUnavailable(error) {
   return error?.name === "SecurityError" || error?.name === "QuotaExceededError";
 }
 
+function systemPrefersReducedMotion() {
+  if (typeof globalThis.matchMedia !== "function") {
+    return false;
+  }
+  return globalThis.matchMedia("(prefers-reduced-motion: reduce)")?.matches === true;
+}
+
 export function readPrefs() {
   let value = {};
   try {
-    value = JSON.parse(localStorage.getItem(key) || "{}");
+    const raw = globalThis.localStorage?.getItem(key);
+    value = JSON.parse(raw || "{}");
   } catch (error) {
     if (!(error instanceof SyntaxError) && !storageUnavailable(error)) {
       throw error;
     }
   }
-  if (!value || typeof value !== "object") {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     value = {};
   }
+  const hasExplicitReduce =
+    Object.hasOwn(value, "reduce") && typeof value.reduce === "boolean";
   return {
     mode: valid.has(value.mode) ? value.mode : "standard",
     strength: percent(value.strength) ? value.strength : 100,
-    reduce: value.reduce === true,
+    reduce: hasExplicitReduce ? value.reduce : systemPrefersReducedMotion(),
   };
 }
 export function writePrefs(x) {
