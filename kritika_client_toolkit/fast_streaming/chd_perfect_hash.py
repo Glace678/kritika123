@@ -38,15 +38,24 @@ class Record:
         if self.codec == CONFLICT:
             if self != BLOCKED:
                 raise ValueError("invalid conflict record")
-        else:
-            if self.codec not in {STORED, LZ4, INDEX_ONLY} or not 0 <= self.archive < archives:
-                raise ValueError("unknown source")
-            if self.codec == INDEX_ONLY and (self.flags or self.checksum):
-                raise ValueError("cannot attest content from names alone")
-            if self.codec != INDEX_ONLY and self.flags != WITH_CRC:
-                raise ValueError("cannot serve unchecked assets")
-            if self.codec == STORED and self.stored != self.decoded:
-                raise ValueError("uncompressed length mismatch")
+            return
+        fields = (self.offset, self.stored, self.decoded, self.archive, self.codec, self.flags, self.checksum)
+        if any(type(value) is not int for value in fields):
+            raise ValueError("non-integer record field")
+        if self.codec not in {STORED, LZ4, INDEX_ONLY} or not 0 <= self.archive < archives:
+            raise ValueError("unknown source")
+        if not (0 <= self.offset < (1 << 64) and 0 <= self.stored < (1 << 32) and 0 <= self.decoded < (1 << 32)):
+            raise ValueError("record offset or length out of range")
+        if not 0 <= self.checksum < (1 << 32) or self.offset + self.stored >= (1 << 64):
+            raise ValueError("record range wraps 64-bit address space")
+        if self.codec == INDEX_ONLY and (self.flags or self.checksum):
+            raise ValueError("cannot attest content from names alone")
+        if self.codec != INDEX_ONLY and self.flags != WITH_CRC:
+            raise ValueError("cannot serve unchecked assets")
+        if self.codec == STORED and self.stored != self.decoded:
+            raise ValueError("uncompressed length mismatch")
+        if self.codec == LZ4 and not 0 < self.stored < self.decoded:
+            raise ValueError("invalid compressed length")
 
     def pack(self, hashed, archives):
         self.validate(archives)
