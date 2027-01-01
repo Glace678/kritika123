@@ -19,7 +19,6 @@ from compile_sbf4 import (
 )
 from sbf4_manifest import publish_new_json
 from sbf4_numeric_source import SourceReview, numeric_issue, opaque_class_palette_rgb
-from sbf4_source_types import native_text_normalization
 from sbf4_schema import (
     CLASS_PALETTE, Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
     parse_xml, plain_document, string_encoding, version,
@@ -129,8 +128,10 @@ def check_tree(element: ET.Element, scope: Context, indexes: Cursor, payload: Cu
     names: dict[int, str] = {}
     next_child = 0
     mirrored = mirror_radius(element, scope)
+    source_review = review if isinstance(review, SourceReview) else None
+    type_receipt = None if source_review is None else source_review.type_normalizations
     for ordinal, child in enumerate(element, 1):
-        kind, value = field_for(child, scope)
+        kind, value = field_for(child, scope, type_receipt)
         key = hash_name(child.tag)
         if names.setdefault(key, child.tag) != child.tag:
             raise InvalidSbf4(f"name hash collision for {scope.parent_tag}/{child.tag}")
@@ -139,12 +140,9 @@ def check_tree(element: ET.Element, scope: Context, indexes: Cursor, payload: Cu
         if value is not None:
             palette = (scope.palette_state == CLASS_PALETTE and child.tag == "item"
                        and child.get("type") == "float3" and kind == "float3")
-            if (isinstance(review, SourceReview)
-                    and (normalization := native_text_normalization(child, scope))):
-                review.type_normalizations[normalization] += 1
             issue = check_leaf(payload, kind, value, review, opaque_palette=palette)
-            if issue and isinstance(review, SourceReview):
-                review.locate(issue, scope, child, kind, ordinal)
+            if issue and source_review is not None:
+                source_review.locate(issue, scope, child, kind, ordinal)
         else:
             if next_child >= children:
                 raise InvalidSbf4("missing child index")
@@ -173,9 +171,15 @@ def consume_slot(slots: dict, consumed: dict, key: int, child: int, offset: int,
 
 
 def check_exhausted_slots(slots: dict, consumed: dict) -> None:
-    if tuple(slots) != tuple(consumed):
+    if len(slots) != len(consumed):
         raise InvalidSbf4("index key order or key count differs from XML")
-    if any(2 * consumed[key] != len(slot) for key, slot in slots.items()):
+    extra = False
+    for (key, slot), (seen, count) in zip(slots.items(), consumed.items()):
+        if key != seen:
+            raise InvalidSbf4("index key order or key count differs from XML")
+        if 2 * count != len(slot):
+            extra = True
+    if extra:
         raise InvalidSbf4("extra field occurrences in an index slot")
 
 
@@ -229,7 +233,7 @@ def check_string(cursor: Cursor, kind: str, value: str) -> None:
     with cursor.take(byte_count) as raw:
         if byte_count < terminator or byte_count % terminator or any(raw[-terminator:]):
             raise InvalidSbf4(f"invalid {encoding} length or terminator at byte {cursor.offset - byte_count}")
-        text = bytes(raw[:-terminator]).decode(encoding, errors="strict")
+        text = str(raw[:-terminator], encoding, "strict")
         if "\0" in text or text != value:
             raise InvalidSbf4(f"string payload differs at byte {cursor.offset - byte_count}")
 

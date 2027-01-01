@@ -300,7 +300,7 @@ def version(text: str | None) -> tuple[int, int]:
     return major, minor
 
 
-def field_for(child: ET.Element, scope: Context) -> tuple[str, str | None]:
+def field_for(child: ET.Element, scope: Context, type_receipt=None) -> tuple[str, str | None]:
     """Return the wire type and leaf text; None means a nested container."""
     value = child.get("value")
     label = child.tag
@@ -315,7 +315,9 @@ def field_for(child: ET.Element, scope: Context) -> tuple[str, str | None]:
                 and scope.parent_type == "Apple::Sdb::ItemDropRuleInfo::GoldDropInfo"):
             if scalar := GOLD_DECIMAL.fullmatch(value.strip()):
                 value = scalar[1]
-        if native_text_normalization(child, scope):
+        if scope.native_text_state >= 0 and (normalization := native_text_normalization(child, scope)):
+            if type_receipt is not None:
+                type_receipt[normalization] += 1
             return "wstring", value
         return leaf_kind(label, kind, value, scope), value
     return container_kind(label, kind, scope.parent_tag), None
