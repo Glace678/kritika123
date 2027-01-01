@@ -160,10 +160,17 @@ def _validate_buffer(obj, writable):
 
 
 @contextmanager
-def _pin_buffer(obj, *, writable=False):
-    _validate_buffer(obj, writable)
+def _pin_buffer(obj, *, writable=False, integrity=False, block_id=None):
     buf = _PyBuffer()
-    _GET_BUFFER(obj, c.byref(buf), _PYBUF_WRITABLE if writable else _PYBUF_SIMPLE)
+    try:
+        _validate_buffer(obj, writable)
+        _GET_BUFFER(obj, c.byref(buf), _PYBUF_WRITABLE if writable else _PYBUF_SIMPLE)
+    except (ValueError, TypeError) as exc:
+        if not integrity or (writable and isinstance(exc, TypeError)):
+            raise
+        raise BlockIntegrityError(
+            BlockErrorCode.INVALID_BOUNDS, f"invalid buffer: {exc}", block_id=block_id, cause=exc
+        ) from exc
     try:
         yield buf.buf, buf.len
     finally:
@@ -188,7 +195,15 @@ def library():
 def _coerce_bytes(buf, block_id=None):
     if type(buf) is bytes:
         return buf
-    if isinstance(buf, (bytearray, memoryview)):
+    if type(buf) is bytearray:
+        return bytes(buf)
+    if type(buf) is memoryview:
+        try:
+            _validate_view(buf, False)
+        except ValueError as exc:
+            raise BlockIntegrityError(
+                BlockErrorCode.INVALID_BOUNDS, f"invalid buffer: {exc}", block_id=block_id, cause=exc
+            ) from exc
         return bytes(buf)
     raise BlockIntegrityError(BlockErrorCode.INVALID_BOUNDS, "block must be bytes-like", block_id=block_id)
 
@@ -248,7 +263,7 @@ def compress(data):
 
 
 def decompress(block, size, *, expected_crc=None):
-    with _pin_buffer(block) as (src_ptr, src_len):
+    with _pin_buffer(block, integrity=True) as (src_ptr, src_len):
         if type(size) is not int or not 0 < size <= LIMIT or not 0 < src_len < size:
             raise BlockIntegrityError(BlockErrorCode.INVALID_BOUNDS, "invalid compressed block sizes")
         data = c.create_string_buffer(size)
@@ -263,14 +278,43 @@ def decompress(block, size, *, expected_crc=None):
     return decoded
 
 
-def decompress_into(block, out):
-    with _pin_buffer(block) as (src_ptr, src_len), _pin_buffer(out, writable=True) as (dst_ptr, dst_len):
+def _zero_buffer(dst_ptr, dst_len):
+    if dst_ptr and dst_len > 0:
+        c.memset(dst_ptr, 0, dst_len)
+
+
+def _verify_buffer_crc(out, written, dst_len, expected_crc):
+    if written == dst_len:
+        _verify_expected_crc(bytes(out), expected_crc)
+        return
+    with memoryview(out) as view:
+        _verify_expected_crc(bytes(view[:written]), expected_crc)
+
+
+def _decompress_pinned_into(block, dst_ptr, dst_len, exact_size):
+    with _pin_buffer(block, integrity=True) as (src_ptr, src_len):
         if not 0 < dst_len <= LIMIT or not 0 < src_len < dst_len:
-            raise ValueError("invalid compressed block sizes")
+            raise BlockIntegrityError(BlockErrorCode.INVALID_BOUNDS, "invalid compressed block sizes")
         written = library().LZ4_decompress_safe(src_ptr, dst_ptr, src_len, dst_len)
-        if not 0 < written <= dst_len:
-            raise ValueError("invalid compressed block or decoded length")
-        return written
+    if written <= 0 or written > dst_len:
+        raise BlockIntegrityError(BlockErrorCode.DECOMPRESS_FAILED, "lz4 decode failed")
+    if exact_size and written != dst_len:
+        raise BlockIntegrityError(
+            BlockErrorCode.DECOMPRESS_FAILED, f"truncated block: decoded {written} of {dst_len} bytes"
+        )
+    return written
+
+
+def decompress_into(block, out, *, expected_crc=None, exact_size=True):
+    with _pin_buffer(out, writable=True, integrity=True) as (dst_ptr, dst_len):
+        try:
+            written = _decompress_pinned_into(block, dst_ptr, dst_len, exact_size)
+            if expected_crc is not None:
+                _verify_buffer_crc(out, written, dst_len, expected_crc)
+            return written
+        except Exception:
+            _zero_buffer(dst_ptr, dst_len)
+            raise
 
 
 def read_verified_block(
