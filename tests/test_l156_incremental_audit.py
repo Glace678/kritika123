@@ -270,6 +270,73 @@ class L156IncrementalAuditTests(unittest.TestCase):
             self.assertEqual(code_bad, 1)
             self.assertFalse(json.loads(out_bad.getvalue())["passed"])
 
+    def test_rich_text_tags_and_escapes_stripped_before_glyph_coverage(self):
+        # 最小闭环 DefineFont3 仅包含 6 个可见字形：攻、击、力、+、1、0
+        minimal_font = _compliant_glyphs("攻击力+100")
+        entries = {"UiAs.Stat.Atk": '<font color="#FF0000">攻击力+100</font>'}
+        report = run_l156_audit(entries, None, [minimal_font])
+        glyph_gate = report["gates"]["glyphCoverage"]
+        self.assertTrue(glyph_gate["passed"], glyph_gate)
+        self.assertEqual(glyph_gate["defectCount"], 0)
+        self.assertEqual(glyph_gate["stats"]["distinctCodepoints"], 6)
+        self.assertTrue(report["gates"]["richText"]["passed"])
+
+        # 转义序列 \n 不应作为字形码点误报缺失
+        escape_entries = {"UiAs.Desc.Wrap": r'<font color="#00FF00">攻击\n力+100</font>'}
+        escape_report = run_l156_audit(escape_entries, None, [minimal_font])
+        self.assertTrue(escape_report["gates"]["glyphCoverage"]["passed"], escape_report)
+        self.assertEqual(escape_report["gates"]["glyphCoverage"]["defectCount"], 0)
+
+        # 真实缺失可见汉字时仍能准确检出并反查词条键
+        missing_entries = {"UiAs.Stat.Crit": '<font color="#FF0000">攻击力+100暴</font>'}
+        missing_report = run_l156_audit(missing_entries, None, [minimal_font])
+        missing_gate = missing_report["gates"]["glyphCoverage"]
+        self.assertFalse(missing_gate["passed"])
+        self.assertEqual(missing_gate["defectCount"], 1)
+        self.assertEqual(missing_gate["defects"][0]["kind"], "missing_glyph_codepoint")
+        self.assertEqual(missing_gate["defects"][0]["codepoint"], f"U+{ord('暴'):04X}")
+        self.assertEqual(missing_gate["defects"][0]["keys"], ["UiAs.Stat.Crit"])
+
+    def test_rich_text_entities_broken_tags_and_tofu_edge_cases(self):
+        # XML 实体（&lt;、&amp;、&gt;）反转义后的可见符号须参与字库覆盖率检测
+        entity_entries = {"UiAs.Entity": "攻击&lt;100&amp;力&gt;0"}
+        no_entity_font = _compliant_glyphs("攻击力100")
+        entity_fail = run_l156_audit(entity_entries, None, [no_entity_font])
+        missing_cps = {d["codepoint"] for d in entity_fail["gates"]["glyphCoverage"]["defects"]}
+        self.assertEqual(missing_cps, {"U+003C", "U+0026", "U+003E"})
+
+        with_entity_font = _compliant_glyphs("攻击力100<&>")
+        entity_pass = run_l156_audit(entity_entries, None, [with_entity_font])
+        self.assertTrue(entity_pass["gates"]["glyphCoverage"]["passed"], entity_pass)
+
+        # 未闭合或损坏标签：richText 报错且 glyphCoverage 不应吞掉后续可见汉字或未转义尖括号
+        broken_entries = {
+            "UiAs.Unclosed": '<font color="#FF0000">暴击',
+            "UiAs.Angle": '攻<b且<font color="#FF0000">力</font>',
+        }
+        broken_report = run_l156_audit(broken_entries, None, [_compliant_glyphs("攻力")])
+        self.assertFalse(broken_report["gates"]["richText"]["passed"])
+        self.assertIn("unclosed_tag", broken_report["summary"]["defectsByKind"])
+        broken_missing = {
+            d["codepoint"]: d["keys"]
+            for d in broken_report["gates"]["glyphCoverage"]["defects"]
+            if d["kind"] == "missing_glyph_codepoint"
+        }
+        self.assertEqual(broken_missing[f"U+{ord('暴'):04X}"], ["UiAs.Unclosed"])
+        self.assertEqual(broken_missing[f"U+{ord('击'):04X}"], ["UiAs.Unclosed"])
+        self.assertEqual(broken_missing["U+003C"], ["UiAs.Angle"])
+        self.assertEqual(broken_missing[f"U+{ord('且'):04X}"], ["UiAs.Angle"])
+
+        # 富文本包裹下的字面豆腐块 U+25A1 与 U+FFFD 仍须按原契约检出
+        tofu_entries = {"UiAs.Tofu": '<font color="#FF0000">攻击\u25a1\ufffd</font>'}
+        tofu_report = run_l156_audit(tofu_entries, None, [_compliant_glyphs("攻击")])
+        tofu_cps = {
+            d["codepoint"]
+            for d in tofu_report["gates"]["glyphCoverage"]["defects"]
+            if d["kind"] == "literal_tofu_character"
+        }
+        self.assertEqual(tofu_cps, {"U+25A1", "U+FFFD"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,22 +3,22 @@
 【线程模型与不变量】纯函数式单线程只读解析，不修改原资产与既有模块；仅在显式指定 expected_sha256 时强校验摘要。
 【安全修改指南（供人类与轻量 AI 阅读）】保持 450 行/50 行/三层嵌套上限；新增规则须同步补充 tests/test_l156_incremental_audit.py。
 """
-import argparse, json, lzma, re, zlib
+import argparse, html, json, lzma, re, zlib
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
+from .l156_ui_overflow_glyph_audit_pr70 import ESCAPE_MAP, ESCAPE_RE
 from .movie import Actions, Cursor, LIMIT
 from .outlines import Bits, spacing
 from .polish import HANGUL, entry
 from .typefaces import Typeface, font
 
-DICT_LIMIT = 40 * 1024 * 1024
-SWF_MAGICS = (b"FWS", b"CWS", b"ZWS")
-TOFU_CODES = (0x25A1, 0xFFFD)
+DICT_LIMIT, SWF_MAGICS, TOFU_CODES = 40 * 1024 * 1024, (b"FWS", b"CWS", b"ZWS"), (0x25A1, 0xFFFD)
 HTML_TAG_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)([^>]*)>")
+VISIBLE_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[^<>]*)?/?>")
 COLOR_ATTR_RE = re.compile(r"""color\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
 VALID_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
 SELF_CLOSING_TAGS = frozenset({"br", "img", "hr"})
@@ -78,8 +78,8 @@ def _read_path_bytes(path: Path, limit: int, label: str) -> bytes:
 def _build_dictionary_asset(entries: dict[str, str], digest: str, source: str, verified: bool) -> DictionaryAsset:
     counts, cp_keys = Counter(), {}
     for key, text in entries.items():
-        for ch in text:
-            code = ord(ch)
+        visible = html.unescape(VISIBLE_TAG_RE.sub("", ESCAPE_RE.sub(lambda m: ESCAPE_MAP[m.group(1)], text)))
+        for code in (ord(ch) for ch in visible if not spacing(ord(ch))):
             counts[code] += 1
             cp_keys.setdefault(code, set()).add(key)
     return DictionaryAsset(entries, digest, source, verified, counts, {c: sorted(k) for c, k in cp_keys.items()})
