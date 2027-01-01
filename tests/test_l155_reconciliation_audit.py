@@ -15,6 +15,7 @@ from kritika_client_toolkit.localization_polisher.catalog import Edit
 from kritika_client_toolkit.localization_polisher.direct import Direct, pair
 from kritika_client_toolkit.localization_polisher.l155_encoding_audit import (
     audit_static_words_corpus,
+    find_encoding_violations,
     reconcile_dictionaries,
     reconcile_trilingual,
 )
@@ -213,6 +214,61 @@ class ReconciliationAuditTests(unittest.TestCase):
             serialized,
             json.dumps(reconcile_trilingual(ko_map, en_map, zh_map), ensure_ascii=False, sort_keys=True),
         )
+
+    def test_reconciliation_catches_all_nine_destructive_placeholder_mutations(self):
+        mutations = [
+            ("printf_type_change", "데미지 %d", "Damage %d", "伤害 %s"),
+            ("named_renamed", "아이템 %itemName%", "Item %itemName%", "道具 %otherName%"),
+            ("printf_missing_arg", "%s 피해 %d", "%s deals %d", "%s 伤害"),
+            ("printf_seq_swap", "%s 의 피해 %d", "%s deals %d", "%d 的伤害 %s"),
+            ("escaped_percent_drop", "100%% 완료", "100%% done", "100% 完成"),
+            ("named_percent_suffix_drop", "수수료 %rate%%", "Fee %rate%%", "手续费 %rate%"),
+            ("csharp_fmt_tamper", "골드 {0:N0}", "Gold {0:N0}", "金币 {0:F0}"),
+            ("csharp_align_tamper", "값 {0,5}", "Val {0,5}", "数值 {0,-5}"),
+            ("malformed_printf_q", "피해 %d", "Damage %d", "伤害 %q"),
+        ]
+        ko_map = {k: ko for k, ko, _, _ in mutations}
+        en_map = {k: en for k, _, en, _ in mutations}
+        zh_map = {k: zh for k, _, _, zh in mutations}
+
+        bi_report = reconcile_dictionaries(ko_map, zh_map)
+        bi_keys = [item["key"] for item in bi_report["placeholder_mismatch"]]
+        self.assertEqual(len(bi_keys), 9)
+        self.assertEqual(set(bi_keys), {k for k, _, _, _ in mutations})
+
+        tri_report = reconcile_trilingual(ko_map, en_map, zh_map)
+        tri_keys = [item["key"] for item in tri_report["placeholder_mismatches"]]
+        self.assertEqual(len(tri_keys), 9)
+        self.assertEqual(set(tri_keys), {k for k, _, _, _ in mutations})
+
+    def test_find_encoding_violations_catches_all_eleven_invisible_and_mojibake_classes(self):
+        samples = [
+            ("zwsp", "暴击\u200b伤害", "zero_width_format"),
+            ("zwnj", "暴击\u200c伤害", "zero_width_format"),
+            ("zwj", "暴击\u200d伤害", "zero_width_format"),
+            ("lrm_rlm", "暴击\u200e伤害\u200f", "zero_width_format"),
+            ("bidi_rlo", "伤害\u202e逆序", "bidi_override"),
+            ("bidi_isolate", "伤害\u2066隔离", "invisible_format"),
+            ("word_joiner", "词\u2060连接", "invisible_format"),
+            ("pua_char", "私用\ue000图标", "private_use_area"),
+            ("mojibake_gbk_utf8", "道具说明锟斤拷异常", "mojibake_signature"),
+            ("mojibake_latin1_run", "攻击力°ø°Ý·Â提升", "mojibake_latin1_run"),
+            ("mojibake_utf8_latin1_pair", "标题Ã©错误", "mojibake_utf8_latin1"),
+        ]
+        detected = 0
+        for name, text, expected_reason in samples:
+            with self.subTest(case=name):
+                reasons = find_encoding_violations(text)
+                self.assertIn(expected_reason, reasons)
+                detected += 1
+        self.assertEqual(detected, 11)
+
+        src = {name: "정상" for name, _, _ in samples}
+        tgt = {name: text for name, text, _ in samples}
+        bi_report = reconcile_dictionaries(src, tgt)
+        self.assertEqual(len(bi_report["encoding_issues"]), 11)
+        tri_report = reconcile_trilingual(src, src, tgt)
+        self.assertEqual(len(tri_report["encoding_violations"]), 11)
 
 
 class StaticCorpusAuditTests(unittest.TestCase):
