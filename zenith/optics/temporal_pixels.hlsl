@@ -46,7 +46,7 @@ float3 compressYCoCg(float3 ycocg) {
 
 void neighborhood(int2 pixel, out float3 average, out float3 deviation) {
     // 在 Karis/Reinhard 压缩 YCoCg 域围绕中心归一差量，防止 Firefly 撑爆方差箱与平方溢出。
-    float3 centerColor;
+    float3 centerColor = float3(0.0, 0.0, 0.0);
     float3 origin = float3(0.0, 0.0, 0.0);
     if (tryFrameColor(pixel, centerColor)) {
         origin = compressYCoCg(toYCoCg(centerColor));
@@ -56,7 +56,7 @@ void neighborhood(int2 pixel, out float3 average, out float3 deviation) {
     float validCount = 0.0;
     for (int row = -1; row <= 1; ++row) {
         for (int col = -1; col <= 1; ++col) {
-            float3 sampleColor;
+            float3 sampleColor = float3(0.0, 0.0, 0.0);
             if (tryFrameColor(pixel + int2(col, row), sampleColor)) {
                 float3 compressed = compressYCoCg(toYCoCg(sampleColor)) - origin;
                 meanOffset += compressed;
@@ -102,7 +102,7 @@ void accumulateCorner(int2 corner, float weight, inout float3 accum, inout float
     if (weight <= 0.0) {
         return;
     }
-    float3 sampleColor;
+    float3 sampleColor = float3(0.0, 0.0, 0.0);
     if (tryHistoryAt(corner, sampleColor)) {
         accum += weight * sampleColor;
         weightSum += weight;
@@ -141,8 +141,8 @@ float4 TemporalMain(float4 fragment : SV_Position) : SV_Target0 {
     if (!allowed) {
         return float4(current, 0.0);
     }
-    float3 average;
-    float3 deviation;
+    float3 average = float3(0.0, 0.0, 0.0);
+    float3 deviation = float3(0.0, 0.0, 0.0);
     neighborhood(pixel, average, deviation);
     return resolveTemporal(current, reprojectLinear(previous), average, deviation,
         motionAndValid.xy, fastAt, stableAlpha, true);

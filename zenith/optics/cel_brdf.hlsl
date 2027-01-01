@@ -63,7 +63,7 @@ float3 reflectiveSample(float4 incidence, float4 tables) {
     float3 view = float3(sqrt(max(0.0, 1.0 - ndotv * ndotv)), 0.0, ndotv);
     float3 normal = float3(0.0, 0.0, 1.0);
     float3 tangent = float3(1.0, 0.0, 0.0);
-    float3 halfVector;
+    float3 halfVector = float3(0.0, 0.0, 0.0);
     float valid = safeShading(light, view, halfVector);
     float halfLight = .5 + .5 * ndotl;
     float3 diffuse = celRamp(halfLight, float3(.12,.20,.33), float3(.78,.21,.24), float3(.91,.77,.61),

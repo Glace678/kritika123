@@ -43,11 +43,11 @@ float axisReach(float delta, float extent) {
         return 0.0;
     }
     float safeExtent = sanitizeExtentChannel(extent);
-    float distance = abs(delta);
-    if (distance <= safeExtent || distance == 0.0) {
+    float absDelta = abs(delta);
+    if (absDelta <= safeExtent || absDelta == 0.0) {
         return 1.0;
     }
-    return safeExtent / distance;
+    return safeExtent / absDelta;
 }
 
 float4 centerRay(float3 center, float3 history, float3 extent) {
