@@ -19,6 +19,7 @@ from compile_sbf4 import (
 )
 from sbf4_manifest import publish_new_json
 from sbf4_numeric_source import SourceReview, numeric_issue, opaque_class_palette_rgb
+from sbf4_xml_physical import validate_plain_document
 from sbf4_schema import (
     CLASS_PALETTE, Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
     parse_xml, plain_document, string_encoding, version,
@@ -308,7 +309,7 @@ def check_plain(path: Path, relative: Path, output: Path, report: dict, entry: d
         return
     try:
         raw = contained_source(path, catalog).read_bytes()
-        plain_document(raw)
+        validate_plain_document(raw)
     except (OSError, ET.ParseError, ValueError, LookupError) as error:
         report["errors"].append(f"{label}: invalid plain XML manifest: {error}")
         return

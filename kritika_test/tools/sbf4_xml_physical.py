@@ -17,7 +17,7 @@ XML_PROLOG = re.compile(r"^<\?xml\s+[^?]*\?>")
 XML_ENCODING = re.compile(r"""\bencoding\s*=\s*(["'])([A-Za-z][A-Za-z0-9_.-]*)\1""")
 
 
-def parse_four_byte_xml(raw, codec, bom_size):
+def parse_four_byte_xml(raw, codec, bom_size, parser=None):
     # XML parsers that lack a four-byte byte stream can still check the exact Unicode document.
     text = raw[bom_size:].decode(codec)
     prolog = XML_PROLOG.match(text)
@@ -26,7 +26,7 @@ def parse_four_byte_xml(raw, codec, bom_size):
     endian = codec.replace("32-", "32")
     if declared != endian and not (bom_size and declared in (None, "utf-32")):
         raise ValueError("UTF-32 XML needs a matching byte order or a matching BOM")
-    return ET.fromstring(text)
+    return ET.fromstring(text, parser=parser)
 
 
 # A matching BOM and declared encoding (or a direct allm root) can be streamed as bytes.
@@ -68,12 +68,22 @@ def physical_document(raw):
         return None
 
 
-def plain_document(raw: bytes) -> ET.Element:
-    """A retained manifest is read unchanged: never repair its XML or infer field types."""
+def read_plain(raw: bytes, parser):
     four_byte = FOUR_BYTE_XML.get(raw[:4])
     if four_byte:
-        return parse_four_byte_xml(raw, *four_byte)
-    return ET.fromstring(raw)
+        return parse_four_byte_xml(raw, *four_byte, parser=parser)
+    return ET.fromstring(raw, parser=parser)
+
+
+def plain_document(raw: bytes) -> ET.Element:
+    """Read an unchanged manifest when the caller needs its actual XML tree."""
+    return read_plain(raw, None)
+
+
+def validate_plain_document(raw: bytes) -> None:
+    # Retained raw manifests need full syntax and byte-order validation, not an element tree.
+    # Expat checks the complete physical document; no fields are interpreted or repaired here.
+    read_plain(raw, ET.XMLParser(target=object()))
 
 
 # Only the witnessed source has a redundant '<' immediately before a legal comment.

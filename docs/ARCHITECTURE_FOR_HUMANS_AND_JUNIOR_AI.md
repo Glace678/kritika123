@@ -87,3 +87,6 @@ sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 �
 
 ### 从真实松散 XML 编译和核对 NPC 图鉴
 kritika_ctl.py codex-npcs --database-dir ... --output ... 要求唯一 DatabaseList，记录输入字节含损坏注册表的摘要；p18_npc_codex_smoke.py --database-dir ... 用独立 XPath 逐行核对已发布 SQLite，再用 Java 读代表怪物。旧 --archive 接口仍须配套其摘要，两种输入不可混用。
+
+### SBF4：保留明文的清单不必先建整树
+compile_sbf4.py 和 sbf4_roundtrip_verify.py 对六个必须保留的 XML 都从首到尾验证编码、语法与结尾；纯验证不构建用不到的元素树。真正要访问元素的调用仍用 plain_document。原始 XML 哈希、坏文档错误位置与所有二进制编译规则保持原样。

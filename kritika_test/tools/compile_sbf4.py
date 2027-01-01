@@ -24,6 +24,7 @@ from sbf4_work_queue import run_jobs
 from sbf4_manifest import consumed_source_tree, publish_verified_overlay, save_batch_receipt
 from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
+from sbf4_xml_physical import validate_plain_document
 from sbf4_schema import (
     Context, SBF4_MAGIC, field_for, mirror_radius,
     number_field, parse_xml, plain_document, sbf4_hash, string_encoding, version,
@@ -196,7 +197,7 @@ def plain_receipt(src, root):
         return {**row, "status": "failed", "reason": str(error), "source_read_error": type(error).__name__}
     row.update(source_identity(raw))
     try:
-        plain_document(raw)
+        validate_plain_document(raw)
         row["status"] = "keep_plain_xml"
     except ET.ParseError as issue:
         row.update(status="failed", reason=str(issue), xml_parser_location=parser_location(issue))
