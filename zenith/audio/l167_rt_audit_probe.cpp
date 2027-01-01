@@ -50,10 +50,14 @@ extern "C" void* __real_realloc(void*, std::size_t);
 #else
 #define L167_SIZE_ABI "y"
 #endif
-extern "C" void* real_scalar_new(std::size_t) __asm__("__real__Znw" L167_SIZE_ABI);
-extern "C" void* real_array_new(std::size_t) __asm__("__real__Zna" L167_SIZE_ABI);
-extern "C" void* wrap_scalar_new(std::size_t) __asm__("__wrap__Znw" L167_SIZE_ABI);
-extern "C" void* wrap_array_new(std::size_t) __asm__("__wrap__Zna" L167_SIZE_ABI);
+// Explicit asm names also need the target's ordinary symbol prefix (an underscore on Win32).
+#define L167_TEXT_(value) #value
+#define L167_TEXT(value) L167_TEXT_(value)
+#define L167_LINK_NAME(symbol) __asm__(L167_TEXT(__USER_LABEL_PREFIX__) symbol L167_SIZE_ABI)
+extern "C" void* real_scalar_new(std::size_t) L167_LINK_NAME("__real__Znw");
+extern "C" void* real_array_new(std::size_t) L167_LINK_NAME("__real__Zna");
+extern "C" void* wrap_scalar_new(std::size_t) L167_LINK_NAME("__wrap__Znw");
+extern "C" void* wrap_array_new(std::size_t) L167_LINK_NAME("__wrap__Zna");
 
 std::atomic<std::size_t> g_total_allocs{0};
 
