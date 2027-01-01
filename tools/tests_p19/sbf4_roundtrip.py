@@ -23,6 +23,30 @@ ACTION = b"""<allm><Action type="Apple::Sdb::ActionInfo::State">
 <MeshPaths><item type="resource" value="old.mesh"/></MeshPaths></allm>"""
 
 
+def check_matching_bom_blocks():
+    # Put one supplementary character on both sides of a real parser-feed boundary.
+    for bom, codec, declared in ((b"\xef\xbb\xbf", "utf-8", "utf-8"),
+                                 (b"\xff\xfe", "utf-16-le", "utf-16"),
+                                 (b"\xfe\xff", "utf-16-be", "utf-16")):
+        prolog = f'<?xml version="1.0" encoding="{declared}"?>'
+        opening = '<allm><Label type="wstring" value="'
+        unit = len("x".encode(codec))
+        padding = (128 * 1024 - len(bom + (prolog + opening).encode(codec))) // unit - 1
+        value = "x" * padding + "🙂汉"
+        body = opening + value + '&amp;end"/></allm>'
+        raw = bom + (prolog + body).encode(codec)
+        start = raw.index("🙂".encode(codec))
+        assert start < 128 * 1024 < start + len("🙂".encode(codec))
+        binary = compile_xml_bytes(raw)
+        assert binary == compile_xml_bytes(body.encode("utf-8"))
+        verify_bytes(raw, binary, is_action=False)
+
+    # A physical UTF-16 source with an old UTF-8 label must retain its original meaning.
+    body = '<allm><Label type="wstring" value="云"/></allm>'
+    stale = ('<?xml version="1.0" encoding="utf-8"?>' + body).encode("utf-16")
+    assert compile_xml_bytes(stale) == compile_xml_bytes(body.encode("utf-8"))
+
+
 def expect_invalid(xml: bytes, binary: bytes, label: str):
     try:
         verify_bytes(xml, binary, is_action=True)
@@ -438,6 +462,7 @@ if __name__ == "__main__":
     check_peer_traversal_depth()
     check_native_submission_skill()
     check_corruption()
+    check_matching_bom_blocks()
     check_signed_zero_and_repeated_fields()
     with tempfile.TemporaryDirectory() as temporary:
         check_batch(Path(temporary))

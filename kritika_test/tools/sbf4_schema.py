@@ -15,8 +15,7 @@ from sbf4_source_types import (
     native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
     restore_native_string_maps, restore_native_event_values, restore_native_exact_catalog_types,
 )
-from sbf4_xml_physical import (FOUR_BYTE_XML, normalize_known_comment, normalize_known_enchant_root,
-                               parse_four_byte_xml, plain_document)
+from sbf4_xml_physical import normalize_known_comment, normalize_known_enchant_root, physical_document, plain_document
 from sbf4_native_numeric_values import restore_native_numeric_values
 
 SBF4_MAGIC = 0x000FE126
@@ -229,17 +228,9 @@ def normalize_legacy_markup(text, counts):
 
 
 def source_document(raw: bytes, normalized=None) -> ET.Element:
-    four_byte = FOUR_BYTE_XML.get(raw[:4])
-    if four_byte:
-        return parse_four_byte_xml(raw, *four_byte)
-    # UTF-16LE/BE documents may explicitly declare their byte order without a BOM.
-    # Expat checks both the declaration and the source bytes on this unambiguous branch.
-    if raw.startswith((b"<\x00?\x00x\x00m\x00l\x00", b"\x00<\x00?\x00x\x00m\x00l")):
-        try:
-            return ET.fromstring(raw)
-        except LookupError as error:
-            # An unknown declared codec is an input error, not a failed batch worker.
-            raise UnicodeError(str(error)) from error
+    physical = physical_document(raw)
+    if physical is not None:
+        return physical
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         text = raw.decode("utf-16")
     else:

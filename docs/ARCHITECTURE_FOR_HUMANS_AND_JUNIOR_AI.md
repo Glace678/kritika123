@@ -81,3 +81,6 @@ acoustics rays 只需标准 Python 和操作者选定的原生作业 DLL。声�
 
 ### 伤害字幕定位与绘制分别计时
 kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输出顶点，两段耗时不能混报。用 camera-gallery 导出双房展厅；把自编的 p18-camera-gallery.exe 及其摘要传给命令。
+
+### 明文 XML 的物理编码入口
+sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 文档，由 Expat 跨块解码。其他编码或旧声明仍走原标准化路径；sbf4_schema 继续检查根节点、字段和二进制语义。仅减少临时拷贝，不补猜商业字段。

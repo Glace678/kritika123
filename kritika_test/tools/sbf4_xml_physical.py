@@ -29,6 +29,45 @@ def parse_four_byte_xml(raw, codec, bom_size):
     return ET.fromstring(text)
 
 
+# A matching BOM and declared encoding (or a direct allm root) can be streamed as bytes.
+BOM_DOCUMENT_PREFIXES = tuple(
+    bom + opening.encode(codec)
+    for bom, codec, declared in (
+        (b"\xef\xbb\xbf", "utf-8", "utf-8"),
+        (b"\xff\xfe", "utf-16-le", "utf-16"),
+        (b"\xfe\xff", "utf-16-be", "utf-16"),
+    )
+    for opening in (f'<?xml version="1.0" encoding="{declared}"?>', "<allm ", "<allm>")
+)
+
+
+def physical_document(raw):
+    four_byte = FOUR_BYTE_XML.get(raw[:4])
+    if four_byte:
+        return parse_four_byte_xml(raw, *four_byte)
+    # UTF-16LE/BE documents may explicitly declare their byte order without a BOM.
+    # Expat checks both the declaration and the source bytes on this unambiguous branch.
+    if raw.startswith((b"<\x00?\x00x\x00m\x00l\x00", b"\x00<\x00?\x00x\x00m\x00l")):
+        try:
+            return ET.fromstring(raw)
+        except LookupError as error:
+            # An unknown declared codec is an input error, not a failed batch worker.
+            raise UnicodeError(str(error)) from error
+    if not raw.startswith(BOM_DOCUMENT_PREFIXES):
+        return None
+    parser = ET.XMLParser()
+    view = memoryview(raw)
+    block = 128 * 1024
+    try:
+        for offset in range(0, len(raw), block):
+            parser.feed(view[offset:offset + block])
+        return parser.close()
+    except ET.ParseError:
+        # Give the established physical-text path the original bytes. It either applies
+        # an already witnessed markup repair or reports the original error and position.
+        return None
+
+
 def plain_document(raw: bytes) -> ET.Element:
     """A retained manifest is read unchanged: never repair its XML or infer field types."""
     four_byte = FOUR_BYTE_XML.get(raw[:4])
