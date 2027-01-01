@@ -255,10 +255,15 @@ def validated_history(frame, label):
 
 def vulkan(base, work, api, scene, mode, cut=False, width=WIDTH, height=HEIGHT):
     validate_dimensions(width, height)
+    if scene[1].ndim < 2:
+        raise ValueError(f"invalid scene shape: {scene[1].shape}")
+    actual_h, actual_w = scene[1].shape[:2]
+    validate_dimensions(actual_w, actual_h)
+    if (actual_w, actual_h) != (width, height):
+        raise ValueError(f"scene dimensions {actual_w}x{actual_h} do not match requested {width}x{height}")
     cut = bool(cut) or mode == "current-only"
     distance = 1 if mode in ("no-depth", "neither") else .03
     module = "unclipped" if mode in ("no-ray", "neither") else "current"
-    height, width = scene[1].shape[:2]
     params = struct.pack("<5fI8x", width, height, 8, distance, .9, int(cut))
     textures = api.inputs(scene)
     source = work / "planes"
@@ -318,7 +323,8 @@ def measure(outputs, frames, ref, duration, width=WIDTH, height=HEIGHT):
         per_frame.append(row)
         previous_contrast[mask] = np.maximum(previous_contrast[mask], np.abs(frame[:, :, :3] - ref_rgb).max(axis=2)[mask])
         recently, last = recently | mask, mask
-    if max(row["v"] for row in per_frame) < 12:
+    min_vacated = 12 if (width, height) == (WIDTH, HEIGHT) else max(1, (12 * width * height) // (WIDTH * HEIGHT))
+    if max(row["v"] for row in per_frame) < min_vacated:
         raise ValueError("no nontrivial vacated surfaces")
     pixels = np.linalg.norm(frames_f[:, :, :, 4:6], axis=-1)
     if float(pixels.max()) < 8 or duration <= 0:
@@ -454,7 +460,8 @@ def capture(client, base, sub, report, points, case, width=WIDTH, height=HEIGHT)
 
 def run(client, base, destination, case, width=WIDTH, height=HEIGHT):
     validate_dimensions(width, height)
-    report = {"pid": os.getpid(), "case": case, "client": str(client), "start_ns": time.monotonic_ns()}
+    report = {"pid": os.getpid(), "case": case, "client": str(client),
+              "width": width, "height": height, "start_ns": time.monotonic_ns()}
     sub = destination / ("fixed-case-" + str(case))
     sub.mkdir()
     keyframes, points = samples(base / "motion.so", case)
