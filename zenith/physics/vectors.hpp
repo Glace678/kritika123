@@ -96,8 +96,30 @@ struct Rotation
     }
     Rotation normalized() const
     {
-        const double scale = 1 / std::sqrt(norm2());
-        return {scalar * scale, axis * scale};
+        if (!std::isfinite(scalar) || !std::isfinite(axis.x) || !std::isfinite(axis.y) || !std::isfinite(axis.z))
+        {
+            return {1, {0, 0, 0}};
+        }
+        const double squared = norm2();
+        if (std::isfinite(squared) && squared >= 1.e-300)
+        {
+            const double scale = 1 / std::sqrt(squared);
+            return {scalar * scale, axis * scale};
+        }
+        const double peak = std::max(std::abs(scalar), axis.maxAbs());
+        if (!std::isfinite(peak) || !(peak > 0))
+        {
+            return {1, {0, 0, 0}};
+        }
+        const double unitScalar = scalar / peak;
+        const Vector unitAxis{axis.x / peak, axis.y / peak, axis.z / peak};
+        const double scaledNorm = std::sqrt(unitScalar * unitScalar + unitAxis.dot(unitAxis));
+        if (!std::isfinite(scaledNorm) || !(scaledNorm > 0))
+        {
+            return {1, {0, 0, 0}};
+        }
+        const double inv = 1 / scaledNorm;
+        return {unitScalar * inv, unitAxis * inv};
     }
     Columns matrix() const
     {
