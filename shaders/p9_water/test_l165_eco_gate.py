@@ -123,14 +123,14 @@ def test_rejects_ps_position_semantic_variants(tmp_path):
     # 1. Direct POSITION parameter on PixelNormal
     p9_direct = copy_p9_water(tmp_path / "direct")
     water = p9_direct / "intel-eco" / "Water.fx"
-    water.write_text(
-        water.read_text(encoding="latin1").replace(
-            "float4 PixelNormal(WaterVarying i) : COLOR0 {",
-            "float4 PixelNormal(WaterVarying i, float4 badPos : POSITION) : COLOR0 {",
-            1,
-        ),
-        encoding="latin1",
+    water_src = water.read_text(encoding="latin1")
+    water_direct = water_src.replace(
+        "float4 PixelNormal(WaterPSIn i) : COLOR0 {",
+        "float4 PixelNormal(WaterPSIn i, float4 badPos : POSITION) : COLOR0 {",
+        1,
     )
+    assert water_direct != water_src
+    water.write_text(water_direct, encoding="latin1")
     proc_direct = run_audit("--p9-water-dir", p9_direct)
     assert proc_direct.returncode != 0
     assert "POSITION" in proc_direct.stderr
@@ -138,15 +138,14 @@ def test_rejects_ps_position_semantic_variants(tmp_path):
     # 2. Dedicated PS-only input struct carrying POSITION
     p9_struct = copy_p9_water(tmp_path / "struct")
     wave = p9_struct / "gpu-max" / "Wave.fx"
-    wave.write_text(
-        wave.read_text(encoding="latin1").replace(
-            "float4 PS(WaveOut o) : COLOR0 {",
-            "struct WavePSIn { float4 clip : POSITION; float4 color : COLOR0; float2 uv : TEXCOORD0; };\n"
-            "float4 PS(WavePSIn o) : COLOR0 {",
-            1,
-        ),
-        encoding="latin1",
+    wave_src = wave.read_text(encoding="latin1")
+    wave_struct = wave_src.replace(
+        "struct WavePSIn { float4 color:COLOR0; float2 uv:TEXCOORD0; };",
+        "struct WavePSIn { float4 clip : POSITION; float4 color:COLOR0; float2 uv:TEXCOORD0; };",
+        1,
     )
+    assert wave_struct != wave_src
+    wave.write_text(wave_struct, encoding="latin1")
     proc_struct = run_audit("--p9-water-dir", p9_struct)
     assert proc_struct.returncode != 0
     assert "gpu-max/Wave.fx" in proc_struct.stderr
@@ -155,17 +154,38 @@ def test_rejects_ps_position_semantic_variants(tmp_path):
     # 3. Reading POSITION field from shared VS output struct inside PS body
     p9_read = copy_p9_water(tmp_path / "read")
     water_read = p9_read / "intel-eco" / "Water.fx"
-    water_read.write_text(
-        water_read.read_text(encoding="latin1").replace(
-            "float alpha=sqrt(depth);",
-            "float alpha=sqrt(depth) + i.clip.x;",
-            1,
-        ),
-        encoding="latin1",
+    water_read_src = water_read.read_text(encoding="latin1")
+    water_read_tampered = water_read_src.replace(
+        "float4 PixelNormal(WaterPSIn i) : COLOR0 {",
+        "float4 PixelNormal(WaterVSOut i) : COLOR0 {",
+        1,
+    ).replace(
+        "float alpha=smoothstep(0.0,0.04,depth)*sqrt(max(depth,1e-6));",
+        "float alpha=smoothstep(0.0,0.04,depth)*sqrt(max(depth,1e-6)) + i.clip.x;",
+        1,
     )
+    assert water_read_tampered != water_read_src
+    water_read.write_text(water_read_tampered, encoding="latin1")
     proc_read = run_audit("--p9-water-dir", p9_read)
     assert proc_read.returncode != 0
     assert "POSITION" in proc_read.stderr
+
+    # 4. Shared VS output struct carrying POSITION in ps_3_0 without reading i.clip in PS body
+    p9_shared = copy_p9_water(tmp_path / "shared_ps30")
+    gpu_water = p9_shared / "gpu-max" / "Water.fx"
+    gpu_water_src = gpu_water.read_text(encoding="latin1")
+    gpu_water_shared = gpu_water_src.replace(
+        "float4 PixelNormal(WaterPSIn i) : COLOR0 {",
+        "float4 PixelNormal(WaterVSOut i) : COLOR0 {",
+        1,
+    )
+    assert gpu_water_shared != gpu_water_src
+    assert "i.clip" not in gpu_water_shared
+    gpu_water.write_text(gpu_water_shared, encoding="latin1")
+    proc_shared = run_audit("--p9-water-dir", p9_shared)
+    assert proc_shared.returncode != 0
+    assert "gpu-max/Water.fx" in proc_shared.stderr
+    assert "POSITION" in proc_shared.stderr
 
 
 def test_rejects_pow_trig_profile_alu_and_missing_sampler_register(tmp_path):
