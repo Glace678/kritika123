@@ -21,6 +21,7 @@ SOURCES = {
     "zenith/optics/optics_math.hlsl", "zenith/optics/temporal_math.hlsl",
     "zenith/optics/temporal_pixels.hlsl", "zenith/optics/temporal_reference.py",
     "zenith/optics/contracts.py", "zenith/optics/egl32.py", "tools/zenith_vulkan_temporal/draw.cpp",
+    "tools/zenith_vulkan_temporal/finite_guard.hpp",
     "tools/zenith_vulkan_temporal/p18_pass_timer.hpp",
     "tools/zenith_vulkan_temporal/fullscreen.hlsl", "engine_physics_next/zenith_bridge.h",
     "zenith/physics/vectors.hpp", "zenith/physics/motion_math.hpp",
