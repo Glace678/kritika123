@@ -280,6 +280,107 @@ bool testNonFiniteAndGuardHelpers()
     }
     return true;
 }
+
+bool testWallClearanceUpperBound()
+{
+    HitShakeEnvelope env;
+    if (!env.inject(5.4, 0.0, 0.0) || !env.step(1.0 / 60.0) || env.output().arm_offset <= 0.0)
+    {
+        std::fprintf(stderr, "FAIL [wall_clearance]: expected positive arm offset\n");
+        return false;
+    }
+    const double wall_arm = env.composeSafeArm(0.80, 0.28, 0.80);
+    if (wall_arm > 0.80 || wall_arm < 0.28)
+    {
+        std::fprintf(stderr, "FAIL [wall_clearance]: wall arm %.6f out of [0.28, 0.80]\n",
+                     wall_arm);
+        return false;
+    }
+    const double narrow_arm = env.composeSafeArm(0.20, 0.28, 0.20);
+    if (narrow_arm > 0.20 || narrow_arm < 0.0)
+    {
+        std::fprintf(stderr, "FAIL [wall_clearance]: narrow corner arm %.6f > 0.20\n", narrow_arm);
+        return false;
+    }
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double neg_inf = -std::numeric_limits<double>::infinity();
+    if (env.composeSafeArm(0.80, 0.28, nan) != 0.28
+        || env.composeSafeArm(0.80, 0.28, neg_inf) != 0.28
+        || env.composeSafeArm(0.80, 0.28, -0.5) != 0.28)
+    {
+        std::fprintf(stderr, "FAIL [wall_clearance]: invalid max_clearance did not fall back\n");
+        return false;
+    }
+    return true;
+}
+
+bool testTinyAndSubnormalDtRateLimit()
+{
+    HitShakeEnvelope env;
+    if (!env.inject(0.0, 1.e-4, 0.0) || !env.step(1.e-9))
+    {
+        return false;
+    }
+    const double headroom = 1.0 - env.energy();
+    const double cap = env.config().max_angular_rate;
+    const double cancel_kick = cap * std::atanh(-env.pitchState().vel / (headroom * cap));
+    if (!env.inject(0.0, cancel_kick, 0.0))
+    {
+        return false;
+    }
+    const double pos_before = std::abs(env.pitchState().pos);
+    const double vel_before = std::abs(env.pitchState().vel);
+    if (!(pos_before > 0.0 && pos_before < zenith::cinema::kHitShakeSettleEpsilon
+          && vel_before < zenith::cinema::kHitShakeSettleEpsilon))
+    {
+        std::fprintf(stderr, "FAIL [tiny_dt]: failed to construct sub-epsilon pitch state\n");
+        return false;
+    }
+    for (const double tiny_dt : {1.e-15, 1.e-310})
+    {
+        if (!env.step(tiny_dt) || !env.isFinite()
+            || std::abs(env.output().angular_rate) > env.config().max_angular_rate)
+        {
+            std::fprintf(stderr, "FAIL [tiny_dt]: dt=%.3e rate=%.6f finite=%d\n", tiny_dt,
+                         env.output().angular_rate, env.isFinite() ? 1 : 0);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool testExtremeConfigBoundsFallback()
+{
+    HitShakeConfig extreme_omega;
+    extreme_omega.omega = 1.e200;
+    HitShakeEnvelope env(extreme_omega);
+    if (!env.config().valid() || env.config().omega != 38.0
+        || !env.inject(5.4, -2.8, 4.0) || !env.step(1.0 / 60.0) || !env.isFinite())
+    {
+        std::fprintf(stderr, "FAIL [extreme_omega]: omega=1e200 fallback or step failed\n");
+        return false;
+    }
+    HitShakeConfig huge_dt;
+    huge_dt.max_dt = 1.e10;
+    HitShakeConfig huge_arm;
+    huge_arm.max_arm_offset = 1.e10;
+    HitShakeConfig huge_rate;
+    huge_rate.max_angular_rate = 1.e10;
+    if (huge_dt.valid() || huge_arm.valid() || huge_rate.valid())
+    {
+        std::fprintf(stderr, "FAIL [config_bounds]: extreme upper-bound config was accepted\n");
+        return false;
+    }
+    zenith::cinema::HitShakeChannel ch{0.05, 1.0};
+    ch.advanceAnalytical(1.e-310, 38.0, 0.58);
+    ch.advanceAnalytical(1.0 / 60.0, 1.e200, 0.58);
+    if (!ch.isFinite())
+    {
+        std::fprintf(stderr, "FAIL [channel_guard]: advanceAnalytical produced non-finite\n");
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 int main()
@@ -291,7 +392,10 @@ int main()
         && testSameFrameBurst("same_frame_100_240hz", 240.0)
         && testResonanceExcitation()
         && testExtremeKick1e8()
-        && testNonFiniteAndGuardHelpers();
+        && testNonFiniteAndGuardHelpers()
+        && testWallClearanceUpperBound()
+        && testTinyAndSubnormalDtRateLimit()
+        && testExtremeConfigBoundsFallback();
     if (!ok)
     {
         return 1;
