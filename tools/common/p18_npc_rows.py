@@ -45,7 +45,7 @@ def insert_table(db, path, data):
             "UPDATE source SET bytes=?,sha256=?,parse=? WHERE path=?",
             (len(data), sha, f"xml_error:{line}:{col}", path),
         )
-        return
+        return sha
     census = Counter()
     ordinal = 0
     for group in root:
@@ -57,6 +57,7 @@ def insert_table(db, path, data):
             ordinal += 1
     db.executemany("INSERT INTO type_count VALUES(?,?,?)", ((path, k, v) for k, v in sorted(census.items())))
     db.execute("UPDATE source SET bytes=?,sha256=?,parse='parsed' WHERE path=?", (len(data), sha, path))
+    return sha
 
 
 def insert_actor(db, path, ord_, item, kind):

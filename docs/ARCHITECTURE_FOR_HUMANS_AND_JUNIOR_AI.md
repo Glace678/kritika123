@@ -84,3 +84,6 @@ kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输�
 
 ### 明文 XML 的物理编码入口
 sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 文档，由 Expat 跨块解码。其他编码或旧声明仍走原标准化路径；sbf4_schema 继续检查根节点、字段和二进制语义。仅减少临时拷贝，不补猜商业字段。
+
+### 从真实松散 XML 编译和核对 NPC 图鉴
+kritika_ctl.py codex-npcs --database-dir ... --output ... 要求唯一 DatabaseList，记录输入字节含损坏注册表的摘要；p18_npc_codex_smoke.py --database-dir ... 用独立 XPath 逐行核对已发布 SQLite，再用 Java 读代表怪物。旧 --archive 接口仍须配套其摘要，两种输入不可混用。

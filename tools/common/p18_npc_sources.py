@@ -90,7 +90,10 @@ def native_values(tree, group):
 
 
 def index_anchors(db, blobs, names):
-    doc = ET.fromstring(blobs[ROOT]).find("DatabaseList")
+    manifests = ET.fromstring(blobs[ROOT]).findall("DatabaseList")
+    if len(manifests) != 1:
+        raise ValueError("DBList must select exactly one DatabaseList")
+    doc = manifests[0]
     expected = set()
     for field, path in TABLES.items():
         selected = doc.findall(field)
