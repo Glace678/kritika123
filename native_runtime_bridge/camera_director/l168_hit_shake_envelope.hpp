@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace zenith::cinema
@@ -15,6 +16,13 @@ constexpr double kHitShakeSpringArmClearance = 0.28;
 constexpr double kHitShakeSettleEpsilon = 1.e-12;
 constexpr double kHitShakePeakVelocityFactor = 1.45;
 constexpr double kHitShakeRateRoundingGuard = 1.0 - 1.e-12;
+constexpr double kHitShakeMaxArmOffset = 2.0;
+constexpr double kHitShakeMaxPitchOffset = kHitShakeMaxAbsolutePitch;
+constexpr double kHitShakeMaxFovOffset = 1.0;
+constexpr double kHitShakeMaxAngularRate = 100.0;
+constexpr double kHitShakeMaxHalfLife = 60.0;
+constexpr double kHitShakeMaxOmega = 1000.0;
+constexpr double kHitShakeMaxDt = 10.0;
 
 struct HitShakeConfig
 {
@@ -30,14 +38,25 @@ struct HitShakeConfig
     bool valid() const
     {
         const bool bounds = std::isfinite(max_arm_offset) && max_arm_offset > 0.0
-            && std::isfinite(max_pitch_offset) && max_pitch_offset > 0.0
-            && std::isfinite(max_fov_offset) && max_fov_offset > 0.0;
+            && max_arm_offset <= kHitShakeMaxArmOffset && std::isfinite(max_pitch_offset)
+            && max_pitch_offset > 0.0 && max_pitch_offset <= kHitShakeMaxPitchOffset
+            && std::isfinite(max_fov_offset) && max_fov_offset > 0.0
+            && max_fov_offset <= kHitShakeMaxFovOffset;
         const bool dynamics = std::isfinite(max_angular_rate) && max_angular_rate > 0.0
-            && std::isfinite(energy_half_life) && energy_half_life > 0.0
-            && std::isfinite(omega) && omega > 0.0;
+            && max_angular_rate <= kHitShakeMaxAngularRate && std::isfinite(energy_half_life)
+            && energy_half_life > 0.0 && energy_half_life <= kHitShakeMaxHalfLife
+            && std::isfinite(omega) && omega > 0.0 && omega <= kHitShakeMaxOmega;
         const bool damping = std::isfinite(zeta) && zeta > 0.0 && zeta < 1.0
-            && std::isfinite(max_dt) && max_dt > 0.0;
-        return bounds && dynamics && damping;
+            && std::isfinite(max_dt) && max_dt > 0.0 && max_dt <= kHitShakeMaxDt;
+        if (!(bounds && dynamics && damping))
+        {
+            return false;
+        }
+        const double wd = omega * std::sqrt(1.0 - zeta * zeta);
+        const double arm_cap = max_arm_offset * omega * kHitShakePeakVelocityFactor;
+        const double fov_cap = max_fov_offset * omega * kHitShakePeakVelocityFactor;
+        return std::isfinite(wd) && wd > 0.0 && std::isfinite(arm_cap) && arm_cap > 0.0
+            && std::isfinite(fov_cap) && fov_cap > 0.0;
     }
 };
 
@@ -57,8 +76,17 @@ struct HitShakeChannel
 
     void advanceAnalytical(double dt, double omega, double zeta)
     {
+        if (!std::isfinite(dt) || dt <= 0.0 || !std::isfinite(omega) || omega <= 0.0
+            || !std::isfinite(zeta) || zeta <= 0.0 || zeta >= 1.0)
+        {
+            return;
+        }
         const double decay = omega * zeta;
         const double wd = omega * std::sqrt(1.0 - zeta * zeta);
+        if (!std::isfinite(decay) || !std::isfinite(wd) || wd <= 0.0)
+        {
+            return;
+        }
         const double env = std::exp(-decay * dt);
         const double cosine = env * std::cos(wd * dt);
         const double sine = env * std::sin(wd * dt) / wd;
@@ -66,8 +94,18 @@ struct HitShakeChannel
         const double start_vel = vel;
         const double phase = start_vel + decay * start_pos;
         const double delta = decay * start_vel + omega * omega * start_pos;
-        pos = cosine * start_pos + sine * phase;
-        vel = cosine * start_vel - sine * delta;
+        const double next_pos = cosine * start_pos + sine * phase;
+        const double next_vel = cosine * start_vel - sine * delta;
+        if (std::isfinite(next_pos) && std::isfinite(next_vel))
+        {
+            pos = next_pos;
+            vel = next_vel;
+        }
+        else
+        {
+            pos = 0.0;
+            vel = 0.0;
+        }
     }
 
     void clampState(double max_pos, double max_vel)
@@ -231,14 +269,24 @@ class HitShakeEnvelope
     }
 
     double composeSafeArm(double base_arm,
-                          double min_clearance = kHitShakeSpringArmClearance) const
+                          double min_clearance = kHitShakeSpringArmClearance,
+                          double max_clearance = std::numeric_limits<double>::infinity()) const
     {
         if (!std::isfinite(base_arm) || !std::isfinite(min_clearance))
         {
             return kHitShakeSpringArmClearance;
         }
         const double floor_arm = std::max(min_clearance, kHitShakeSpringArmClearance);
-        return std::max(floor_arm, base_arm + output_.arm_offset);
+        if (std::isnan(max_clearance) || max_clearance < 0.0)
+        {
+            return floor_arm;
+        }
+        if (std::isinf(max_clearance))
+        {
+            return std::max(floor_arm, base_arm + output_.arm_offset);
+        }
+        const double safe_floor = std::min(floor_arm, max_clearance);
+        return std::clamp(base_arm + output_.arm_offset, safe_floor, max_clearance);
     }
 
   private:
@@ -273,8 +321,17 @@ class HitShakeEnvelope
             pitch_.vel = std::clamp(pitch_.vel, -config_.max_angular_rate,
                                     config_.max_angular_rate);
         }
-        pitch_.settleIfTiny();
-        output_.angular_rate = (pitch_.pos - prev_pitch) / dt;
+        if (std::abs(pitch_.pos) < kHitShakeSettleEpsilon
+            && std::abs(pitch_.vel) < kHitShakeSettleEpsilon && std::abs(pitch_.pos) <= max_delta
+            && std::abs(prev_pitch) <= max_delta)
+        {
+            pitch_.pos = 0.0;
+            pitch_.vel = 0.0;
+        }
+        const double raw_rate = (pitch_.pos - prev_pitch) / dt;
+        output_.angular_rate = std::isfinite(raw_rate)
+            ? std::clamp(raw_rate, -config_.max_angular_rate, config_.max_angular_rate)
+            : 0.0;
     }
 
     HitShakeConfig config_{};
