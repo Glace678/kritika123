@@ -257,6 +257,125 @@ class TestL158PrefetchScheduler(unittest.TestCase):
         self.assertTrue(cache.contains("c1"))
         self.assertTrue(cache.contains("w1"))
 
+    def test_concurrent_inflight_gate_switch_32kib_reaches_100_percent(self):
+        gate_a = [f"gate_a/asset_{i}.mesh" for i in range(2)]
+        gate_b = [f"gate_b/asset_{i}.mesh" for i in range(8)]
+        blobs = {k: _make_asset_bytes(k, 4096) for k in gate_a + gate_b}
+        digests = {k: sha256(v).hexdigest() for k, v in blobs.items()}
+        cap = 32 * 1024
+        started_a = {k: Event() for k in gate_a}
+        release_a = Event()
+
+        def reader(key: str) -> bytes:
+            if key in started_a:
+                started_a[key].set()
+                release_a.wait(timeout=5.0)
+            return blobs[key]
+
+        with StagePrefetchScheduler(
+            cap, reader=reader, locator=lambda k: (0, len(blobs[k])), expected_digests=digests, max_workers=2
+        ) as sched:
+            sched.observe_tier({AssetTier.HOT: [(k, 1.0 - i * 0.05, "gate_a") for i, k in enumerate(gate_a)]})
+            for ev in started_a.values():
+                self.assertTrue(ev.wait(timeout=5.0))
+            admitted = sched.observe_tier({AssetTier.HOT: [(k, 1.0 - i * 0.05, "gate_b") for i, k in enumerate(gate_b)]})
+            self.assertTrue(all(admitted[k] for k in gate_b))
+            self.assertLessEqual(sched.resident.resident_bytes + sched.resident.inflight_bytes, cap)
+            release_a.set()
+            self.assertTrue(sched.wait_idle(timeout=5.0))
+
+            payload, receipt = sched.consume_sector("gate_b", gate_b, terrain_key=gate_b[0])
+            self.assertEqual(receipt.hit_rate, 1.0)
+            self.assertEqual(receipt.ready, 8)
+            self.assertEqual(receipt.hot_budget_exhausted, 0)
+            self.assertLessEqual(receipt.resident_bytes + receipt.inflight_bytes, cap)
+            for key in gate_b:
+                self.assertEqual(payload[key], blobs[key])
+            for key in gate_a:
+                entry = sched.resident.get(key, touch=False)
+                self.assertTrue(entry is None or (entry.tier != AssetTier.HOT and not entry.pinned))
+
+    def test_rapid_triple_gate_switch_preserves_cap_and_latest_gate(self):
+        gates = {g: [f"{g}/asset_{i}.mesh" for i in range(8)] for g in ("gate_a", "gate_b", "gate_c")}
+        blobs = {k: _make_asset_bytes(k, 4096) for keys in gates.values() for k in keys}
+        cap, peak = 32 * 1024, [0]
+        first_a, first_b, release_a, release_b = Event(), Event(), Event(), Event()
+        sched_ref: list[StagePrefetchScheduler] = []
+
+        def sample(sched: StagePrefetchScheduler) -> None:
+            with sched._lock:
+                peak[0] = max(peak[0], sched.resident.resident_bytes + sched.resident.inflight_bytes)
+
+        def reader(key: str) -> bytes:
+            if sched_ref:
+                sample(sched_ref[0])
+            if key.startswith("gate_a/"):
+                first_a.set()
+                release_a.wait(timeout=5.0)
+            elif key.startswith("gate_b/"):
+                first_b.set()
+                release_b.wait(timeout=5.0)
+            return blobs[key]
+
+        with StagePrefetchScheduler(cap, reader=reader, locator=lambda k: (0, len(blobs[k])), max_workers=2) as sched:
+            sched_ref.append(sched)
+            sched.observe_tier({AssetTier.HOT: _hot_tier(gates["gate_a"], "gate_a")})
+            self.assertTrue(first_a.wait(timeout=5.0))
+            sched.observe_tier({AssetTier.HOT: _hot_tier(gates["gate_b"], "gate_b")})
+            sample(sched)
+            release_a.set()
+            self.assertTrue(first_b.wait(timeout=5.0))
+            sched.observe_tier({AssetTier.HOT: _hot_tier(gates["gate_c"], "gate_c")})
+            sample(sched)
+            release_b.set()
+            self.assertTrue(sched.wait_idle(timeout=5.0))
+            sample(sched)
+
+            payload, receipt = sched.consume_sector("gate_c", gates["gate_c"], terrain_key=gates["gate_c"][0])
+            self.assertLessEqual(peak[0], cap)
+            self.assertGreaterEqual(receipt.hit_rate, 0.99)
+            self.assertEqual((receipt.ready, receipt.hot_budget_exhausted), (8, 0))
+            self.assertGreaterEqual(sched.gate_generation, 3)
+            for key in gates["gate_c"]:
+                self.assertEqual(payload[key], blobs[key])
+            for key in gates["gate_a"] + gates["gate_b"]:
+                entry = sched.resident.get(key, touch=False)
+                self.assertTrue(entry is None or (entry.tier != AssetTier.HOT and not entry.pinned))
+
+    def test_genuine_hot_budget_exhausted_when_current_gate_exceeds_cap(self):
+        gate_a = [f"gate_a/asset_{i}.mesh" for i in range(2)]
+        gate_b = [f"gate_b/asset_{i}.mesh" for i in range(9)]
+        blobs = {k: _make_asset_bytes(k, 4096) for k in gate_a + gate_b}
+        cap = 32 * 1024
+        started_a = {k: Event() for k in gate_a}
+        release_a = Event()
+
+        def reader(key: str) -> bytes:
+            if key in started_a:
+                started_a[key].set()
+                release_a.wait(timeout=5.0)
+            return blobs[key]
+
+        with StagePrefetchScheduler(
+            cap, reader=reader, locator=lambda k: (0, len(blobs[k])), max_workers=2
+        ) as sched:
+            sched.observe_tier({AssetTier.HOT: [(k, 1.0 - i * 0.05, "gate_a") for i, k in enumerate(gate_a)]})
+            for ev in started_a.values():
+                self.assertTrue(ev.wait(timeout=5.0))
+            admitted = sched.observe_tier({AssetTier.HOT: [(k, 1.0 - i * 0.05, "gate_b") for i, k in enumerate(gate_b)]})
+            self.assertTrue(all(admitted[k] for k in gate_b[:8]))
+            self.assertFalse(admitted[gate_b[8]])
+            release_a.set()
+            self.assertTrue(sched.wait_idle(timeout=5.0))
+            _, receipt = sched.consume_sector("gate_b", gate_b[:8], terrain_key=gate_b[0])
+            self.assertEqual(receipt.hit_rate, 1.0)
+            self.assertEqual(receipt.hot_budget_exhausted, 1)
+            self.assertLessEqual(receipt.resident_bytes + receipt.inflight_bytes, cap)
+
+
+def _hot_tier(keys: list[str], sector: str) -> list[tuple[str, float, str]]:
+    return [(k, 1.0 - idx * 0.05, sector) for idx, k in enumerate(keys)]
+
 
 def _entry(name: str, size: int, tier: AssetTier):
     raw = _make_asset_bytes(name, size)
