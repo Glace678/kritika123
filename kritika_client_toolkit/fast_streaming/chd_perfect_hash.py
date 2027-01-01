@@ -211,20 +211,80 @@ class Index:
         record.validate(self.archives)
         return slot, record
 
-    def fetch(self, name, backing, unpack=None):
+    def _validated_record(self, name, backing_len):
         _, record = self.locate(name)
         if record.codec not in {STORED, LZ4} or record.flags != WITH_CRC:
             raise ValueError("resource does not have a trusted payload")
-        if record.offset + record.stored > len(backing) or record.decoded > 128 << 20:
+        if record.offset + record.stored > backing_len or record.decoded > 128 << 20:
             raise ValueError("invalid file range or excessive decompression")
-        data = backing[record.offset:record.offset + record.stored]
+        return record
+
+    @staticmethod
+    def _decode_into(raw, dst, record, unpack_into):
         if record.codec == LZ4:
-            if unpack is None:
-                raise ValueError("LZ4 decoder required")
-            data = unpack(data, record.decoded)
+            return unpack_into(raw, dst)
+        if len(raw) != record.decoded:
+            raise ValueError("resource integrity")
+        dst[:] = raw
+        return record.decoded
+
+    def fetch(self, name, backing, unpack=None):
+        record = self._validated_record(name, len(backing))
+        if record.codec == LZ4 and unpack is None:
+            raise ValueError("LZ4 decoder required")
+        base = None if type(backing) is memoryview else memoryview(backing)
+        view = backing if base is None else base
+        try:
+            with view[record.offset:record.offset + record.stored] as raw:
+                if record.codec == LZ4:
+                    data = unpack(raw, record.decoded)
+                else:
+                    if len(raw) != record.decoded or crc32c(raw) != record.checksum:
+                        raise ValueError("resource integrity")
+                    return bytes(raw)
+        finally:
+            if base is not None:
+                base.release()
         if len(data) != record.decoded or crc32c(data) != record.checksum:
             raise ValueError("resource integrity")
         return data
+
+    def _fetch_into_view(self, raw, out, record, unpack_into):
+        out_base = None if type(out) is memoryview else memoryview(out)
+        out_view = out if out_base is None else out_base
+        try:
+            if out_view.readonly:
+                raise TypeError("output buffer must be writable")
+            if out_view.ndim != 1 or out_view.itemsize != 1 or not out_view.c_contiguous:
+                raise ValueError("output buffer must be 1D C-contiguous bytes")
+            if len(out_view) < record.decoded:
+                raise ValueError("output buffer smaller than decoded resource")
+            with out_view[:record.decoded] as dst:
+                written = self._decode_into(raw, dst, record, unpack_into)
+                if written != record.decoded or crc32c(dst) != record.checksum:
+                    raise ValueError("resource integrity")
+            return record.decoded
+        finally:
+            if out_base is not None:
+                out_base.release()
+
+    def fetch_into(self, name, backing, out, unpack_into=None):
+        record = self._validated_record(name, len(backing))
+        if record.codec == LZ4 and unpack_into is None:
+            raise ValueError("LZ4 decoder required")
+        base = None if type(backing) is memoryview else memoryview(backing)
+        view = backing if base is None else base
+        try:
+            with view[record.offset:record.offset + record.stored] as raw:
+                if type(out) is bytearray and len(out) == record.decoded:
+                    written = self._decode_into(raw, out, record, unpack_into)
+                    if written != record.decoded or crc32c(out) != record.checksum:
+                        raise ValueError("resource integrity")
+                    return record.decoded
+                return self._fetch_into_view(raw, out, record, unpack_into)
+        finally:
+            if base is not None:
+                base.release()
 
     def prove(self, items):
         touched = bytearray(self.total)

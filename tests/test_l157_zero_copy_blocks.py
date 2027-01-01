@@ -4,8 +4,10 @@
 # 【安全修改指南（供人类与轻量 AI 阅读）】变更缓冲校验或解压边界时，需同步核对非连续切片拒绝与越界保护用例。
 import mmap
 from pathlib import Path
+import statistics
 import sys
 import tempfile
+import time
 import tracemalloc
 import pytest
 
@@ -13,11 +15,13 @@ ROOT = str(Path(__file__).resolve().parents[1])
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from kritika_client_toolkit.fast_streaming import chd_hash
 from kritika_client_toolkit.fast_streaming.chd_blocks import (
     compress,
     decompress,
     decompress_into,
 )
+from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache, stage_pack
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Requires system liblz4 on Linux")
 
@@ -174,3 +178,118 @@ def test_tracemalloc_decompress_into_reduces_peak_heap_allocation():
     assert decompress_peak >= block_size
     assert reuse_peak < 16384
     assert reuse_peak * 4 < decompress_peak
+
+
+def _median_ns(fn, iterations=15):
+    fn()
+    samples = []
+    for _ in range(iterations):
+        start = time.perf_counter_ns()
+        fn()
+        samples.append(time.perf_counter_ns() - start)
+    return statistics.median(samples)
+
+
+def test_crc32c_buffer_protocol_parity_rejection_and_ratio():
+    for size in (0, 1, 3, 4, 15, 16, 65, 4096, 16385):
+        raw = _sample_payload(size) if size else b""
+        expected = chd_hash.crc32c_python(raw)
+        ba = bytearray(raw)
+        padded = b"\xEE" * 9 + raw + b"\xDD" * 7
+        assert chd_hash.crc32c(raw) == expected
+        assert chd_hash.crc32c(ba) == expected
+        assert chd_hash.crc32c_python(ba) == expected
+        with memoryview(padded) as base, base[9 : 9 + size] as mv_slice:
+            assert chd_hash.crc32c(mv_slice) == expected
+            assert chd_hash.crc32c_python(mv_slice) == expected
+        ba.append(0)
+
+    blob = _sample_payload(65536)
+    expected_blob = chd_hash.crc32c_python(blob)
+    with tempfile.TemporaryFile() as fd:
+        fd.write(b"\xAA" * 11 + blob + b"\xBB" * 13)
+        fd.flush()
+        with mmap.mmap(fd.fileno(), 0, access=mmap.ACCESS_READ) as mm, memoryview(mm) as base:
+            with base[11 : 11 + len(blob)] as mm_slice:
+                assert chd_hash.crc32c(mm_slice) == expected_blob
+                assert chd_hash.crc32c_python(mm_slice) == expected_blob
+
+    if chd_hash.native_crc is not None:
+        with memoryview(blob) as base, base[::2] as strided, base[::-1] as rev:
+            with pytest.raises(BufferError):
+                chd_hash.crc32c(strided)
+            with pytest.raises(BufferError):
+                chd_hash.crc32c(rev)
+
+        big = _sample_payload(1 << 20)
+        big_ba = bytearray(big)
+        expected_big = chd_hash.crc32c(big)
+        with memoryview(big) as big_mv:
+            assert chd_hash.crc32c(big_mv) == expected_big
+            assert chd_hash.crc32c(big_ba) == expected_big
+            bytes_ns = _median_ns(lambda: chd_hash.crc32c(big))
+            mv_ns = _median_ns(lambda: chd_hash.crc32c(big_mv))
+            ba_ns = _median_ns(lambda: chd_hash.crc32c(big_ba))
+        assert mv_ns < bytes_ns * 3.0
+        assert ba_ns < bytes_ns * 3.0
+
+
+def test_index_fetch_and_read_into_zero_copy_stored_and_lz4(tmp_path):
+    sources = {}
+    originals = {}
+    for idx, size in enumerate((4096, 16384, 65536)):
+        key = f"stage/asset_{idx}.bin"
+        raw = _sample_payload(size)
+        path = tmp_path / f"src_{idx}.bin"
+        path.write_bytes(raw)
+        sources[key] = path
+        originals[key] = raw
+
+    for mode in ("stored", "lz4"):
+        pack_dir = tmp_path / f"pack_{mode}"
+        stage_pack(sources, {"stage/asset_0.bin": {"stage/asset_1.bin"}}, pack_dir, mode)
+        reusable = bytearray(65536)
+        arena = bytearray(b"\xCC" * (32 + 65536 + 32))
+        with ResourceCache(pack_dir) as cache:
+            for key, expected in originals.items():
+                assert cache.read(key) == expected
+                written = cache.read_into(key, reusable)
+                assert written == len(expected)
+                assert bytes(reusable[:written]) == expected
+                with memoryview(arena) as base, base[32 : 32 + len(expected)] as dst_slice:
+                    assert cache.read_into(key, dst_slice) == len(expected)
+                assert bytes(arena[:32]) == b"\xCC" * 32
+                assert bytes(arena[32 : 32 + len(expected)]) == expected
+            with pytest.raises(TypeError):
+                cache.read_into("stage/asset_0.bin", bytes(4096))
+            with pytest.raises(ValueError):
+                cache.read_into("stage/asset_0.bin", bytearray(1024))
+            with memoryview(reusable) as base, base[::2] as strided:
+                with pytest.raises(ValueError):
+                    cache.read_into("stage/asset_0.bin", strided)
+
+
+def test_tracemalloc_resource_cache_read_into_reduces_peak_heap(tmp_path):
+    block_size = 65536
+    raw = _sample_payload(block_size)
+    src = tmp_path / "asset.bin"
+    src.write_bytes(raw)
+    pack_dir = tmp_path / "pack_lz4"
+    stage_pack({"stage/hot.bin": src}, {}, pack_dir, "lz4")
+    reusable = bytearray(block_size)
+
+    with ResourceCache(pack_dir) as cache:
+        assert cache.read("stage/hot.bin") == raw
+        assert cache.read_into("stage/hot.bin", reusable) == block_size
+        assert bytes(reusable) == raw
+        _, read_peak = _measure_peak(lambda: cache.read("stage/hot.bin"), 50)
+        written, read_into_peak = _measure_peak(
+            lambda: cache.read_into("stage/hot.bin", reusable), 50
+        )
+        assert written == block_size
+        assert bytes(reusable) == raw
+
+    assert read_peak >= block_size
+    assert read_into_peak < 16384
+    assert read_into_peak * 4 < read_peak
+

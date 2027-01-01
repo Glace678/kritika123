@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
-from .chd_blocks import LIMIT, compress, decompress
+from .chd_blocks import LIMIT, compress, decompress, decompress_into
 from .chd_terrain import MapSource
 from .chd_hash import canonical, crc32c
 from .chd_perfect_hash import Index, LZ4, Record, STORED, WITH_CRC, build
@@ -102,12 +102,18 @@ class ResourceCache:
                 if self.index.archives != 1 or not 0 < fd.seek(0, 2) <= MAX_PACK:
                     raise ValueError("wrong private pack size")
                 self.data = mmap.mmap(fd.fileno(), 0, access=mmap.ACCESS_READ)
+            self._view = memoryview(self.data)
         except Exception:
+            if hasattr(self, "data"):
+                self.data.close()
             self.index.data.close()
             raise
 
     def read(self, key):
-        return self.index.fetch(key, self.data, decompress)
+        return self.index.fetch(key, self._view, decompress)
+
+    def read_into(self, key, out):
+        return self.index.fetch_into(key, self._view, out, decompress_into)
 
     def prefetch(self):
         if hasattr(self.data, "madvise") and hasattr(mmap, "MADV_WILLNEED"):
@@ -119,6 +125,7 @@ class ResourceCache:
         return self
 
     def __exit__(self, *args):
+        self._view.release()
         self.data.close()
         self.index.data.close()
 

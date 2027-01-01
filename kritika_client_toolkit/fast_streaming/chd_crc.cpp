@@ -1,6 +1,6 @@
 // 【模块职责】提供可选只读 CRC32C 与字节路径 XXH64，加速本地 CHD 缓存的寻址和块校验。
-// 【上游入口与下游输出】仅接受 Python 不可变 bytes；复用 CPUID 判断后的硬件指令，缺指令时用同一多项式的查表实现。
-// 【线程模型与不变量】不缓存跨调用指针。持有不可变实参的引用至函数结束；放开解释器锁时不调用 Python API。
+// 【上游入口与下游输出】CRC32C 通过 CPython Buffer Protocol 接受任意 C 连续缓冲区，路径哈希仅接受不可变 bytes；复用 CPUID 硬件指令，缺指令时退回同多项式查表。
+// 【线程模型与不变量】不缓存跨调用指针。通过 Py_buffer 锁定底层内存直至计算结束并保证释放；放开解释器锁时不调用 Python API。
 // 【安全修改指南（供人类与轻量 AI 阅读）】运行 test_zenith_crc.py，对照 Castagnoli 标准向量、Python 与标量；不能把模块放进游戏目录。
 
 #define PY_SSIZE_T_CLEAN
@@ -79,13 +79,34 @@ Compute resolve() {
     return scalar;
 }
 
-PyObject* checksum(PyObject* bytes, Compute crc) {
-    if (!PyBytes_CheckExact(bytes)) {
-        PyErr_SetString(PyExc_TypeError, "CRC input must be immutable bytes");
+struct BufferGuard {
+    Py_buffer view{};
+    bool acquired = false;
+
+    void release() {
+        if (acquired) {
+            PyBuffer_Release(&view);
+            acquired = false;
+        }
+    }
+
+    ~BufferGuard() {
+        release();
+    }
+};
+
+PyObject* checksum(PyObject* obj, Compute crc) {
+    BufferGuard guard;
+    if (PyObject_GetBuffer(obj, &guard.view, PyBUF_SIMPLE) != 0) {
         return nullptr;
     }
-    const auto* data = reinterpret_cast<const Byte*>(PyBytes_AS_STRING(bytes));
-    auto length = static_cast<std::size_t>(PyBytes_GET_SIZE(bytes));
+    guard.acquired = true;
+    if (guard.view.len < 0) {
+        PyErr_SetString(PyExc_ValueError, "negative buffer length");
+        return nullptr;
+    }
+    const auto* data = reinterpret_cast<const Byte*>(guard.view.buf);
+    const auto length = static_cast<std::size_t>(guard.view.len);
     U32 value;
     if (length < 16384) {
         value = crc(data, length);
@@ -94,6 +115,7 @@ PyObject* checksum(PyObject* bytes, Compute crc) {
         value = crc(data, length);
         PyEval_RestoreThread(state);
     }
+    guard.release();
     return PyLong_FromUnsignedLong(value);
 }
 
