@@ -197,16 +197,16 @@ class BoundedDeque {
         RollbackProbe::rollback_pops.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
-    bool steal(std::uint32_t& id) noexcept {
+    p18::jobs::StealStatus steal_status(std::uint32_t& id) noexcept {
         std::lock_guard g(mu);
         if (items.empty()) {
-            return false;
+            return p18::jobs::StealStatus::empty;
         }
         id = items.front();
         items.erase(items.begin());
         RollbackProbe::remaining.store(static_cast<unsigned>(items.size()),
                                        std::memory_order_relaxed);
-        return true;
+        return p18::jobs::StealStatus::ok;
     }
     bool lockfree() const noexcept { return false; }
 };
