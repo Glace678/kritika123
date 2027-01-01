@@ -16,13 +16,35 @@ ATTRIBUTE_NORMAL = .20
 ATTRIBUTE_UV = .35
 LOCK_WEIGHT = 100_000.0
 CREASE_DEGREES = 52.0
+UV_SAFE_LIMIT = 1e6
+QR_RANK_TOLERANCE = 1e-12
 
 
 def plane_quadrics(points):
+    points = np.asarray(points, dtype=np.float64)
+    if points.ndim != 3 or points.shape[1:] != (3, 8) or not np.isfinite(points).all():
+        raise ValueError("Expected finite (N, 3, 8) 8D triangles")
+    if len(points) == 0:
+        return np.zeros((0, 9, 9), dtype=np.float64)
     tangent = np.moveaxis(points[:, 1:] - points[:, :1], 1, 2)
-    basis, _ = np.linalg.qr(tangent, mode="reduced")
+    if not np.isfinite(tangent).all():
+        raise ValueError("Non-finite 8D triangle tangent")
+    max_tangent_norm = np.max(np.linalg.norm(tangent, axis=1), axis=1)
+    if not np.isfinite(max_tangent_norm).all() or np.any(max_tangent_norm <= 0.0):
+        raise ValueError("Degenerate 8D triangle")
+    basis, upper = np.linalg.qr(tangent, mode="reduced")
+    if not (np.isfinite(basis).all() and np.isfinite(upper).all()):
+        raise ValueError("Non-finite QR decomposition for 8D triangle")
+    threshold = max_tangent_norm * QR_RANK_TOLERANCE
+    diag0 = np.abs(upper[:, 0, 0])
+    diag1 = np.abs(upper[:, 1, 1])
+    if np.any((diag0 <= 0.0) | (diag1 <= 0.0) | (diag0 <= threshold) | (diag1 <= threshold)):
+        raise ValueError("Rank-deficient 8D triangle")
     planes = np.eye(8) - basis @ np.swapaxes(basis, 1, 2)
-    return homogeneous(planes, points[:, 0])
+    matrices = homogeneous(planes, points[:, 0])
+    if not np.isfinite(matrices).all():
+        raise ValueError("Non-finite 8D plane quadrics")
+    return matrices
 
 
 def homogeneous(projector, start):
@@ -52,16 +74,20 @@ def crease_edges(points, geometry):
 
 class QEM8(QEM):
     def __init__(self, mesh, normals, materials=None, protected=None, shape_guard=True):
-        normals = unit(normals)
+        super().__init__(mesh, materials, enforce_phase9_budgets=shape_guard)
+        normals_array = np.asarray(normals, dtype=np.float64)
+        if normals_array.ndim != 2 or normals_array.shape != (len(mesh[0]), 3):
+            raise ValueError("Expected per-vertex 3D normals")
+        normals = unit(normals_array)
         ids = np.arange(len(mesh[0]), dtype=np.int64)[:, None]
         indexed, _ = split_bowties((mesh[0], mesh[1], mesh[2], ids))
-        super().__init__(mesh, materials, enforce_phase9_budgets=shape_guard)
         source_ids = indexed[3].ravel()
         if len(source_ids) != len(self.positions) or not np.array_equal(indexed[1], self.faces):
             raise ValueError("Unresolved chart wedge order")
         self.normals = normals[source_ids].copy()
+        self._init_uv_scaling()
         self.embedding = np.concatenate((self.positions, self.normals * ATTRIBUTE_NORMAL,
-                                         self.texture_uv * ATTRIBUTE_UV), axis=1)
+                                         self._embed_uv(self.texture_uv)), axis=1)
         self.crease = crease_edges(self.positions, self.geometry)
         self.lock_edges = set(self.features) | self.crease
         self.locked = set().union(*self.lock_edges)
@@ -77,6 +103,32 @@ class QEM8(QEM):
         self.original_feature_points = self.world[sorted(self.locked)].copy()
         self.quadrics8 = self.construction()
 
+    def _init_uv_scaling(self):
+        if not np.isfinite(self.texture_uv).all():
+            raise ValueError("UV coordinates must be finite")
+        if float(np.max(np.abs(self.texture_uv))) <= UV_SAFE_LIMIT:
+            self.uv_origin = np.zeros(2, dtype=np.float64)
+            self.uv_scale = 1.0
+            return
+        uv_min = np.min(self.texture_uv, axis=0)
+        uv_max = np.max(self.texture_uv, axis=0)
+        span_vec = uv_max - uv_min
+        if np.isfinite(span_vec).all():
+            self.uv_origin = uv_min.astype(np.float64, copy=True)
+            uv_span = float(np.hypot(span_vec[0], span_vec[1]))
+        else:
+            self.uv_origin = (0.5 * uv_min + 0.5 * uv_max).astype(np.float64, copy=True)
+            uv_span = float(np.max(np.abs(uv_max - self.uv_origin)))
+        if np.isfinite(uv_span) and uv_span > 0.0:
+            self.uv_scale = uv_span
+        else:
+            self.uv_scale = 1.0
+
+    def _embed_uv(self, uv):
+        if self.uv_scale == 1.0 and not np.any(self.uv_origin):
+            return uv * ATTRIBUTE_UV
+        return ((uv - self.uv_origin) / self.uv_scale) * ATTRIBUTE_UV
+
     def construction(self):
         triangles = self.embedding[self.faces]
         matrices = plane_quadrics(triangles)
@@ -90,11 +142,15 @@ class QEM8(QEM):
             first, second = self.embedding[edges[:, 0]], self.embedding[edges[:, 1]]
             delta = second - first
             length = np.linalg.norm(delta, axis=1)
+            if not np.isfinite(length).all() or np.any(length <= 0.0):
+                raise ValueError("Degenerate or non-finite locked edge")
             tangent = delta / length[:, None]
             projector = np.eye(8) - tangent[:, :, None] * tangent[:, None, :]
             constraints = homogeneous(projector, first) * (LOCK_WEIGHT * length[:, None, None]**2)
             for column in range(2):
                 np.add.at(quadrics, edges[:, column], constraints)
+        if not np.isfinite(quadrics).all():
+            raise ValueError("Non-finite 8D quadrics")
         return quadrics
 
     def candidates(self):
@@ -110,6 +166,8 @@ class QEM8(QEM):
         full_delta = np.pad(segment, ((0, 0), (0, 1)))
         linear = np.einsum("ni,nij,nj->n", full_delta, summed, full_left)
         quadratic = np.einsum("ni,nij,nj->n", full_delta, summed, full_delta)
+        if not (np.isfinite(linear).all() and np.isfinite(quadratic).all()):
+            raise ValueError("Non-finite candidate quadric terms")
         fraction = np.full(len(source), .5)
         np.divide(-linear, quadratic, out=fraction, where=quadratic > 1e-14)
         fraction = np.clip(fraction, 0.0, 1.0)
@@ -132,6 +190,8 @@ class QEM8(QEM):
             homogeneous_point = left + fractions[:, None] * delta
             costs = np.einsum("ni,nij,nj->n", homogeneous_point, quadric, homogeneous_point)
             costs = np.maximum(costs, 0.0) + 1e-14 * np.sum(delta[:, :3]**2, axis=1)
+            if not np.isfinite(costs).all():
+                raise ValueError("Non-finite candidate collapse cost")
             streams.extend(zip(costs.tolist(), choices.tolist(), fractions.tolist()))
         ranked = sorted(set((cost, first, second, fraction) for cost, (first, second), fraction in streams))
         return ranked
@@ -166,7 +226,7 @@ class QEM8(QEM):
         row = self.embedding[destination]
         row[:3] = self.positions[destination]
         row[3:6] = self.normals[destination] * ATTRIBUTE_NORMAL
-        row[6:] = self.texture_uv[destination] * ATTRIBUTE_UV
+        row[6:] = self._embed_uv(self.texture_uv[destination])
 
     def reduce(self, target):
         mesh, info = super().reduce(target)
