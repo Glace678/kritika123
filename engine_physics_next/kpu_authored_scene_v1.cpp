@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 namespace
 {
@@ -55,10 +56,6 @@ bool buffersDisjoint(const KpuAuthoredGeometry *geometry, const KpuAuthoredJoint
     return valid && !anyOverlap(spans);
 }
 
-#include <type_traits>
-
-namespace
-{
 static_assert(sizeof(KpuAuthoredGeometry) == 144);
 static_assert(alignof(KpuAuthoredGeometry) == 8);
 static_assert(std::is_standard_layout_v<KpuAuthoredGeometry>);
