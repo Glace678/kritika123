@@ -104,40 +104,118 @@ def experiment(binary, folder):
     )
 
 
-def benchmark_mmap_blocks(path, block_size=65536, iterations=256):
-    granularity = mmap.ALLOCATIONGRANULARITY
-    if block_size <= 0 or block_size % granularity != 0:
+def _build_touch_offsets(block_size, page_stride):
+    if page_stride <= 0:
+        raise ValueError("page_stride must be positive")
+    offsets = list(range(0, block_size, page_stride))
+    last = block_size - 1
+    if offsets[-1] != last:
+        offsets.append(last)
+    return tuple(offsets)
+
+
+def _align_prefetch_range(offset, window_bytes, mapping_size, page_size):
+    aligned_off = (offset // page_size) * page_size
+    end = min(mapping_size, offset + window_bytes)
+    aligned_end = min(mapping_size, ((end + page_size - 1) // page_size) * page_size)
+    aligned_len = max(0, aligned_end - aligned_off)
+    return aligned_off, aligned_len
+
+
+def _prefetch_window(mapping, offset, window_bytes, mapping_size, page_size):
+    madvise = getattr(mapping, "madvise", None)
+    willneed = getattr(mmap, "MADV_WILLNEED", None)
+    if not callable(madvise) or willneed is None:
+        return False
+    aligned_off, aligned_len = _align_prefetch_range(offset, window_bytes, mapping_size, page_size)
+    if aligned_len <= 0:
+        return False
+    madvise(willneed, aligned_off, aligned_len)
+    return True
+
+
+def _sample_mmap_blocks(
+    mapping,
+    offsets,
+    block_size,
+    iterations,
+    touch_offsets,
+    prefetch,
+    window_bytes,
+    file_size,
+    page_size,
+):
+    samples_us = []
+    checksum = 0
+    prefetch_applied = False
+    view = memoryview(mapping)
+    try:
+        for step in range(iterations):
+            offset = offsets[step % len(offsets)]
+            if prefetch and _prefetch_window(mapping, offset, window_bytes, file_size, page_size):
+                prefetch_applied = True
+            start = time.perf_counter_ns()
+            block = view[offset:offset + block_size]
+            for pos in touch_offsets:
+                checksum ^= block[pos]
+            block.release()
+            samples_us.append((time.perf_counter_ns() - start) / 1000.0)
+    finally:
+        view.release()
+    return samples_us, checksum, prefetch_applied
+
+
+def _validate_mmap_params(block_size, iterations, prefetch_window_blocks, require_page_aligned, granularity):
+    if block_size <= 0:
+        raise ValueError("block_size must be positive")
+    if require_page_aligned and block_size % granularity != 0:
         raise ValueError(f"block_size must be a positive multiple of {granularity}")
     if iterations <= 0:
         raise ValueError("iterations must be positive")
+    if prefetch_window_blocks <= 0:
+        raise ValueError("prefetch_window_blocks must be positive")
+
+
+def benchmark_mmap_blocks(
+    path,
+    block_size=65536,
+    iterations=256,
+    page_stride=mmap.PAGESIZE,
+    prefetch=False,
+    prefetch_window_blocks=1,
+    require_page_aligned=True,
+):
+    granularity = mmap.ALLOCATIONGRANULARITY
+    page_size = mmap.PAGESIZE
+    _validate_mmap_params(block_size, iterations, prefetch_window_blocks, require_page_aligned, granularity)
+    touch_offsets = _build_touch_offsets(block_size, page_stride)
     file_path = Path(path)
     file_size = file_path.stat().st_size
     if file_size < block_size:
         raise ValueError("file smaller than block_size")
     offsets = list(range(0, file_size - block_size + 1, block_size))
-    samples_us = []
-    checksum = 0
+    window_bytes = block_size * prefetch_window_blocks
     with file_path.open("rb") as source:
         mapping = mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ)
-        view = memoryview(mapping)
         try:
-            for step in range(iterations):
-                offset = offsets[step % len(offsets)]
-                start = time.perf_counter_ns()
-                block = view[offset:offset + block_size]
-                checksum ^= block[0] ^ block[-1]
-                block.release()
-                elapsed_ns = time.perf_counter_ns() - start
-                samples_us.append(elapsed_ns / 1000.0)
+            samples_us, checksum, prefetch_applied = _sample_mmap_blocks(
+                mapping, offsets, block_size, iterations, touch_offsets,
+                bool(prefetch), window_bytes, file_size, page_size,
+            )
         finally:
-            view.release()
             mapping.close()
     ordered = sorted(samples_us)
     return dict(
         block_size=block_size,
         iterations=iterations,
         aligned_blocks=len(offsets),
-        page_aligned=True,
+        page_aligned=block_size % granularity == 0,
+        page_size=page_size,
+        page_stride=page_stride,
+        pages_touched_per_block=len({pos // page_size for pos in touch_offsets}),
+        prefetch_enabled=bool(prefetch),
+        prefetch_applied=prefetch_applied,
+        prefetch_window_blocks=prefetch_window_blocks,
         p50_us=statistics.median(ordered),
         p95_us=_percentile(ordered, 0.95),
         p99_us=_percentile(ordered, 0.99),
@@ -186,6 +264,9 @@ def main(argv=None):
     parser.add_argument("--mmap-block-file", type=Path, default=None)
     parser.add_argument("--block-size", type=int, default=65536)
     parser.add_argument("--block-iterations", type=int, default=256)
+    parser.add_argument("--mmap-page-stride", type=int, default=mmap.PAGESIZE)
+    parser.add_argument("--mmap-prefetch", action="store_true")
+    parser.add_argument("--mmap-prefetch-window-blocks", type=int, default=1)
     args = parser.parse_args(argv)
     if args.max_p99_ns is not None and args.max_p99_ns <= 0:
         parser.error("--max-p99-ns must be positive")
@@ -195,6 +276,9 @@ def main(argv=None):
             args.mmap_block_file.resolve(strict=True),
             block_size=args.block_size,
             iterations=args.block_iterations,
+            page_stride=args.mmap_page_stride,
+            prefetch=args.mmap_prefetch,
+            prefetch_window_blocks=args.mmap_prefetch_window_blocks,
         )
     exit_code = evaluate_exit_code(receipt, max_p99_ns=args.max_p99_ns)
     with args.report.open("x", encoding="utf-8") as stream:
