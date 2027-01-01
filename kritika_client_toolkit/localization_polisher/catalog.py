@@ -13,8 +13,6 @@ from .l155_encoding_audit_pr62 import check_text_cleanliness
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 VALID_KINDS = frozenset({"translation", "escape", "bullet"})
 _HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
-_VALID_PLACEHOLDER = re.compile(r"%[A-Za-z][A-Za-z0-9_]*%")
-_BROKEN_PLACEHOLDER = re.compile(r"%[A-Za-z_]|%%")
 _VALID_TAG = re.compile(r"<[^<>]+>")
 _BAD_ESCAPE = re.compile(r"\\(?![ntr\\\"'])|\\\\n")
 
@@ -123,9 +121,6 @@ def validate_clean_text(text, *, allow_empty=False, allow_quotes=True):
 
 
 def _validate_placeholders(text):
-    without_vars = _VALID_PLACEHOLDER.sub("", text)
-    if _BROKEN_PLACEHOLDER.search(without_vars):
-        raise ValueError("Malformed percent placeholder fragment")
     without_tags = _VALID_TAG.sub("", text)
     if "<" in without_tags or ">" in without_tags:
         raise ValueError("Unclosed tag placeholder fragment")
@@ -140,12 +135,13 @@ def _validate_placeholders(text):
         raise ValueError("Unbalanced brace placeholder")
 
 
-def validate_edits(edits=EDITS, source_sha256=None):
+def audit_edits(edits=EDITS, source_sha256=None) -> list[dict]:
     source_digest = SOURCE_SHA256 if source_sha256 is None else source_sha256
     if not is_sha256_hex(source_digest):
         raise ValueError("Invalid SOURCE_SHA256 digest")
     if not isinstance(edits, Mapping):
         raise ValueError("Edits table must be a mapping")
+    reports: list[dict] = []
     for key, edit in edits.items():
         if not isinstance(key, str) or not key.strip():
             raise ValueError("Invalid edit key")
@@ -169,5 +165,13 @@ def validate_edits(edits=EDITS, source_sha256=None):
         _validate_placeholders(edit.replacement)
         report = audit_catalog_edit(key, edit)
         if report["status"] != "OK":
-            raise ValueError(f"Invalid catalog edit placeholders: {report['key']}: {', '.join(report['issues'])}")
+            raise ValueError(
+                f"Invalid catalog edit placeholders: {report['key']}: {', '.join(report['issues'])}"
+            )
+        reports.append(report)
+    return reports
+
+
+def validate_edits(edits=EDITS, source_sha256=None):
+    audit_edits(edits=edits, source_sha256=source_sha256)
     return edits

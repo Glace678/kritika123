@@ -142,7 +142,12 @@ class PlaceholderSignatureParserTests(unittest.TestCase):
         self.assertEqual(bad_hangul["status"], "CRITICAL")
 
     def test_catalog_validate_edits_and_static_corpus_zero_false_positives(self):
-        reports = catalog.validate_edits()
+        validated = catalog.validate_edits()
+        self.assertIs(validated, catalog.EDITS)
+        self.assertEqual(len(validated), 18)
+
+        reports = catalog.audit_edits()
+        self.assertIsInstance(reports, list)
         self.assertEqual(len(reports), 18)
         self.assertTrue(all(report["status"] == "OK" for report in reports))
 
@@ -153,12 +158,39 @@ class PlaceholderSignatureParserTests(unittest.TestCase):
         self.assertEqual(corpus_report["direct_checked"], 688)
         self.assertEqual(corpus_report["direct_failures"], [])
 
+    def test_catalog_validate_edits_accepts_legitimate_printf_placeholders(self):
+        valid_samples = [
+            "造成 %d 点伤害",
+            "欢迎 %s 回来",
+            "暴击率提升 100%%",
+            "暴击倍率 %.1f 倍",
+            "%1$s 造成 %2$d 点伤害",
+            "攻击力提升 %d%%",
+        ]
+        for idx, text in enumerate(valid_samples):
+            edits = {f"Sample.Printf.{idx}": catalog.Edit("a" * 64, 0, 5, text, "translation")}
+            with self.subTest(text=text):
+                self.assertIs(catalog.validate_edits(edits), edits)
+                reports = catalog.audit_edits(edits)
+                self.assertEqual(len(reports), 1)
+                self.assertEqual(reports[0]["status"], "OK")
+
     def test_catalog_validate_edits_rejects_broken_placeholder(self):
-        bad_edit = catalog.Edit("a" * 64, 0, 5, "错误占位符 %q 或 {0", "translation")
-        report = audit_catalog_edit("Sample.Broken", bad_edit)
-        self.assertEqual(report["status"], "CRITICAL")
-        with self.assertRaises(ValueError):
-            catalog.validate_edits({"Sample.Broken": bad_edit})
+        malformed_samples = [
+            "错误占位符 %q 或 {0",
+            "伤害 %q",
+            "孤立百分号 %",
+            "未闭合花括号 {0",
+        ]
+        for text in malformed_samples:
+            bad_edit = catalog.Edit("a" * 64, 0, 5, text, "translation")
+            with self.subTest(text=text):
+                report = audit_catalog_edit("Sample.Broken", bad_edit)
+                self.assertEqual(report["status"], "CRITICAL")
+                with self.assertRaises(ValueError):
+                    catalog.validate_edits({"Sample.Broken": bad_edit})
+                with self.assertRaises(ValueError):
+                    catalog.audit_edits({"Sample.Broken": bad_edit})
 
     def test_named_percent_suffix_signature_extraction(self):
         sig = extract_placeholder_signature("手续费 %rate%%（最低 %min% 金币）")

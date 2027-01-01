@@ -72,8 +72,9 @@ class StaticPreflightTests(unittest.TestCase):
 
     def test_catalog_rejects_malformed_placeholders(self):
         malformed = [
-            "缺少闭合 %itemName 吗？",
-            "空占位符 %% 异常",
+            "缺少闭合 %rate 吗？",
+            "非法占位符 %q 异常",
+            "孤立百分号 % 异常",
             "未闭合标签 <b 文本",
             "多余闭标签 b> 文本",
             "未闭合花括号 {0 文本",
