@@ -297,7 +297,7 @@ internal static class L151_ResilienceCircuitBreakerTest
 
     private static void TestClient4xxExcludedFromCircuitBreaker(LoopbackStub stub)
     {
-        int[] codes = { 400, 401, 403, 403 };
+        int[] codes = { 400, 403, 403, 404 };
         stub.Reset(delegate(HttpListenerContext ctx, int seq) {
             if (seq <= codes.Length)
             {
@@ -329,6 +329,32 @@ internal static class L151_ResilienceCircuitBreakerTest
         Json ok = client.Call("view?view=fairplay", null);
         Check(ok["rows"] is IEnumerable, "call after 4xx must succeed without circuit open");
         Console.WriteLine("PASS TestClient4xxExcludedFromCircuitBreaker");
+    }
+
+    private static void TestUnauthorized401StopsClientWithoutCircuitOpen(LoopbackStub stub)
+    {
+        stub.Reset(delegate(HttpListenerContext ctx, int seq) {
+            WriteJson(ctx, 401, "{\"error\":\"unauthorized\"}");
+            return true;
+        });
+        var client = new GMApp.Connection(stub.Root);
+        bool gotWebError = false;
+        try
+        {
+            client.Call("view?view=fairplay", null);
+        }
+        catch (CircuitOpenException)
+        {
+            throw new InvalidOperationException("401 must never open circuit breaker");
+        }
+        catch (WebException)
+        {
+            gotWebError = true;
+        }
+        Check(gotWebError, "expected WebException for 401");
+        Check(stub.Hits == 1, "401 must not auto-retry, hits=" + stub.Hits);
+        Check(client.Stopped, "401 must stop client connection via unified cleanup");
+        Console.WriteLine("PASS TestUnauthorized401StopsClientWithoutCircuitOpen");
     }
 
     private static void TestPostWritesNeverRetry(LoopbackStub stub)
@@ -408,6 +434,7 @@ internal static class L151_ResilienceCircuitBreakerTest
             TestTransient503ReadRetry(stub);
             TestCircuitBreakerOpenAndHalfOpenRecovery(stub);
             TestClient4xxExcludedFromCircuitBreaker(stub);
+            TestUnauthorized401StopsClientWithoutCircuitOpen(stub);
             TestPostWritesNeverRetry(stub);
             TestEventStreamIndependentConfig(stub);
         }
