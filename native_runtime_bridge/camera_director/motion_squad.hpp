@@ -5,13 +5,27 @@
 #pragma once
 #include "dual_focus_framing.hpp"
 #include "shot_duration.hpp"
-#include "../../zenith/physics/sweep.hpp"
+#include "../../zenith/physics/rotation.hpp"
 
 namespace zenith::cinema
 {
 using physics::Rotation;
 using physics::exponential;
-using geometry::logTurn;
+
+inline Vector logTurn(Rotation relative)
+{
+    if (relative.scalar < 0)
+    {
+        relative.scalar = -relative.scalar;
+        relative.axis = relative.axis * -1.;
+    }
+    const double sine = relative.axis.norm();
+    if (sine < 1.e-12)
+    {
+        return relative.axis * 2.;
+    }
+    return relative.axis * (2 * std::atan2(sine, relative.scalar) / sine);
+}
 
 struct Rates
 {
