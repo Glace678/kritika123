@@ -16,19 +16,7 @@ import tempfile
 
 from . import p18_npc_rows as rows
 from . import p18_npc_sources as sources
-
-
-def read_xml(path, base):
-    real = path.resolve(strict=True)
-    if not real.is_relative_to(base) or path.is_symlink() or not path.is_file():
-        raise ValueError("NPC source outside selected tree")
-    size = path.stat().st_size
-    if not 0 < size <= sources.MAX_TABLE:
-        raise ValueError("invalid size: " + path.name)
-    data = path.read_bytes()
-    if len(data) != size or b"<!DOCTYPE" in data.upper().replace(b"\0", b""):
-        raise ValueError("expected standalone XML: " + path.name)
-    return data
+from .p18_npc_sources import read_loose_xml as read_xml
 
 
 def directory_sources(base):

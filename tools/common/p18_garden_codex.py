@@ -1,14 +1,13 @@
-"""【模块职责】从授权小包的 DBList 唯一定位中国区完整家园目录，保留精确拼写与原始层级。
-【上下游】指定的小型普通归档、独立 SHA-256、可选植物 ID；输出原数据的只读投影。
+"""【模块职责】从授权明文目录或小包的 DBList 唯一定位中国区完整家园目录，保留精确拼写与原始层级。
+【上下游】指定目录或带独立 SHA-256 的小型归档、可选植物 ID；输出原数据的只读投影。
 【不变量】种植身份、召出外观、收益与所有权不混同；不读玩家存档、不推断付费资格或掉率。
 【修改指南】显示距离不标米，复活金币与物料分列；全目录投影不等于整套原版已运行。
 """
 
 from decimal import Decimal
 import hashlib
-from pathlib import Path
 from xml.etree import ElementTree as ET
-from .p18_npc_sources import source_bytes, payload
+from .p18_npc_sources import catalog_input_options, payload, selected_catalog
 from .p18_quest_item_sources import PREFIX, members
 
 REG = "/Database/DBList.xml"
@@ -52,11 +51,15 @@ def selected(raw):
             if name in blobs:
                 raise ValueError("duplicate original garden source")
             blobs[name] = payload(t, m)
+    return blobs
+
+
+def garden_table(blobs):
     a = ET.fromstring(blobs[REG])
     anchor = one(one(a, "DatabaseList"), "PlantInfoPath")
     if anchor.attrib.get("type") != "resource" or anchor.attrib.get("value") != SHEET:
         raise ValueError("unexpected registered CN plant source")
-    return blobs, one(ET.fromstring(blobs[SHEET]), "PlantInfo")
+    return one(ET.fromstring(blobs[SHEET]), "PlantInfo")
 
 
 def plant(r):
@@ -129,8 +132,8 @@ def rules(p):
 
 
 def book(args):
-    raw = source_bytes(args.archive, args.expect_archive_sha256)
-    blobs, p = selected(raw)
+    blobs = selected_catalog(args, (REG, SHEET), selected)
+    p = garden_table(blobs)
     plants = {}
     ordered = []
     for row in one(p, "Objects"):
@@ -159,7 +162,6 @@ def book(args):
 
 def register(commands):
     p = commands.add_parser("garden-codex", help="查原版种植等级、收藏、展示距离和原样物料，不接触存档")
-    p.add_argument("--archive", type=Path, required=True)
-    p.add_argument("--expect-archive-sha256", required=True)
+    catalog_input_options(p)
     p.add_argument("--plant", help="可选，精确原 ID；不做拼写纠错")
     p.set_defaults(run=book)

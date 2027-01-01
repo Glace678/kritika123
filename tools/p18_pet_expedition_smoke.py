@@ -1,5 +1,5 @@
 """【模块职责】把两个语言实现与原 XML 的独立 XPath 结果逐行比对，并读回真实隔离业务时钟。
-【上下游】受许可私有小包、两个官方散列、工程自己的 JDK 产物；输出不含原始表或玩家记录的证据。
+【上下游】受许可的本地明文目录或经独立摘要核验的小包、工程自己的 JDK 产物；输出不含原始表或玩家记录的证据。
 【不变量】只导出两个批准文件到新私有根。权重用十进制精确比，不用近似和代替每个奖励。
 【修改指南】实测仅验证现有单机派遣/保留和早到拒绝；没有领取奖励或访问线上账号。
 """
@@ -15,6 +15,7 @@ from time import monotonic
 from types import SimpleNamespace
 from lxml import etree as E
 from common import p18_pet_expedition as ops
+from common.p18_npc_sources import catalog_input_options
 
 
 def independent(root):
@@ -78,9 +79,9 @@ def jrun(args, klass, argv):
 
 def main():
     p = argparse.ArgumentParser()
-    for key in ("archive", "java", "jar", "libs", "test-classes", "out", "evidence"):
+    catalog_input_options(p)
+    for key in ("java", "jar", "libs", "test-classes", "out", "evidence"):
         p.add_argument("--" + key, type=Path, required=True)
-    p.add_argument("--expect-archive-sha256", required=True)
     args = p.parse_args()
     start = monotonic()
     args.out.mkdir()

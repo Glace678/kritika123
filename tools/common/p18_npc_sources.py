@@ -7,6 +7,7 @@
 from collections import Counter, defaultdict
 import hashlib
 import re
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from .p18_quest_item_sources import MAX_TABLE, PREFIX, members
@@ -43,6 +44,49 @@ def source_bytes(path, expected):
         raise ValueError("archive differs from the independently supplied SHA-256")
     return raw
 
+
+def catalog_input_options(parser):
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--archive", type=Path)
+    source.add_argument("--database-dir", type=Path, help="原版明文 Common/Database；只读精确登记的表")
+    parser.add_argument("--expect-archive-sha256", help="归档模式必须提供独立 SHA-256")
+
+
+def selected_catalog(args, names, read_archive):
+    if args.database_dir is None:
+        if not args.expect_archive_sha256:
+            raise ValueError("--archive requires --expect-archive-sha256")
+        return read_archive(source_bytes(args.archive, args.expect_archive_sha256))
+    if args.expect_archive_sha256 is not None:
+        raise ValueError("--expect-archive-sha256 goes with --archive, not a directory")
+    base = args.database_dir.resolve(strict=True)
+    listings = {}
+    result = {}
+    for name in sorted(names):
+        path = base
+        for part in name.removeprefix("/Database/").split("/"):
+            if path not in listings:
+                if path.is_symlink() or not path.resolve(strict=True).is_relative_to(base):
+                    raise ValueError("registered catalog directory outside selected tree")
+                listings[path] = {entry.name: entry for entry in path.iterdir()}
+            if part not in listings[path]:
+                raise ValueError("missing exact registered XML: " + name)
+            path = listings[path][part]
+        result[name] = read_loose_xml(path, base)
+    return result
+
+
+def read_loose_xml(path, base):
+    real = path.resolve(strict=True)
+    if not real.is_relative_to(base) or path.is_symlink() or not path.is_file():
+        raise ValueError("catalog source outside selected tree")
+    size = path.stat().st_size
+    if not 0 < size <= MAX_TABLE:
+        raise ValueError("invalid size: " + path.name)
+    data = path.read_bytes()
+    if len(data) != size or b"<!DOCTYPE" in data.upper().replace(b"\0", b""):
+        raise ValueError("expected standalone XML: " + path.name)
+    return data
 
 def payload(table, row):
     if not row.isfile() or not 0 < row.size <= MAX_TABLE:

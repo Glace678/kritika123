@@ -1,5 +1,5 @@
-"""【模块职责】从授权小包按原 DBList 登记列出宠物远征的时长、魅力、奖励与扩展魅力源。
-【上下游】小包和独立 SHA；可按区域/宠物询价，或把经核实的两份明文导到新的私有资源根。
+"""【模块职责】从授权明文目录或小包按原 DBList 登记列出宠物远征的时长、魅力、奖励与扩展魅力源。
+【上下游】原目录或带独立 SHA 的小包；可按区域/宠物询价，或把经核实的两份明文导到新的私有资源根。
 【不变量】分钟不当秒，奖励尾差不重归一化，补表不能代替角色真实觉醒与突破记录。
 【修改指南】只能添加 DBList/ItemList 明确登记的文件；只读诊断从不操作货币、背包或存档。
 """
@@ -9,7 +9,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 from xml.etree import ElementTree as ET
-from .p18_npc_sources import source_bytes, payload
+from .p18_npc_sources import catalog_input_options, payload, selected_catalog
 from .p18_quest_item_sources import PREFIX, members
 
 REG = "/Database/DBList.xml"
@@ -172,8 +172,7 @@ def save_native(blobs, destination):
 
 
 def inspect(args):
-    hashed = source_bytes(args.archive, args.expect_archive_sha256)
-    blobs = gather(hashed)
+    blobs = selected_catalog(args, NAMES, gather)
     roots = read_sources(blobs)
     rules = roots[PET].find("PetExplorationInfo")
     if rules is None or rules.get("type") != "Apple::Sdb::PetExplorationInfo":
@@ -204,6 +203,8 @@ def inspect(args):
             raise ValueError("--list-rewards requires --area")
         result["reward_rows"] = tables[area["reward_table"]]
     if args.export_clock_root:
+        if args.database_dir and args.export_clock_root.resolve().is_relative_to(args.database_dir.resolve()):
+            raise ValueError("choose an export directory outside the original Database")
         save_native(blobs, args.export_clock_root)
     return result
 
@@ -219,8 +220,7 @@ def table_summary(rows):
 
 def register(cmds):
     p = cmds.add_parser("pet-expedition", help="核真原生远征分钟、魅力和奖励行；不发奖或动存档")
-    p.add_argument("--archive", type=Path, required=True)
-    p.add_argument("--expect-archive-sha256", required=True)
+    catalog_input_options(p)
     p.add_argument("--area", type=int)
     p.add_argument("--pet")
     p.add_argument("--list-rewards", action="store_true")
