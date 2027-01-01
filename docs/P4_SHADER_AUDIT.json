@@ -91,25 +91,25 @@
     "files": {
       "gpu-max/Water.fx": {
         "alu_slot_basis": "static_source_estimate_not_fxc",
-        "bytes": 3814,
+        "bytes": 4635,
         "entry": "PixelNormal",
-        "estimated_alu_slots": 143,
+        "estimated_alu_slots": 168,
         "gate_passed": true,
         "includes": [
           "../Include/Common.fx",
           "../Include/Fog.fx"
         ],
         "loop_sites": 0,
-        "multiply_operators": 37,
+        "multiply_operators": 48,
         "native_instruction_slots": null,
-        "pow_sites": 2,
+        "pow_sites": 1,
         "profile": "ps_3_0",
         "sampler_registers": {
           "WaterSampler1": "s0",
           "WaterSampler2": "s1"
         },
-        "sha256": "deb57a161697f527f953e60a9f12f653a36102c4b06b322a803b27e1c978c1cc",
-        "shared_vs_output_unused_position": true,
+        "sha256": "3d630f6b6a15a9ed6d6c90887b35605bb60da707e124ded6b9065565961a21c2",
+        "shared_vs_output_unused_position": false,
         "source_preserved": true,
         "tex2d_sites": 3,
         "tier": "gpu-max",
@@ -120,9 +120,9 @@
       },
       "gpu-max/Wave.fx": {
         "alu_slot_basis": "static_source_estimate_not_fxc",
-        "bytes": 1309,
+        "bytes": 1430,
         "entry": "PS",
-        "estimated_alu_slots": 30,
+        "estimated_alu_slots": 32,
         "gate_passed": true,
         "includes": [
           "../Include/Common.fx"
@@ -135,8 +135,8 @@
         "sampler_registers": {
           "Sampler": "s0"
         },
-        "sha256": "39080687aa62dac33d5c3a1e280df6947e3fad791288dbdf38c64615ef9c3426",
-        "shared_vs_output_unused_position": true,
+        "sha256": "ea73e410a3b79d58a16d292e931659b0280940e958065fbb677e7e3bc4ffc296",
+        "shared_vs_output_unused_position": false,
         "source_preserved": true,
         "tex2d_sites": 1,
         "tier": "gpu-max",
@@ -147,16 +147,16 @@
       },
       "intel-eco/Water.fx": {
         "alu_slot_basis": "static_source_estimate_not_fxc",
-        "bytes": 2183,
+        "bytes": 2341,
         "entry": "PixelNormal",
-        "estimated_alu_slots": 18,
+        "estimated_alu_slots": 25,
         "gate_passed": true,
         "includes": [
           "../Include/Common.fx",
           "../Include/Fog.fx"
         ],
         "loop_sites": 0,
-        "multiply_operators": 7,
+        "multiply_operators": 8,
         "native_instruction_slots": null,
         "pow_sites": 0,
         "profile": "ps_2_0",
@@ -164,8 +164,8 @@
           "WaterSampler1": "s0",
           "WaterSampler2": "s1"
         },
-        "sha256": "5d4fa786693f37c9a5acbbcf9b02291cf0b00c69f1c9e962f8c6a414d453d575",
-        "shared_vs_output_unused_position": true,
+        "sha256": "37cfbf5f1558330c78d1831f5c67a37da74df156546fa082b8cb36233bb4da6d",
+        "shared_vs_output_unused_position": false,
         "source_preserved": true,
         "tex2d_sites": 2,
         "tier": "intel-eco",
@@ -176,7 +176,7 @@
       },
       "intel-eco/Wave.fx": {
         "alu_slot_basis": "static_source_estimate_not_fxc",
-        "bytes": 1215,
+        "bytes": 1300,
         "entry": "PS",
         "estimated_alu_slots": 9,
         "gate_passed": true,
@@ -191,8 +191,8 @@
         "sampler_registers": {
           "Sampler": "s0"
         },
-        "sha256": "4dee8fbc76a89b9b34fc85362bb5bcb2ff0cd6b71fa3e5ed2b18453e95875b8f",
-        "shared_vs_output_unused_position": true,
+        "sha256": "d03b0de099003d8334c45e6b025d7da6c9c0c4b7fbd707c0cd4009c9b97fc51c",
+        "shared_vs_output_unused_position": false,
         "source_preserved": true,
         "tex2d_sites": 1,
         "tier": "intel-eco",
