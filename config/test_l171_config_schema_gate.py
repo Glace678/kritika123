@@ -4,10 +4,16 @@
 【安全修改指南】仅维护本单测门禁，不放宽断言；若上游新增配置或收敛 p9 遗留键，同步更新白名单与基线测试并复跑验证。
 """
 
-import json, math, re, unittest
+import copy, json, math, re, unittest
 from pathlib import Path
 from xml.etree import ElementTree as ET
-from xml.parsers import expat
+
+try:
+    from config.test_l171_combat_feel_bounds import validate_combat_feel_rules as validate_combat_feel_bounds
+    from config.test_l171_xml_guard import parse_safe_xml, require_xml_attrs
+except ModuleNotFoundError:
+    from test_l171_combat_feel_bounds import validate_combat_feel_rules as validate_combat_feel_bounds
+    from test_l171_xml_guard import parse_safe_xml, require_xml_attrs
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR, PROFILES_DIR, CATALOG_PATH = ROOT / "config", ROOT / "kritika_test" / "profiles", ROOT / "docs" / "ENGINE_CONFIG_CATALOG.json"
@@ -17,9 +23,22 @@ BOOL_STRINGS, FLAG_STRINGS = frozenset({"true", "false"}), frozenset({"0", "1", 
 P18_IDS = frozenset(f"T{i:02d}" for i in range(1, 17))
 P18_APIS = frozenset({"d3d9", "vulkan1.2", "vulkan1.3", "gles3.0", "gles3.2", "metal", "metal3"})
 P18_VOLUMES = frozenset({"off", "low", "medium", "high"})
-OPTION_RANGES = {"ForegroundMaxFrameRate": (15, 360), "BackgroundMaxFrameRate": (1, 240), "RenderingDistance": (100, 5000)}
-OPTION_TOGGLES = frozenset({"FXAAEnable", "ShadowRendering", "BlurEffect", "BackGlowEffect", "DofEffect", "DynamicLight", "ClimateEffect", "BillboardRendering", "RefreshRateLock", "TextureSize"})
-OPTION_QUALITIES = frozenset({"LightMapQuality", "ObjectQuantity", "EffectPerformance", "StarFilterQuality", "BloomQuality"})
+OPTION_RANGES = {"foregroundmaxframerate": (15, 360), "backgroundmaxframerate": (1, 240), "renderingdistance": (100, 5000)}
+OPTION_TOGGLES = frozenset({"fxaaenable", "shadowrendering", "blureffect", "backgloweffect", "dofeffect", "dynamiclight", "climateeffect", "billboardrendering", "refreshratelock", "texturesize"})
+OPTION_QUALITIES = frozenset({"lightmapquality", "objectquantity", "effectperformance", "starfilterquality", "bloomquality"})
+OPTION_TYPES = {
+    **dict.fromkeys(("backgroundmaxframerate", "doffactor", "dofrange", "foregroundmaxframerate", "gamma", "renderingdistance"), "float"),
+    **dict.fromkeys(("bloomquality", "starfilterquality"), "int32"),
+    "enableoffscreeneffect": "bool",
+    **dict.fromkeys(("audio", "backgloweffect", "billboardrendering", "blureffect", "climateeffect", "customoption", "defaultoption", "dofeffect", "dynamiclight", "effectperformance", "fxaaenable", "lightmapquality", "objectquantity", "option", "refreshratelock", "resolution", "screenmode", "shadowrendering", "texturesize"), "uint32"),
+}
+P18_ATTR_WHITELIST = {
+    "P18RenderPolicy": frozenset({"id", "label", "targetOnly", "version"}),
+    "Display": frozenset({"caps", "physicsHints"}),
+    "Render": frozenset({"apiPreferences", "giCascades", "mipCut", "particles", "scaleHighPct", "scaleLowPct", "volume"}),
+    "Memory": frozenset({"hostPercent", "ownedMotionCacheKiB", "targetBytes"}),
+    "Goals": frozenset({"measured", "powerW", "temperatureC"}),
+}
 PHYSX_BOUNDS = {"timestepinverse": (15, 240), "interation": (1, 32), "gpuheapsize": (1, 512), "hwpagemax": (1, 4096), "hwconvexmax": (1, 16384)}
 LEGACY_FLAGS = frozenset({"useparticlethread", "usethread", "usematerialpreload", "fmodeventpreload"})
 P9_LEGACY_KEYS = frozenset({
@@ -72,35 +91,6 @@ def parse_int(val, ctx, lo=None, hi=None):
     return num
 
 
-def parse_safe_xml(raw: bytes, source: str) -> ET.Element:
-    collapsed = raw.replace(b"\x00", b"").upper()
-    if b"<!DOCTYPE" in collapsed or b"<!ENTITY" in collapsed:
-        raise ValueError(f"{source}: forbidden DTD/XXE declaration in byte stream")
-    parser, stack = expat.ParserCreate(), []
-
-    def reject_dtd(*_args):
-        raise ValueError(f"{source}: forbidden DTD/XXE handler triggered")
-
-    def on_start(name, _attrs):
-        if not stack:
-            stack.append((name, set()))
-            return
-        parent_path, seen = stack[-1]
-        if name in seen:
-            raise ValueError(f"{source}: duplicate XML child <{name}> under {parent_path}")
-        seen.add(name)
-        stack.append((f"{parent_path}/{name}", set()))
-
-    for handler in ("StartDoctypeDeclHandler", "EntityDeclHandler", "UnparsedEntityDeclHandler", "ExternalEntityRefHandler"):
-        setattr(parser, handler, reject_dtd)
-    parser.StartElementHandler, parser.EndElementHandler = on_start, (lambda _name: stack.pop())
-    try:
-        parser.Parse(raw, True)
-        return ET.fromstring(raw)
-    except (expat.ExpatError, ET.ParseError) as exc:
-        raise ValueError(f"{source}: malformed XML ({exc})") from exc
-
-
 def load_catalog(path: Path = CATALOG_PATH) -> dict:
     data = json.loads(path.read_text("utf-8-sig"))
     regs, nonreg, opts = data["registrations"], data["nonregistrar_reader_evidence"], data["option_reader_evidence"]
@@ -132,17 +122,20 @@ def validate_system_value(sec: str, key: str, raw_val: str, ctx: str):
 
 
 def validate_option_node(node: ET.Element, catalog: dict, source: str):
-    tag, ctx = node.tag, f"{source}:Option/{node.tag}"
-    if tag.casefold() not in catalog["options"]:
+    key, ctx = node.tag.casefold(), f"{source}:Option/{node.tag}"
+    if key not in catalog["options"]:
         raise ValueError(f"{ctx}: unknown Option key")
     dtype, raw_val = node.get("type"), node.get("value")
     if dtype not in {"uint32", "int32", "float", "bool"} or raw_val is None:
         raise ValueError(f"{ctx}: invalid type={dtype!r} or missing value")
+    expected_type = OPTION_TYPES.get(key)
+    if expected_type is None or dtype != expected_type:
+        raise ValueError(f"{ctx}: type mismatch expected={expected_type!r} got={dtype!r}")
     if dtype == "bool":
         if raw_val not in BOOL_STRINGS:
             raise ValueError(f"{ctx}: invalid bool value {raw_val!r}")
         return
-    if tag == "Resolution":
+    if key == "resolution":
         match = RES_RE.fullmatch(raw_val)
         if not match:
             raise ValueError(f"{ctx}: invalid resolution format {raw_val!r}")
@@ -155,21 +148,23 @@ def validate_option_node(node: ET.Element, catalog: dict, source: str):
         num = parse_int(raw_val, ctx, -0x80000000, 0x7FFFFFFF)
     else:
         num = parse_finite(raw_val, ctx)
-    check_option_bounds(tag, num, ctx)
+    check_option_bounds(key, num, ctx)
 
 
 def check_option_bounds(tag: str, num: float, ctx: str):
-    if tag in OPTION_RANGES:
-        lo, hi = OPTION_RANGES[tag]
+    key = tag.casefold()
+    if key in OPTION_RANGES:
+        lo, hi = OPTION_RANGES[key]
         if not lo <= num <= hi:
             raise ValueError(f"{ctx}: value {num} out of [{lo}, {hi}]")
-    if tag in OPTION_TOGGLES and num not in (0, 1):
+    if key in OPTION_TOGGLES and num not in (0, 1):
         raise ValueError(f"{ctx}: toggle {num} must be 0 or 1")
-    if tag in OPTION_QUALITIES and not 0 <= num <= 4:
+    if key in OPTION_QUALITIES and not 0 <= num <= 4:
         raise ValueError(f"{ctx}: quality {num} out of [0, 4]")
 
 
 def validate_p18_xml(root: ET.Element, source: str, expected_id: str | None = None):
+    require_xml_attrs(root, P18_ATTR_WHITELIST["P18RenderPolicy"], f"{source}:P18RenderPolicy")
     ident = root.get("id")
     if root.get("version") != "1" or root.get("targetOnly") != "true" or ident not in P18_IDS:
         raise ValueError(f"{source}: invalid P18RenderPolicy header")
@@ -178,6 +173,8 @@ def validate_p18_xml(root: ET.Element, source: str, expected_id: str | None = No
     children = {c.tag: c for c in root}
     if set(children) != {"Display", "Render", "Memory", "Goals"}:
         raise ValueError(f"{source}: unexpected P18 children {sorted(children)}")
+    for name in ("Display", "Render", "Memory", "Goals"):
+        require_xml_attrs(children[name], P18_ATTR_WHITELIST[name], f"{source}:{name}")
     for attr in ("caps", "physicsHints"):
         if not [parse_int(v, f"{source}:Display.{attr}", 1, 360) for v in children["Display"].attrib[attr].split(",")]:
             raise ValueError(f"{source}: empty Display.{attr}")
@@ -239,36 +236,10 @@ def validate_xml_bytes(raw: bytes, source: str, catalog: dict, allow_p9_legacy: 
 
 
 def validate_combat_feel_rules(data: dict, ctx: str):
-    require_keys(data, {"version", "preset", "camera", "cancel", "freeze", "ai"}, ctx)
-    parse_int(data["version"], f"{ctx}.version", 1, 10)
-    if not isinstance(data["preset"], str) or not data["preset"].strip():
-        raise ValueError(f"{ctx}.preset: non-empty string required")
-    for idx, row in enumerate(data["camera"]):
-        require_keys(row, {"maxOriginalAmplitude", "gain", "maxAmplitude", "maxHz"}, f"{ctx}.camera[{idx}]")
-        for k, hi in (("maxOriginalAmplitude", None), ("gain", 2.0), ("maxAmplitude", 2.0), ("maxHz", 60.0)):
-            parse_finite(row[k], f"{ctx}.camera[{idx}].{k}", 0.0, hi, strict_lo=True)
-    for idx, row in enumerate(data["cancel"]):
-        require_keys(row, {"file", "action", "command", "nextAction", "oldSeconds", "newSeconds"}, f"{ctx}.cancel[{idx}]")
-        old_s = parse_finite(row["oldSeconds"], f"{ctx}.cancel[{idx}].old", 0.0, 10.0, strict_lo=True)
-        new_s = parse_finite(row["newSeconds"], f"{ctx}.cancel[{idx}].new", 0.0, old_s, strict_lo=True)
-        if old_s - new_s > 0.15:
-            raise ValueError(f"{ctx}.cancel[{idx}]: illegal cancel acceleration delta={old_s - new_s:.3f}s")
-    frz, ai = data["freeze"], data["ai"]
-    require_keys(frz, {"maxRetriggerCooldownSeconds", "durationCaps", "minimumPlaySpeed"}, f"{ctx}.freeze")
-    parse_finite(frz["maxRetriggerCooldownSeconds"], f"{ctx}.freeze.cooldown", 0.0, 2.0, strict_lo=True)
-    parse_finite(frz["minimumPlaySpeed"], f"{ctx}.freeze.minSpeed", 0.0, 1.0, strict_lo=True)
-    if not frz["durationCaps"]:
-        raise ValueError(f"{ctx}.freeze.durationCaps: empty")
-    for idx, pair in enumerate(frz["durationCaps"]):
-        if not isinstance(pair, list) or len(pair) != 2:
-            raise ValueError(f"{ctx}.freeze.durationCaps[{idx}]: expected 2-element list")
-        parse_finite(pair[0], f"{ctx}.freeze.caps[{idx}][0]", 0.0, strict_lo=True)
-        parse_finite(pair[1], f"{ctx}.freeze.caps[{idx}][1]", 0.0, 1.0, strict_lo=True)
-    require_keys(ai, {"AI_ACTIONFAILDELAY", "AI_ATTACKINTERVALREDUCERATE", "AI_CLOSE_ACTIONDELAYBONUS", "AI_CLOSE_IDLEACTIONCHANCE"}, f"{ctx}.ai")
-    parse_finite(ai["AI_ACTIONFAILDELAY"], f"{ctx}.ai.delay", 0.0, 10.0, strict_lo=True)
-    for k in ("AI_ATTACKINTERVALREDUCERATE", "AI_CLOSE_ACTIONDELAYBONUS", "AI_CLOSE_IDLEACTIONCHANCE"):
-        for v in ai[k]:
-            parse_finite(v, f"{ctx}.ai.{k}", 0.0, 10.0, strict_lo=True)
+    try:
+        validate_combat_feel_bounds(data)
+    except ValueError as exc:
+        raise ValueError(f"{ctx}: {exc}") from exc
 
 
 def validate_p6_combat_feel_rules(data: dict, ctx: str):
@@ -367,9 +338,9 @@ class ConfigSchemaGateTest(unittest.TestCase):
     def _cfg_json(self, name):
         return json.loads((CONFIG_DIR / name).read_text("utf-8"))
 
-    def _reject_xml(self, raw: bytes, regex: str = "."):
+    def _reject_xml(self, raw: bytes, regex: str = ".", source: str = "tamper.xml"):
         with self.assertRaisesRegex(ValueError, regex):
-            validate_xml_bytes(raw, "tamper.xml", self.catalog)
+            validate_xml_bytes(raw, source, self.catalog)
 
     def test_inventory_and_full_config_coverage(self):
         actual_cfg = {p.name for p in CONFIG_DIR.iterdir() if p.is_file() and not p.name.endswith(".py")}
@@ -430,7 +401,7 @@ class ConfigSchemaGateTest(unittest.TestCase):
     def test_tamper_09_illegal_accelerated_cancel_window(self):
         rules = self._cfg_json("combat-feel-rules.json")
         rules["cancel"][0]["newSeconds"] = "0.05"
-        self.assertRaisesRegex(ValueError, "cancel acceleration", validate_combat_feel_rules, rules, "combat-feel-rules.json")
+        self.assertRaisesRegex(ValueError, "exceeds safe envelope", validate_combat_feel_rules, rules, "combat-feel-rules.json")
         p6 = self._cfg_json("p6-combat-feel-rules.json")
         p6["cancelAdvanceByTierSeconds"]["Light"] = "0.450"
         self.assertRaises(ValueError, validate_p6_combat_feel_rules, p6, "p6-combat-feel-rules.json")
@@ -438,10 +409,39 @@ class ConfigSchemaGateTest(unittest.TestCase):
     def test_tamper_10_illegal_json_top_level_key_and_bad_sha256(self):
         rules = self._cfg_json("combat-feel-rules.json")
         rules["cheatOverride"] = True
-        self.assertRaisesRegex(ValueError, "key mismatch", validate_combat_feel_rules, rules, "combat-feel-rules.json")
+        self.assertRaisesRegex(ValueError, "keys? mismatch", validate_combat_feel_rules, rules, "combat-feel-rules.json")
         lang = self._cfg_json("p18_language_catalog.json")
         lang["locales"]["en-EN"]["archive"]["sha256"] = "INVALID_SHA256"
         self.assertRaisesRegex(ValueError, "64-char lowercase hex", validate_p18_language_catalog, lang, "p18_language_catalog.json")
+
+    def test_tamper_11_casefold_option_bounds_and_duplicate_nodes(self):
+        self.assertEqual(set(OPTION_TYPES), self.catalog["options"])
+        for tag, dtype, val in (("foregroundmaxframerate", "float", "9999"), ("renderingDistance", "float", "10"), ("fxaaenable", "uint32", "9"), ("bloomQuality", "int32", "99"), ("resolution", "uint32", "99999x99999")):
+            self._reject_xml(f'<KritikaProfile name="t"><Option><{tag} type="{dtype}" value="{val}"/></Option></KritikaProfile>'.encode())
+        self._reject_xml(b'<KritikaProfile name="t"><Option><ForegroundMaxFrameRate type="float" value="60"/><foregroundmaxframerate type="float" value="120"/></Option></KritikaProfile>', "duplicate XML child")
+
+    def test_tamper_12_option_type_confusion_and_p18_unknown_attrs(self):
+        for tag, dtype, val in (("ForegroundMaxFrameRate", "bool", "true"), ("FXAAEnable", "float", "1.5"), ("EnableOffScreenEffect", "uint32", "1"), ("BloomQuality", "uint32", "2"), ("Resolution", "bool", "true")):
+            self._reject_xml(f'<KritikaProfile name="t"><Option><{tag} type="{dtype}" value="{val}"/></Option></KritikaProfile>'.encode(), "type mismatch")
+        base_p18 = (PROFILES_DIR / "p18/T01.xml").read_bytes()
+        for target in (None, "Display", "Render", "Memory", "Goals"):
+            root = parse_safe_xml(base_p18, "T01.xml")
+            (root if target is None else root.find(target)).set("unexpectedAttr", "1")
+            self._reject_xml(ET.tostring(root, encoding="utf-8"), "attribute mismatch", source="T01.xml")
+
+    def test_tamper_13_combat_feel_split_thresholds_single_source_of_truth(self):
+        base = self._cfg_json("combat-feel-rules.json")
+        for name, mutate in (
+            ("cooldown_050", lambda r: r["freeze"].__setitem__("maxRetriggerCooldownSeconds", "0.50")),
+            ("min_speed_050", lambda r: r["freeze"].__setitem__("minimumPlaySpeed", "0.50")),
+            ("cap_0200", lambda r: r["freeze"]["durationCaps"][3].__setitem__(1, "0.200")),
+            ("caps_non_monotonic", lambda r: r["freeze"]["durationCaps"][2].__setitem__(1, "0.020")),
+            ("cancel_over_50ms_and_10pct", lambda r: r["cancel"][0].update({"oldSeconds": "0.60", "newSeconds": "0.50"})),
+        ):
+            with self.subTest(case=name):
+                bad = copy.deepcopy(base)
+                mutate(bad)
+                self.assertRaises(ValueError, validate_combat_feel_rules, bad, "combat-feel-rules.json")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,11 @@ import unittest
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+try:
+    from config.test_l171_xml_guard import parse_safe_xml, parse_safe_xml_file
+except ModuleNotFoundError:
+    from test_l171_xml_guard import parse_safe_xml, parse_safe_xml_file
+
 ROOT = Path(__file__).resolve().parents[1]
 P9_DIR = ROOT / "kritika_test" / "profiles" / "p9"
 CATALOG_PATH = ROOT / "docs" / "ENGINE_CONFIG_CATALOG.json"
@@ -140,7 +145,7 @@ class TestP9ProfileParity(unittest.TestCase):
         for path in xml_paths:
             with self.subTest(profile=path.stem):
                 self.assertEqual(first_line(path), EXPECTED_XML_DECLARATION)
-                root = ET.parse(path).getroot()
+                root = parse_safe_xml_file(path, path.name)
                 self.assertEqual(root.attrib.get("name"), path.stem)
                 budget = extract_profile_budget(root)
                 self.assertEqual(budget["cache_key_count"], EXPECTED_CACHE_KEY_COUNT)
@@ -163,7 +168,7 @@ class TestP9ProfileParity(unittest.TestCase):
                     f"{path.name} 编码声明回归为 {header!r}；若重跑了 tools/p9_profile_builder.py，"
                     "请在写锁释放后同步修复 tools/p9_profile_builder.py:L214 的 encoding='utf8'。",
                 )
-                root = ET.parse(path).getroot()
+                root = parse_safe_xml_file(path, path.name)
                 self.assertEqual(root.tag, "Physx")
                 self.assertEqual(int(root.find("timestepinverse").attrib["value"]), hz)
                 self.assertEqual(int(root.find("interation").attrib["value"]), expected_iter)
@@ -175,7 +180,7 @@ class TestP9ProfileParity(unittest.TestCase):
         self.assertEqual(len(KNOWN_P9_NONWRITABLE_OPTION_KEYS), 8)
         for path in list_profile_xml_paths():
             with self.subTest(profile=path.stem):
-                root = ET.parse(path).getroot()
+                root = parse_safe_xml_file(path, path.name)
                 unreg_sys, nonw_sys, unknown_opt, nonw_opt = audit_profile_keys(
                     root, system_index, option_evidence
                 )
@@ -192,12 +197,22 @@ class TestP9ProfileParity(unittest.TestCase):
 
     def test_audit_rejects_14th_unregistered_system_key(self):
         system_index, option_evidence = load_catalog_indices()
-        sample = ET.parse(P9_DIR / "desktop-ultra-240hz.xml").getroot()
+        sample = parse_safe_xml_file(P9_DIR / "desktop-ultra-240hz.xml", "desktop-ultra-240hz.xml")
         extra_sec = ET.SubElement(sample.find("System"), "Experimental")
         ET.SubElement(extra_sec, "UndocumentedFlag", value="1")
         unreg_sys, _, _, _ = audit_profile_keys(sample, system_index, option_evidence)
         unexpected = unreg_sys - KNOWN_P9_UNREGISTERED_SYSTEM_KEYS
         self.assertEqual(unexpected, {"Experimental.UndocumentedFlag"})
+
+    def test_p9_xml_loader_rejects_xxe_and_casefold_duplicates(self):
+        xxe = '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><Physx><timestepinverse value="60"/></Physx>'
+        for enc in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=enc):
+                with self.assertRaisesRegex(ValueError, "DTD/XXE"):
+                    parse_safe_xml(xxe.encode(enc), f"p9-xxe-{enc}.xml")
+        dup = b'<Physx><timestepinverse value="60"/><TimeStepInverse value="240"/><interation value="10"/></Physx>'
+        with self.assertRaisesRegex(ValueError, "duplicate XML child"):
+            parse_safe_xml(dup, "p9-dup.xml")
 
 
 if __name__ == "__main__":
