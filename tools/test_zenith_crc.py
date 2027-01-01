@@ -7,8 +7,12 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 from itertools import product
+import mmap
 from pathlib import Path
+import statistics
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
@@ -89,6 +93,72 @@ def check_names(native):
     return len(cases)
 
 
+def check_buffer_protocol(cases, native):
+    ops = [chd_hash.crc32c, chd_hash.crc32c_python]
+    if native:
+        from kritika_client_toolkit.fast_streaming import _zenith_crc as extension
+        ops.extend((extension.crc32c, extension.scalar))
+    for block, expected in cases:
+        ba = bytearray(block)
+        padded = b"\xAA" * 7 + block + b"\xBB" * 5
+        with memoryview(padded) as base, base[7:7 + len(block)] as mv_slice:
+            for op in ops:
+                require(op(block) == expected)
+                require(op(ba) == expected)
+                require(op(mv_slice) == expected)
+        ba.append(0)
+    raw = cases[-1][0]
+    expected_raw = cases[-1][1]
+    with tempfile.TemporaryFile() as fd:
+        fd.write(b"\xCC" * 13 + raw + b"\xDD" * 11)
+        fd.flush()
+        with mmap.mmap(fd.fileno(), 0, access=mmap.ACCESS_READ) as mm, memoryview(mm) as base:
+            with base[13:13 + len(raw)] as mm_slice:
+                for op in ops:
+                    require(op(mm_slice) == expected_raw)
+    if native:
+        for obj in (None, 0):
+            try:
+                extension.crc32c(obj)
+            except TypeError:
+                continue
+            raise ValueError("non-buffer input accepted")
+        sample = bytes(range(64))
+        with memoryview(sample) as base, base[::2] as strided, base[::-1] as rev:
+            for bad in (strided, rev):
+                for op in (extension.crc32c, chd_hash.crc32c):
+                    try:
+                        op(bad)
+                    except BufferError:
+                        continue
+                    raise ValueError("non-contiguous memoryview accepted")
+
+
+def _median_us(fn, iterations=20):
+    fn()
+    samples = []
+    for _ in range(iterations):
+        start = time.perf_counter_ns()
+        fn()
+        samples.append((time.perf_counter_ns() - start) / 1000.0)
+    return statistics.median(samples)
+
+
+def check_buffer_performance():
+    raw = (bytes(range(256)) * 4096)
+    ba = bytearray(raw)
+    expected = chd_hash.crc32c(raw)
+    with memoryview(raw) as mv:
+        require(chd_hash.crc32c(ba) == expected)
+        require(chd_hash.crc32c(mv) == expected)
+        bytes_us = _median_us(lambda: chd_hash.crc32c(raw))
+        mv_us = _median_us(lambda: chd_hash.crc32c(mv))
+        ba_us = _median_us(lambda: chd_hash.crc32c(ba))
+    require(mv_us < bytes_us * 3.0)
+    require(ba_us < bytes_us * 3.0)
+    return dict(bytes_us=round(bytes_us, 2), memoryview_us=round(mv_us, 2), bytearray_us=round(ba_us, 2))
+
+
 def check(native):
     require(chd_hash.crc32c(b"123456789") == 0xE3069283)
     require(chd_hash.crc32c(b"") == 0)
@@ -99,18 +169,16 @@ def check(native):
         require(chd_hash.native_crc is not None)
         from kritika_client_toolkit.fast_streaming import _zenith_crc as extension
         operations.append(extension.scalar)
-        for obj in (bytearray(10), memoryview(b"abc"), None, 0):
-            try:
-                extension.crc32c(obj)
-            except TypeError:
-                continue
-            raise ValueError("mutable or untyped input accepted")
+    check_buffer_protocol(cases, native)
     with ThreadPoolExecutor(max_workers=2) as pool:
         for operation in operations:
             found = list(pool.map(operation, [block for block, _ in cases]))
             require(found == [expected for _, expected in cases])
     keys = check_names(native)
-    return dict(backend=chd_hash.backend, vectors=len(cases), implementations=len(operations), keys=keys)
+    report = dict(backend=chd_hash.backend, vectors=len(cases), implementations=len(operations), keys=keys)
+    if native:
+        report["perf_1mib"] = check_buffer_performance()
+    return report
 
 
 if __name__ == "__main__":

@@ -99,18 +99,36 @@ CRC3 = next_remainders(CRC2)
 CRC4 = next_remainders(CRC3)
 
 
+def _crc32c_words(view, value):
+    end = len(view) & ~3
+    with view[:end] as head, view[end:] as tail:
+        for (word,) in struct.iter_unpack("<I", head):
+            value ^= word
+            value = (CRC4[value & 255] ^ CRC3[(value >> 8) & 255]
+                     ^ CRC2[(value >> 16) & 255] ^ REMAINDERS[value >> 24])
+        for byte in tail:
+            value = (value >> 8) ^ REMAINDERS[(value ^ byte) & 255]
+    return value ^ 0xffffffff
+
+
 def crc32c_python(data):
     value = 0xffffffff
     # The little-endian word path is the same Castagnoli recurrence applied four times.
     # Keep the original iterable-byte fallback and the final zero to three bytes.
-    if type(data) is bytes and len(data) >= 4:
-        end = len(data) & ~3
-        view = memoryview(data)
-        for (word,) in struct.iter_unpack("<I", view[:end]):
-            value ^= word
-            value = (CRC4[value & 255] ^ CRC3[(value >> 8) & 255]
-                     ^ CRC2[(value >> 16) & 255] ^ REMAINDERS[value >> 24])
-        data = view[end:]
+    if type(data) is memoryview:
+        if data.ndim == 1 and data.itemsize == 1 and data.c_contiguous and len(data) >= 4:
+            return _crc32c_words(data, value)
+    else:
+        try:
+            view = memoryview(data)
+        except TypeError:
+            view = None
+        if view is not None:
+            try:
+                if view.ndim == 1 and view.itemsize == 1 and view.c_contiguous and len(view) >= 4:
+                    return _crc32c_words(view, value)
+            finally:
+                view.release()
     for byte in data:
         value = (value >> 8) ^ REMAINDERS[(value ^ byte) & 255]
     return value ^ 0xffffffff
@@ -144,6 +162,9 @@ def key_hash(path):
 
 
 def crc32c(data):
-    if native_crc is not None and type(data) is bytes:
-        return native_crc(data)
+    if native_crc is not None:
+        try:
+            return native_crc(data)
+        except TypeError:
+            pass
     return crc32c_python(data)
