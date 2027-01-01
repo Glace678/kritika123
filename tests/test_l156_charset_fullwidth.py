@@ -71,10 +71,52 @@ class L156CharsetCoverageTests(unittest.TestCase):
 
     def test_rich_text_tags_are_stripped_before_counting(self):
         self.assertEqual(strip_rich_text("<b>强化</b><font color='#fff'>+10</font>"), "强化+10")
+        self.assertEqual(
+            strip_rich_text('<FONT COLOR="#FF0000">暴击</FONT><br/><b>+50</b>'),
+            "暴击+50",
+        )
+        self.assertEqual(strip_rich_text("<font color='#FFD700'>攻击力</font>"), "攻击力")
         report = compute_charset_coverage({"UiAs.Rich": "<font color='#fff'>强化</font>"}, set("强化"))
         self.assertEqual(report["buckets"]["english_ascii"]["total_unique_codepoints"], 0)
         self.assertEqual(report["buckets"]["punctuation"]["total_unique_codepoints"], 0)
         self.assertEqual(report["buckets"]["chinese"]["total_unique_codepoints"], 2)
+
+    def test_unescaped_angle_brackets_preserve_body_for_coverage_and_anomalies(self):
+        fw_text = "HP < ３０% & MP > １０"
+        hw_text = "HP < 30% & MP > 10"
+        self.assertEqual(strip_rich_text(fw_text), fw_text)
+        self.assertEqual(strip_rich_text(hw_text), hw_text)
+        self.assertEqual(strip_rich_text("《技能》 ATK < 500 & DEF > 200"), "《技能》 ATK < 500 & DEF > 200")
+
+        # 确认下游 fullwidth 检测同时检出未转义尖括号区间内外的全角数字
+        fw_findings = detect_fullwidth_anomalies({"UiAs.Cmp.Fullwidth": fw_text})
+        fw_snippets = [item["snippet"] for item in fw_findings]
+        self.assertEqual(len(fw_findings), 2)
+        self.assertTrue(any("３０" in snippet for snippet in fw_snippets))
+        self.assertTrue(any("１０" in snippet for snippet in fw_snippets))
+
+        # 确认合法半角比较表达式零误报
+        self.assertEqual(detect_fullwidth_anomalies({"UiAs.Cmp.Halfwidth": hw_text}), [])
+        self.assertEqual(
+            detect_fullwidth_anomalies({"UiAs.Cmp.Math": "《技能》 ATK < 500 & DEF > 200"}),
+            [],
+        )
+
+        # 确认区间内字符参与覆盖率统计且缺字被精准检出（故意缺失 M、0、&）
+        coverage = compute_charset_coverage(
+            {
+                "UiAs.Cmp.Halfwidth": hw_text,
+                "UiAs.Cmp.Fullwidth": fw_text,
+                "UiAs.Cmp.Rich": "<font color='#FFD700'>攻击力</font>",
+            },
+            set("HP31%<>攻击力"),
+        )
+        self.assertEqual(coverage["buckets"]["english_ascii"]["missing_chars"], ["0", "M"])
+        self.assertEqual(coverage["buckets"]["punctuation"]["missing_chars"], ["&"])
+        self.assertIn(f"U+{ord('M'):04X}", coverage["missing_by_key"]["UiAs.Cmp.Fullwidth"])
+        self.assertIn(f"U+{ord('&'):04X}", coverage["missing_by_key"]["UiAs.Cmp.Fullwidth"])
+        self.assertIn(f"U+{ord('0'):04X}", coverage["missing_by_key"]["UiAs.Cmp.Halfwidth"])
+        self.assertNotIn("UiAs.Cmp.Rich", coverage["missing_by_key"])
 
 
 class L156FullwidthAnomalyTests(unittest.TestCase):

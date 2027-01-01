@@ -12,7 +12,7 @@ from .polish import entry
 
 BUCKETS = ("chinese", "korean", "english_ascii", "punctuation")
 
-_RICH_TEXT_TAG = re.compile(r"<[^>]+>")
+_RICH_TEXT_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[^<>]*)?/?>")
 _ESCAPED_WHITESPACE = re.compile(r"\\[nrt]")
 _SENTENCE_SPLIT = re.compile(r"[\r\n]+")
 
