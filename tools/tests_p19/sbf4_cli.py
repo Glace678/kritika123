@@ -45,6 +45,12 @@ def exact_scientific_integers(root):
         raw.write_text(form.format(kind, bad), encoding="ascii")
         cli(raw, out, success=False)
         assert out.read_bytes() == original
+    raw.write_text(form.format("int64", "9223372036854775808"), encoding="ascii")
+    verifier = COMPILER.with_name("sbf4_roundtrip_verify.py")
+    check = subprocess.run([sys.executable, verifier, raw, out], capture_output=True)
+    assert check.returncode == 1 and b"Traceback" not in check.stderr
+    assert b"source number outside int64 range at byte 8" in check.stderr
+    assert out.read_bytes() == original
 
 
 def verify(root):

@@ -29,6 +29,7 @@
 FramePacingGovernor 在没有目标、目标退出及已经释放时不再申请高精度计时；实际最小化仍切换后台优先级。在 x86 Native Tools 下用 mingw32-make msvc-win32-queue-witness OUT=D:/已有空目录 构建独立队列。MSVC 调试 CRT 计数与原 GNU 路线分开，不代表系统或 GPU 分配。
 
 ### SBF4：先区分写盘、回读和只读审计
+独立读回遇到旧产物对应的新 XML 数值超出声明类型时，保留旧文件，按文件名、类型和字节位置报告失败，继续验证同目录其余文件；总返回码仍为非零。CLI 的 exact_scientific_integers 用已落盘 int64 覆盖此条件。
 
 - 要交付可用二进制：从 compile_sbf4.py 编译到新目录，再用 sbf4_roundtrip_verify.py 读回落盘文件。回读器沿原 XML 遍历二进制前序索引，逐项检查字段、顺序、次数、偏移和浮点位；它不依赖编译器的内存索引树。
 - 只想知道哪些输入仍需原生字段证据：走 kritika_ctl.py build-turbo --audit-only，看逐文件状态和退出码。最多两进程、每块两份、最多四块待处理；先完成的先补任务，结果仍按原路径顺序排列。

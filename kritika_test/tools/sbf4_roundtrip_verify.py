@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from struct import Struct
+from struct import Struct, error as StructError
 import sys
 import xml.etree.ElementTree as ET
 
@@ -217,7 +217,10 @@ def check_leaf(cursor: Cursor, kind: str, value: str, review, *, opaque_palette=
             review[issue] += 1
         elif rgb is not None and isinstance(review, SourceReview):
             review.normalizations["native_opaque_class_palette_alpha"] += 1
-    expect = shape.unpack(shape.pack(*values))
+    try:
+        expect = shape.unpack(shape.pack(*values))
+    except (StructError, OverflowError) as error:
+        raise InvalidSbf4(f"source number outside {kind} range at byte {cursor.offset - shape.size}") from error
     has_float_zero = fmt[-1] in "fd" and 0.0 in actual
     if actual != expect or (has_float_zero and zero_signs(actual) != zero_signs(expect)):
         raise InvalidSbf4(f"numeric value differs at byte {cursor.offset - shape.size}")
