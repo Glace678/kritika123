@@ -65,11 +65,12 @@ def checked_sources(root, quests):
     paths = {k + ".lua": root / (k + ".lua") for k in FILES}
     actual = {name: digest(path) for name, path in paths.items()}
     changed = [name for name, fingerprint in actual.items() if fingerprint != pins[name]]
-    if digest(quests) != QUEST_SHA:
+    quest_bytes = Path(quests).read_bytes()
+    if hashlib.sha256(quest_bytes).hexdigest() != QUEST_SHA:
         changed.append("Quest.xml")
     if changed:
         raise ValueError("下列输入不是本版本登记原件，未执行：" + "、".join(changed))
-    return {**actual, "Quest.xml": QUEST_SHA}
+    return {**actual, "Quest.xml": QUEST_SHA}, quest_bytes
 
 
 def stock_values(root, lua):
@@ -104,11 +105,11 @@ def read_stock_grid(text):
     return values
 
 
-def quest_rewards(path):
+def quest_rewards(verified_bytes):
     from lxml import etree
 
-    doc = etree.parse(
-        str(path),
+    doc = etree.fromstring(
+        verified_bytes,
         etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True),
     )
     nodes = doc.xpath("/allm/Quests/item/CompleteReward/Gold")
@@ -161,9 +162,10 @@ def save_scenario(db, scenario, values, rewards, multiplier, days):
 def bake(a):
     if a.output.exists():
         raise ValueError("输出已存在，不覆盖")
-    sources = checked_sources(a.formulas, a.quests)
+    sources, quest_bytes = checked_sources(a.formulas, a.quests)
     values = stock_values(a.formulas, a.lua)
-    rewards = quest_rewards(a.quests)
+    rewards = quest_rewards(quest_bytes)
+    del quest_bytes
     extra_rules = {}
     with tempfile.TemporaryDirectory(
         dir=a.output.parent, prefix=".p18-economy-"
@@ -410,7 +412,7 @@ def command(p):
     for arg in ("formulas", "quests", "lua", "output"):
         mk.add_argument("--" + arg, type=Path, required=True)
     mk.add_argument(
-        "--rules", type=Path, help="含原 DBList、强化索引、基础表、点数表和补偿表的目录"
+        "--rules", type=Path, help="原 Database 根目录（含 Item 子目录）或已核验的五文件平铺摘录"
     )
     mk.add_argument("--days", type=int, choices=(365, 730), default=365)
     mk.set_defaults(run=bake)

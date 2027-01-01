@@ -14,7 +14,11 @@ VERIFIED = {
 
 
 def xml(folder, name):
-    dat = (Path(folder) / name).read_bytes()
+    base = Path(folder)
+    # Prefer all three documents in the real signed-off Item tree, never a stale flat fallback.
+    nested = name in ("EnhanceTableInfo.xml", "EnhancePointTableInfo.xml", "EnhanceFailRewardInfo.xml")
+    rule_dir = base / "Item" if nested and (base / "Item").is_dir() else base
+    dat = (rule_dir / name).read_bytes()
     if hashlib.sha256(dat).hexdigest() != VERIFIED[name]:
         raise ValueError(f"原表散列不匹配：{name}")
     return etree.fromstring(
