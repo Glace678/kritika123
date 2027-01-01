@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,14 +77,12 @@ def native_targets(step, shared, out):
         ["-static", "-municode", "windows_world_heap_witness.cpp", "-o", out / "world-proof.exe"],
     )
     step("ground", [*shared, "zenith_ground_v2.cpp", "zenith_gaze_v2.cpp", "-o", out / "ground.dll"])
-    step(
-        "camera",
-        ["-static", "zenith_camera.cpp", "camera_gallery.cpp", "-o", out / "p18-camera-gallery.exe"],
-    )
-    step(
-        "captions",
-        ["-static", "zenith_camera.cpp", "caption_layout_regression.cpp", "-o", out / "caption-test.exe"],
-    )
+    # 两个独立宿主使用同一份相机实现、相同编译标志；不要重复冷编整个相机模块。
+    with tempfile.TemporaryDirectory(prefix="camera-build-", dir=out) as temporary:
+        camera_object = Path(temporary) / "camera.o"
+        step("camera-object", ["-c", "zenith_camera.cpp", "-o", camera_object])
+        step("camera", ["-static", camera_object, "camera_gallery.cpp", "-o", out / "p18-camera-gallery.exe"])
+        step("captions", ["-static", camera_object, "caption_layout_regression.cpp", "-o", out / "caption-test.exe"])
     step(
         "audio",
         [*shared, "-fno-exceptions", "-fno-rtti", "callback.cpp", "mixer.def", "-o", out / "audio.dll"],
