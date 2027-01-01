@@ -22,7 +22,8 @@ internal sealed class L153BoundaryViolationException : InvalidOperationException
 
 internal static class L153ProcessBoundaryGuard
 {
-    internal const string CodeProcReparseBlocked = "L153_PROC_REPARSE_BLOCKED";
+    internal const string CodeReparsePointDenied = "L153_REPARSE_POINT_DENIED";
+    internal const string CodeProcReparseBlocked = CodeReparsePointDenied;
     internal const string CodeArgEscapeBlocked = "L153_ARG_ESCAPE_BLOCKED";
     internal const string CodeScriptHashMismatch = "L153_SCRIPT_HASH_MISMATCH";
 
@@ -181,8 +182,27 @@ internal static class L153ProcessBoundaryGuard
         if (IsReparsePoint(path))
         {
             throw new L153BoundaryViolationException(
-                CodeProcReparseBlocked, "关键路径为重解析点/符号链接，已阻断访问：" + label);
+                CodeReparsePointDenied, "关键路径为重解析点/符号链接，已阻断访问：" + label);
         }
+    }
+
+    private static void AssertConfinedAndNotReparsePoint(string baseDir, string relativeTarget)
+    {
+        string resolvedPath;
+        try
+        {
+            resolvedPath = L153PathGuard.ResolveConfinedPath(baseDir, relativeTarget, true);
+        }
+        catch (L153PathGuardException error)
+        {
+            if (error.FaultCode == L153PathGuard.FaultOverwriteBlocked)
+            {
+                return;
+            }
+            throw new L153BoundaryViolationException(
+                CodeReparsePointDenied, "关键路径越界或为重解析点/符号链接，已阻断访问：" + relativeTarget);
+        }
+        AssertNotReparsePoint(resolvedPath, relativeTarget);
     }
 
     internal static string ResolveSystemExecutable(string executableName)
@@ -224,11 +244,15 @@ internal static class L153ProcessBoundaryGuard
             "launcher-player-video.xml.edit-lock",
             "option.xml",
             "systemconfig.xml",
-            "Resource"
+            "Resource",
+            "ser",
+            Path.Combine("ser", "runtime"),
+            Path.Combine("ser", "runtime", "bin", "java.exe"),
+            Path.Combine("ser", "server-source", "build", "server.jar")
         };
         for (int i = 0; i < relativeTargets.Length; i++)
         {
-            AssertNotReparsePoint(Path.Combine(baseDir, relativeTargets[i]), relativeTargets[i]);
+            AssertConfinedAndNotReparsePoint(baseDir, relativeTargets[i]);
         }
         DirectoryInfo parent = Directory.GetParent(baseDir);
         if (parent != null)

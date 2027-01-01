@@ -155,6 +155,181 @@ public static class P20LauncherChoicesRegression
         Need(PacingPower.ForegroundPriority(false, 2) == ProcessPriorityClass.AboveNormal, "hot AC");
     }
 
+    private static void ExpectBoundaryCode(Action action, string expectedCode, string detail)
+    {
+        try
+        {
+            action();
+        }
+        catch (L153BoundaryViolationException error)
+        {
+            Need(error.Code == expectedCode && error.Message.StartsWith(expectedCode + ":", StringComparison.Ordinal),
+                 detail + " (got " + error.Code + ")");
+            return;
+        }
+        throw new InvalidOperationException("expected " + expectedCode + ": " + detail);
+    }
+
+    private static void ProcessBoundaryGuard(string root)
+    {
+        ProcessBoundaryArgumentEscaping(root);
+        ProcessBoundaryReparsePoints(root);
+        ProcessBoundaryServerReparsePoints(root);
+        ProcessBoundaryScriptAndExecutable(root);
+    }
+
+    private static void ProcessBoundaryArgumentEscaping(string root)
+    {
+        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("") == "\"\"", "empty arg quoting");
+        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("plain") == "plain", "plain arg quoting");
+        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("a b") == "\"a b\"", "space arg quoting");
+        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("a\"b") == "\"a\\\"b\"", "quote arg escaping");
+        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("a\\\"b") == "\"a\\\\\\\"b\"", "bs+quote escaping");
+        Need(L153ProcessBoundaryGuard.QuoteWin32Argument("C:\\dir with space\\") == "\"C:\\dir with space\\\\\"",
+             "trailing backslash doubling");
+        string cleanDir = Path.Combine(root, "l153-clean");
+        Directory.CreateDirectory(cleanDir);
+        L153ProcessBoundaryGuard.VerifyBeforeLaunch(cleanDir, new string[] { "--profile", "existing" });
+        string[][] maliciousArgs = new string[][]
+        {
+            new string[] { "--profile", "existing\" --evil" },
+            new string[] { "--perf-trace", "C:\\tmp\\trace\\" },
+            new string[] { "--profile", "existing;calc" },
+            new string[] { "--profile", "existing&whoami" },
+            new string[] { "--profile", "existing|out-file" },
+            new string[] { "--profile", "$(calc)" },
+            new string[] { "--profile", "existing\ncalc" }
+        };
+        for (int i = 0; i < maliciousArgs.Length; i++)
+        {
+            string[] current = maliciousArgs[i];
+            ExpectBoundaryCode(
+                delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(cleanDir, current); },
+                L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "malicious arg case " + i);
+        }
+        ExpectBoundaryCode(
+            delegate { L153ProcessBoundaryGuard.ValidateDirectorySafeForProcess(cleanDir + "\"bad"); },
+            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "quote in root dir");
+        ExpectBoundaryCode(
+            delegate { L153ProcessBoundaryGuard.ValidateDirectorySafeForProcess(cleanDir + "\nbad"); },
+            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "newline in root dir");
+    }
+
+    private static void ProcessBoundaryReparsePoints(string root)
+    {
+        string targetDir = Path.Combine(root, "l153-reparse-target");
+        Directory.CreateDirectory(targetDir);
+        string[] guardedNames = new string[]
+        {
+            "launcher-player-video.xml",
+            "launcher-player-video.xml.edit-lock",
+            "option.xml",
+            "Resource"
+        };
+        for (int i = 0; i < guardedNames.Length; i++)
+        {
+            string sandbox = Path.Combine(root, "l153-reparse-" + i);
+            Directory.CreateDirectory(sandbox);
+            string linkPath = Path.Combine(sandbox, guardedNames[i]);
+            CreateReparsePointForTest(linkPath, targetDir);
+            ExpectBoundaryCode(
+                delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(sandbox, new string[0]); },
+                L153ProcessBoundaryGuard.CodeReparsePointDenied, "reparse point on " + guardedNames[i]);
+        }
+    }
+
+    private static void ProcessBoundaryServerReparsePoints(string root)
+    {
+        string absentServerRoot = Path.Combine(root, "l153-server-absent");
+        Directory.CreateDirectory(absentServerRoot);
+        L153ProcessBoundaryGuard.VerifyProcessAndConfigBoundaries(absentServerRoot, false);
+
+        string realServerRoot = Path.Combine(root, "l153-server-real");
+        string realBin = Path.Combine(realServerRoot, "ser", "runtime", "bin");
+        string realBuild = Path.Combine(realServerRoot, "ser", "server-source", "build");
+        Directory.CreateDirectory(realBin);
+        Directory.CreateDirectory(realBuild);
+        File.WriteAllText(Path.Combine(realBin, "java.exe"), "stub-java");
+        File.WriteAllText(Path.Combine(realBuild, "server.jar"), "stub-jar");
+        L153ProcessBoundaryGuard.VerifyProcessAndConfigBoundaries(realServerRoot, false);
+
+        string outside = Path.Combine(Path.GetTempPath(), "l153-server-outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        string[] serverLinkPaths = new string[]
+        {
+            "ser",
+            Path.Combine("ser", "runtime"),
+            Path.Combine("ser", "runtime", "bin"),
+            Path.Combine("ser", "server-source", "build")
+        };
+        try
+        {
+            for (int i = 0; i < serverLinkPaths.Length; i++)
+            {
+                string sandbox = Path.Combine(root, "l153-server-reparse-" + i);
+                string linkPath = Path.Combine(sandbox, serverLinkPaths[i]);
+                Directory.CreateDirectory(Path.GetDirectoryName(linkPath));
+                CreateReparsePointForTest(linkPath, outside);
+                ExpectBoundaryCode(
+                    delegate { L153ProcessBoundaryGuard.VerifyProcessAndConfigBoundaries(sandbox, false); },
+                    "L153_REPARSE_POINT_DENIED", "server reparse point on " + serverLinkPaths[i]);
+            }
+        }
+        finally
+        {
+            CleanupServerReparseLinks(root, serverLinkPaths, outside);
+        }
+    }
+
+    private static void CleanupServerReparseLinks(string root, string[] serverLinkPaths, string outside)
+    {
+        for (int i = 0; i < serverLinkPaths.Length; i++)
+        {
+            string linkPath = Path.Combine(root, "l153-server-reparse-" + i, serverLinkPaths[i]);
+            if (Directory.Exists(linkPath))
+            {
+                Directory.Delete(linkPath);
+            }
+        }
+        if (Directory.Exists(outside))
+        {
+            Directory.Delete(outside, true);
+        }
+    }
+
+    private static void CreateReparsePointForTest(string linkPath, string targetDir)
+    {
+        bool created = TryCreateDirectoryLink(linkPath, targetDir);
+        Need(created, "failed to create test reparse point: " + linkPath);
+        Need(L153ProcessBoundaryGuard.IsReparsePoint(linkPath), "created test link not detected as reparse point");
+    }
+
+    private static void ProcessBoundaryScriptAndExecutable(string root)
+    {
+        string scriptRoot = Path.Combine(root, "l153-script-check");
+        string toolsDir = Path.Combine(scriptRoot, "tools");
+        Directory.CreateDirectory(toolsDir);
+        string[] comboArgs = new string[] { "--p6-combo", "--profile", "flagship-144hz-rtx" };
+        ExpectBoundaryCode(
+            delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(scriptRoot, comboArgs); },
+            L153ProcessBoundaryGuard.CodeScriptHashMismatch, "missing p6-combo.ps1");
+        File.WriteAllText(Path.Combine(toolsDir, "p6-combo.ps1"), "Write-Host 'tampered'");
+        ExpectBoundaryCode(
+            delegate { L153ProcessBoundaryGuard.VerifyBeforeLaunch(scriptRoot, comboArgs); },
+            L153ProcessBoundaryGuard.CodeScriptHashMismatch, "tampered p6-combo.ps1");
+        string expectedExplorer =
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        string resolved = L153ProcessBoundaryGuard.ResolveSystemExecutable("explorer.exe");
+        Need(string.Equals(resolved, expectedExplorer, StringComparison.OrdinalIgnoreCase),
+             "explorer.exe must bind to Windows directory");
+        ExpectBoundaryCode(
+            delegate { L153ProcessBoundaryGuard.ResolveSystemExecutable("..\\explorer.exe"); },
+            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "relative explorer.exe rejected");
+        ExpectBoundaryCode(
+            delegate { L153ProcessBoundaryGuard.ResolveSystemExecutable("cmd.exe"); },
+            L153ProcessBoundaryGuard.CodeArgEscapeBlocked, "unlisted executable rejected");
+    }
+
     private static void CliPathGuard(string root)
     {
         string guardRoot = Path.Combine(root, "l153-guard");
