@@ -270,6 +270,23 @@ class L156IncrementalAuditTests(unittest.TestCase):
             self.assertEqual(code_bad, 1)
             self.assertFalse(json.loads(out_bad.getvalue())["passed"])
 
+    def test_unescaped_angle_brackets_preserved_in_locale_and_script_audit(self):
+        entries = {
+            "UiAs.Cmp.Punct": "HP < 攻击,测试 > MP",
+            "UiAs.Cmp.Clean": '<font color="#FFD700">HP < 30% & MP > 10</font>',
+        }
+        font_swf = _compliant_glyphs("".join(entries.values()))
+        report = run_l156_audit(entries, None, [font_swf])
+        locale_gate = report["gates"]["localeAndWidth"]
+        self.assertFalse(locale_gate["passed"])
+        self.assertIn(
+            {"kind": "halfwidth_cjk_punctuation_mismatch", "key": "UiAs.Cmp.Punct"},
+            locale_gate["defects"],
+        )
+        script_counts = locale_gate["stats"]["scriptCodepoints"]
+        self.assertEqual(script_counts["cjkHan"], 4)
+        self.assertEqual(script_counts["digits"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()
