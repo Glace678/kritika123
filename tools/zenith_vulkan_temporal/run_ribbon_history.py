@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from audit_ribbon_history import review
+from audit_ribbon_history import review, validate_dimensions
 
 TOOL = Path(__file__).resolve().parent
 CLIENT = TOOL.parents[1]
@@ -62,21 +62,29 @@ def build(opts, root):
     shader(opts, "ps_6_0", "TemporalMain", controls(optics, root), root / "unclipped.spv", root, optics)
 
 
+def _resolve_size_args(opts):
+    if opts.width is None and opts.height is None:
+        return []
+    validate_dimensions(opts.width, opts.height)
+    return ["--width", str(opts.width), "--height", str(opts.height)]
+
+
 def collect(opts, evidence, compiled):
     environment = dict(os.environ)
     environment.update(VK_DRIVER_FILES=str(opts.icd), LIBGL_ALWAYS_SOFTWARE="1",
                        LP_NUM_THREADS="1", MESA_SHADER_CACHE_DISABLE="true", PYTHONDONTWRITEBYTECODE="1")
     if opts.driver_library_dir:
         environment["LD_LIBRARY_PATH"] = str(opts.driver_library_dir)
+    size_args = _resolve_size_args(opts)
     for case in range(3):
         command = [sys.executable, "-B", TOOL / "ribbon_history.py",
-                   opts.source, compiled, evidence, str(case)]
+                   opts.source, compiled, evidence, str(case), *size_args]
         log = invoke(command, evidence, environment)
         (evidence / f"case-{case}.log").write_text(log, encoding="utf-8")
     return review(evidence, opts.source, compiled, TOOL)
 
 
-def parse():
+def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=CLIENT)
     parser.add_argument("--output", type=Path, required=True)
@@ -86,7 +94,9 @@ def parse():
     parser.add_argument("--icd", type=Path, required=True, help="installed SwiftShader ICD JSON")
     parser.add_argument("--driver-library-dir", type=Path)
     parser.add_argument("--spirv-validator", type=Path)
-    return parser.parse_args()
+    parser.add_argument("--width", type=int, default=None)
+    parser.add_argument("--height", type=int, default=None)
+    return parser.parse_args(argv)
 
 
 def identify(opts):
@@ -98,6 +108,7 @@ def identify(opts):
 
 def main():
     opts = parse()
+    _resolve_size_args(opts)
     for key in ("source", "cxx", "dxc", "sdk", "icd", "driver_library_dir", "spirv_validator"):
         value = getattr(opts, key)
         if value is not None:

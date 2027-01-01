@@ -3,6 +3,8 @@
 【线程模型与不变量】单进程隔离临时目录；不触碰游戏资产，不在测试中分配满尺寸 4K 缓冲。
 【安全修改指南】保持对 7 个非 TemporalMain 入口的 UBO 语义回归，覆盖 1x1 至 4K 边界。
 """
+import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -12,15 +14,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZIP_LZMA, ZipFile
 
 import numpy as np
 
 TOOL_DIR = Path(__file__).resolve().parent
-if str(TOOL_DIR) not in sys.path:
-    sys.path.insert(0, str(TOOL_DIR))
+REPO_ROOT = TOOL_DIR.parents[1]
+for entry in (str(TOOL_DIR), str(REPO_ROOT)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
 
+import audit_ribbon_history as audit
 import check as temporal_check
 import ribbon_history
+import run_ribbon_history
+from zenith.optics import temporal_reference
 
 
 def _synthetic_points(count=33):
@@ -191,6 +199,173 @@ class RibbonHistoryBoundsTests(unittest.TestCase):
             self.assertEqual(motion.shape, (h, w, 4))
             self.assertEqual(depth.shape, (h, w))
             self.assertTrue(np.isfinite(present).all() and np.isfinite(motion).all())
+
+    def test_check_whip_pan_and_foreground_jump_dynamic_resize(self):
+        for w, h in ((1, 1), (64, 48), (160, 90)):
+            for factory in (temporal_check.whip_pan, temporal_check.foreground_jump):
+                scene = factory(width=w, height=h)
+                prior, current, vel, z, oldz, exposed = scene
+                self.assertEqual(prior.shape, (h, w, 3))
+                self.assertEqual(current.shape, (h, w, 3))
+                self.assertEqual(vel.shape, (h, w, 4))
+                self.assertEqual(z.shape, (h, w))
+                self.assertEqual(oldz.shape, (h, w))
+                self.assertEqual(exposed.shape, (h, w))
+                self.assertTrue(np.isfinite(prior).all() and np.isfinite(current).all())
+                self.assertTrue(np.isfinite(vel).all() and np.isfinite(z).all() and np.isfinite(oldz).all())
+                controls = temporal_check.evaluate_negative_controls(temporal_reference.cpu, scene)
+                if (w, h) == (1, 1):
+                    self.assertFalse(np.any(exposed))
+                    self.assertIsNone(controls)
+                else:
+                    self.assertTrue(np.any(exposed))
+                    self.assertIsNotNone(controls)
+                    self.assertTrue(all(item["detected"] for item in controls.values()))
+        for bad_w, bad_h in ((0, 48), (64, 0), (4097, 48), (64, 4097)):
+            with self.assertRaises(ValueError):
+                temporal_check.whip_pan(width=bad_w, height=bad_h)
+            with self.assertRaises(ValueError):
+                temporal_check.foreground_jump(width=bad_w, height=bad_h)
+
+    def test_vulkan_rejects_scene_shape_mismatch_and_invalid_shape(self):
+        dummy_dir = Path("/tmp")
+        mismatched = (np.zeros((48, 64, 3), dtype="f4"), np.zeros((48, 64, 3), dtype="f4"),
+                      np.zeros((48, 64, 4), dtype="f4"), np.zeros((48, 64), dtype="f4"),
+                      np.zeros((48, 64), dtype="f4"), None)
+        with self.assertRaisesRegex(ValueError, "do not match requested"):
+            ribbon_history.vulkan(dummy_dir, dummy_dir, None, mismatched, "current", width=80, height=52)
+        empty_scene = (np.zeros((0, 80, 3), dtype="f4"), np.zeros((0, 80, 3), dtype="f4"),
+                       np.zeros((0, 80, 4), dtype="f4"), np.zeros((0, 80), dtype="f4"),
+                       np.zeros((0, 80), dtype="f4"), None)
+        with self.assertRaisesRegex(ValueError, "Dimensions out of range"):
+            ribbon_history.vulkan(dummy_dir, dummy_dir, None, empty_scene, "current", width=80, height=52)
+
+    def test_run_ribbon_history_cli_and_size_forwarding(self):
+        base_argv = ["--output", "/tmp/out", "--cxx", "/usr/bin/g++",
+                     "--dxc", "/tmp/dxc", "--sdk", "/tmp/sdk", "--icd", "/tmp/icd.json"]
+        opts_default = run_ribbon_history.parse(base_argv)
+        self.assertEqual(run_ribbon_history._resolve_size_args(opts_default), [])
+        opts_custom = run_ribbon_history.parse([*base_argv, "--width", "160", "--height", "90"])
+        self.assertEqual(run_ribbon_history._resolve_size_args(opts_custom), ["--width", "160", "--height", "90"])
+        opts_partial = run_ribbon_history.parse([*base_argv, "--width", "160"])
+        with self.assertRaises(ValueError):
+            run_ribbon_history._resolve_size_args(opts_partial)
+        opts_oob = run_ribbon_history.parse([*base_argv, "--width", "4097", "--height", "90"])
+        with self.assertRaises(ValueError):
+            run_ribbon_history._resolve_size_args(opts_oob)
+
+
+def _dynamic_sweep(width, height):
+    bg, bg_z = ribbon_history.background(0, width=width, height=height)
+    ref = np.concatenate((bg, bg_z[..., None]), axis=2)
+    frames = np.zeros((7, height, width, 8), dtype=np.float32)
+    outputs = {name: np.zeros((7, height, width, 4), dtype=np.float32)
+               for name in ("current", "current-only", "no-depth", "no-ray", "neither", "gles")}
+    ribbon_color = np.asarray([8.5, 0.6, 0.2], dtype=np.float32)
+    y0, y1 = (20 * height) // 52, (30 * height) // 52
+    for tick in range(7):
+        mask = np.zeros((height, width), dtype=np.bool_)
+        if width == 1 and height == 1:
+            mask[0, 0] = (tick % 2 == 0)
+        else:
+            x0 = ((10 + tick * 6) * width) // 80
+            x1 = ((16 + tick * 6) * width) // 80
+            mask[y0:max(y0 + 1, y1), x0:max(x0 + 1, x1)] = True
+        present = bg.copy()
+        present[mask] = ribbon_color
+        depth = bg_z.copy()
+        depth[mask] = 0.25
+        motion = np.zeros((height, width, 3), dtype=np.float32)
+        if tick > 0:
+            motion[mask, 0] = 9.0
+        frames[tick, :, :, :3] = present
+        frames[tick, :, :, 3] = depth
+        frames[tick, :, :, 4:7] = motion
+        frames[tick, :, :, 7] = mask.astype(np.float32)
+        for name in outputs:
+            outputs[name][tick, :, :, :3] = present
+        if tick > 0:
+            vac = (frames[tick - 1, :, :, 7] > 0) & ~mask
+            outputs["no-depth"][tick, vac, :3] = 0.25 * bg[vac] + 0.75 * ribbon_color
+            outputs["neither"][tick, vac, :3] = 0.15 * bg[vac] + 0.85 * ribbon_color
+    return frames, outputs, ref
+
+
+def _build_audit_case(tmp_path, width, height, include_dims=True, bloat_bytes=0):
+    frames, outputs, ref = _dynamic_sweep(width, height)
+    frozen, build, root = tmp_path / "frozen", tmp_path / "build", tmp_path / "evidence"
+    case_dir = root / "fixed-case-0"
+    case_dir.mkdir(parents=True)
+    build.mkdir()
+    source_hashes = {}
+    for rel in audit.SOURCES:
+        target = frozen / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"stub:{rel}\n", encoding="utf-8")
+        source_hashes[rel] = audit.digest(target)
+    build_hashes = {}
+    for name in audit.BUILDS:
+        origin = TOOL_DIR if name == "ribbon_history.py" else build
+        target = origin / name
+        if name != "ribbon_history.py":
+            target.write_bytes(f"bin:{name}".encode("utf-8"))
+        build_hashes[name] = audit.digest(target)
+    region = np.any(frames[..., 7] != 0, axis=0)
+    raw_path = case_dir / "raw.npz"
+    with ZipFile(raw_path, "x", compression=ZIP_LZMA) as bundle:
+        members = {"region": region, "input": frames[:, region], "ref": ref[region],
+                   "control_keys": np.zeros((9, 3), dtype=np.float64),
+                   "native_ribbon": np.zeros((33, 2, 3), dtype=np.float64)}
+        members.update({name: arr[:, region] for name, arr in outputs.items()})
+        for name, array in members.items():
+            with bundle.open(name + ".npy", "w") as stream:
+                np.lib.format.write_array(stream, array, allow_pickle=False)
+                if bloat_bytes and name == "control_keys":
+                    stream.write(b"\x00" * bloat_bytes)
+    report = {"pid": 12345, "case": 0, "client": str(frozen), "start_ns": 100, "end_ns": 200,
+              "vulkan_device": "SwiftShader Device (LLVM 16.0.0)", "source": source_hashes,
+              "build": build_hashes, "raw_sha256": hashlib.sha256(raw_path.read_bytes()).hexdigest()}
+    if include_dims:
+        report.update(width=width, height=height, region_pixels=int(region.sum()))
+    report.update(ribbon_history.measure(outputs, frames, ref, 0.1, width=width, height=height))
+    (case_dir / "receipt.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
+    return root, frozen, build, case_dir
+
+
+class DynamicResizeAuditTests(unittest.TestCase):
+    def test_audit_accepts_dynamic_resize_and_legacy_receipts(self):
+        for w, h, include_dims in ((1, 1, True), (80, 52, True), (80, 52, False), (160, 90, True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, frozen, build, _ = _build_audit_case(Path(tmp), w, h, include_dims=include_dims)
+                result = audit.verify(root, frozen, build, TOOL_DIR, 0)
+                self.assertLess(result["values"]["current"], audit.LOCAL_WORST_LIMIT)
+                self.assertGreaterEqual(result["exposed_psnr"]["current"], audit.EXPOSED_PSNR_MIN_DB)
+                self.assertGreaterEqual(result["exposed_ssim"]["current"], audit.EXPOSED_SSIM_MIN)
+                self.assertEqual(result["roi_clamping_violation_rate"]["current"], 0.0)
+
+    def test_audit_dynamic_limits_scale_to_4k_and_reject_oversized_archive(self):
+        for w, h, roi in ((1920, 1080, 200_000), (3840, 2160, 400_000)):
+            archive_lim, uncomp_lim = audit.raw_archive_limits(w, h, roi)
+            self.assertGreater(uncomp_lim, 1024 * 1024)
+            self.assertLessEqual(uncomp_lim, audit.MAX_RAW_UNCOMPRESSED_BYTES)
+            self.assertLessEqual(archive_lim, audit.MAX_RAW_UNCOMPRESSED_BYTES)
+        with self.assertRaises(ValueError):
+            audit.raw_archive_limits(80, 52, 80 * 52 + 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, frozen, build, _ = _build_audit_case(Path(tmp), 80, 52, include_dims=True, bloat_bytes=512 * 1024)
+            with self.assertRaisesRegex(ValueError, "unbounded raw tensors"):
+                audit.verify(root, frozen, build, TOOL_DIR, 0)
+
+    def test_audit_rejects_invalid_and_mismatched_receipt_dimensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, frozen, build, case_dir = _build_audit_case(Path(tmp), 80, 52, include_dims=True)
+            receipt_path = case_dir / "receipt.json"
+            base = json.loads(receipt_path.read_text())
+            for bad_w, bad_h in ((0, 52), (4097, 52), (True, 52), (160, 90)):
+                tampered = dict(base, width=bad_w, height=bad_h)
+                receipt_path.write_text(json.dumps(tampered, sort_keys=True, indent=2) + "\n")
+                with self.assertRaises(ValueError):
+                    audit.verify(root, frozen, build, TOOL_DIR, 0)
 
 
 if __name__ == "__main__":
