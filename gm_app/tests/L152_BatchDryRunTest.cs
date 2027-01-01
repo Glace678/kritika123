@@ -249,6 +249,63 @@ internal static class L152_BatchDryRunTest
         }
     }
 
+    static void TestOriginalSpecHardBounds()
+    {
+        string[] validMaxBounds = new string[]
+        {
+            "edit_character | id=3001; level=70; gold=999999999999; cash_point=999999999999",
+            "send_mail | owner=3002; title=满堆叠测试; message=99个道具; item=Potion; qty=99; gold=999999999999; cash_point=999999999999",
+            "rates | key=experience; value=0.1",
+            "rates | key=drop; value=10.0",
+            "ban | target_type=ACCOUNT; target_value=acc_max_ban; duration=31536000; reason=满一年封禁",
+            "broadcast | message=" + new string('a', 300)
+        };
+        var okReport = GmBatchDryRunEngine.DryRunBatch("SUPER_ADMIN", "gm_bound",
+            GmBatchDryRunEngine.ParseBatchBookmarks(validMaxBounds));
+        Check(okReport.CanCommit && okReport.ValidCount == 6 && okReport.ErrorCount == 0,
+            "original-spec exact max bounds must pass");
+
+        string[] outOfBounds = new string[]
+        {
+            "edit_character | id=3001; level=71",
+            "send_mail | owner=3002; title=超堆叠; message=100个道具; item=Potion; qty=100",
+            "edit_character | id=3003; gold=1000000000000",
+            "edit_character | id=3004; cash_point=1000000000000",
+            "rates | key=experience; value=0.05",
+            "rates | key=drop; value=10.5",
+            "ban | target_type=ACCOUNT; target_value=acc_over_ban; duration=31536001; reason=超一年封禁",
+            "broadcast | message=" + new string('b', 301)
+        };
+        var badReport = GmBatchDryRunEngine.DryRunBatch("SUPER_ADMIN", "gm_bound",
+            GmBatchDryRunEngine.ParseBatchBookmarks(outOfBounds));
+        Check(!badReport.CanCommit && badReport.ErrorCount == 8 && badReport.ValidCount == 0,
+            "all 8 out-of-bounds items must be blocked");
+        Check(badReport.Items[0].Errors[0].Contains("level") && badReport.Items[0].Errors[0].Contains("70"),
+            "level=71 error names field and max bound");
+        Check(badReport.Items[1].Errors[0].Contains("qty") && badReport.Items[1].Errors[0].Contains("99"),
+            "qty=100 error names field and max bound");
+    }
+
+    static void TestUnknownParameterKeysBlocked()
+    {
+        string[] unknownKeyLines = new string[]
+        {
+            "edit_character | id=4001; level=50; admin_override=1",
+            "broadcast | message=hi; extra_sql=x",
+            "send_mail | owner=4002; title=t; message=m; smuggled=1",
+            "rates | key=experience; value=2.0; backdoor=true",
+            "backup | unknown_opt=1"
+        };
+        var report = GmBatchDryRunEngine.DryRunBatch("SUPER_ADMIN", "gm_sec",
+            GmBatchDryRunEngine.ParseBatchBookmarks(unknownKeyLines));
+        Check(!report.CanCommit && report.ErrorCount == 5 && report.ValidCount == 0,
+            "all 5 unknown parameter key items must be blocked");
+        Check(report.Items[0].Errors[0].Contains("admin_override"), "admin_override reported");
+        Check(report.Items[1].Errors[0].Contains("extra_sql"), "extra_sql reported");
+        ExpectThrows<InvalidOperationException>(delegate { GmBatchDryRunEngine.EnsureCanCommit(report); },
+            "unknown parameter keys must block CanCommit");
+    }
+
     static void Main()
     {
         TestAllGreenBatchAndRollbackManifest();
@@ -258,7 +315,9 @@ internal static class L152_BatchDryRunTest
         TestOversizedBookmarkFileTruncationAndNullSafety();
         TestRelativePathWithoutParentDirWrite();
         TestZeroNetworkSideEffectByReflection();
-        Console.WriteLine("L152_BatchDryRunTest: ALL 7 SCENARIOS PASSED (zero network side effects)");
+        TestOriginalSpecHardBounds();
+        TestUnknownParameterKeysBlocked();
+        Console.WriteLine("L152_BatchDryRunTest: ALL 9 SCENARIOS PASSED (zero network side effects)");
     }
 }
 }

@@ -7,6 +7,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
 
 namespace Kritika
 {
@@ -150,20 +151,44 @@ internal sealed class GmBatchDryRunReport
 
 internal static class GmCommandSchemaValidator
 {
-    static readonly HashSet<string> StandardActions = new HashSet<string>(StringComparer.Ordinal) { "edit_character", "send_mail", "recall_mail", "rates", "kick", "mute", "ban", "unban", "broadcast" };
-    static readonly HashSet<string> SuperAdminOnlyActions = new HashSet<string>(StringComparer.Ordinal) { "backup", "rollback" };
-    static readonly HashSet<string> AllowedRateKeys = new HashSet<string>(StringComparer.Ordinal) { "experience", "gold", "drop", "enhance", "raid", "water", "fishing", "fatigue", "enforce", "observe", "correct", "quarantine", "suspend" };
-    static readonly HashSet<string> AllowedTargetTypes = new HashSet<string>(StringComparer.Ordinal) { "ACCOUNT", "CHARACTER", "IP" };
+    internal const long MinLevel = 1L, MaxLevel = 70L, MinItemQuantity = 1L, MaxItemQuantity = 99L;
+    internal const long MaxCurrency = 999999999999L, MaxVipStep = 20L;
+    internal const decimal MinRate = 0.1m, MaxRate = 10.0m;
+    internal const long MaxMuteMinutes = 43200L, MaxMuteSeconds = 2592000L;
+    internal const long MaxBanMinutes = 525600L, MaxBanSeconds = 31536000L;
+    internal const int MaxSnapshotIdLength = 64, MaxTitleLength = 80, MaxReasonLength = 200;
+    internal const int MaxBroadcastLength = 300, MaxBodyLength = 500;
+
+    static readonly HashSet<string> StandardActions = SetOf("edit_character", "send_mail", "recall_mail", "rates", "kick", "mute", "ban", "unban", "broadcast");
+    static readonly HashSet<string> SuperAdminOnlyActions = SetOf("backup", "rollback");
+    static readonly HashSet<string> AllowedRateKeys = SetOf("experience", "gold", "drop", "enhance", "raid", "water", "fishing", "fatigue", "enforce", "observe", "correct", "quarantine", "suspend");
+    static readonly HashSet<string> AllowedTargetTypes = SetOf("ACCOUNT", "CHARACTER", "IP");
     static readonly string[] InjectionTokens = new string[] { ";--", "/*", "*/", "union select", "drop table", "$(", "`", "&&", "||", "../" };
+    static readonly Dictionary<string, HashSet<string>> AllowedFields = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+    {
+        { "edit_character", SetOf("character_id", "id", "level", "gold", "cash_point", "vip_step", "reason") },
+        { "send_mail", SetOf("character_id", "owner", "item_id", "item", "quantity", "qty", "gold", "cash_point", "title", "body", "message", "reason") },
+        { "recall_mail", SetOf("mail_id", "reason") },
+        { "rates", SetOf("exp_rate", "gold_rate", "drop_rate", "key", "value", "reason") },
+        { "kick", SetOf("account_id", "character_id", "target_type", "target_value", "reason") },
+        { "mute", SetOf("account_id", "character_id", "id", "duration_minutes", "seconds", "reason") },
+        { "ban", SetOf("account_id", "character_id", "target_type", "target_value", "duration_minutes", "duration", "reason") },
+        { "unban", SetOf("ban_id", "account_id", "character_id", "target_type", "target_value", "reason") },
+        { "broadcast", SetOf("message", "reason") },
+        { "backup", SetOf("snapshot_id", "label", "reason") },
+        { "rollback", SetOf("snapshot_id", "token", "reason") }
+    };
 
     internal static void Validate(string operatorRole, string operatorId, GmBatchBookmarkItem item, List<string> errors)
     {
         if (item == null) { errors.Add("指令项为空"); return; }
         if (!string.IsNullOrWhiteSpace(item.ParseError)) { errors.Add(item.ParseError); return; }
         if (string.IsNullOrWhiteSpace(operatorId) || HasUnsafeText(operatorId, 64)) { errors.Add("操作者标识非法"); }
-        string action = (item.Action ?? "").Trim();
+        string rawAction = item.Action ?? "";
+        if (string.IsNullOrEmpty(rawAction) || HasControlChar(rawAction)) { errors.Add("未知指令不在白名单内：" + rawAction); return; }
+        string action = rawAction.Trim();
         if (!CheckActionAndRole(operatorRole, action, errors)) { return; }
-        CheckSafeParameters(item, errors);
+        CheckSafeParameters(action, item, errors);
         ValidateActionPayload(action, item, errors);
     }
 
@@ -171,18 +196,22 @@ internal static class GmCommandSchemaValidator
     {
         bool isStandard = StandardActions.Contains(action), isSuper = SuperAdminOnlyActions.Contains(action);
         if (!isStandard && !isSuper) { errors.Add("未知指令不在白名单内：" + action); return false; }
+        if (string.IsNullOrEmpty(role) || HasControlChar(role)) { errors.Add("操作者角色缺失或含控制字符"); return false; }
         if (role == "SUPER_ADMIN" || (role == "GM_OPERATOR" && isStandard)) { return true; }
-        errors.Add("角色 " + (role ?? "UNKNOWN") + " 无权执行 " + action);
+        errors.Add("角色 " + role + " 无权执行 " + action);
         return false;
     }
 
-    static void CheckSafeParameters(GmBatchBookmarkItem item, List<string> errors)
+    static void CheckSafeParameters(string action, GmBatchBookmarkItem item, List<string> errors)
     {
         if (!string.IsNullOrEmpty(item.TargetId) && HasUnsafeText(item.TargetId, 128)) { errors.Add("目标标识包含非法控制字符或注入特征"); }
         if (item.Parameters == null) { return; }
+        HashSet<string> allowed = AllowedFields[action];
         foreach (KeyValuePair<string, string> pair in item.Parameters)
         {
-            if (HasUnsafeText(pair.Key, 64) || HasUnsafeText(pair.Value, 1024)) { errors.Add("参数 " + pair.Key + " 包含非法控制字符、超长内容或注入特征"); }
+            if (string.IsNullOrEmpty(pair.Key) || HasUnsafeText(pair.Key, 64)) { errors.Add("参数键非法：" + pair.Key); continue; }
+            if (!allowed.Contains(pair.Key)) { errors.Add("指令 " + action + " 包含未声明的多余参数键：" + pair.Key); continue; }
+            if (pair.Value == null || HasUnsafeText(pair.Value, 1024)) { errors.Add("参数 " + pair.Key + " 包含非法控制字符、超长内容或注入特征"); }
         }
     }
 
@@ -190,9 +219,19 @@ internal static class GmCommandSchemaValidator
     {
         if (string.IsNullOrEmpty(text)) { return false; }
         if (text.Length > maxLength) { return true; }
-        for (int i = 0; i < text.Length; i++) { if (char.IsControl(text[i])) { return true; } }
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (ch <= 0x1F || ch == 0x7F || char.IsControl(ch) || ch == '"' || ch == '\\' || ch == '{' || ch == '}' || ch == '<' || ch == '>') { return true; }
+        }
         string lowered = text.ToLowerInvariant();
         for (int i = 0; i < InjectionTokens.Length; i++) { if (lowered.IndexOf(InjectionTokens[i], StringComparison.Ordinal) >= 0) { return true; } }
+        return false;
+    }
+
+    static bool HasControlChar(string text)
+    {
+        for (int i = 0; i < text.Length; i++) { if (text[i] <= 0x1F || text[i] == 0x7F || char.IsControl(text[i])) { return true; } }
         return false;
     }
 
@@ -201,69 +240,222 @@ internal static class GmCommandSchemaValidator
         var p = item.Parameters ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         switch (action)
         {
-            case "edit_character":
-                RequireRangeLong(p, "id", 1, long.MaxValue, true, errors);
-                RequireRangeLong(p, "level", 1, 100, false, errors);
-                RequireRangeLong(p, "gold", 0, 999999999, false, errors);
-                RequireRangeLong(p, "cash_point", 0, 999999999, false, errors);
-                RequireRangeLong(p, "vip_step", 0, 20, false, errors);
-                break;
+            case "edit_character": ValidateEditCharacter(p, errors); break;
             case "send_mail": ValidateSendMail(p, errors); break;
-            case "recall_mail": RequireRangeLong(p, "mail_id", 1, long.MaxValue, true, errors); break;
+            case "recall_mail": RequireRangeLong(p, "mail_id", 1L, long.MaxValue, true, errors); RequireText(p, "reason", MaxReasonLength, false, errors); break;
             case "rates": ValidateRates(p, errors); break;
-            case "kick": ValidateTargetPair(p, errors); break;
-            case "mute": RequireRangeLong(p, "id", 1, long.MaxValue, true, errors); RequireRangeLong(p, "seconds", 0, 2592000, true, errors); break;
-            case "ban": ValidateTargetPair(p, errors); RequireRangeLong(p, "duration", 0, 315360000, true, errors); break;
+            case "kick": ValidateTarget(p, errors); RequireText(p, "reason", MaxReasonLength, true, errors); break;
+            case "mute": ValidateMute(p, errors); break;
+            case "ban": ValidateBan(p, errors); break;
             case "unban": ValidateUnban(p, item.TargetId, errors); break;
-            case "broadcast": RequireNonEmpty(p, "message", 500, errors); break;
-            case "rollback": RequireNonEmpty(p, "token", 128, errors); break;
+            case "broadcast": RequireText(p, "message", MaxBroadcastLength, true, errors); RequireText(p, "reason", MaxReasonLength, false, errors); break;
+            case "backup": ValidateSnapshot(p, "snapshot_id", "label", false, errors); break;
+            case "rollback": ValidateSnapshot(p, "snapshot_id", "token", true, errors); break;
         }
+    }
+
+    static void ValidateEditCharacter(Dictionary<string, string> p, List<string> errors)
+    {
+        RequireAliasLong(p, "character_id", "id", 1L, long.MaxValue, true, errors);
+        RequireRangeLong(p, "level", MinLevel, MaxLevel, false, errors);
+        RequireRangeLong(p, "gold", 0L, MaxCurrency, false, errors);
+        RequireRangeLong(p, "cash_point", 0L, MaxCurrency, false, errors);
+        RequireRangeLong(p, "vip_step", 0L, MaxVipStep, false, errors);
+        RequireText(p, "reason", MaxReasonLength, false, errors);
     }
 
     static void ValidateSendMail(Dictionary<string, string> p, List<string> errors)
     {
-        RequireRangeLong(p, "owner", 0, long.MaxValue, true, errors);
-        RequireNonEmpty(p, "title", 120, errors);
-        RequireNonEmpty(p, "message", 1000, errors);
-        RequireRangeLong(p, "gold", 0, 999999999, false, errors);
-        bool hasItem = !string.IsNullOrWhiteSpace(GetParam(p, "item"));
-        RequireRangeLong(p, "qty", hasItem ? 1 : 0, 9999, hasItem, errors);
+        bool hasChar = p.ContainsKey("character_id"), hasOwner = p.ContainsKey("owner");
+        if (hasChar == hasOwner) { errors.Add("send_mail 必须且仅能指定 character_id 或 owner"); }
+        else if (hasChar) { RequireRangeLong(p, "character_id", 1L, long.MaxValue, true, errors); }
+        else { RequireRangeLong(p, "owner", 0L, long.MaxValue, true, errors); }
+        bool hasItemId = p.ContainsKey("item_id"), hasItem = p.ContainsKey("item");
+        if (hasItemId && hasItem) { errors.Add("不能同时指定 item_id 与 item"); }
+        else if (hasItemId) { RequireRangeLong(p, "item_id", 1L, long.MaxValue, true, errors); }
+        else if (hasItem) { RequireText(p, "item", 64, true, errors); }
+        bool hasItemSpec = hasItemId || hasItem;
+        RequireAliasLong(p, "quantity", "qty", MinItemQuantity, MaxItemQuantity, hasItemSpec, errors);
+        RequireRangeLong(p, "gold", 0L, MaxCurrency, false, errors);
+        RequireRangeLong(p, "cash_point", 0L, MaxCurrency, false, errors);
+        RequireText(p, "title", MaxTitleLength, false, errors);
+        if (p.ContainsKey("body") && p.ContainsKey("message")) { errors.Add("不能同时指定 body 与 message"); }
+        else if (p.ContainsKey("body")) { RequireText(p, "body", MaxBodyLength, false, errors); }
+        else if (p.ContainsKey("message")) { RequireText(p, "message", MaxBodyLength, false, errors); }
+        RequireText(p, "reason", MaxReasonLength, false, errors);
     }
+
     static void ValidateRates(Dictionary<string, string> p, List<string> errors)
     {
+        bool hasNamed = p.ContainsKey("exp_rate") || p.ContainsKey("gold_rate") || p.ContainsKey("drop_rate");
+        bool hasKv = p.ContainsKey("key") || p.ContainsKey("value");
+        if (hasNamed == hasKv) { errors.Add("rates 必须使用命名倍率字段或 key/value 之一"); return; }
+        if (hasNamed)
+        {
+            RequireRate(p, "exp_rate", false, errors); RequireRate(p, "gold_rate", false, errors);
+            RequireRate(p, "drop_rate", false, errors); RequireText(p, "reason", MaxReasonLength, true, errors);
+            return;
+        }
         string key = GetParam(p, "key");
         if (!AllowedRateKeys.Contains(key)) { errors.Add("rates.key 不在白名单内：" + key); }
-        double val;
-        if (!double.TryParse(GetParam(p, "value"), NumberStyles.Float, CultureInfo.InvariantCulture, out val)
-            || double.IsNaN(val) || double.IsInfinity(val) || val < 0.0 || val > 10000.0) { errors.Add("rates.value 必须为 [0, 10000] 有限数值"); }
+        RequireRate(p, "value", true, errors);
+        RequireText(p, "reason", MaxReasonLength, false, errors);
     }
-    static void ValidateTargetPair(Dictionary<string, string> p, List<string> errors)
+
+    static void ValidateMute(Dictionary<string, string> p, List<string> errors)
     {
-        string tType = GetParam(p, "target_type");
-        if (!AllowedTargetTypes.Contains(tType)) { errors.Add("target_type 非法：" + tType); }
-        RequireNonEmpty(p, "target_value", 128, errors);
+        RequireSingleId(p, "account_id", "character_id", "id", errors);
+        bool hasMin = p.ContainsKey("duration_minutes"), hasSec = p.ContainsKey("seconds");
+        if (hasMin == hasSec) { errors.Add("mute 必须且仅能指定 duration_minutes 或 seconds"); }
+        else if (hasMin) { RequireRangeLong(p, "duration_minutes", 1L, MaxMuteMinutes, true, errors); }
+        else { RequireRangeLong(p, "seconds", 0L, MaxMuteSeconds, true, errors); }
+        RequireText(p, "reason", MaxReasonLength, true, errors);
     }
+
+    static void ValidateBan(Dictionary<string, string> p, List<string> errors)
+    {
+        ValidateTarget(p, errors);
+        bool hasMin = p.ContainsKey("duration_minutes"), hasSec = p.ContainsKey("duration");
+        if (hasMin && hasSec) { errors.Add("不能同时指定 duration_minutes 与 duration"); }
+        else if (hasMin) { RequireRangeLong(p, "duration_minutes", 1L, MaxBanMinutes, true, errors); }
+        else if (hasSec) { RequireRangeLong(p, "duration", 0L, MaxBanSeconds, true, errors); }
+        RequireText(p, "reason", MaxReasonLength, true, errors);
+    }
+
+    static void ValidateTarget(Dictionary<string, string> p, List<string> errors)
+    {
+        bool hasDirect = p.ContainsKey("account_id") || p.ContainsKey("character_id");
+        bool hasTyped = p.ContainsKey("target_type") || p.ContainsKey("target_value");
+        if (hasDirect == hasTyped) { errors.Add("必须指定目标标识或 target_type/target_value"); return; }
+        if (hasDirect) { RequireAliasLong(p, "account_id", "character_id", 1L, long.MaxValue, true, errors); return; }
+        string tType = GetParam(p, "target_type"), tVal = GetParam(p, "target_value");
+        if (!AllowedTargetTypes.Contains(tType)) { errors.Add("target_type 非法：" + tType); return; }
+        if (tType == "IP") { if (!IsValidIp(tVal)) { errors.Add("非法的 IP 地址格式：" + tVal); } return; }
+        RequireText(p, "target_value", 128, true, errors);
+    }
+
     static void ValidateUnban(Dictionary<string, string> p, string targetId, List<string> errors)
     {
-        bool hasBanId = !string.IsNullOrWhiteSpace(GetParam(p, "ban_id"));
-        bool hasTarget = !string.IsNullOrWhiteSpace(GetParam(p, "target_type")) || !string.IsNullOrWhiteSpace(GetParam(p, "target_value"));
-        if (!hasBanId && !hasTarget && string.IsNullOrWhiteSpace(targetId)) { errors.Add("unban 必须提供 ban_id 或目标标识"); return; }
-        if (hasBanId) { RequireRangeLong(p, "ban_id", 1, long.MaxValue, true, errors); }
-        if (hasTarget) { ValidateTargetPair(p, errors); }
+        bool hasBanId = p.ContainsKey("ban_id"), hasAcc = p.ContainsKey("account_id"), hasChar = p.ContainsKey("character_id");
+        bool hasTarget = p.ContainsKey("target_type") || p.ContainsKey("target_value");
+        if (!hasBanId && !hasAcc && !hasChar && !hasTarget && string.IsNullOrWhiteSpace(targetId)) { errors.Add("unban 必须提供 ban_id 或目标标识"); return; }
+        if (hasBanId) { RequireRangeLong(p, "ban_id", 1L, long.MaxValue, true, errors); }
+        if (hasAcc) { RequireRangeLong(p, "account_id", 1L, long.MaxValue, true, errors); }
+        if (hasChar) { RequireRangeLong(p, "character_id", 1L, long.MaxValue, true, errors); }
+        if (hasTarget)
+        {
+            string tType = GetParam(p, "target_type");
+            if (!AllowedTargetTypes.Contains(tType)) { errors.Add("target_type 非法：" + tType); }
+            else if (tType == "IP" && !IsValidIp(GetParam(p, "target_value"))) { errors.Add("非法的 IP 地址格式"); }
+            else { RequireText(p, "target_value", 128, true, errors); }
+        }
+        RequireText(p, "reason", MaxReasonLength, false, errors);
     }
+
+    static void ValidateSnapshot(Dictionary<string, string> p, string k1, string k2, bool required, List<string> errors)
+    {
+        bool h1 = p.ContainsKey(k1), h2 = p.ContainsKey(k2);
+        if (h1 && h2) { errors.Add("不能同时指定 " + k1 + " 与 " + k2); return; }
+        if (required && !h1 && !h2) { errors.Add("缺少必填参数：" + k1 + "/" + k2); return; }
+        if (h1 || h2)
+        {
+            string key = h1 ? k1 : k2;
+            string val = GetParam(p, key);
+            if (!IsValidSnapshotId(val)) { errors.Add("快照标识 " + key + " 非法，仅允许 1-" + MaxSnapshotIdLength + " 位 [A-Za-z0-9._-] 且禁止 .."); }
+        }
+        RequireText(p, "reason", MaxReasonLength, false, errors);
+    }
+
+    static void RequireSingleId(Dictionary<string, string> p, string k1, string k2, string k3, List<string> errors)
+    {
+        string found = null;
+        int count = 0;
+        if (p.ContainsKey(k1)) { found = k1; count++; }
+        if (p.ContainsKey(k2)) { found = k2; count++; }
+        if (p.ContainsKey(k3)) { found = k3; count++; }
+        if (count != 1) { errors.Add("必须且仅能指定一个目标 ID 字段"); return; }
+        RequireRangeLong(p, found, 1L, long.MaxValue, true, errors);
+    }
+
+    static void RequireAliasLong(Dictionary<string, string> p, string k1, string k2, long min, long max, bool required, List<string> errors)
+    {
+        bool h1 = p.ContainsKey(k1), h2 = p.ContainsKey(k2);
+        if (h1 && h2) { errors.Add("不能同时指定 " + k1 + " 与 " + k2); return; }
+        if (!h1 && !h2) { if (required) { errors.Add("缺少必填参数：" + k1 + "/" + k2); } return; }
+        RequireRangeLong(p, h1 ? k1 : k2, min, max, true, errors);
+    }
+
     static void RequireRangeLong(Dictionary<string, string> p, string key, long min, long max, bool required, List<string> errors)
     {
-        string raw = GetParam(p, key);
-        if (string.IsNullOrWhiteSpace(raw)) { if (required) { errors.Add("缺少必填参数：" + key); } return; }
-        long parsed;
-        if (!long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) || parsed < min || parsed > max)
-        { errors.Add("参数 " + key + " 超出合法范围 [" + min + ", " + max + "]"); }
+        string raw;
+        if (!p.TryGetValue(key, out raw)) { if (required) { errors.Add("缺少必填参数：" + key); } return; }
+        raw = raw != null ? raw.Trim() : "";
+        if (!ParseStrictInt64(raw, min, max)) { errors.Add("参数 " + key + " 超出合法范围 [" + min + ", " + max + "]"); }
     }
-    static void RequireNonEmpty(Dictionary<string, string> p, string key, int maxLen, List<string> errors)
+
+    static void RequireRate(Dictionary<string, string> p, string key, bool required, List<string> errors)
     {
-        string raw = GetParam(p, key);
-        if (string.IsNullOrWhiteSpace(raw) || raw.Length > maxLen) { errors.Add("参数 " + key + " 必须非空且长度不超过 " + maxLen); }
+        string raw;
+        if (!p.TryGetValue(key, out raw)) { if (required) { errors.Add("缺少必填参数：" + key); } return; }
+        raw = raw != null ? raw.Trim() : "";
+        if (!ParseStrictDecimal(raw, MinRate, MaxRate)) { errors.Add("参数 " + key + " 必须为 [0.1, 10.0] 有限十进制数值"); }
     }
+
+    static void RequireText(Dictionary<string, string> p, string key, int maxLen, bool required, List<string> errors)
+    {
+        string raw;
+        if (!p.TryGetValue(key, out raw)) { if (required) { errors.Add("缺少必填参数：" + key); } return; }
+        if (string.IsNullOrWhiteSpace(raw)) { if (required) { errors.Add("参数 " + key + " 不能为空"); } return; }
+        if (raw.Length > maxLen) { errors.Add("参数 " + key + " 长度超过安全上限 " + maxLen); }
+    }
+
+    static bool ParseStrictInt64(string raw, long min, long max)
+    {
+        if (string.IsNullOrEmpty(raw)) { return false; }
+        for (int i = 0; i < raw.Length; i++) { if (raw[i] < '0' || raw[i] > '9') { return false; } }
+        long parsed;
+        return long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) && parsed >= min && parsed <= max;
+    }
+
+    static bool ParseStrictDecimal(string raw, decimal min, decimal max)
+    {
+        if (string.IsNullOrEmpty(raw) || raw[0] == '.' || raw[raw.Length - 1] == '.') { return false; }
+        int dots = 0;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '.') { dots++; }
+            else if (raw[i] < '0' || raw[i] > '9') { return false; }
+        }
+        decimal parsed;
+        return dots <= 1 && decimal.TryParse(raw, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out parsed)
+            && parsed >= min && parsed <= max;
+    }
+
+    static bool IsValidSnapshotId(string val)
+    {
+        if (string.IsNullOrEmpty(val) || val.Length > MaxSnapshotIdLength || val.Contains("..")) { return false; }
+        for (int i = 0; i < val.Length; i++)
+        {
+            char ch = val[i];
+            if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-')) { return false; }
+        }
+        return true;
+    }
+
+    static bool IsValidIp(string val)
+    {
+        if (string.IsNullOrEmpty(val) || val.Length > 45) { return false; }
+        for (int i = 0; i < val.Length; i++)
+        {
+            char ch = val[i];
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || ch == '.' || ch == ':')) { return false; }
+        }
+        IPAddress parsed;
+        return IPAddress.TryParse(val, out parsed);
+    }
+
+    static HashSet<string> SetOf(params string[] items) { return new HashSet<string>(items, StringComparer.Ordinal); }
+
     internal static string GetParam(Dictionary<string, string> p, string key)
     {
         string value;
@@ -345,8 +537,15 @@ internal static class GmBatchDryRunEngine
         var p = item.Parameters;
         switch (action)
         {
-            case "edit_character": case "mute": return "character:" + GmCommandSchemaValidator.GetParam(p, "id");
-            case "send_mail": string owner = GmCommandSchemaValidator.GetParam(p, "owner"); return owner == "0" ? "mail:0" : "character:" + owner;
+            case "edit_character": case "mute":
+                string cid = GmCommandSchemaValidator.GetParam(p, "id");
+                if (cid.Length == 0) { cid = GmCommandSchemaValidator.GetParam(p, "character_id"); }
+                if (cid.Length == 0) { return "account:" + GmCommandSchemaValidator.GetParam(p, "account_id"); }
+                return "character:" + cid;
+            case "send_mail":
+                string owner = GmCommandSchemaValidator.GetParam(p, "owner");
+                if (owner.Length == 0) { owner = GmCommandSchemaValidator.GetParam(p, "character_id"); }
+                return owner == "0" ? "mail:0" : "character:" + owner;
             case "recall_mail": return "mail:" + GmCommandSchemaValidator.GetParam(p, "mail_id");
             case "rates": return "server:rates";
             case "broadcast": return "server:broadcast";
@@ -361,6 +560,10 @@ internal static class GmBatchDryRunEngine
         if (tType == "CHARACTER" && tVal.Length > 0) { return "character:" + tVal; }
         if (tType == "ACCOUNT" && tVal.Length > 0) { return "account:" + tVal; }
         if (tType == "IP" && tVal.Length > 0) { return "ip:" + tVal; }
+        string accId = GmCommandSchemaValidator.GetParam(p, "account_id");
+        if (accId.Length > 0) { return "account:" + accId; }
+        string charId = GmCommandSchemaValidator.GetParam(p, "character_id");
+        if (charId.Length > 0) { return "character:" + charId; }
         if (!string.IsNullOrWhiteSpace(targetId)) { return "account:" + targetId.Trim(); }
         string banId = GmCommandSchemaValidator.GetParam(p, "ban_id");
         return banId.Length > 0 ? "account:" + banId : "account:unknown";
@@ -442,22 +645,6 @@ internal static class GmBatchDryRunEngine
         int executed = 0;
         for (int i = 0; i < report.Items.Count; i++) { executor(report.Items[i]); executed++; }
         return executed;
-    }
-
-    internal static GmBatchPreviewReport PreviewCommandBookmarkBatch(string operatorRole,
-        IEnumerable<GmBatchCommandRequest> batch)
-    {
-        return GmBatchAuditExporter.PreviewBatch(operatorRole, batch);
-    }
-
-    internal GmBatchPreviewReport PreviewActiveCommandBatch(IEnumerable<GmBatchCommandRequest> batch)
-    {
-        string role = active != null ? active.Role : string.Empty;
-        GmBatchPreviewReport report = PreviewCommandBookmarkBatch(role, batch);
-        info.Text = report.AllPassed
-            ? "批量书签预演通过：" + report.AcceptedCount + "/" + report.TotalCount + " 条合法，未发送网络请求。"
-            : "批量书签预演拦截：" + report.RejectedCount + "/" + report.TotalCount + " 条异常，已阻断发送。";
-        return report;
     }
 }
 }
