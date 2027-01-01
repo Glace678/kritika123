@@ -90,3 +90,6 @@ kritika_ctl.py codex-npcs --database-dir ... --output ... 要求唯一 DatabaseL
 
 ### SBF4：保留明文的清单不必先建整树
 compile_sbf4.py 和 sbf4_roundtrip_verify.py 对六个必须保留的 XML 都从首到尾验证编码、语法与结尾；纯验证不构建用不到的元素树。真正要访问元素的调用仍用 plain_document。原始 XML 哈希、坏文档错误位置与所有二进制编译规则保持原样。
+
+### 任务图：循环统计与精确修复
+p18_quest_cycles 只为实际有边的任务建立邻接数据，计算强连通分量时直接累计结果。heal-quest-cache 按四张表的行集合比较规范索引与损坏副本；只把修复输出写入新文件，规范索引和损坏副本都保持原样。任务图报告的可达是结构可达，不等于角色当前可接取。

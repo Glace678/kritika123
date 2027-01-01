@@ -116,11 +116,17 @@ def difference(canonical, damaged):
     changes = {}
     for table, columns in COLUMNS.items():
         query = f"SELECT {columns} FROM {table}"
-        trusted = set(canonical.execute(query))
-        current = set(damaged.execute(query))
+        # Retain canonical rows once; an observed row is marked even if the damaged copy repeats it.
+        seen = dict.fromkeys(canonical.execute(query), False)
+        extras = set()
+        for row in damaged.execute(query):
+            if row in seen:
+                seen[row] = True
+            else:
+                extras.add(row)
         changes[table] = {
-            "missing_or_changed": len(trusted - current),
-            "extra_or_changed": len(current - trusted),
+            "missing_or_changed": len(seen) - sum(seen.values()),
+            "extra_or_changed": len(extras),
         }
     return changes
 

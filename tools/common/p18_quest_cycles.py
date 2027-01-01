@@ -18,7 +18,7 @@ def finishing(start, edges, seen, order):
             continue
         seen.add(node)
         stack.append((node, True))
-        stack.extend((parent, False) for parent in edges[node] if parent not in seen)
+        stack.extend((parent, False) for parent in edges.get(node, ()) if parent not in seen)
 
 
 def component(start, incoming, assigned):
@@ -30,7 +30,7 @@ def component(start, incoming, assigned):
             continue
         assigned.add(node)
         group.add(node)
-        stack.extend(incoming[node])
+        stack.extend(incoming.get(node, ()))
     return group
 
 
@@ -48,15 +48,18 @@ def count_cycles(db):
         if node not in seen:
             finishing(node, edges, seen, order)
     assigned = set()
-    cycles = []
+    cycle_count = cycle_nodes = reachable_cycle_nodes = 0
     for node in reversed(order):
         if node in assigned:
             continue
         group = component(node, reverse, assigned)
-        if len(group) > 1 or node in edges[node]:
-            cycles.append(group)
+        if len(group) == 1 and node not in edges.get(node, ()):
+            continue
+        cycle_count += 1
+        cycle_nodes += len(group)
+        reachable_cycle_nodes += sum(reachable[item] for item in group)
     return {
-        "known_node_cycle_components": len(cycles),
-        "nodes_in_known_cycles": sum(len(group) for group in cycles),
-        "reachable_nodes_in_cycles": sum(reachable[n] for group in cycles for n in group),
+        "known_node_cycle_components": cycle_count,
+        "nodes_in_known_cycles": cycle_nodes,
+        "reachable_nodes_in_cycles": reachable_cycle_nodes,
     }
