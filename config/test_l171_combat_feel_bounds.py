@@ -291,6 +291,15 @@ def validate_hit_freeze_lua(lua_text):
         raise ValueError("combat-feel-hit-freeze.lua missing NaN guard for dt")
     if not re.search(r"math\.min\(\s*0\.0[1-9]\d*\s*,\s*math\.max\(\s*0\s*,\s*dt\s*\)\s*\)", lua_text):
         raise ValueError("combat-feel-hit-freeze.lua missing upper-bound step clamp for dt")
+    if not re.search(
+        r"if\s+elapsed\s*~=\s*elapsed\s+or\s+elapsed\s*==\s*math\.huge\s+or\s+elapsed\s*==\s*-math\.huge\s+then\s+elapsed\s*=\s*0\s+end",
+        lua_text,
+    ):
+        raise ValueError("combat-feel-hit-freeze.lua missing NaN/inf guard for elapsed")
+    if not re.search(r"rawSpeed\s*==\s*math\.huge", lua_text) or not re.search(r"duration\s*==\s*math\.huge", lua_text):
+        raise ValueError("combat-feel-hit-freeze.lua missing math.huge guard for rawSpeed/duration")
+    if not re.search(r"math\.min\(\s*1(?:\.0)?\s*,\s*math\.max\(\s*__SPEED_MIN__\s*,\s*rawSpeed\s*\)\s*\)", lua_text):
+        raise ValueError("combat-feel-hit-freeze.lua missing upper-bound clamp for rawSpeed")
 
 
 class CombatFeelBoundsGateTests(unittest.TestCase):
@@ -387,6 +396,10 @@ class CombatFeelBoundsGateTests(unittest.TestCase):
             "__COOLDOWN__",
             "if dt ~= dt then dt = 0 end",
             "math.min(0.05, math.max(0, dt))",
+            "if elapsed ~= elapsed or elapsed == math.huge or elapsed == -math.huge then elapsed = 0 end",
+            "rawSpeed == math.huge",
+            "duration == math.huge",
+            "math.min(1, math.max(__SPEED_MIN__, rawSpeed))",
         ):
             with self.subTest(removed=token):
                 with self.assertRaises(ValueError):

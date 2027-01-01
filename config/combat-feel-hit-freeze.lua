@@ -5,6 +5,7 @@ function HitFreezeForProjectile_OnUpdate(dt, actor, state, stage)
     if triggered then actor:SetString("IsProjectileHitFreeze", "false") end
 
     local elapsed = state:GetFloat("PassedTime")
+    if elapsed ~= elapsed or elapsed == math.huge or elapsed == -math.huge then elapsed = 0 end
     local dep = state:GetString("SpeedDependency")
     if dt ~= dt then dt = 0 end
     local step = math.min(0.05, math.max(0, dt))
@@ -19,8 +20,8 @@ function HitFreezeForProjectile_OnUpdate(dt, actor, state, stage)
         if not triggered then return end
         local rawSpeed = state:GetFloat("PlaySpeed")
         local duration = state:GetFloat("Duration")
-        if rawSpeed <= 0 or duration <= 0 or rawSpeed ~= rawSpeed or duration ~= duration then return end
-        actor:SetFloat(dep, math.max(__SPEED_MIN__, rawSpeed))
+        if rawSpeed <= 0 or duration <= 0 or rawSpeed ~= rawSpeed or duration ~= duration or rawSpeed == math.huge or duration == math.huge then return end
+        actor:SetFloat(dep, math.min(1, math.max(__SPEED_MIN__, rawSpeed)))
         if changedSpeed and dep ~= "Speed" then actor:SetFloat("Speed", state:GetFloat("ChangeSpeedValue")) end
         state:SetString("Flag", "true")
         elapsed = 0
