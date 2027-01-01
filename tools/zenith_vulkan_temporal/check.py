@@ -25,9 +25,44 @@ SSIM_CPU_MIN = 0.9999
 EXPOSED_PSNR_MIN_DB = 45.0
 EXPOSED_SSIM_MIN = 0.99
 CLAMPING_EPS = 1e-4
+HDR_MAX = 65504.0
+KARIS_MIN_DENOM = 1.0 / (1.0 + HDR_MAX)
 YCOCG_MATRIX = np.asarray([[0.25, 0.5, 0.25], [0.5, 0.0, -0.5], [-0.25, 0.5, -0.25]], dtype=np.float64)
-
 MAX_DIMENSION = 4096
+
+OLD_GLES_STATS = (
+    "void stats(ivec2 at, out vec3 mu, out vec3 sigma) {\n"
+    "    // Center before squaring to preserve faint texture on bright surfaces.\n"
+    "    vec3 origin = toYCoCg(current(at));\n    mu = vec3(0);\n    vec3 second = vec3(0);\n"
+    "    for(int y=-1; y<=1; ++y) {\n      for(int x=-1; x<=1; ++x) {\n"
+    "        vec3 value = toYCoCg(current(at+ivec2(x,y))) - origin;\n"
+    "        mu += value;\n        second += value * value;\n      }\n    }\n"
+    "    mu /= 9.0;\n    sigma = sqrt(max(vec3(0), second/9.0-mu*mu));\n    mu += origin;\n}"
+)
+
+KARIS_GLES_STATS = (
+    "bool tryCurrent(ivec2 at, out vec3 color) {\n"
+    "    vec3 raw = current(at);\n"
+    "    if (!isFinite3(raw)) { color = vec3(0.0); return false; }\n"
+    "    color = clamp(raw, vec3(0.0), vec3(65504.0)); return true;\n}\n"
+    "vec3 compressYCoCg(vec3 y) { return y / (1.0 + max(y.x, 0.0)); }\n"
+    "void stats(ivec2 at, out vec3 mu, out vec3 sigma) {\n"
+    "    vec3 c, origin = vec3(0.0), meanOffset = vec3(0.0), second = vec3(0.0);\n"
+    "    if (tryCurrent(at, c)) { origin = compressYCoCg(toYCoCg(c)); }\n"
+    "    float validCount = 0.0;\n"
+    "    for (int y = -1; y <= 1; ++y) { for (int x = -1; x <= 1; ++x) {\n"
+    "        vec3 s; if (tryCurrent(at + ivec2(x, y), s)) {\n"
+    "            vec3 v = compressYCoCg(toYCoCg(s)) - origin;\n"
+    "            meanOffset += v; second += v * v; validCount += 1.0;\n"
+    "        }\n    }}\n"
+    "    if (validCount <= 0.0) { mu = vec3(0.0); sigma = vec3(0.0); return; }\n"
+    "    meanOffset /= validCount;\n"
+    "    vec3 cStd = sqrt(max(vec3(0.0), second / validCount - meanOffset * meanOffset));\n"
+    "    vec3 cMean = meanOffset + origin;\n"
+    "    float invScale = 1.0 / max(1.0 - cMean.x, 1.0 / (1.0 + 65504.0));\n"
+    "    mu = clamp(cMean * invScale, vec3(0.0, -65504.0, -65504.0), vec3(65504.0));\n"
+    "    sigma = clamp(vec3(cStd.x * invScale * invScale, cStd.y * invScale, cStd.z * invScale), vec3(0.0), vec3(65504.0));\n}"
+)
 
 
 def validate_dimensions(width, height):
@@ -44,18 +79,97 @@ def sha(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def exact_replace(text, old, new):
+def exact_replace(text, old, new, reason="Cannot construct old unstable-variance control on this source"):
     if text.count(old) != 1:
-        raise ValueError("Cannot construct old unstable-variance control on this source")
+        raise ValueError(reason)
     return text.replace(old, new, 1)
 
 
 def old_fragment(source, output):
-    text = source.read_text()
-    text = exact_replace(text, "    float3 origin = toYCoCg(frameColor(pixel));\n", "")
-    text = exact_replace(text, "))) - origin;", ")));")
-    text = exact_replace(text, "    average += origin;\n", "")
+    text = source.read_text(encoding="utf-8")
+    origin_block = ("    float3 centerColor;\n    float3 origin = float3(0.0, 0.0, 0.0);\n"
+                    "    if (tryFrameColor(pixel, centerColor)) {\n        origin = compressYCoCg(toYCoCg(centerColor));\n    }\n")
+    text = exact_replace(text, origin_block, "")
+    text = exact_replace(text, "                float3 compressed = compressYCoCg(toYCoCg(sampleColor)) - origin;",
+                         "                float3 compressed = compressYCoCg(toYCoCg(sampleColor));")
+    text = exact_replace(text, "    float3 compressedMean = meanOffset + origin;\n", "    float3 compressedMean = meanOffset;\n")
     output.write_text(text, encoding="utf-8")
+
+
+def karis_gles_shader(source_text):
+    return exact_replace(source_text, OLD_GLES_STATS, KARIS_GLES_STATS,
+                         reason="Cannot patch GLES stats() to Karis variance box on this source")
+
+
+def karis_neighborhood(current_rgb):
+    raw = np.asarray(current_rgb, dtype=np.float64)
+    finite = np.all(np.isfinite(raw), axis=-1)
+    ycocg = np.where(finite[..., None], np.clip(raw, 0.0, HDR_MAX), 0.0) @ YCOCG_MATRIX.T
+    comp = np.where(finite[..., None], ycocg / (1.0 + np.maximum(ycocg[..., 0], 0.0))[..., None], 0.0)
+    win_c = np.lib.stride_tricks.sliding_window_view(np.pad(comp, ((1, 1), (1, 1), (0, 0)), mode="edge"), (3, 3), axis=(0, 1))
+    win_v = np.lib.stride_tricks.sliding_window_view(np.pad(finite.astype(np.float64), ((1, 1), (1, 1)), mode="edge"), (3, 3), axis=(0, 1))
+    diff = (win_c - comp[:, :, :, None, None]) * win_v[:, :, None, :, :]
+    count = np.sum(win_v, axis=(-2, -1))
+    valid = count > 0.0
+    denom = np.where(valid, count, 1.0)[..., None]
+    mean_off = np.sum(diff, axis=(-2, -1)) / denom
+    comp_std = np.sqrt(np.maximum(0.0, np.sum(diff * diff, axis=(-2, -1)) / denom - mean_off * mean_off))
+    comp_mean = mean_off + comp
+    inv_scale = 1.0 / np.maximum(1.0 - comp_mean[..., 0], KARIS_MIN_DENOM)
+    avg = np.clip(comp_mean * inv_scale[..., None], [0.0, -HDR_MAX, -HDR_MAX], HDR_MAX)
+    dev = np.clip(np.stack((comp_std[..., 0] * inv_scale * inv_scale, comp_std[..., 1] * inv_scale,
+                            comp_std[..., 2] * inv_scale), axis=-1), 0.0, HDR_MAX)
+    return np.where(valid[..., None], avg, 0.0), np.where(valid[..., None], dev, 0.0)
+
+
+def _sample_prior(old_rgb, prev_x, prev_y):
+    h, w, _ = old_rgb.shape
+    fin = np.all(np.isfinite(old_rgb), axis=-1)
+    safe = np.where(fin[..., None], np.clip(old_rgb, 0.0, HDR_MAX), 0.0)
+    bx, by = np.where(np.isfinite(prev_x), prev_x - 0.5, 0.0), np.where(np.isfinite(prev_y), prev_y - 0.5, 0.0)
+    ax, ay = np.floor(bx).astype(np.int64), np.floor(by).astype(np.int64)
+    px, py = np.clip(bx - ax, 0.0, 1.0), np.clip(by - ay, 0.0, 1.0)
+    accum, w_sum = np.zeros((h, w, 3), dtype=np.float64), np.zeros((h, w), dtype=np.float64)
+    for dx, dy, wt in ((0, 0, (1.0 - px) * (1.0 - py)), (1, 0, px * (1.0 - py)), (0, 1, (1.0 - px) * py), (1, 1, px * py)):
+        cx, cy = np.clip(ax + dx, 0, w - 1), np.clip(ay + dy, 0, h - 1)
+        use = np.where((wt > 0.0) & fin[cy, cx], wt, 0.0)
+        accum += use[..., None] * safe[cy, cx]
+        w_sum += use
+    valid = (w_sum > 0.0) & np.isfinite(prev_x) & np.isfinite(prev_y)
+    return np.where(valid[..., None], np.clip(accum / np.where(valid, w_sum, 1.0)[..., None], 0.0, HDR_MAX), 0.0)
+
+
+def karis_cpu(scene, ignore_depth=False, cut=False):
+    old, current, movement, depth, past_depth, _ = scene
+    cur_raw = np.asarray(current, dtype=np.float64)
+    cur_safe = np.where(np.isfinite(cur_raw), np.clip(cur_raw, 0.0, HDR_MAX), 0.0)
+    h, w, _ = cur_safe.shape
+    rows, cols = np.indices((h, w), dtype=np.float64)
+    mov = np.asarray(movement, dtype=np.float64)
+    prev_x, prev_y = cols + 0.5 - mov[..., 0], rows + 0.5 - mov[..., 1]
+    pfin = np.isfinite(prev_x) & np.isfinite(prev_y)
+    pcol = np.where(pfin, np.clip(np.floor(np.where(pfin, prev_x, 0.0)).astype(np.int64), 0, w - 1), 0)
+    prow = np.where(pfin, np.clip(np.floor(np.where(pfin, prev_y, 0.0)).astype(np.int64), 0, h - 1), 0)
+    d_cur, d_old = np.asarray(depth, dtype=np.float64), np.asarray(past_depth, dtype=np.float64)[prow, pcol]
+    allowed = (np.bool_(not cut) & (mov[..., 3] > 0.0) & pfin
+               & (prev_x >= 0.5) & (prev_x <= w - 0.5) & (prev_y >= 0.5) & (prev_y <= h - 0.5)
+               & (d_cur >= 0.0) & (d_cur < 1.0) & (d_old >= 0.0) & (d_old < 1.0)
+               & (np.abs(d_cur - d_old) <= (1.0 if ignore_depth else 0.03)))
+    avg, dev = karis_neighborhood(cur_raw)
+    prior_y = _sample_prior(np.asarray(old, dtype=np.float64), prev_x, prev_y) @ YCOCG_MATRIX.T
+    speed = np.where(np.isfinite(mov[..., 0]) & np.isfinite(mov[..., 1]), np.clip(np.hypot(mov[..., 0], mov[..., 1]) / 8.0, 0.0, 1.0), 1.0)
+    extent, direction = dev * (1.25 - 0.5 * speed)[..., None], prior_y - avg
+    dist = np.abs(direction)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratios = np.where((dist <= extent) | (dist == 0.0), 1.0, extent / dist)
+    box = avg + np.minimum(1.0, np.min(ratios, axis=-1))[..., None] * direction
+    offset = box[..., 0] - box[..., 2]
+    clipped = np.clip(np.stack((offset + box[..., 1], box[..., 0] + box[..., 2], offset - box[..., 1]), axis=-1), 0.0, HDR_MAX)
+    alpha = np.clip(0.9 + (0.15 - 0.9) * speed, 0.0, 1.0)
+    blended = np.clip(cur_safe + alpha[..., None] * (clipped - cur_safe), 0.0, HDR_MAX)
+    out = np.zeros((h, w, 4), dtype=np.float64)
+    out[..., :3], out[..., 3] = np.where(allowed[..., None], blended, cur_safe), np.where(allowed, alpha, 0.0)
+    return out
 
 
 def invoke(args, directory):
@@ -265,8 +379,9 @@ def worker(source, root, work, width=None, height=None):
     for module in (contracts, egl32, temporal_reference):
         if not Path(module.__file__).resolve().is_relative_to(source):
             raise ValueError("Module was not imported from the frozen source tree")
-    api = {"cpu": temporal_reference.cpu, "inputs": temporal_reference.inputs,
-           "shader": temporal_reference.shader, "transform": temporal_reference.to_space,
+    api = {"cpu": karis_cpu, "inputs": temporal_reference.inputs,
+           "shader": lambda: karis_gles_shader(temporal_reference.shader()),
+           "transform": temporal_reference.to_space,
            "vertex": contracts.VERTEX_ES}
     if width is not None or height is not None:
         validate_dimensions(width, height)
