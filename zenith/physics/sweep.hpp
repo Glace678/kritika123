@@ -54,7 +54,9 @@ struct Sweep
 struct SweepBounds
 {
     Vector relative{};
-    double angular = 0;
+    double armA = 0;
+    double armB = 0;
+    bool hasSpin = false;
     double speed = 0;
     double epsilon = 0;
 };
@@ -82,48 +84,6 @@ inline bool isValidTravel(const Travel &travel)
     return true;
 }
 
-inline bool computeSweepBounds(const Travel &a, const Travel &b, double skin, SweepBounds &out)
-{
-    if (!isValidTravel(a) || !isValidTravel(b) || !std::isfinite(skin) || skin < 0.)
-    {
-        return false;
-    }
-    out.relative = a.delta - b.delta;
-    out.angular = a.turn.norm() * a.radius + b.turn.norm() * b.radius;
-    out.speed = out.relative.norm() + out.angular;
-    const double scale = 1. + a.center.maxAbs() + b.center.maxAbs() + a.radius + b.radius + out.speed;
-    out.epsilon = std::max(1.e-12, 128 * std::numeric_limits<double>::epsilon() * scale);
-    return isFiniteVector(out.relative) && std::isfinite(out.angular) && std::isfinite(out.speed) &&
-           std::isfinite(scale) && std::isfinite(out.epsilon);
-}
-
-inline bool advanceSweepStep(const SweepBounds &bounds, Vector normal, double skin,
-                             unsigned step, Sweep &result)
-{
-    const double remaining = 1 - result.fraction;
-    const double closure = std::max(0., -bounds.relative.dot(normal)) + bounds.angular;
-    const double gap = result.lower - skin;
-    if (!std::isfinite(closure) || !std::isfinite(gap))
-    {
-        result.status = -1;
-        return false;
-    }
-    if (gap > remaining * closure || bounds.speed == 0)
-    {
-        result.status = 0;
-        result.fraction = 1;
-        return false;
-    }
-    const double dt = step < 12 ? gap / bounds.speed : gap / closure;
-    if (!(dt > 0 && result.fraction + dt > result.fraction))
-    {
-        return false;
-    }
-    result.fraction = std::min(1., result.fraction + dt);
-    return true;
-}
-
-
 // 计算凸体绕自身转轴的最大垂直支撑臂长；刚体绕定轴旋转时该臂长全程不变。
 inline double spinArm(const Travel &body)
 {
@@ -144,6 +104,25 @@ inline double spinArm(const Travel &body)
         maxSquared = std::max(maxSquared, perp.dot(perp));
     }
     return std::sqrt(maxSquared);
+}
+
+inline bool computeSweepBounds(const Travel &a, const Travel &b, double skin, SweepBounds &out)
+{
+    if (!isValidTravel(a) || !isValidTravel(b) || !std::isfinite(skin) || skin < 0.)
+    {
+        return false;
+    }
+    out.relative = a.delta - b.delta;
+    out.armA = spinArm(a);
+    out.armB = spinArm(b);
+    out.hasSpin = out.armA > 0. || out.armB > 0.;
+    const double angular = a.turn.norm() * out.armA + b.turn.norm() * out.armB;
+    out.speed = out.relative.norm() + angular;
+    const double scale = 1. + a.center.maxAbs() + b.center.maxAbs() + a.radius + b.radius + out.speed;
+    out.epsilon = std::max(1.e-12, 128 * std::numeric_limits<double>::epsilon() * scale);
+    return isFiniteVector(out.relative) && std::isfinite(out.armA) && std::isfinite(out.armB) &&
+           std::isfinite(angular) && std::isfinite(out.speed) && std::isfinite(scale) &&
+           std::isfinite(out.epsilon);
 }
 
 // 沿当前分离法线的保守闭合速度：平动分离可直接抵消法向旋转闭合项。
@@ -206,10 +185,38 @@ inline double envelopeStep(const Travel &a, const Travel &b, double fraction, Ve
     return 0.;
 }
 
-inline double sweepEpsilon(const Travel &a, const Travel &b, double speed)
+// 单一保守时间步推进：合并法向旋转闭合界与绕轴包络界，证明分离时直接返回 false。
+inline bool advanceConservativeStep(const Travel &a, const Travel &b, const SweepBounds &bounds,
+                                    Vector normal, double skin, Sweep &result)
 {
-    const double scale = 1. + a.center.maxAbs() + b.center.maxAbs() + a.radius + b.radius + speed;
-    return std::max(1.e-12, 128 * std::numeric_limits<double>::epsilon() * scale);
+    const double closure = normalClosure(bounds.relative, normal, a, b, bounds.armA, bounds.armB);
+    const double gap = result.lower - skin;
+    if (!std::isfinite(closure) || !std::isfinite(gap))
+    {
+        result.status = -1;
+        return false;
+    }
+    const double envDt = bounds.hasSpin
+        ? envelopeStep(a, b, result.fraction, bounds.relative, normal, bounds.epsilon, skin)
+        : 0.;
+    if (!std::isfinite(envDt))
+    {
+        result.status = -1;
+        return false;
+    }
+    if (envDt < 0. || gap > (1. - result.fraction) * closure || bounds.speed == 0)
+    {
+        result.status = 0;
+        result.fraction = 1;
+        return false;
+    }
+    const double dt = std::max(gap / closure, envDt);
+    if (!(dt > 0 && result.fraction + dt > result.fraction))
+    {
+        return false;
+    }
+    result.fraction = std::min(1., result.fraction + dt);
+    return true;
 }
 
 // A、B 两点的相对平移与沿当前分离法线的旋转闭合界之和是间距下降速率的保守上界。
@@ -221,20 +228,7 @@ inline Sweep sweep(const Travel &a, const Travel &b, double skin)
     {
         return {};
     }
-    const double armA = spinArm(a);
-    const double armB = spinArm(b);
-    const bool hasSpin = armA > 0. || armB > 0.;
     Sweep result{};
-    if (!std::isfinite(skin) || skin < 0. || a.local.empty() || b.local.empty())
-    {
-        return result;
-    }
-    const Vector relative = a.delta - b.delta;
-    const double armA = spinArm(a);
-    const double armB = spinArm(b);
-    const bool hasSpin = armA > 0. || armB > 0.;
-    const double speed = relative.norm() + a.turn.norm() * armA + b.turn.norm() * armB;
-    const double epsilon = sweepEpsilon(a, b, speed);
     for (unsigned i = 0; i < 256; ++i)
     {
         const auto d = distance(a.at(result.fraction), b.at(result.fraction), bounds.epsilon);
@@ -257,30 +251,10 @@ inline Sweep sweep(const Travel &a, const Travel &b, double skin)
             result.status = 1;
             return result;
         }
-        if (result.lower <= skin || !advanceSweepStep(bounds, d.normal, skin, i, result))
+        if (result.lower <= skin || !advanceConservativeStep(a, b, bounds, d.normal, skin, result))
         {
             return result;
         }
-        const double closure = normalClosure(bounds.relative, d.normal, a, b, armA, armB);
-        const double gap = result.lower - skin;
-        if (!std::isfinite(closure) || !std::isfinite(gap))
-        {
-            result.status = -1;
-            return result;
-        }
-        const double envDt = hasSpin ? envelopeStep(a, b, result.fraction, bounds.relative, d.normal, bounds.epsilon, skin) : 0.;
-        if (envDt < 0. || gap > (1. - result.fraction) * closure || bounds.speed == 0)
-        {
-            result.status = 0;
-            result.fraction = 1;
-            return result;
-        }
-        const double dt = std::max(gap / closure, envDt);
-        if (!(dt > 0 && result.fraction + dt > result.fraction))
-        {
-            return result;
-        }
-        result.fraction = std::min(1., result.fraction + dt);
     }
     return result;
 }
