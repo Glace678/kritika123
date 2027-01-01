@@ -18,11 +18,21 @@ class RoomBus {
     std::array<ThreeBand, 2> bands{};
     std::array<zenith::audio::DcBlocker, 2> dc_block{};
     std::array<std::array<float, ring>, 2> delay{};
-    std::array<Result, 2> slots_{};
-    std::atomic<unsigned> active_slot_{0};
+    std::array<Result, 3> slots_{};
+    Result last_published_{};
+    unsigned write_slot_{1};
+    unsigned read_slot_{0};
+    std::atomic<unsigned> ready_state_{2};
     Bands smoothed{1., 1., 1.};
     double echoMix{}, echoDelay{1.};
     unsigned pos{};
+
+    const Result& acquire_audio_result() noexcept {
+        if ((ready_state_.load(std::memory_order_acquire) & 4u) != 0u) {
+            read_slot_ = ready_state_.exchange(read_slot_ & 3u, std::memory_order_acq_rel) & 3u;
+        }
+        return slots_[read_slot_];
+    }
 
     float process_channel(unsigned ch, float raw, unsigned whole, double fraction) noexcept {
         double sample = raw;
@@ -60,12 +70,14 @@ class RoomBus {
         return true;
     }
     void publish_result(const Result& next) noexcept {
-        const unsigned slot = 1u - active_slot_.load(std::memory_order_relaxed);
-        slots_[slot] = next;
-        active_slot_.store(slot, std::memory_order_release);
+        slots_[write_slot_] = next;
+        last_published_ = next;
+        const unsigned prev =
+            ready_state_.exchange((write_slot_ & 3u) | 4u, std::memory_order_acq_rel);
+        write_slot_ = prev & 3u;
     }
     const Result& current_result() const noexcept {
-        return slots_[active_slot_.load(std::memory_order_acquire)];
+        return last_published_;
     }
     void set_intensity(double value) noexcept {
         intensity.store(value, std::memory_order_relaxed);
@@ -80,7 +92,7 @@ class RoomBus {
     }
     void process(float* stereo, unsigned n) noexcept {
         const zenith::audio::ScopedDenormalGuard denormal_guard{};
-        const Result& active = current_result();
+        const Result& active = acquire_audio_result();
         if (!ready || !active.rays || !stereo) {
             return;
         }
@@ -117,22 +129,24 @@ class RoomBus {
         }
         const Result& active = current_result();
         const double gain = intensity.load(std::memory_order_relaxed);
+        double raw[3]{};
+        double env[3]{};
+        std::uint64_t frames = 0;
+        touch.read_telemetry(raw, env, frames);
         out[0] = active.direct;
         out[1] = active.around;
         out[2] = active.blocked;
         out[3] = active.rays;
         for (unsigned i = 0; i < 3; i++) {
             out[4 + i] = active.gain[i];
-            out[10 + i] = touch.raw[i];
-            out[13 + i] = touch.envelope[i];
+            out[10 + i] = raw[i];
+            out[13 + i] = env[i];
         }
         out[7] = active.echo.meters;
         out[8] = active.echo.gain;
-        out[9] = double(touch.frames);
-        out[16] =
-            gain * std::clamp(3. * (touch.envelope[0] + .28 * touch.envelope[1]), 0., 1.);
-        out[17] =
-            gain * std::clamp(3. * (.72 * touch.envelope[1] + touch.envelope[2]), 0., 1.);
+        out[9] = double(frames);
+        out[16] = gain * std::clamp(3. * (env[0] + .28 * env[1]), 0., 1.);
+        out[17] = gain * std::clamp(3. * (.72 * env[1] + env[2]), 0., 1.);
         out[18] = active.corner.x;
         out[19] = active.corner.y;
         out[20] = active.corner.z;

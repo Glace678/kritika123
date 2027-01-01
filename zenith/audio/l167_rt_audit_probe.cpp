@@ -162,6 +162,37 @@ double run_concurrent_mixer_stress() noexcept {
     return energy;
 }
 
+void validate_roombus_snapshot(double& last_frames) noexcept {
+    double state[22]{};
+    check(kz_p18_read(state, 22) == 1, "concurrent kz_p18_read");
+    for (unsigned i = 0; i < 22; ++i) {
+        check(std::isfinite(state[i]), "non-finite roombus snapshot");
+    }
+    check(state[9] >= last_frames, "haptic frames regressed");
+    last_frames = state[9];
+    for (unsigned b = 0; b < 3; ++b) {
+        check(state[10 + b] >= 0.0 && state[13 + b] >= 0.0, "negative haptic energy");
+    }
+    check(state[16] >= 0.0 && state[16] <= 1.0 && state[17] >= 0.0 && state[17] <= 1.0,
+          "haptic motor advice out of range");
+}
+
+void verify_roombus_scene_contract(const double src_a[3], const double src_b[3],
+                                   const double ear[3]) noexcept {
+    check(kz_p18_scene(src_b, ear, 0.25, 8, 0.2) == 1, "kz_p18_scene B");
+    double state[22]{};
+    check(kz_p18_read(state, 22) == 1, "kz_p18_read B");
+    const double expected_direct = std::sqrt(4.0 * 4.0 + 1.0 * 1.0);
+    check(std::abs(state[0] - expected_direct) < 1e-9, "triple buffer active slot mismatch");
+    check(state[9] > 0.0, "expected haptic analysis frames");
+    for (unsigned i = 0; i < 64; ++i) {
+        kz_scene(1.0, 0.0, 0.0, 2.0, 0.0);
+    }
+    check(kz_p18_scene(src_a, ear, 0.0, 8, 0.2) == 0, "expected queue-full rejection");
+    check(kz_p18_read(state, 22) == 1, "kz_p18_read after rejected scene");
+    check(std::abs(state[0] - expected_direct) < 1e-9, "rejected scene corrupted active slot");
+}
+
 double run_roombus_audit() noexcept {
     MonoBlock mono{};
     StereoBlock stereo{};
@@ -176,7 +207,7 @@ double run_roombus_audit() noexcept {
     std::atomic<bool> done{false};
     double energy = 0.0;
     std::thread pcm_thread([&]() {
-        for (unsigned block = 0; block < 64; ++block) {
+        for (unsigned block = 0; block < 160; ++block) {
             g_in_audio_callback = true;
             const int ok = kz_pcm(mono.data(), stereo.data(), kFrames, 1);
             g_in_audio_callback = false;
@@ -189,24 +220,24 @@ double run_roombus_audit() noexcept {
         done.store(true, std::memory_order_release);
     });
     unsigned step = 0;
+    unsigned scene_updates = 0;
+    double last_frames = 0.0;
     while (!done.load(std::memory_order_acquire)) {
+        const double x = 1.5 + 3.0 * static_cast<double>(step & 7u) / 7.0;
+        const double src[3]{x, (step & 1u) ? 0.5 : -0.5, 1.5};
+        if (kz_p18_scene(src, ear, 0.05 * static_cast<double>(step & 15u), 8, 0.2) == 1) {
+            ++scene_updates;
+        }
         const double value = 0.1 + 0.8 * static_cast<double>(step & 15u) / 15.0;
         check(kz_p18_intensity(value) == 1, "concurrent kz_p18_intensity");
+        validate_roombus_snapshot(last_frames);
         validate_read_snapshot();
         ++step;
     }
     pcm_thread.join();
-    check(kz_p18_scene(src_b, ear, 0.25, 8, 0.2) == 1, "kz_p18_scene B");
-    double state[22]{};
-    check(kz_p18_read(state, 22) == 1, "kz_p18_read B");
-    const double expected_direct = std::sqrt(4.0 * 4.0 + 1.0 * 1.0);
-    check(std::abs(state[0] - expected_direct) < 1e-9, "double buffer active slot mismatch");
-    for (unsigned i = 0; i < 64; ++i) {
-        kz_scene(1.0, 0.0, 0.0, 2.0, 0.0);
-    }
-    check(kz_p18_scene(src_a, ear, 0.0, 8, 0.2) == 0, "expected queue-full rejection");
-    check(kz_p18_read(state, 22) == 1, "kz_p18_read after rejected scene");
-    check(std::abs(state[0] - expected_direct) < 1e-9, "rejected scene corrupted active slot");
+    check(scene_updates > 0, "expected concurrent kz_p18_scene updates");
+    check(kz_pcm(mono.data(), stereo.data(), kFrames, 1) == 1, "kz_pcm drain");
+    verify_roombus_scene_contract(src_a, src_b, ear);
     kz_stop();
     return energy;
 }

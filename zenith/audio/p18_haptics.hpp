@@ -4,6 +4,7 @@
 // 【修改指南】64 点若直接对 48 kHz 做变换，每格 750 Hz，分不出三个区间；务必保留降采样。
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 
 #include "p18_filters.hpp"
@@ -27,6 +28,12 @@ struct Downsample {
     }
 };
 class SpectralTouch {
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    struct Telemetry {
+        std::array<double, 3> raw{};
+        std::array<double, 3> envelope{};
+        std::uint64_t frames{};
+    };
     static constexpr unsigned n = 64, bins = 24;
     std::array<Downsample, 2> down{};
     std::array<std::array<double, n>, 2> history{};
@@ -34,6 +41,19 @@ class SpectralTouch {
     std::array<double, n> win{};
     double norm2{}, sumWindow{};
     unsigned pos{}, written{}, hop{}, decimator{};
+    std::array<Telemetry, 3> pub_slots_{};
+    unsigned pub_write_slot_{1};
+    mutable unsigned pub_read_slot_{0};
+    mutable std::atomic<unsigned> pub_ready_state_{2};
+    void publish_telemetry() noexcept {
+        auto& slot = pub_slots_[pub_write_slot_];
+        slot.raw = raw;
+        slot.envelope = envelope;
+        slot.frames = frames;
+        const unsigned prev =
+            pub_ready_state_.exchange((pub_write_slot_ & 3u) | 4u, std::memory_order_acq_rel);
+        pub_write_slot_ = prev & 3u;
+    }
     void analyse() noexcept {
         std::array<double, 2> mean{};
         for (unsigned j = 0; j < n; j++) {
@@ -71,11 +91,24 @@ class SpectralTouch {
             envelope[b] = zenith::audio::flush_denormal(envelope[b] + follow * (raw[b] - envelope[b]));
         }
         ++frames;
+        publish_telemetry();
     }
 
    public:
     std::array<double, 3> raw{}, envelope{};
     std::uint64_t frames{};
+    void read_telemetry(double raw_out[3], double env_out[3], std::uint64_t& frames_out) const noexcept {
+        if ((pub_ready_state_.load(std::memory_order_acquire) & 4u) != 0u) {
+            pub_read_slot_ =
+                pub_ready_state_.exchange(pub_read_slot_ & 3u, std::memory_order_acq_rel) & 3u;
+        }
+        const auto& slot = pub_slots_[pub_read_slot_];
+        for (unsigned b = 0; b < 3; b++) {
+            raw_out[b] = slot.raw[b];
+            env_out[b] = slot.envelope[b];
+        }
+        frames_out = slot.frames;
+    }
     SpectralTouch() noexcept {
         constexpr double tau = 6.283185307179586;
         for (unsigned j = 0; j < n; j++) {
