@@ -5,6 +5,7 @@
 // 【安全修改指南（供人类与轻量 AI 阅读）】在独立进程验证单声道、立体声和解绑，Win32 必须核对 stdcall
 // 参数个数。不要把混音后总线反解成单声源。
 
+#include "mixer_api.h"
 #include "bus.hpp"
 #include "hoa16.hpp"
 #include "p18_acoustic_bus.hpp"
@@ -15,32 +16,18 @@
 namespace {
 
 using namespace zenith::audio;
-#if defined(_WIN32)
-using ReadPcm = void(__stdcall *)(const float *, float *, std::uint32_t, int, int);
-using Registrar = void(__stdcall *)(ReadPcm);
-#else
-using ReadPcm = void (*)(const float *, float *, std::uint32_t, int, int);
-using Registrar = void (*)(ReadPcm);
-#endif
 std::optional<Mixer> bus;
 std::optional<Hoa16> hoa;
 std::unique_ptr<zenith::acoustic18::RoomBus> acoustic;
-Registrar attached{};
+KzAudioRegistrar attached{};
 Mode selected = Mode::pass;
 
-void forward(const float *input, float *out, std::uint32_t frames, int channels, int target) noexcept {
+void KZ_AUDIO_CALLBACK callback(const float* input, float* output, uint32_t frames,
+                                int channels, int target) noexcept {
   if (bus) {
-    bus->process(input, out, frames, channels, target);
+    bus->process(input, output, frames, channels, target);
   }
 }
-#if defined(_WIN32)
-void __stdcall callback(const float *input, float *output, unsigned frames, int channels,
-                        int target) noexcept {
-  forward(input, output, frames, channels, target);
-}
-#else
-constexpr ReadPcm callback = forward;
-#endif
 
 } // namespace
 
@@ -62,7 +49,7 @@ extern "C" int kz_start(unsigned mode, unsigned rate) noexcept {
   return 1;
 }
 
-extern "C" int kz_attach(Registrar registrar) noexcept {
+extern "C" int kz_attach(KzAudioRegistrar registrar) noexcept {
   if (!bus || attached || !registrar || selected == Mode::source || selected == Mode::impact_pair) {
     return 0;
   }
@@ -218,12 +205,7 @@ extern "C" int kz_pcm(const float *input, float *out, unsigned frames, int chann
 }
 
 // 新接口仅用于同一所有者串行调用的普通独立单声源流。提交网格前先停流；不可在音频回调内求几何。
-#if defined(_WIN32)
-#define P18_SOUND_ABI __stdcall
-#else
-#define P18_SOUND_ABI
-#endif
-extern "C" int P18_SOUND_ABI kz_p18_mesh(const double *xyz, unsigned vertices, const std::uint32_t *faces,
+extern "C" int KZ_AUDIO_CALLBACK kz_p18_mesh(const double *xyz, unsigned vertices, const std::uint32_t *faces,
                                          unsigned triangles) noexcept {
   if (!bus || attached || selected != Mode::source) {
     return 0;
@@ -238,7 +220,7 @@ extern "C" int P18_SOUND_ABI kz_p18_mesh(const double *xyz, unsigned vertices, c
   acoustic = std::move(next);
   return 1;
 }
-extern "C" int P18_SOUND_ABI kz_p18_scene(const double *source, const double *ear, double yaw,
+extern "C" int KZ_AUDIO_CALLBACK kz_p18_scene(const double *source, const double *ear, double yaw,
                                           unsigned rays, double aperture) noexcept {
   if (!acoustic || !source || !ear || !std::isfinite(yaw)) {
     return 0;
@@ -257,14 +239,14 @@ extern "C" int P18_SOUND_ABI kz_p18_scene(const double *source, const double *ea
   acoustic->publish_result(next);
   return 1;
 }
-extern "C" int P18_SOUND_ABI kz_p18_intensity(double value) noexcept {
+extern "C" int KZ_AUDIO_CALLBACK kz_p18_intensity(double value) noexcept {
   if (!acoustic || !(value >= 0. && value <= 1.)) {
     return 0;
   }
   acoustic->set_intensity(value);
   return 1;
 }
-extern "C" int P18_SOUND_ABI kz_p18_read(double *out, unsigned count) noexcept {
+extern "C" int KZ_AUDIO_CALLBACK kz_p18_read(double *out, unsigned count) noexcept {
   return acoustic && acoustic->snapshot(out, count);
 }
 

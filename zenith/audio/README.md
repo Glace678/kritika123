@@ -168,3 +168,5 @@ Windows 构建现也导出 kz_p18_mesh、kz_p18_scene、kz_p18_intensity、kz_p1
 ### 自有 48 kHz 回调与静音审计
 同一程序编译 l167_rt_audit_probe.cpp 和 callback.cpp。默认运行单生产者/单消费者回调与浮点输出检查；加 --decay 单独跑静音后 400 个块、三个滤波状态和 x86 MXCSR 保存检查。没有 MXCSR 的目标如实输出 null。用 -O3 -ffp-contract=off -fno-builtin，Windows x64 MinGW 可加 -Wl,--stack,16777216。
 普通构建的 callback_allocations 是 null，不是“零分配”。GNU 链接器构建另加 -DL167_WRAP_ALLOC，再用 --wrap 包住 malloc、calloc、realloc 和本平台两个 C++ 分配符号（MinGW x64 为 _Znwy 与 _Znay，ELF x86-64 常见为 _Znwm 与 _Znam）。五条独立阳性对照必须全通过才报告回调计数。数据来自离线合成测试信号，不代表实体声卡或原版游戏。
+
+原生 C/C++ 宿主应直接包含 mixer_api.h，不另抄声明。Win32 的 PCM 注册回调和四个 kz_p18_* 房间入口必须是 stdcall，其他控制入口保留原有 C 调用约定。两个平台的 DLL 都按 mixer.def 导出相同的十六个公开名称；程序指针、导入库和运行库必须与宿主位数一致。

@@ -13,39 +13,17 @@
 #include <string_view>
 #include <new>
 #include <climits>
+#include "mixer_api.h"
 #include "l167_decay_audit.hpp"
 
 namespace {
-
-#ifdef _WIN32
-#define L167_CALLBACK __stdcall
-#else
-#define L167_CALLBACK
-#endif
-using ReadPcm = void (L167_CALLBACK *)(const float*, float*, std::uint32_t, int, int);
-using Registrar = void (L167_CALLBACK *)(ReadPcm);
-
-extern "C" {
-int kz_start(unsigned, unsigned) noexcept;
-int kz_attach(Registrar) noexcept;
-void kz_stop() noexcept;
-int kz_scene(double, double, double, double, double) noexcept;
-int kz_strike(unsigned, double, unsigned, unsigned) noexcept;
-int kz_accent() noexcept;
-double kz_read(unsigned) noexcept;
-int kz_pcm(const float*, float*, unsigned, int) noexcept;
-int L167_CALLBACK kz_p18_mesh(const double*, unsigned, const std::uint32_t*, unsigned) noexcept;
-int L167_CALLBACK kz_p18_scene(const double*, const double*, double, unsigned, double) noexcept;
-int L167_CALLBACK kz_p18_intensity(double) noexcept;
-int L167_CALLBACK kz_p18_read(double*, unsigned) noexcept;
-}
 
 constexpr unsigned kFrames = 1024;
 constexpr unsigned kAudioBlocks = 400;
 using StereoBlock = std::array<float, 2 * kFrames>;
 using MonoBlock = std::array<float, kFrames>;
 
-ReadPcm g_callback{};
+KzAudioReadPcm g_callback{};
 std::atomic<std::size_t> g_callback_allocs{0};
 thread_local bool g_in_audio_callback = false;
 
@@ -56,7 +34,7 @@ void check(bool condition, const char* label) noexcept {
     }
 }
 
-void L167_CALLBACK register_callback(ReadPcm stream) noexcept {
+void KZ_AUDIO_CALLBACK register_callback(KzAudioReadPcm stream) noexcept {
     g_callback = stream;
 }
 
