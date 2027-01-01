@@ -122,6 +122,20 @@ inline void bake(std::uint8_t *rgb)
     }
 }
 
+// All faces in the first-party atlas share these horizontal texture bounds.
+struct GlyphUv {
+    double left, right;
+};
+
+inline constexpr auto glyphUv = [] {
+    std::array<GlyphUv, glyphs> result{};
+    for (int id = 0; id < glyphs; ++id) {
+        result[id] = {(id * width + .5) / double(width * glyphs),
+                      ((id + 1) * width - .5) / double(width * glyphs)};
+    }
+    return result;
+}();
+
 struct Text
 {
     // A uint64_t has at most 20 decimal digits, plus a possible badge.
@@ -156,9 +170,9 @@ struct Text
             // Match the occupied box's exact right edge before the host rounds to whole pixels.
             glyph.rect[2] = i + 1 == length ? label.center[0] + span * .5 : start + step * (i + 1);
             glyph.rect[3] = label.center[1] + half;
-            glyph.uv[0] = (id * width + .5) / double(width * glyphs);
+            glyph.uv[0] = glyphUv[id].left;
             glyph.uv[1] = 0.;
-            glyph.uv[2] = ((id + 1) * width - .5) / double(width * glyphs);
+            glyph.uv[2] = glyphUv[id].right;
             glyph.uv[3] = 1.;
             glyph.top = label.top;
             glyph.bottom = label.bottom;

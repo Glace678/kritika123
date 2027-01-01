@@ -78,3 +78,6 @@ economy-bake --rules [Database] 按原布局读取根下 DBList/强化索引及 
 
 ### 声学墙体的两种入口
 acoustics rays 只需标准 Python 和操作者选定的原生作业 DLL。声线按六个坐标一行，返回的序号与输入严格相同。共用墙体、材质与原生函数签名在 p18_acoustic_geometry；只有真正的 PCM 渲染才加载 NumPy。
+
+### 伤害字幕定位与绘制分别计时
+kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输出顶点，两段耗时不能混报。用 camera-gallery 导出双房展厅；把自编的 p18-camera-gallery.exe 及其摘要传给命令。
