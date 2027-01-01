@@ -500,6 +500,8 @@ public static class P20LauncherChoicesRegression
             TestEcoVramGate(Path.Combine(gateRoot, "eco"), rsa, cfg);
             TestFastOverlayGate(Path.Combine(gateRoot, "fast"), rsa, cfg);
             TestProfileAndReparseGate(Path.Combine(gateRoot, "profiles-case"), cfg);
+            TestDefaultRsaPublicKeyAndSigning(rsa, cfg.RsaPublicKeyXml);
+            TestRepoProfilesParity(Path.Combine(gateRoot, "repo-profiles"));
         }
     }
 
@@ -594,6 +596,122 @@ public static class P20LauncherChoicesRegression
         };
         Need(L153ManifestVerifier.VerifyLocalProfiles(workRoot, pinnedProfileCfg).ErrorCode == L153ErrorCodes.ReparsePointDenied,
              "reparse point on local profile must be blocked");
+    }
+
+    private static void TestDefaultRsaPublicKeyAndSigning(RSACryptoServiceProvider ephemeralRsa, string ephemeralPublicKeyXml)
+    {
+        Need(string.Equals(L153TrustConfig.DefaultPublicKeyXml, L153ManifestGate.PublicKeyXml, StringComparison.Ordinal),
+             "default RSA public key XML drifted between KritikaLauncher and L153_ManifestVerifier");
+        using (RSACryptoServiceProvider defaultRsa = new RSACryptoServiceProvider())
+        {
+            defaultRsa.PersistKeyInCsp = false;
+            defaultRsa.FromXmlString(L153TrustConfig.DefaultPublicKeyXml);
+            RSAParameters pub = defaultRsa.ExportParameters(false);
+            Need(defaultRsa.KeySize == 2048 && pub.Modulus != null && pub.Modulus.Length == 256,
+                 "default RSA public key modulus must be 256 bytes (2048-bit)");
+            Need(pub.Exponent != null && Convert.ToBase64String(pub.Exponent) == "AQAB",
+                 "default RSA public key exponent must be AQAB");
+        }
+        byte[] sample = Encoding.UTF8.GetBytes("{\"schema\":\"kritika.manifest.v1\",\"files\":[]}\n");
+        Need(!L153ManifestVerifier.VerifyRsaSha256(sample, new byte[0], L153TrustConfig.DefaultPublicKeyXml),
+             "empty signature must be rejected");
+        Need(!L153ManifestVerifier.VerifyRsaSha256(sample, new byte[256], L153TrustConfig.DefaultPublicKeyXml),
+             "forged signature must be rejected by default RSA public key");
+        byte[] validSig;
+        using (SHA256Managed sha256 = new SHA256Managed()) { validSig = ephemeralRsa.SignData(sample, sha256); }
+        Need(L153ManifestVerifier.VerifyRsaSha256(sample, validSig, ephemeralPublicKeyXml),
+             "ephemeral RSA-2048 SHA-256 signature must verify");
+        byte[] tamperedPayload = (byte[])sample.Clone();
+        tamperedPayload[0] ^= 0x01;
+        Need(!L153ManifestVerifier.VerifyRsaSha256(tamperedPayload, validSig, ephemeralPublicKeyXml),
+             "1-byte tampered payload must fail verification");
+        byte[] tamperedSig = (byte[])validSig.Clone();
+        tamperedSig[tamperedSig.Length - 1] ^= 0x01;
+        Need(!L153ManifestVerifier.VerifyRsaSha256(sample, tamperedSig, ephemeralPublicKeyXml),
+             "1-byte tampered signature must fail verification");
+        byte[] sha1Sig;
+        using (SHA1Managed sha1 = new SHA1Managed()) { sha1Sig = ephemeralRsa.SignData(sample, sha1); }
+        Need(!L153ManifestVerifier.VerifyRsaSha256(sample, sha1Sig, ephemeralPublicKeyXml),
+             "SHA-1 downgrade signature must be rejected");
+    }
+
+    private static void TestRepoProfilesParity(string workRoot)
+    {
+        string repoKritikaTest = TryFindRepoKritikaTestRoot();
+        if (repoKritikaTest == null) { return; }
+        VerifyRepoProfiles(repoKritikaTest, workRoot);
+    }
+
+    public static void VerifyRepoProfiles(string kritikaTestRoot, string workRoot)
+    {
+        L153TrustConfig defaultCfg = new L153TrustConfig();
+        defaultCfg.ResourceAssembly = null;
+        L153VerificationResult res = L153ManifestVerifier.VerifyLocalProfiles(kritikaTestRoot, defaultCfg);
+        Need(res.Ok, "repo profiles hash drift detected: " + res.ErrorCode + " " + res.Detail);
+        L153ManifestGate.VerifyProfilesBeforeSettings(kritikaTestRoot);
+        string profilesRoot = Path.Combine(kritikaTestRoot, "profiles");
+        int xmlCount = 0;
+        foreach (string sub in new string[] { string.Empty, "p6", "p9" })
+        {
+            string dir = string.IsNullOrEmpty(sub) ? profilesRoot : Path.Combine(profilesRoot, sub);
+            if (Directory.Exists(dir)) { xmlCount += Directory.GetFiles(dir, "*.xml").Length; }
+        }
+        Need(xmlCount == defaultCfg.PinnedProfileHashes.Count && xmlCount >= 25,
+             "repo profiles XML count mismatch: disk=" + xmlCount + ", pinned=" + defaultCfg.PinnedProfileHashes.Count);
+        VerifySingleProfileTamper(kritikaTestRoot, workRoot, defaultCfg);
+    }
+
+    private static void VerifySingleProfileTamper(string kritikaTestRoot, string workRoot, L153TrustConfig defaultCfg)
+    {
+        string dstP9 = Path.Combine(Path.Combine(workRoot, "profiles"), "p9");
+        Directory.CreateDirectory(dstP9);
+        string srcPhysx = Path.Combine(Path.Combine(Path.Combine(kritikaTestRoot, "profiles"), "p9"), "physx-60.xml");
+        string dstPhysx = Path.Combine(dstP9, "physx-60.xml");
+        File.Copy(srcPhysx, dstPhysx, true);
+        Need(L153ManifestVerifier.VerifyLocalProfiles(workRoot, defaultCfg).Ok,
+             "untampered copy of p9/physx-60.xml must pass");
+        L153ManifestGate.VerifyProfilesBeforeSettings(workRoot);
+        byte[] bytes = File.ReadAllBytes(dstPhysx);
+        bytes[bytes.Length - 1] ^= 0x01;
+        File.WriteAllBytes(dstPhysx, bytes);
+        Need(L153ManifestVerifier.VerifyLocalProfiles(workRoot, defaultCfg).ErrorCode == L153ErrorCodes.ProfileTampered,
+             "1-byte tampered p9/physx-60.xml must fail with L153_PROFILE_TAMPERED");
+        bool gateBlocked = false;
+        try
+        {
+            L153ManifestGate.VerifyProfilesBeforeSettings(workRoot);
+        }
+        catch (InvalidOperationException ex)
+        {
+            gateBlocked = ex.Message.Contains(L153ErrorCodes.ProfileTampered);
+        }
+        Need(gateBlocked, "L153ManifestGate must block 1-byte tampered p9/physx-60.xml");
+    }
+
+    private static string TryFindRepoKritikaTestRoot()
+    {
+        string[] seeds = new string[] { Environment.CurrentDirectory, AppDomain.CurrentDomain.BaseDirectory };
+        foreach (string seed in seeds)
+        {
+            if (string.IsNullOrEmpty(seed)) { continue; }
+            DirectoryInfo cur = new DirectoryInfo(Path.GetFullPath(seed));
+            while (cur != null)
+            {
+                string direct = Path.Combine(cur.FullName, "profiles");
+                if (Directory.Exists(Path.Combine(direct, "p9")) && File.Exists(Path.Combine(Path.Combine(direct, "p9"), "physx-60.xml")))
+                {
+                    return cur.FullName;
+                }
+                string nested = Path.Combine(cur.FullName, "kritika_test");
+                string nestedP9 = Path.Combine(Path.Combine(nested, "profiles"), "p9");
+                if (Directory.Exists(nestedP9) && File.Exists(Path.Combine(nestedP9, "physx-60.xml")))
+                {
+                    return nested;
+                }
+                cur = cur.Parent;
+            }
+        }
+        return null;
     }
 }
 }

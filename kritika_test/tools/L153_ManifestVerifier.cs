@@ -32,12 +32,12 @@ public sealed class L153VerificationResult
 
 public sealed class L153TrustConfig
 {
-    // Pinned offline RSA-2048 public key placeholder (replace modulus with release signing key when provisioned).
+    // Pinned offline RSA-2048 public key (256-byte modulus, exponent AQAB; private key kept out of repository).
     public const string DefaultPublicKeyXml =
-        "<RSAKeyValue><Modulus>w7J4m9v5N8pQ2kR6tX1yZ3bC4dF7gH0jK5lM8nP1qR4sT7uV0wX3yZ6aB9cD2eF5" +
-        "gH8iJ1kL4mN7oP0qR3sT6uV9wX2yZ5aB8cD1eF4gH7iJ0kL3mN6oP9qR2sT5uV8wX1yZ4aB7cD0eF3gH6iJ9kL2" +
-        "mN5oP8qR1sT4uV7wX0yZ3aB6cD9eF2gH5iJ8kL1mN4oP7qR0sT3uV6wX9yZ2aB5cD8eF1gH4iJ7kL0mN3oP6qR9" +
-        "sT2uV5wX8yZ1aB4cD7eF0gH3iJ6kL9mN2oP5qR8sT1uV4wX7yZ0aB3cD6eF9gH2iJ5kL8mN1oP4qR7sT0=</Modulus>" +
+        "<RSAKeyValue><Modulus>mQdN6+1jtgRL9IXvrJ1HyNmz4mfZU64NKdXiKM6J8ohtRQTSrZTT8r5xoWGi40MLOjN4gfXzdhn13EcnfaVwdB" +
+        "CsvspsPa6gHV3tJAfBsLeokFbw2cDi03Sr/vCg3vej8GsQOQIf31u8rl6vOoMSe33KJGBB/grZ6t5ogOteoyNf" +
+        "Gv2pHfXxeDfOz3RsSfMr9hpXrT4ZUyKwaUTqvxutVKCQF3hwQSIHugWhTsI5bJx41PyNxLkCtiOZDYm65ZYN6t" +
+        "Ax87WF9mZCIPtDSAKGUFtOArYAw/TIYSXLVb1N2Q0BYtpIwKMSBE6aBdqmSpLK4tUMbeYzpG1l8u8/WZlQlQ==</Modulus>" +
         "<Exponent>AQAB</Exponent></RSAKeyValue>";
     public string RsaPublicKeyXml = DefaultPublicKeyXml;
     public HashSet<string> PinnedManifestHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -62,12 +62,12 @@ public sealed class L153TrustConfig
             { "p9/desktop-ultra-240hz.xml", "5ebe2e535cea9f181b2d8300afe72af8bc0d3a316a75b68feae410d0bc688610" },
             { "p9/legacy-1gb-gtx650-hd7750-60fps.xml", "063a84317c8d5854789868d8e6400c017302143d4f1371c23cda96d868d4e7de" },
             { "p9/legacy-2gb-gtx750ti-rx550-60fps.xml", "8876b5290b0a9638d42be1224e14df90f97ebaf1ae61a585df076dc129de4a69" },
-            { "p9/physx-120.xml", "54e8db577e01fa670a36f5565ab3ec4d8fa542cfb516372ee1ceccb5f6ce6466" },
-            { "p9/physx-144.xml", "c162289248dcc850618d1710c6ab86eb7062cee9ba9e5490e9b64b2a68bfc959" },
-            { "p9/physx-240.xml", "1351019bb7eeb8dc92a941227629f119056fdbd75a66a9bd91de8e0ad14424f5" },
-            { "p9/physx-30.xml", "582fb131d9e819eeca3526755fdca9759421654366d0a0588bd4f3bb6c82a48f" },
-            { "p9/physx-45.xml", "8b4184b20a20a71fd3792a3278272c9521f08374769a626d585035d86d2d797b" },
-            { "p9/physx-60.xml", "f9f99fe1eb52f40a371a78657a9ea7db6099fb68a7c0d7e5704334dab82d7154" },
+            { "p9/physx-120.xml", "3ac562cfb4609550ba69baab4718e303e05efbccb96604aaf45619f330a7c089" },
+            { "p9/physx-144.xml", "a2682554e4827e680af5120f1223a85997bf304883b0415d3daac18b76582790" },
+            { "p9/physx-240.xml", "c543e369e4c40369bf4e4899567b52358bb88ecb230b516b4a4110b6cc292153" },
+            { "p9/physx-30.xml", "28c7aa9cc19333c08403a11c0074a418d0a12c68ba77bb15a00258073f988b86" },
+            { "p9/physx-45.xml", "541a525a0584352a81a0e11238772931f23845436ee32f2d1a7e14672ec15edc" },
+            { "p9/physx-60.xml", "e3beb396d39412e9e7a1908e14a23fd72adf67055765e5aa63860eb8acb9cc5d" },
             { "p9/potato-512mb-720p-30fps.xml", "074318bb30a7adb2c6a94914eb37519e084a395117f5d35ec6477875b4080612" },
             { "p9/ultrabook-igpu-60fps.xml", "c8a8a12f933d6eb854fc5e1b415d987814057df20524cd38b7bb160e9f2b30f9" },
             { "p9/ultrabook-igpu-cool-45fps.xml", "f0d3302821cd2c51d4dd3d7e6fdf7bbb4b6d6feb83f0f477c64ac533e82a725f" },
@@ -176,7 +176,7 @@ public static class L153ManifestVerifier
 
     public static bool VerifyRsaSha256(byte[] payload, byte[] signature, string publicKeyXml)
     {
-        if (payload == null || signature == null || string.IsNullOrEmpty(publicKeyXml)) { return false; }
+        if (payload == null || signature == null || signature.Length == 0 || string.IsNullOrEmpty(publicKeyXml)) { return false; }
         try
         {
             using (RSACryptoServiceProvider rsa = new RSACryptoServiceProvider())
