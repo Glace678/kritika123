@@ -41,14 +41,14 @@ float3 gatherTensor(int2 coord) {
     return j;
 }
 
-float lanczos(float distance) {
-    if (!isFiniteFloat(distance) || distance >= 2.0) {
+float lanczos(float radius) {
+    if (!isFiniteFloat(radius) || radius >= 2.0) {
         return 0.0;
     }
-    if (distance < 0.00001) {
+    if (radius < 0.00001) {
         return 1.0;
     }
-    float angle = 3.141592653589793 * distance;
+    float angle = 3.141592653589793 * radius;
     return sin(angle) * sin(0.5 * angle) / (0.5 * angle * angle);
 }
 

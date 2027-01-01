@@ -107,7 +107,7 @@ float3 Ordinary(float3 c, uint m, float amount) {
     if (m == 3u) {
         angle = 0.65;
     }
-    float sn, cs;
+    float sn = 0.0, cs = 0.0;
     sincos(angle * amount * saturate(lost * 4.0), sn, cs);
     lab.yz = mul(float2x2(cs, -sn, sn, cs), lab.yz);
     return FromLab(lab);

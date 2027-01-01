@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes as ct
 import hashlib
 import json
 import math
@@ -30,14 +31,33 @@ VAR_DECL_RE = re.compile(r"\b(int[234]?|uint[234]?)\s+([A-Za-z_]\w*)\s*=")
 GLES_BUILTIN_CONFLICTS = ("distance", "reflect", "refract", "mix", "fract", "inversesqrt")
 HLSL_ONLY_TOKENS = ("saturate", "lerp", "frac", "rsqrt", "mul", "sincos", "[unroll]")
 FEEDBACK_BUFFERS = ("historyColor", "Previous", "FarIntervals", "DirectIrradiance")
+FEEDBACK_HELPERS = ("isFiniteScalar", "isFinite2", "isFinite3", "sanitizeHdrColor", "tryFrameColor", "tryHistoryAt")
+POS_NUM = r"(?:1e-\d+|[1-9]\d*(?:\.\d+)?|0?\.\d*[1-9]\d*|[A-Za-z_]*EPS[A-Za-z_]*)"
 POS_EPS_RE = re.compile(r"max\s*\((?:[^,()]+|\([^()]*\))+,\s*(?:1e-\d+|0\.0*[1-9]\d*|[A-Za-z_]*EPS[A-Za-z_]*)\s*\)", re.I)
 SIM_DEFAULT = {
     1: (0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998),
     2: (0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881),
     3: (1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.3039),
 }
-GLES_WRAPPER_HEAD = "#version 300 es\nprecision highp float;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n"
+M_RGB_LMS = (0.4122214708, 0.5363325363, 0.0514459929, 0.2119034982, 0.6806995451, 0.1073969566, 0.0883024619, 0.2817188376, 0.6299787005)
+M_LMS_LAB = (0.2104542553, 0.793617785, -0.0040720468, 1.9779984951, -2.428592205, 0.4505937099, 0.0259040371, 0.7827717662, -0.808675766)
+M_LAB_LMS = (1.0, 0.3963377774, 0.2158037573, 1.0, -0.1055613458, -0.0638541728, 1.0, -0.0894841775, -1.291485548)
+M_LMS_RGB = (4.0767416621, -3.3077115913, 0.2309699292, -1.2684380046, 2.6097574011, -0.3413193965, -0.0041960863, -0.7034186147, 1.707614701)
+GLES_WRAPPER_HEAD = (
+    "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+    "#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n"
+    "#define int2 ivec2\n#define uint2 uvec2\n"
+    "#define saturate(x) clamp((x), 0.0, 1.0)\n#define lerp mix\n#define frac fract\n#define rsqrt inversesqrt\n"
+)
 GLES_WRAPPER_TAIL = "\nout vec4 outColor;\nvoid main(){ outColor = centerRay(vec3(0.0), vec3(1.0), vec3(0.5)); }\n"
+GLES_PROBE_ES = (
+    "\nuniform highp sampler2D centerInput;\nuniform highp sampler2D historyInput;\n"
+    "uniform highp sampler2D extentInput;\nuniform highp sampler2D tensorInput;\n"
+    "layout (location = 0) out vec4 limited;\nlayout (location = 1) out vec4 tangent;\n"
+    "void main(){ ivec2 at = ivec2(gl_FragCoord.xy);\n"
+    "  limited = centerRay(texelFetch(centerInput, at, 0).xyz, texelFetch(historyInput, at, 0).xyz, texelFetch(extentInput, at, 0).xyz);\n"
+    "  tangent = tangentFrame(texelFetch(tensorInput, at, 0).xyz); }\n"
+)
 
 
 def strip_comments_keep_lines(text: str) -> str:
@@ -154,11 +174,27 @@ def check_sign_narrowing(funcs: list[dict], findings: list[dict]) -> None:
             check_call_sign(callee, args, sig_map[callee], local_types, ln, findings)
 
 
-def _check_single_math_call(kind: str, arg0: str, prefix: str, body: str, ln: int, findings: list[dict]) -> None:
-    if kind == "pow" and not POS_EPS_RE.search(arg0):
+def _has_pos_guard(arg0: str, prefix: str, allow_zero_ret: bool = False) -> bool:
+    if POS_EPS_RE.search(arg0):
+        return True
+    if not re.fullmatch(r"[A-Za-z_]\w*", arg0):
+        return False
+    v = re.escape(arg0)
+    if re.search(rf"\b{v}\s*=\s*max\s*\((?:[^,()]+,\s*{POS_NUM}|{POS_NUM}\s*,)", prefix, re.I):
+        return True
+    if re.search(rf"\b{v}\s*>=?\s*{POS_NUM}\s*\?\s*$", prefix, re.I):
+        return True
+    bound = rf"(?:{POS_NUM}|0(?:\.0*)?)" if allow_zero_ret else POS_NUM
+    cond = r"(?:[^()]+|\([^()]*\))*"
+    early_ret = rf"if\s*\({cond}(?:\b{v}\s*<=\s*{bound}|!\s*\(\s*{v}\s*>\s*{bound}\s*\)|\b{v}\s*<\s*{POS_NUM}){cond}\)\s*\{{?[^{{}};]*\breturn\b"
+    return bool(re.search(early_ret, prefix, re.I))
+
+
+def _check_single_math_call(kind: str, arg0: str, prefix: str, ln: int, findings: list[dict]) -> None:
+    if kind == "pow" and not _has_pos_guard(arg0, prefix):
         add_finding(findings, "unguarded_pow_log2", "high", ln, f"`pow({arg0}, ...)` 缺少正底数 epsilon 保护")
         return
-    if kind == "log2" and not POS_EPS_RE.search(arg0) and not re.search(r"<=\s*0", prefix):
+    if kind == "log2" and not _has_pos_guard(arg0, prefix, allow_zero_ret=True):
         add_finding(findings, "unguarded_pow_log2", "high", ln, f"`log2({arg0})` 缺少正底数保护")
         return
     if kind == "normalize":
@@ -166,9 +202,8 @@ def _check_single_math_call(kind: str, arg0: str, prefix: str, body: str, ln: in
         if not guarded:
             add_finding(findings, "unguarded_normalize_rsqrt", "high", ln, f"`normalize({arg0})` 缺少零长度保护")
         return
-    if kind == "rsqrt" and not POS_EPS_RE.search(arg0):
-        if not re.search(rf"\b{re.escape(arg0)}\s*=\s*max\s*\([^,]+,\s*(?:1e-\d+|\.?0*[1-9]\d*)", body):
-            add_finding(findings, "unguarded_normalize_rsqrt", "high", ln, f"`rsqrt({arg0})` 缺少正下界保护")
+    if kind == "rsqrt" and not _has_pos_guard(arg0, prefix):
+        add_finding(findings, "unguarded_normalize_rsqrt", "high", ln, f"`rsqrt({arg0})` 缺少正下界保护")
 
 
 def check_math_guards(func: dict, findings: list[dict]) -> None:
@@ -177,10 +212,10 @@ def check_math_guards(func: dict, findings: list[dict]) -> None:
         args = split_call_args(body, match.end() - 1)
         ln = func["line"] + body[: match.start()].count("\n")
         arg0 = args[0] if args else ""
-        _check_single_math_call(match.group(1), arg0, body[: match.start()], body, ln, findings)
+        _check_single_math_call(match.group(1), arg0, body[: match.start()], ln, findings)
 
 
-def audit_hlsl_file(path: Path, all_names: set[str]) -> tuple[dict, dict[str, str]]:
+def audit_hlsl_file(path: Path, all_names: set[str], sources: dict[str, str]) -> tuple[dict, dict[str, str]]:
     raw = path.read_bytes()
     text = raw.decode("utf-8")
     cleaned = strip_comments_keep_lines(text)
@@ -197,58 +232,56 @@ def audit_hlsl_file(path: Path, all_names: set[str]) -> tuple[dict, dict[str, st
         check_math_guards(func, findings)
     check_sign_narrowing(funcs, findings)
     uses_feedback = any(re.search(rf"\b{tok}\b", cleaned) for tok in FEEDBACK_BUFFERS)
-    if uses_feedback and not re.search(r"\b(?:isfinite|isnan|isinf)\s*\(", cleaned):
+    inc_cleaned = "\n".join(strip_comments_keep_lines(sources.get(inc, "")) for inc in includes)
+    has_direct_fin = bool(re.search(r"\b(?:isfinite|isnan|isinf)\s*\(", cleaned))
+    has_helper_fin = bool(re.search(r"\b(?:isfinite|isnan|isinf)\s*\(", inc_cleaned)) and any(
+        re.search(rf"\b{helper}\s*\(", cleaned) for helper in FEEDBACK_HELPERS
+    )
+    if uses_feedback and not (has_direct_fin or has_helper_fin):
         add_finding(findings, "unchecked_feedback_finiteness", "high", 1, "反馈路径缺少 `isfinite`/`isnan` 有限性校验")
     report = {"file": path.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "role": "entry" if entries else "library", "includes": includes, "entries": entries, "findings": findings}
     return report, {f["name"]: f["body"] for f in funcs}
 
 
 def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
-    def body(filename: str, func: str) -> str:
+    def b(filename: str, func: str) -> str:
         return fn_map.get(filename, {}).get(func, "")
 
     def case(cid: str, shader: str, passed: bool, detail: str) -> dict:
         return {"id": cid, "shader": shader, "passed": bool(passed), "detail": detail}
 
-    hl = body("cel_math.hlsl", "hairLobe")
-    sc = body("cel_math.hlsl", "schlick")
-    ggx = body("cel_math.hlsl", "gGXNormal")
-    sh = body("cel_math.hlsl", "safeShading")
-    sv = body("cel_brdf.hlsl", "smithVisible")
-    kc = body("cel_brdf.hlsl", "kullaConty")
-    cf = body("cel_brdf.hlsl", "cinematicHueFilm")
-    ar = body("optics_math.hlsl", "axisReach")
-    tf = body("optics_math.hlsl", "tangentFrame")
-    ts = body("optics_math.hlsl", "texelSnap")
-    pc = body("optics_math.hlsl", "pcssPenumbra")
-    ff = body("temporal_math.hlsl", "fastFraction")
-    tm = body("temporal_pixels.hlsl", "TemporalMain")
-    sb = body("froxel_godrays.hlsl", "sliceBoundary")
-    pm = body("froxel_godrays.hlsl", "phaseMix")
-    iv = body("radiance_cascades.hlsl", "interval")
-    sr = body("radiance_cascades.hlsl", "surrounding")
-    sw = body("six_way_vfx.hlsl", "SixWayShade")
-    swr = body("six_way_vfx.hlsl", "SixWayResolve")
-    scas = body("shadow_math.hlsl", "snapCascade")
-    sp = body("spatial_math.hlsl", "spatialResolve")
-
+    hl, sc, ggx, sh = b("cel_math.hlsl", "hairLobe"), b("cel_math.hlsl", "schlick"), b("cel_math.hlsl", "gGXNormal"), b("cel_math.hlsl", "safeShading")
+    sv, kc, cf = b("cel_brdf.hlsl", "smithVisible"), b("cel_brdf.hlsl", "kullaConty"), b("cel_brdf.hlsl", "cinematicHueFilm")
+    ar, tf, ts, pc = b("optics_math.hlsl", "axisReach"), b("optics_math.hlsl", "tangentFrame"), b("optics_math.hlsl", "texelSnap"), b("optics_math.hlsl", "pcssPenumbra")
+    ff, tm, sb, pm = b("temporal_math.hlsl", "fastFraction"), b("temporal_pixels.hlsl", "TemporalMain"), b("froxel_godrays.hlsl", "sliceBoundary"), b("froxel_godrays.hlsl", "phaseMix")
+    iv, sr, sw, swr = b("radiance_cascades.hlsl", "interval"), b("radiance_cascades.hlsl", "surrounding"), b("six_way_vfx.hlsl", "SixWayShade"), b("six_way_vfx.hlsl", "SixWayResolve")
+    scas, sp = b("shadow_math.hlsl", "snapCascade"), b("spatial_math.hlsl", "spatialResolve")
+    schlick_ok = ("pow(" not in sc and "clamp(" in sc) or bool(POS_EPS_RE.search(sc))
+    hue_ok = "max(" in cf and ("isfinite" in cf or "isnan" in cf or ("celSanitizeRgb" in cf and "isnan" in b("cel_brdf.hlsl", "celSanitizeFinite")))
+    texel_ok = ("max(" in ts or bool(re.search(r"worldTexel\s*<=\s*(?:0\.0+|1e-\d+|0\.0*[1-9])", ts))) and "meanBlocker <= 0.0" in pc
+    fb_ok = bool(re.search(r"\b(?:isfinite|isnan)\s*\(", tm)) or (
+        bool(re.search(r"\b(?:isFinite2|isFinite3)\s*\(", tm)) and "frameColor(" in tm and "reprojectLinear(" in tm and "isnan" in b("optics_math.hlsl", "isFinite2")
+    )
+    iv_c = iv.replace(" ", "")
+    rc_ok = ("span<=eps" in iv_c or "!(span>eps)" in iv_c) and ("max(" in sr or ("clamp(" in sr and "max(" in b("radiance_cascades.hlsl", "shapeAt")))
+    sh_sp_ok = ("max(" in scas or "textureWidth <= 0.0" in scas) and ("abs(mass)" in sp or ("isFiniteFloat(mass)" in sp and "mass <" in sp))
     return [
         case("N01_cel_math_hairLobe", "cel_math.hlsl", POS_EPS_RE.search(hl) and ("dot(" in hl or "length(" in hl) and "normalize(" not in hl.replace("safeNormalize", ""), "hairLobe 零向量 normalize 与 pow(0) 正底数保护"),
-        case("N02_cel_math_schlick", "cel_math.hlsl", bool(POS_EPS_RE.search(sc)), "schlick(cosine>=1.0) pow 底数正下界保护"),
+        case("N02_cel_math_schlick", "cel_math.hlsl", schlick_ok, "schlick(cosine>=1.0) 纯乘法或 pow 正下界保护"),
         case("N03_cel_math_gGXNormal", "cel_math.hlsl", "max(" in ggx, "gGXNormal(roughness=0,alignment=1) 0/0 分母保护"),
         case("N04_cel_math_safeShading", "cel_math.hlsl", math.isfinite(0.0) and ("0.0000001" in sh or "max(" in sh), "safeShading 反向光 light=-view 零半程向量回退"),
         case("N05_cel_brdf_smithVisible", "cel_brdf.hlsl", "max(" in sv, "smithVisible(cosine=0,alpha=0) 分母下界保护"),
         case("N06_cel_brdf_kullaConty", "cel_brdf.hlsl", len(re.findall(r"max\s*\(", kc)) >= 2, "kullaConty(spectral=1,eAvg=0) 多散射分母保护"),
-        case("N07_cel_brdf_cinematicHueFilm", "cel_brdf.hlsl", "max(" in cf and ("isfinite" in cf or "isnan" in cf), "cinematicHueFilm NaN 与零曝光跨度保护"),
+        case("N07_cel_brdf_cinematicHueFilm", "cel_brdf.hlsl", hue_ok, "cinematicHueFilm NaN 与零曝光跨度保护"),
         case("N08_optics_math_centerRay", "optics_math.hlsl", "0.0" in ar and "abs(delta)" in ar, "centerRay/axisReach delta=0 与 extent=0 有限性"),
         case("N09_optics_math_tangentFrame", "optics_math.hlsl", "0.00000001" in tf and "0.00001" in tf, "tangentFrame 各向同性/零张量谱隙回退"),
-        case("N10_optics_math_texelSnap_pcss", "optics_math.hlsl", "max(" in ts and "meanBlocker <= 0.0" in pc, "texelSnap(worldTexel=0) 除零与 pcssPenumbra 保护"),
+        case("N10_optics_math_texelSnap_pcss", "optics_math.hlsl", texel_ok, "texelSnap(worldTexel=0) 除零与 pcssPenumbra 保护"),
         case("N11_temporal_math_fastFraction", "temporal_math.hlsl", "max(" in ff, "fastFraction(fastAt=0) 除零保护"),
-        case("N12_temporal_pixels_feedback", "temporal_pixels.hlsl", bool(re.search(r"\b(?:isfinite|isnan)\s*\(", tm)), "TemporalMain 历史反馈 NaN/Inf 毒化拦截"),
+        case("N12_temporal_pixels_feedback", "temporal_pixels.hlsl", fb_ok, "TemporalMain 历史反馈 NaN/Inf 毒化拦截"),
         case("N13_froxel_godrays_slice_phase", "froxel_godrays.hlsl", "max(" in sb and "max(.000001" in pm, "sliceBoundary nearZ/slices 下界与 phaseMix g=±1 稳定"),
-        case("N14_radiance_cascades_bounds", "radiance_cascades.hlsl", "span<=eps" in iv.replace(" ", "") and "max(" in sr, "interval 零步长与 surrounding 网格上界保护"),
+        case("N14_radiance_cascades_bounds", "radiance_cascades.hlsl", rc_ok, "interval 零步长与 surrounding 网格上界保护"),
         case("N15_six_way_vfx_shade_resolve", "six_way_vfx.hlsl", "max(" in sw and ("dot(toLight" in sw or "length(toLight" in sw or "normalize(" not in sw) and "1e-9" in swr, "SixWayShade 零光向/softLength=0 与 SixWayResolve 零权重"),
-        case("N16_shadow_spatial_guards", "shadow_math.hlsl+spatial_math.hlsl", "max(" in scas and "abs(mass)" in sp, "snapCascade 零宽保护与 spatial_math mass 回退"),
+        case("N16_shadow_spatial_guards", "shadow_math.hlsl+spatial_math.hlsl", sh_sp_ok, "snapCascade 零宽保护与 spatial_math mass 回退"),
     ]
 
 
@@ -275,40 +308,93 @@ def _parse_f3(text: str, pattern: str, default: tuple[float, float, float]) -> t
     return (float(match.group(1)), float(match.group(2)), float(match.group(3)))
 
 
+def _lerp3(a: tuple[float, float, float], b: tuple[float, float, float], t: float) -> tuple[float, float, float]:
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+
+
+def _to_lab(c: tuple[float, float, float]) -> tuple[float, float, float]:
+    x = _mul3(M_RGB_LMS, c)
+    cbrt = tuple(0.0 if (not math.isfinite(v) or v <= 1e-8) else v ** (1.0 / 3.0) for v in x)
+    return _mul3(M_LMS_LAB, (cbrt[0], cbrt[1], cbrt[2]))
+
+
+def _from_lab(lab: tuple[float, float, float]) -> tuple[float, float, float]:
+    L = min(1.0, max(0.0, lab[0]))
+    def raw_rgb(a: float, b: float) -> tuple[float, float, float]:
+        x = _mul3(M_LAB_LMS, (L, a, b))
+        return _mul3(M_LMS_RGB, (x[0] ** 3, x[1] ** 3, x[2] ** 3))
+    raw = raw_rgb(lab[1], lab[2])
+    if all(0.0 <= ch <= 1.0 for ch in raw):
+        return raw
+    lo, hi = 0.0, 1.0
+    for _ in range(10):
+        mid = 0.5 * (lo + hi)
+        if all(0.0 <= ch <= 1.0 for ch in raw_rgb(lab[1] * mid, lab[2] * mid)):
+            lo = mid
+        else:
+            hi = mid
+    return _sat3(raw_rgb(lab[1] * lo, lab[2] * lo))
+
+
+def _ordinary_gain(mode: int) -> float:
+    mat = SIM_DEFAULT[mode]
+    angle = {1: -0.58, 2: -0.48, 3: 0.65}[mode]
+    def apply_ord(c: tuple[float, float, float]) -> tuple[float, float, float]:
+        lab, seen = _to_lab(c), _to_lab(_sat3(_mul3(mat, c)))
+        lost = math.hypot(lab[1] - seen[1], lab[2] - seen[2])
+        theta = angle * min(1.0, max(0.0, lost * 4.0))
+        sn, cs = math.sin(theta), math.cos(theta)
+        return _from_lab((lab[0], cs * lab[1] - sn * lab[2], sn * lab[1] + cs * lab[2]))
+    red, green = (0.85, 0.10, 0.08), (0.12, 0.62, 0.12)
+    b0, b1 = _to_lab(_sat3(_mul3(mat, red))), _to_lab(_sat3(_mul3(mat, green)))
+    a0, a1 = _to_lab(_sat3(_mul3(mat, apply_ord(red)))), _to_lab(_sat3(_mul3(mat, apply_ord(green))))
+    d_before = math.sqrt(sum((b0[i] - b1[i]) ** 2 for i in range(3)))
+    d_after = math.sqrt(sum((a0[i] - a1[i]) ** 2 for i in range(3)))
+    return d_after - d_before
+
+
 def _parse_accessibility_palette(src: str) -> dict[tuple[int, int], tuple[float, float, float]]:
     f3 = r"float3\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\)"
-    base_r2 = _parse_f3(src, rf"float3\s+shade\s*=\s*{f3}", (0.027, 0.180, 0.420))
-    base_r1 = _parse_f3(src, rf"if\s*\(\s*role\s*==\s*1\s*\)\s*shade\s*=\s*{f3}", (0.930, 0.560, 0.045))
+    base_r2 = _parse_f3(src, rf"float3\s+shade\s*=\s*{f3}", (0.015, 0.110, 0.340))
+    base_r1 = _parse_f3(src, rf"if\s*\(\s*role\s*==\s*1u?\s*\)\s*\{{?\s*shade\s*=\s*{f3}", (0.960, 0.680, 0.040))
     palette: dict[tuple[int, int], tuple[float, float, float]] = {}
     for mode in (1, 2, 3):
-        r1 = _parse_f3(src, rf"if\s*\(\s*m\s*==\s*{mode}\s*&&\s*role\s*==\s*1\s*\)\s*shade\s*=\s*{f3}", base_r1)
-        r2 = _parse_f3(src, rf"if\s*\(\s*m\s*==\s*{mode}\s*&&\s*role\s*==\s*2\s*\)\s*shade\s*=\s*{f3}", base_r2)
-        palette[(mode, 1)] = r1
-        palette[(mode, 2)] = r2
+        r1 = _parse_f3(src, rf"if\s*\(\s*m\s*==\s*{mode}u?\s*&&\s*role\s*==\s*1u?\s*\)\s*\{{?\s*shade\s*=\s*{f3}", base_r1)
+        r2 = _parse_f3(src, rf"if\s*\(\s*m\s*==\s*{mode}u?\s*&&\s*role\s*==\s*2u?\s*\)\s*\{{?\s*shade\s*=\s*{f3}", base_r2)
+        palette[(mode, 1)], palette[(mode, 2)] = r1, r2
     return palette
 
 
 def run_wcag_suite(sources: dict[str, str]) -> list[dict]:
     src = sources.get("accessibility_resolve.hlsl", "")
     palette = _parse_accessibility_palette(src)
-    pow_guarded = bool(re.search(r"ToLab[\s\S]*?pow\s*\(\s*max\s*\([^,]+,\s*(?:1e-\d+|0\.0*[1-9])", src))
+    direct_pow = bool(re.search(r"ToLab[\s\S]*?pow\s*\(\s*max\s*\([^,]+,\s*(?:1e-\d+|0\.0*[1-9])", src))
+    safe_cbrt = bool(re.search(r"SafeCbrt[\s\S]*?(?:<=\s*(?:1e-\d+|0\.0*[1-9])|max\s*\([^,]+,\s*(?:1e-\d+|0\.0*[1-9]))[\s\S]*?pow\s*\(", src)) and bool(re.search(r"ToLab[\s\S]*?SafeCbrt\s*\(", src))
+    pow_guarded = direct_pow or safe_cbrt
     mode_names = {1: "Protanopia", 2: "Deuteranopia", 3: "Tritanopia"}
     results = []
     for mode in (1, 2, 3):
         mat = SIM_DEFAULT[mode]
-        sim1 = _sat3(_mul3(mat, palette[(mode, 1)]))
-        sim2 = _sat3(_mul3(mat, palette[(mode, 2)]))
-        y1, y2 = _luma(sim1), _luma(sim2)
-        ink1 = 0.0 if y1 > 0.179128785 else 1.0
-        ink2 = 0.0 if y2 > 0.179128785 else 1.0
-        cr1, cr2, cr12 = _contrast_ratio(y1, ink1), _contrast_ratio(y2, ink2), _contrast_ratio(y1, y2)
-        gamut_ok = all(0.0 <= ch <= 1.0 and math.isfinite(ch) for rgb in (sim1, sim2) for ch in rgb) and pow_guarded
+        def eval_role(shade: tuple[float, float, float]) -> tuple[float, float, float, tuple[float, float, float]]:
+            sim_full = _sat3(_mul3(mat, shade))
+            y_full = _luma(sim_full)
+            cr_full = _contrast_ratio(y_full, 0.0 if y_full > 0.179128785 else 1.0)
+            y_half = _luma(_sat3(_mul3(mat, _lerp3((0.5, 0.5, 0.5), shade, 0.5))))
+            cr_half = _contrast_ratio(y_half, 0.0 if y_half > 0.179128785 else 1.0)
+            y_edge_bg = _luma(_sat3(_mul3(mat, (0.25, 0.25, 0.25))))
+            cr_edge = _contrast_ratio(y_edge_bg, 0.0 if y_edge_bg > 0.179128785 else 1.0)
+            return cr_full, cr_half, cr_edge, sim_full
+        cr1, h1, e1, sim1 = eval_role(palette[(mode, 1)])
+        cr2, h2, e2, sim2 = eval_role(palette[(mode, 2)])
+        cr12 = _contrast_ratio(_luma(sim1), _luma(sim2))
+        gain = _ordinary_gain(mode)
+        gamut_ok = all(0.0 <= ch <= 1.0 and math.isfinite(ch) for rgb in (sim1, sim2) for ch in rgb) and pow_guarded and gain > 0.0
         tag = f"W_m{mode}_{mode_names[mode]}"
         results.extend([
-            {"id": f"{tag}_role1_ink", "mode": mode, "passed": cr1 >= 4.5, "ratio": round(cr1, 4), "threshold": 4.5},
-            {"id": f"{tag}_role2_ink", "mode": mode, "passed": cr2 >= 4.5, "ratio": round(cr2, 4), "threshold": 4.5},
+            {"id": f"{tag}_role1_ink", "mode": mode, "passed": min(cr1, h1, e1) >= 4.5, "ratio": round(cr1, 4), "half_ratio": round(h1, 4), "edge_ratio": round(e1, 4), "threshold": 4.5},
+            {"id": f"{tag}_role2_ink", "mode": mode, "passed": min(cr2, h2, e2) >= 4.5, "ratio": round(cr2, 4), "half_ratio": round(h2, 4), "edge_ratio": round(e2, 4), "threshold": 4.5},
             {"id": f"{tag}_role1_vs_role2", "mode": mode, "passed": cr12 >= 3.0, "ratio": round(cr12, 4), "threshold": 3.0},
-            {"id": f"{tag}_gamut_oklab", "mode": mode, "passed": gamut_ok, "pow_guarded": pow_guarded},
+            {"id": f"{tag}_gamut_oklab", "mode": mode, "passed": gamut_ok, "pow_guarded": pow_guarded, "ordinary_delta_gain": round(gain, 4)},
         ])
     return results
 
@@ -334,23 +420,99 @@ def _run_glslang_check(glslang: str, optics_dir: Path, work: Path) -> dict:
     return {"tool": "glslangValidator", "file": "optics_math.hlsl", "entry": "main", "profile": "gles300", "ok": proc.returncode == 0, "stderr": (proc.stderr or proc.stdout).strip()[:400]}
 
 
+def _mesa_gles_targets(optics_dir: Path) -> list[tuple[str, str]]:
+    def read(name: str) -> str:
+        return (optics_dir / name).read_text(encoding="utf-8")
+    om = read("optics_math.hlsl")
+    return [
+        ("gles_pixels.fragment_es", GLES_WRAPPER_HEAD + om + GLES_PROBE_ES),
+        ("shadow_math.hlsl", GLES_WRAPPER_HEAD + "float sampleLightDepth(vec2 p){ return 0.5; }\n" + om + "\n" + read("shadow_math.hlsl") + "\nout vec4 o; void main(){ o = contactShadow(vec2(0.0), 0.5, 0.1, 0.01, 0.001, 4.0, 0.0) + vec4(snapCascade(vec2(0.0), 10.0, 512.0), 0.0, 0.0); }\n"),
+        ("spatial_math.hlsl", GLES_WRAPPER_HEAD + "vec3 scenePixel(ivec2 p){ return vec3(0.5); }\n" + read("spatial_math.hlsl") + "\nout vec4 o; void main(){ o = vec4(spatialResolve(vec2(1.5), vec4(1.0, 0.0, 0.5, 1.0)) + gatherTensor(ivec2(1)), 1.0); }\n"),
+        ("temporal_math.hlsl", GLES_WRAPPER_HEAD + om + "\n" + read("temporal_math.hlsl") + "\nout vec4 o; void main(){ o = resolveTemporal(vec3(0.5), vec3(0.4), vec3(0.5), vec3(0.1), vec2(0.0), 1.0, 0.9, true); }\n"),
+        ("cel_math.hlsl+cel_brdf.hlsl", GLES_WRAPPER_HEAD + read("cel_math.hlsl") + "\n" + read("cel_brdf.hlsl") + "\nout vec4 o; void main(){ o = vec4(cinematicHueFilm(reflectiveSample(vec4(0.5, 0.0, 0.5, 0.3), vec4(0.5, 0.5, 0.5, 0.1)), -8.0, 4.0), 1.0); }\n"),
+    ]
+
+
+def _run_mesa_gles_checks(optics_dir: Path) -> tuple[dict, list[dict]]:
+    def bind(lib, name, res, args):
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = args, res
+        return fn
+    P, I, U = ct.c_void_p, ct.c_int32, ct.c_uint32
+    dpy = surf = ctx = None
+    try:
+        egl, gl = ct.CDLL("libEGL.so.1"), ct.CDLL("libGLESv2.so.2")
+        dpy = bind(egl, "eglGetPlatformDisplay", P, [U, P, P])(0x31DD, None, None)
+        maj, mn = I(), I()
+        if not (dpy and bind(egl, "eglInitialize", U, [P, P, P])(dpy, ct.byref(maj), ct.byref(mn))):
+            raise RuntimeError("eglInitialize failed")
+        if not bind(egl, "eglBindAPI", U, [U])(0x30A0):
+            raise RuntimeError("eglBindAPI failed")
+        cfg, cnt = P(), I()
+        req = (I * 7)(0x3033, 1, 0x3040, 0x40, 0x3024, 8, 0x3038)
+        if not (bind(egl, "eglChooseConfig", U, [P, P, P, I, P])(dpy, req, ct.byref(cfg), 1, ct.byref(cnt)) and cnt.value):
+            raise RuntimeError("eglChooseConfig failed")
+        surf = bind(egl, "eglCreatePbufferSurface", P, [P, P, P])(dpy, cfg, (I * 5)(0x3057, 1, 0x3056, 1, 0x3038))
+        ctx = bind(egl, "eglCreateContext", P, [P, P, P, P])(dpy, cfg, None, (I * 3)(0x3098, 3, 0x3038))
+        if not (surf and ctx and bind(egl, "eglMakeCurrent", U, [P, P, P, P])(dpy, surf, surf, ctx)):
+            raise RuntimeError("eglMakeCurrent failed")
+        get_str = bind(gl, "glGetString", ct.c_char_p, [U])
+        info = {"available": True, "renderer": (get_str(0x1F01) or b"").decode(errors="replace"), "version": (get_str(0x1F02) or b"").decode(errors="replace")}
+        results = _compile_mesa_targets(gl, _mesa_gles_targets(optics_dir))
+        return info, results
+    except (OSError, RuntimeError, AttributeError) as exc:
+        return {"available": False, "reason": str(exc)}, []
+    finally:
+        if dpy:
+            bind(egl, "eglMakeCurrent", U, [P, P, P, P])(dpy, None, None, None)
+            if surf:
+                bind(egl, "eglDestroySurface", U, [P, P])(dpy, surf)
+            if ctx:
+                bind(egl, "eglDestroyContext", U, [P, P])(dpy, ctx)
+            bind(egl, "eglTerminate", U, [P])(dpy)
+
+
+def _compile_mesa_targets(gl, targets: list[tuple[str, str]]) -> list[dict]:
+    P, I, U = ct.c_void_p, ct.c_int32, ct.c_uint32
+    def bind(name, res, args):
+        fn = getattr(gl, name)
+        fn.argtypes, fn.restype = args, res
+        return fn
+    mk, src_fn, comp = bind("glCreateShader", U, [U]), bind("glShaderSource", None, [U, I, P, P]), bind("glCompileShader", None, [U])
+    iv_fn, log_fn, rm = bind("glGetShaderiv", None, [U, U, P]), bind("glGetShaderInfoLog", None, [U, I, P, P]), bind("glDeleteShader", None, [U])
+    results = []
+    for name, source in targets:
+        sh = mk(0x8B30)
+        raw = source.encode("utf-8")
+        src_fn(sh, 1, (ct.c_char_p * 1)(raw), None)
+        comp(sh)
+        ok, buf = I(), ct.create_string_buffer(4096)
+        iv_fn(sh, 0x8B81, ct.byref(ok))
+        log_fn(sh, len(buf), None, buf)
+        rm(sh)
+        results.append({"tool": "mesa_gles300", "file": name, "entry": "main", "profile": "gles300", "ok": bool(ok.value), "stderr": buf.value.decode(errors="replace").strip()[:400]})
+    return results
+
+
 def run_optional_compilers(optics_dir: Path, file_reports: list[dict], skip: bool) -> dict:
     dxc = None if skip else shutil.which("dxc")
     glslang = None if skip else shutil.which("glslangValidator")
-    install_hint = "Linux: 安装 DirectXShaderCompiler (dxc) 与 glslang-tools (glslangValidator); Windows: 安装 Vulkan SDK / Windows SDK。"
-    if not dxc and not glslang:
-        return {"compiler_status": "unavailable", "dxc": None, "glslangValidator": None, "install_hint": install_hint, "results": []}
-    results: list[dict] = []
-    with tempfile.TemporaryDirectory(prefix="l164-compile-") as temp_dir:
-        work = Path(temp_dir)
-        if dxc:
-            results.extend(_run_dxc_checks(dxc, optics_dir, file_reports, work))
-        if glslang and (optics_dir / "optics_math.hlsl").is_file():
-            results.append(_run_glslang_check(glslang, optics_dir, work))
-    all_ok = all(r["ok"] for r in results)
+    install_hint = "Linux: 安装 DirectXShaderCompiler (dxc)、glslang-tools 或 Mesa libEGL/libGLESv2; Windows: 安装 Vulkan SDK / Windows SDK。"
+    mesa_info, mesa_results = ({"available": False, "reason": "skipped"}, []) if skip else _run_mesa_gles_checks(optics_dir)
+    if not dxc and not glslang and not mesa_info.get("available"):
+        return {"compiler_status": "unavailable", "dxc": None, "glslangValidator": None, "mesa_gles300": mesa_info, "install_hint": install_hint, "results": []}
+    results: list[dict] = list(mesa_results)
+    if dxc or glslang:
+        with tempfile.TemporaryDirectory(prefix="l164-compile-") as temp_dir:
+            work = Path(temp_dir)
+            if dxc:
+                results.extend(_run_dxc_checks(dxc, optics_dir, file_reports, work))
+            if glslang and (optics_dir / "optics_math.hlsl").is_file():
+                results.append(_run_glslang_check(glslang, optics_dir, work))
+    all_ok = bool(results) and all(r["ok"] for r in results)
     return {
         "compiler_status": "passed" if all_ok else "failed",
-        "dxc": dxc, "glslangValidator": glslang,
+        "dxc": dxc, "glslangValidator": glslang, "mesa_gles300": mesa_info,
         "install_hint": "" if (dxc and glslang) else install_hint,
         "results": results,
     }
@@ -362,13 +524,14 @@ def build_report(optics_dir: Path, skip_compile: bool) -> dict:
     sources = {p.name: p.read_text(encoding="utf-8") for p in hlsl_files}
     file_reports, fn_map = [], {}
     for path in hlsl_files:
-        rep, funcs = audit_hlsl_file(path, all_names)
+        rep, funcs = audit_hlsl_file(path, all_names, sources)
         file_reports.append(rep)
         fn_map[path.name] = funcs
     numeric = run_numeric_suite(fn_map)
     wcag = run_wcag_suite(sources)
     compilers = run_optional_compilers(optics_dir, file_reports, skip_compile)
-    errors = sum(1 for f in file_reports for x in f["findings"] if x["severity"] == "error")
+    compile_errors = sum(1 for r in compilers["results"] if not r["ok"])
+    errors = sum(1 for f in file_reports for x in f["findings"] if x["severity"] == "error") + compile_errors
     highs = sum(1 for f in file_reports for x in f["findings"] if x["severity"] == "high")
     warnings = sum(1 for f in file_reports for x in f["findings"] if x["severity"] == "warning")
     num_pass = sum(1 for x in numeric if x["passed"])
@@ -393,12 +556,13 @@ def build_report(optics_dir: Path, skip_compile: bool) -> dict:
 
 
 def print_summary(report: dict) -> None:
-    cov, summ = report["coverage"], report["summary"]
+    cov, summ, comp = report["coverage"], report["summary"], report["compilers"]
+    comp_ok = sum(1 for r in comp["results"] if r["ok"])
     print(f"[L164 Optics Audit] Coverage: {cov['audited_files']}/{cov['expected_files']} ({cov['percent']}%)")
     print(f"  Static : errors={summ['errors']}, high={summ['high_warnings']}, warnings={summ['warnings']}")
     print(f"  Numeric: {summ['numeric_passed']}/{summ['numeric_total']} passed")
     print(f"  WCAG2.1: {summ['wcag_passed']}/{summ['wcag_total']} passed")
-    print(f"  Compile: {summ['compiler_status']}")
+    print(f"  Compile: {summ['compiler_status']} ({comp_ok}/{len(comp['results'])} passed)")
     for item in report["files"]:
         for f in item["findings"]:
             print(f"  - {item['file']}:L{f['line']} [{f['severity']}] {f['rule']}: {f['message']}")
@@ -408,6 +572,9 @@ def print_summary(report: dict) -> None:
     for chk in report["wcag_checks"]:
         if not chk["passed"]:
             print(f"  - [FAIL] {chk['id']}: {chk}")
+    for res in comp["results"]:
+        if not res["ok"]:
+            print(f"  - [ERROR] {res['tool']} {res['file']}: {res['stderr']}")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -133,7 +133,7 @@ float4 FroxelResolve(float4 fragment:SV_Position):SV_Target0 {
         float z1 = sliceBoundary(k + 1u);
         float meters = max(0., min(limit, z1) - z0) * rayScale;
         if (meters <= 0.) {break;}
-        float nextT;
+        float nextT = 0.0;
         radiance = sanitizeFroxelRgb(radiance + integrateCell(Field0.Load(address(flatCell(tile, k))), meters, transmission, nextT));
         transmission = nextT;
         z0 = z1;
