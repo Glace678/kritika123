@@ -1,8 +1,6 @@
-// 【模块职责】离线审计实时音频静音衰减耗时倍数、非正规浮点样本计数与回调前后浮点控制字逐比特还原。
-// 【上下游】直接实例化 RoomBus、Mixer、Music::Filter、Beat 与 Biquad，输出单行 JSON 并以退出码校验门槛。
-// 【线程模型与不变量】单线程离线基准，固定 48 kHz 与 1024 帧块；仅测本机算法路径，不访问声卡或游戏进程。
-// 【修改指南】以 -O3 -ffp-contract=off -fno-builtin 编译运行；同时验证软件冲零与 RAII FTZ/DAZ 守卫。
+#pragma once
 
+// Single-TU quiet-tail, subnormal and floating-environment checks for the owned mixer.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -15,6 +13,7 @@
 #include "bus.hpp"
 #include "p18_acoustic_bus.hpp"
 
+namespace l167_decay {
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -26,6 +25,11 @@ void require(bool cond, const char* label) noexcept {
     }
 }
 
+#if defined(__x86_64__) || defined(_M_X64) || defined(__SSE__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+constexpr bool can_read_mxcsr = true;
+#else
+constexpr bool can_read_mxcsr = false;
+#endif
 std::uint32_t read_mxcsr() noexcept {
 #if defined(__x86_64__) || defined(_M_X64) || defined(__SSE2__) || defined(__SSE__) || \
     (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
@@ -146,8 +150,8 @@ bool verify_mxcsr_preservation() noexcept {
     std::array<float, 2 * kFrames> out{};
     in.fill(0.05f);
 
-    const std::uint32_t before_mixer = read_mxcsr();
     zenith::audio::Mixer mixer(zenith::audio::Mode::music);
+    const std::uint32_t before_mixer = read_mxcsr();
     mixer.process(in.data(), out.data(), kFrames, 2, 2);
     const std::uint32_t after_mixer = read_mxcsr();
 
@@ -163,10 +167,12 @@ bool verify_mxcsr_preservation() noexcept {
 
 }  // namespace
 
-int main() {
+inline int run() {
     const auto bench = bench_room_bus();
     const auto audit = audit_subnormals();
-    const bool mxcsr_ok = verify_mxcsr_preservation();
+    const bool mxcsr_ok = can_read_mxcsr && verify_mxcsr_preservation();
+    const char* mxcsr_result = "null";
+    if (can_read_mxcsr) mxcsr_result = mxcsr_ok ? "true" : "false";
 
     std::printf(
         "{\"room_active_median_ns\":%lld,\"room_silent_400_799_median_ns\":%lld,"
@@ -174,12 +180,14 @@ int main() {
         "\"biquad_subnormals\":%zu,\"mxcsr_preserved\":%s}\n",
         static_cast<long long>(bench.active_ns), static_cast<long long>(bench.silent_ns),
         bench.ratio, audit.filter_subnormals, audit.beat_subnormals, audit.biquad_subnormals,
-        mxcsr_ok ? "true" : "false");
+        mxcsr_result);
 
+    require(bench.active_ns > 0 && bench.silent_ns > 0, "timer must measure both phases");
     require(bench.ratio <= 1.5, "room_silent_ratio <= 1.5");
     require(audit.filter_subnormals == 0, "filter_subnormals == 0");
     require(audit.beat_subnormals == 0, "beat_subnormals == 0");
     require(audit.biquad_subnormals == 0, "biquad_subnormals == 0");
-    require(mxcsr_ok, "mxcsr_preserved");
+    if (can_read_mxcsr) require(mxcsr_ok, "mxcsr_preserved");
     return 0;
 }
+}  // namespace l167_decay

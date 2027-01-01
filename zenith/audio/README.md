@@ -164,3 +164,7 @@ HP 变化和计分总量均一致的命中。最终汇合 48 kHz PCM，仍限制
 kz_start(16, 48000) 选择三阶 ACN/SN3D。在一个线程串行调用 kz_scene(front, left, up, meters, radialSpeed) 放置声源，调用 kz_pcm(input, output, frames, -16)，最后 kz_stop()。输入是 frames 个单声道 float；输出必须是完全不重叠、至少 16 × frames 个 float 的交错缓冲区。没有显式选择新模式与 -16，旧版双耳 ABI 不会向立体声缓冲区写入 16 声道。ACN 不是 16 扬声器布局；真实音箱需要对应布局的解码器。
 
 Windows 构建现也导出 kz_p18_mesh、kz_p18_scene、kz_p18_intensity、kz_p18_read，供同一所有者在配置/离线阶段串行使用。win22_native_build.py、win22_hoa16_witness.py、win22_acoustic_witness.py 分别构建 DLL、独立回读 16 声道 WAV、测量八个校准声场。软件输出不代表商业游戏音频总线或实体声卡验收。
+
+### 自有 48 kHz 回调与静音审计
+同一程序编译 l167_rt_audit_probe.cpp 和 callback.cpp。默认运行单生产者/单消费者回调与浮点输出检查；加 --decay 单独跑静音后 400 个块、三个滤波状态和 x86 MXCSR 保存检查。没有 MXCSR 的目标如实输出 null。用 -O3 -ffp-contract=off -fno-builtin，Windows x64 MinGW 可加 -Wl,--stack,16777216。
+普通构建的 callback_allocations 是 null，不是“零分配”。GNU 链接器构建另加 -DL167_WRAP_ALLOC，再用 --wrap 包住 malloc、calloc、realloc 和本平台两个 C++ 分配符号（MinGW x64 为 _Znwy 与 _Znay，ELF x86-64 常见为 _Znwm 与 _Znam）。五条独立阳性对照必须全通过才报告回调计数。数据来自离线合成测试信号，不代表实体声卡或原版游戏。

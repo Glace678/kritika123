@@ -10,11 +10,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <string_view>
+#include <new>
+#include <climits>
+#include "l167_decay_audit.hpp"
 
 namespace {
 
-using ReadPcm = void (*)(const float*, float*, std::uint32_t, int, int);
-using Registrar = void (*)(ReadPcm);
+#ifdef _WIN32
+#define L167_CALLBACK __stdcall
+#else
+#define L167_CALLBACK
+#endif
+using ReadPcm = void (L167_CALLBACK *)(const float*, float*, std::uint32_t, int, int);
+using Registrar = void (L167_CALLBACK *)(ReadPcm);
 
 extern "C" {
 int kz_start(unsigned, unsigned) noexcept;
@@ -25,10 +34,10 @@ int kz_strike(unsigned, double, unsigned, unsigned) noexcept;
 int kz_accent() noexcept;
 double kz_read(unsigned) noexcept;
 int kz_pcm(const float*, float*, unsigned, int) noexcept;
-int kz_p18_mesh(const double*, unsigned, const std::uint32_t*, unsigned) noexcept;
-int kz_p18_scene(const double*, const double*, double, unsigned, double) noexcept;
-int kz_p18_intensity(double) noexcept;
-int kz_p18_read(double*, unsigned) noexcept;
+int L167_CALLBACK kz_p18_mesh(const double*, unsigned, const std::uint32_t*, unsigned) noexcept;
+int L167_CALLBACK kz_p18_scene(const double*, const double*, double, unsigned, double) noexcept;
+int L167_CALLBACK kz_p18_intensity(double) noexcept;
+int L167_CALLBACK kz_p18_read(double*, unsigned) noexcept;
 }
 
 constexpr unsigned kFrames = 1024;
@@ -47,7 +56,7 @@ void check(bool condition, const char* label) noexcept {
     }
 }
 
-void register_callback(ReadPcm stream) noexcept {
+void L167_CALLBACK register_callback(ReadPcm stream) noexcept {
     g_callback = stream;
 }
 
@@ -55,8 +64,18 @@ void register_callback(ReadPcm stream) noexcept {
 extern "C" void* __real_malloc(std::size_t);
 extern "C" void* __real_calloc(std::size_t, std::size_t);
 extern "C" void* __real_realloc(void*, std::size_t);
-extern "C" void* __real__Znwm(std::size_t);
-extern "C" void* __real__Znam(std::size_t);
+// The linker wraps the actual size_t ABI, not the host's unsigned-long spelling.
+#if SIZE_MAX == UINT_MAX
+#define L167_SIZE_ABI "j"
+#elif SIZE_MAX == ULONG_MAX
+#define L167_SIZE_ABI "m"
+#else
+#define L167_SIZE_ABI "y"
+#endif
+extern "C" void* real_scalar_new(std::size_t) __asm__("__real__Znw" L167_SIZE_ABI);
+extern "C" void* real_array_new(std::size_t) __asm__("__real__Zna" L167_SIZE_ABI);
+extern "C" void* wrap_scalar_new(std::size_t) __asm__("__wrap__Znw" L167_SIZE_ABI);
+extern "C" void* wrap_array_new(std::size_t) __asm__("__wrap__Zna" L167_SIZE_ABI);
 
 std::atomic<std::size_t> g_total_allocs{0};
 
@@ -82,14 +101,32 @@ extern "C" void* __wrap_realloc(void* ptr, std::size_t bytes) {
     return __real_realloc(ptr, bytes);
 }
 
-extern "C" void* __wrap__Znwm(std::size_t bytes) {
+extern "C" void* wrap_scalar_new(std::size_t bytes) {
     record_alloc();
-    return __real__Znwm(bytes);
+    return real_scalar_new(bytes);
 }
 
-extern "C" void* __wrap__Znam(std::size_t bytes) {
+extern "C" void* wrap_array_new(std::size_t bytes) {
     record_alloc();
-    return __real__Znam(bytes);
+    return real_array_new(bytes);
+}
+
+void check_allocation_hooks() {
+    auto before = g_total_allocs.load();
+    void* first = std::malloc(16);
+    check(first && g_total_allocs.load() == ++before, "malloc hook");
+    first = std::realloc(first, 32);
+    check(first && g_total_allocs.load() == ++before, "realloc hook");
+    std::free(first);
+    void* zeroed = std::calloc(1, 16);
+    check(zeroed && g_total_allocs.load() == ++before, "calloc hook");
+    std::free(zeroed);
+    void* single = ::operator new(16);
+    check(g_total_allocs.load() == ++before, "scalar new hook");
+    ::operator delete(single);
+    void* array = ::operator new[](16);
+    check(g_total_allocs.load() == ++before, "array new hook");
+    ::operator delete[](array);
 }
 #endif
 
@@ -213,18 +250,25 @@ double run_roombus_audit() noexcept {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--decay") return l167_decay::run();
+    if (argc != 1) {
+        std::fprintf(stderr, "usage: l167_rt_audit_probe [--decay]\n");
+        return 2;
+    }
 #if defined(L167_WRAP_ALLOC)
-    void* probe = std::malloc(16);
-    check(probe != nullptr && g_total_allocs.load(std::memory_order_relaxed) > 0, "wrap_malloc self-check");
-    std::free(probe);
+    check_allocation_hooks();
 #endif
     const double mixer_energy = run_concurrent_mixer_stress();
     const double room_energy = run_roombus_audit();
-    const std::size_t cb_allocs = g_callback_allocs.load(std::memory_order_relaxed);
-    check(cb_allocs == 0, "non-zero callback heap allocations");
-    std::printf(
-        "{\"mixer_energy\":%.6f,\"roombus_energy\":%.6f,\"callback_allocations\":%zu,\"status\":\"ok\"}\n",
-        mixer_energy, room_energy, cb_allocs);
+    std::printf("{\"mixer_energy\":%.6f,\"roombus_energy\":%.6f,", mixer_energy, room_energy);
+#if defined(L167_WRAP_ALLOC)
+    const auto allocations = g_callback_allocs.load(std::memory_order_relaxed);
+    check(allocations == 0, "non-zero callback heap allocations");
+    std::printf("\"callback_allocations\":%zu,\"allocation_controls\":5,", allocations);
+#else
+    std::printf("\"callback_allocations\":null,\"allocation_controls\":0,");
+#endif
+    std::puts("\"status\":\"ok\"}");
     return 0;
 }

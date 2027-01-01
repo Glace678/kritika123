@@ -54,3 +54,6 @@ GmBatchCommandPreview 输出预演状态，GmBatchDryRunReports 输出业务报�
 
 ### 原生 L160 入口
 用 engine_physics_next 的 l160_check 运行原有凸体/接触断言和十二项数值门禁。双库模式用同一程序加 --matrix，并指定分别编译的 AVX2 和标量库；Windows 读取真实宽字符路径。两个相同库不能当作跨后端验证。同机切换编译模式不是另一台 CPU 或手机实测。
+
+### 实时混音的两个原生验收入口
+l167_rt_audit_probe 默认测试普通回调；--decay 测量真实静音衰减、浮点状态与滤波结果。普通可执行文件没有分配监听时返回 null，调用方不能当成零。单独链接 GNU 分配监听版，五类阳性对照全过后才记录回调事件数；Windows x64 的 new 符号不同于 Linux。
