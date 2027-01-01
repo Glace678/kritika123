@@ -84,37 +84,80 @@ def area_taubin(positions, adjacency, degree, mass, pinned, rounds=20):
 
 
 def simplex(values):
-    sorted_rows = np.sort(values, axis=1)[:, ::-1]
+    rows = np.asarray(values, dtype=np.float64)
+    if rows.ndim != 2 or rows.shape[0] == 0 or rows.shape[1] == 0 or not np.isfinite(rows).all():
+        raise ValueError("Expected finite non-empty 2D simplex input")
+    shifted = rows - np.max(rows, axis=1, keepdims=True)
+    sorted_rows = np.sort(shifted, axis=1)[:, ::-1]
     cumulative = np.cumsum(sorted_rows, axis=1)
-    indices = np.arange(1, values.shape[1] + 1)
+    indices = np.arange(1, shifted.shape[1] + 1)
     sizes = np.sum(sorted_rows * indices > cumulative - 1.0, axis=1)
-    levels = (cumulative[np.arange(len(values)), sizes - 1] - 1.0) / sizes
-    return np.maximum(0.0, values - levels[:, None])
+    if np.any(sizes <= 0):
+        raise ValueError("Simplex projection failed to find positive support")
+    levels = (cumulative[np.arange(len(shifted)), sizes - 1] - 1.0) / sizes
+    projected = np.maximum(0.0, shifted - levels[:, None])
+    if not np.isfinite(levels).all() or not np.isfinite(projected).all():
+        raise ValueError("Simplex projection produced non-finite weights")
+    return projected
 
 
 def top_four(weights):
-    strongest = np.argsort(-weights, axis=1, kind="stable")[:, :4]
-    output = np.zeros_like(weights)
-    rows = np.arange(len(weights))[:, None]
-    output[rows, strongest] = weights[rows, strongest]
+    values = np.asarray(weights, dtype=np.float64)
+    if (values.ndim != 2 or values.shape[0] == 0 or values.shape[1] == 0
+            or not np.isfinite(values).all() or np.any(values < 0.0)):
+        raise ValueError("Expected finite non-negative 2D weights")
+    strongest = np.argsort(-values, axis=1, kind="stable")[:, :4]
+    output = np.zeros_like(values)
+    rows = np.arange(len(values))[:, None]
+    output[rows, strongest] = values[rows, strongest]
     retained = output.sum(axis=1, keepdims=True)
+    if not np.all(np.isfinite(retained) & (retained > 0.0)):
+        raise ValueError("Weights must retain positive finite mass in every row")
     return output / retained, float(np.max(1.0 - retained))
 
 
-def biharmonic(adjacency, degree, mass, weights, pinned, steps=300):
+def _validated_biharmonic_inputs(adjacency, degree, mass, weights, pinned, steps):
     values = np.asarray(weights, dtype=np.float64)
-    if not np.isfinite(values).all() or np.any(values < 0) or not np.allclose(values.sum(axis=1), 1):
+    if (values.ndim != 2 or values.shape[0] == 0 or values.shape[1] == 0
+            or not np.isfinite(values).all() or np.any(values < 0.0)
+            or not np.allclose(values.sum(axis=1), 1.0)):
         raise ValueError("Weights must be unit-simplex rows")
-    if not 1 <= steps <= 2000:
+    if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or not 1 <= steps <= 2000:
         raise ValueError("Invalid weight iteration budget")
+    count = len(values)
     pins = np.asarray(pinned, dtype=bool)
-    if len(pins) != len(values) or not np.any(pins) or np.all(pins):
+    if pins.shape != (count,) or not np.any(pins) or np.all(pins):
         raise ValueError("Weight diffusion requires fixed and new vertices")
-    laplacian = sparse.diags(degree) - adjacency
-    weighted = sparse.diags(1.0 / np.sqrt(mass)) @ laplacian
+    degree_arr = np.asarray(degree, dtype=np.float64)
+    mass_arr = np.asarray(mass, dtype=np.float64)
+    if degree_arr.shape != (count,) or not np.isfinite(degree_arr).all():
+        raise ValueError("Expected finite vertex degrees matching weights")
+    if mass_arr.shape != (count,) or not np.isfinite(mass_arr).all() or not np.all(mass_arr > 0.0):
+        raise ValueError("Expected finite strictly positive vertex masses matching weights")
+    if sparse.issparse(adjacency):
+        adj = adjacency.tocsr()
+        if adj.shape != (count, count) or not np.isfinite(adj.data).all():
+            raise ValueError("Expected finite square adjacency matrix")
+    else:
+        dense = np.asarray(adjacency, dtype=np.float64)
+        if dense.shape != (count, count) or not np.isfinite(dense).all():
+            raise ValueError("Expected finite square adjacency matrix")
+        adj = sparse.csr_matrix(dense)
+    return adj, degree_arr, mass_arr, values, pins, int(steps)
+
+
+def biharmonic(adjacency, degree, mass, weights, pinned, steps=300):
+    adj, degree_arr, mass_arr, values, pins, budget = _validated_biharmonic_inputs(
+        adjacency, degree, mass, weights, pinned, steps)
+    mass_scale = float(np.max(mass_arr))
+    norm_mass = mass_arr / mass_scale
+    laplacian = sparse.diags(degree_arr) - adj
+    weighted = sparse.diags(1.0 / np.sqrt(norm_mass)) @ laplacian
     free = weighted[:, ~pins].tocsr()
     shift = weighted[:, pins] @ values[pins]
-    candidate, diagnostics = projected_energy(free, shift, values[~pins], steps)
+    if not np.isfinite(free.data).all() or not np.isfinite(shift).all():
+        raise ValueError("Biharmonic operator overflowed to non-finite values")
+    candidate, diagnostics = projected_energy(free, shift, values[~pins], budget)
     result = values.copy()
     result[~pins], discarded = top_four(candidate)
     diagnostics["maxDiscardedWeight"] = discarded
@@ -125,9 +168,11 @@ def biharmonic(adjacency, degree, mass, weights, pinned, steps=300):
 def projected_energy(operator, shift, initial, steps):
     hessian = (operator.T @ operator).tocsr()
     constant = operator.T @ shift
+    if not np.isfinite(hessian.data).all() or not np.isfinite(constant).all():
+        raise ValueError("Non-finite biharmonic Hessian or linear term")
     lipschitz = float(np.max(np.asarray(np.abs(hessian).sum(axis=1))))
-    if not lipschitz > 0:
-        raise ValueError("No weight stiffness")
+    if not (np.isfinite(lipschitz) and lipschitz > 0.0):
+        raise ValueError("No finite positive weight stiffness")
     projected, previous, tau = initial.copy(), initial.copy(), 1.0
     for _ in range(steps):
         gradient = hessian @ projected + constant
@@ -135,10 +180,14 @@ def projected_energy(operator, shift, initial, steps):
         next_tau = .5 + np.sqrt(.25 + tau * tau)
         projected = next_iterate + ((tau - 1.0) / next_tau) * (next_iterate - previous)
         previous, tau = next_iterate, next_tau
+    if not np.isfinite(previous).all():
+        raise ValueError("Weight solve produced non-finite iterates")
     energy_initial = float(np.sum((operator @ initial + shift)**2))
     energy_final = float(np.sum((operator @ previous + shift)**2))
     objective_step = simplex(previous - (hessian @ previous + constant) / lipschitz)
     residual = float(np.max(np.abs(previous - objective_step)))
+    if not (np.isfinite(energy_initial) and np.isfinite(energy_final) and np.isfinite(residual)):
+        raise ValueError("Weight solve produced non-finite diagnostics")
     if energy_final > energy_initial * (1.0 + 1e-9) + 1e-12:
         raise ValueError("Weight solve did not improve the initial feasible energy")
     return previous, {"steps": steps, "energyInitial": energy_initial, "energyFinal": energy_final,
