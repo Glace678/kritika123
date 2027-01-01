@@ -36,6 +36,16 @@ def minute(obj, name):
     return 60 * hour + value
 
 
+def native_items(node, field_name):
+    groups = node.findall(field_name)
+    if len(groups) != 1 or groups[0].get("type") != "array":
+        raise ValueError("expected exactly one native array: " + field_name)
+    group = groups[0]
+    if any(child.tag != "item" for child in group):
+        raise ValueError("unexpected native array member: " + field_name)
+    return group
+
+
 def condition(stage, sector, c):
     if c.get("type") != NATIVE + "::Condition":
         raise ValueError("unexpected registered condition type")
@@ -43,7 +53,7 @@ def condition(stage, sector, c):
     if repeat is None or repeat.get("type") != NATIVE + "::Repeat":
         raise ValueError("no original repeat clause")
     days = []
-    for item in repeat.findall("DayOfWeek/item"):
+    for item in native_items(repeat, "DayOfWeek"):
         day = item.get("value")
         if item.get("type") != "wstring" or day not in DAYS:
             raise ValueError("unknown original weekday")
@@ -73,16 +83,16 @@ def sector_rows(stage, node):
     if node.get("type") != NATIVE + "::SectorRenderInfo":
         raise ValueError("wrong sector type")
     sector = field(node, "SectorId")
-    return [condition(stage, sector, row) for row in node.findall("ConditionInfos/item")]
+    return [condition(stage, sector, row) for row in native_items(node, "ConditionInfos")]
 
 
 def bake(tree):
     result = []
-    for item in tree.findall("MapRenderTimeInfo/item"):
+    for item in native_items(tree, "MapRenderTimeInfo"):
         if item.get("type") != NATIVE:
             raise ValueError("unexpected map render table row")
         stage = field(item, "Id")
-        for sec in item.findall("SectorRenderInfos/item"):
+        for sec in native_items(item, "SectorRenderInfos"):
             result.extend(sector_rows(stage, sec))
     return result
 

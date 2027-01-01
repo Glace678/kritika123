@@ -91,6 +91,7 @@ kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输�
 sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 文档，由 Expat 跨块解码。其他编码或旧声明仍走原标准化路径；sbf4_schema 继续检查根节点、字段和二进制语义。仅减少临时拷贝，不补猜商业字段。
 
 ### 从真实松散 XML 编译和核对 NPC 图鉴
+MapRenderTimeInfo 的根表、地块、条件和星期必须是原件声明的数组；声明为空和根本缺表不是同一件事。不要把邻表或漏项发布成正常空日历。
 地图变体的每一项星期都必须是原始 wstring 与合法星期名；不能跳过错类型的某一天后把其余几天当完整条件发布。正确时段顺序、重复和边界未经确认的标识保持不变。
 codex-map-render --database-dir 只读 DBList 与登记的地图时段 XML，不碰地图本体。数据库目录无法说明资源包是否含有某个地图，故输出 null 而非 false；旧归档模式按其真实成员清单报告。
 garden-codex 和 pet-expedition 可直接传 --database-dir 指向原版 Common/Database，不必打包。旧归档仍须 --archive 和独立 --expect-archive-sha256。种植图鉴、原表魅力和远征时钟都不等于角色实际持有或领取奖励。
