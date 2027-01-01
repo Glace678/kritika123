@@ -43,10 +43,11 @@ def fixture(seed, count=4096):
 
 def independent_ray(case):
     center, history, extent = [case[:, index, :3].astype(np.float64) for index in range(3)]
+    safe_extent = np.where(np.isfinite(extent), np.maximum(extent, 0.0), 0.0)
     delta = history - center
     with np.errstate(divide="ignore", invalid="ignore"):
-        contacts = (extent / np.abs(delta))
-    contacts[delta == 0] = 1.
+        contacts = safe_extent / np.abs(delta)
+    contacts[delta == 0] = 1.0
     scale = np.minimum(1.0, contacts.min(axis=1))
     return np.column_stack((center + scale[:, None] * delta, scale))
 
@@ -97,7 +98,8 @@ def aux_fixture():
 
 def independent_hue_shoulder(samples):
     values = np.asarray(samples, dtype=np.float64)
-    hdr, white = values[:, :3], values[:, 3]
+    hdr = np.clip(np.nan_to_num(values[:, :3], nan=0.0, posinf=65504.0, neginf=0.0), 0.0, 65504.0)
+    white = np.clip(np.nan_to_num(values[:, 3], nan=1e-4, posinf=65504.0, neginf=1e-4), 1e-4, 65504.0)
     peak = np.max(hdr, axis=1)
     result = np.zeros_like(hdr)
     positive = peak > 0.0
@@ -139,7 +141,8 @@ def public_checks(case, computed):
     hue_error = degrees(ray[hue, 1:3], observed_ray[hue, 1:3])
     shift = degrees(vector[defined], observed_ray[defined, 1:3] - center[defined, 1:3])
     tangents = degrees(axis[~iso, :2], observed_axis[~iso, :2], unsigned=True)
-    culled = np.clip(case[:, 1, :3] - center, -case[:, 2, :3], case[:, 2, :3])
+    safe_extent = np.maximum(case[:, 2, :3], 0.0)
+    culled = np.clip(case[:, 1, :3] - center, -safe_extent, safe_extent)
     negative = degrees(vector[defined], culled[defined, 1:3])
     errors = {"pixels": len(case), "hueDefined": int(hue.sum()), "deltaHueDefined": int(defined.sum()),
               "axisDefined": int((~iso).sum()), "negativeIndependentAxesHueMaxDegrees": float(negative.max()),
