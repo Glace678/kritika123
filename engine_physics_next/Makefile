@@ -77,6 +77,21 @@ projection_check: $(PROJECTION_TEST) water_projection.hpp $(HDR)
 	$(CXX) $(CXXFLAGS) $(STRICT) -frounding-math -DZENITH_FORCE_SCALAR $< -o "$(OUT)/water_scalar"
 	"$(OUT)/water_scalar"
 
+# One executable keeps the historical default checks and the optional scalar/AVX2 matrix.
+ifeq ($(OS),Windows_NT)
+L160_LOADER = -lshell32
+else
+L160_LOADER = -ldl
+endif
+L160_EXE = $(OUT)/l160_determinism$(EXE_SUFFIX)
+$(L160_EXE): l160_simd_determinism_test.cpp l160_numeric_sweep.hpp l160_fabric_replay.hpp convex.cpp $(HDR)
+	$(MAKE_OUT)
+	$(CXX) $(CXXFLAGS) $(STRICT) $< convex.cpp $(L160_LOADER) -o "$@"
+.PHONY: l160_check
+l160_check: $(L160_EXE)
+	cd "$(OUT)" && ./l160_determinism$(EXE_SUFFIX)
+	cd "$(OUT)" && ./l160_determinism$(EXE_SUFFIX) --matrix
+
 include authored_scene.mk
 
 include motion_match.mk

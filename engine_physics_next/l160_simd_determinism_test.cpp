@@ -4,6 +4,9 @@
 // 【安全修改指南】保留几何精度、能量与正交断言，在 -O0/-O2/-O3/FMA 下对照结果。
 #include "contact_frame.hpp"
 #include "kritika_phys_next.h"
+#include "l160_fabric_replay.hpp"
+#include "l160_numeric_sweep.hpp"
+#include <string_view>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -413,8 +416,19 @@ void verifyConvexScales()
 }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc != 1)
+    {
+        if ((argc != 2 && argc != 4) || std::string_view(argv[1]) != "--matrix")
+        {
+            std::fprintf(stderr, "Usage: %s [--matrix [AVX2_MODULE SCALAR_MODULE]]\n", argv[0]);
+            return 2;
+        }
+        if (!l160_numeric::check()) return 1;
+        if (argc == 4 && !l160_fabric::check(argv)) return 1;
+        return 0;
+    }
     testDegenerateNormals();
     testNanVelocityAndStateHealing();
     testTeleportVelocityClamp();

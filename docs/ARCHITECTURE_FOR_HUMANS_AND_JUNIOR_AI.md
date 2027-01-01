@@ -51,3 +51,6 @@ build-turbo 的实际编译和 --audit-only 必须用同一份实际源文件、
 
 ### GM 的三种离线报告
 GmBatchCommandPreview 输出预演状态，GmBatchDryRunReports 输出业务报告，GmAuditSnapshots 导出可离线核对的快照。三者都从正式构建清单编入同一个 x86 程序，不需要登录。GmAuditText 保留各自已有的换行与控制字符转义规则，别因相同 JSON 语义而改写历史字节。报告落盘后的摘要针对本次已序列化的内容。
+
+### 原生 L160 入口
+用 engine_physics_next 的 l160_check 运行原有凸体/接触断言和十二项数值门禁。双库模式用同一程序加 --matrix，并指定分别编译的 AVX2 和标量库；Windows 读取真实宽字符路径。两个相同库不能当作跨后端验证。同机切换编译模式不是另一台 CPU 或手机实测。

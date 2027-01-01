@@ -23,34 +23,19 @@ g++ -std=c++20 -O3 -ffp-contract=off -fno-fast-math -fno-associative-math -Iengi
 - **高速瞬移钳制包络**：`Body::fit` 允许角色原点位于 `|origin| <= 100000 m` 范围内；单帧高速瞬移（如 50m 传送）时，`State::inertiaNodes` 与 `State::inertiaDirectors` 会分别将根部牵连加速度钳制在 `120 m/s²`、非锚点单微步位移钳制在 `0.12 m`、杆标架单微步转角钳制在 `0.3 rad`，保证输出网格与应变全有限（无 NaN/Inf 爆散）。
 - **NaN / Inf 姿态拒绝**：`Body::fit` 严格校验 `origin`、`up`、`right`、20 个骨骼标记、风速与横滚角的有限性与范围。任意 NaN/Inf 输入均使 `kpu_fabric_create` 返回 `nullptr`，使 `kpu_fabric_advance` 返回 `-1` 并原子保持上一合法微步状态不变。
 
-## L160 全链路确定性与变帧率回归门禁
+## L160 几何和衣物确定性
 
-`engine_physics_next/l160_simd_determinism_test_pr155.cpp` 为零第三方库依赖的独立回归门禁，覆盖 `convex.cpp` 与 `contact_frame.hpp` 的 12 项数值守卫及 64 位 FNV-1a 确定性哈希，并支持通过 `dlopen` 对照 AVX2 与标量 `libkritika_physics_next.so`。
+同一个 `l160_determinism` 有三种入口：
 
-1. **跨优化等级 / FMA 确定性验证（默认模式）**：
-
-```sh
-STRICT="-ffp-contract=off -fno-fast-math -fno-associative-math"
-for OPT in "-O0" "-O2" "-O3" "-O3 -mfma"; do
-  g++ -std=c++20 $OPT $STRICT -Wall -Wextra -Werror -Iengine_physics_next \
-    engine_physics_next/l160_simd_determinism_test_pr155.cpp engine_physics_next/convex.cpp \
-    -ldl -o /tmp/l160_det
-  /tmp/l160_det
-done
-```
-
-四组构建均应返回退出码 `0` 且输出完全一致的 `FNV1A_HASH`。
-
-2. **AVX2 与 `-DZENITH_FORCE_SCALAR` 全链路衣物门禁（双库 `dlopen` 模式）**：
+- 无参数：原有接触、凸体和不同大小几何断言，标准输出保持不变。
+- `--matrix`：额外运行 12 项数值检查，输出原 FNV1A_HASH。分别用 `-O0`、`-O2`、`-O3`、`-O3 -mfma` 在独立 OUT 目录运行 `make -C engine_physics_next l160_check`，始终保留 Makefile 的严格浮点选项。
+- `--matrix AVX2_MODULE SCALAR_MODULE`：再用同一连续姿态比对两份不同的本仓原生库。30/60/120/144/240 Hz 的最终状态须逐字节一致，另核对 500 ms 卡顿、50 m 瞬移和非有限姿态的原有边界。Windows 用 DLL，Linux 用 SO；单机两种实现不等于跨设备实测。
 
 ```sh
-make -C engine_physics_next ultra OUT=/tmp/l160_avx2
-make -C engine_physics_next ultra OUT=/tmp/l160_scalar \
-  CXXFLAGS="-O3 -std=c++20 -Wall -Wextra -Werror -fPIC -DZENITH_FORCE_SCALAR"
-/tmp/l160_det \
-  /tmp/l160_avx2/libkritika_physics_next.so \
-  /tmp/l160_scalar/libkritika_physics_next.so
+make -C engine_physics_next l160_check OUT=/tmp/l160/check
+make -C engine_physics_next ultra OUT=/tmp/l160/avx2 CXXFLAGS="-O3 -std=c++20 -Wall -Wextra -Werror -fPIC -mavx2"
+make -C engine_physics_next ultra OUT=/tmp/l160/scalar CXXFLAGS="-O3 -std=c++20 -Wall -Wextra -Werror -fPIC -DZENITH_FORCE_SCALAR"
+/tmp/l160/check/l160_determinism --matrix /tmp/l160/avx2/libkritika_physics_next.so /tmp/l160/scalar/libkritika_physics_next.so
 ```
 
-双库模式额外验证：30/60/120/144/240 FPS 跨架构与跨帧率逐字节一致、500ms 卡顿截断（`due == -1`）、50m 瞬移输出全有限，以及 NaN 姿态拒绝（`advance == -1` 且状态无污染）。
-
+Windows PowerShell 使用 `mingw32-make`、不同的绝对 OUT 目录以及 `l160_determinism.exe --matrix C:/test/avx2/kritika_physics_next.dll C:/test/scalar/kritika_physics_next.dll`。两个参数不得指向同一个文件；保留两次构建命令和模块摘要，避免把同一编译产物误作不同后端。
