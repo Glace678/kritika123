@@ -220,6 +220,126 @@ class BenchmarkPercentileAndGateTests(unittest.TestCase):
             self.assertIn("p99_ns", witness["native"])
             self.assertEqual(witness["domain"]["unique_keys"], 256)
 
+    def test_mmap_page_touch_counts_and_compat_stride(self):
+        with TemporaryDirectory() as tmp:
+            blob = Path(tmp) / "blocks.bin"
+            block_size = 65536
+            blob.write_bytes(bytes((i * 73) & 255 for i in range(block_size * 4)))
+
+            stats = chd_benchmark.benchmark_mmap_blocks(blob, block_size=block_size, iterations=32)
+            self.assertEqual(stats["page_size"], mmap.PAGESIZE)
+            self.assertEqual(stats["pages_touched_per_block"], max(1, block_size // mmap.PAGESIZE))
+            if mmap.PAGESIZE == 4096:
+                self.assertEqual(stats["pages_touched_per_block"], 16)
+            self.assertFalse(stats["prefetch_enabled"])
+            self.assertFalse(stats["prefetch_applied"])
+
+            compat = chd_benchmark.benchmark_mmap_blocks(
+                blob, block_size=block_size, iterations=16, page_stride=block_size
+            )
+            self.assertEqual(compat["pages_touched_per_block"], 2)
+            self.assertEqual(compat["page_stride"], block_size)
+
+            with self.assertRaises(ValueError):
+                chd_benchmark.benchmark_mmap_blocks(blob, block_size=block_size, iterations=4, page_stride=0)
+            with self.assertRaises(ValueError):
+                chd_benchmark.benchmark_mmap_blocks(
+                    blob, block_size=block_size, iterations=4, prefetch_window_blocks=0
+                )
+
+    def test_mmap_small_and_unaligned_blocks_and_prefetch_alignment(self):
+        page_size = mmap.PAGESIZE
+        self.assertEqual(chd_benchmark._align_prefetch_range(3000, 6000, 10000, 4096), (0, 10000))
+        self.assertEqual(chd_benchmark._align_prefetch_range(5000, 2000, 20000, 4096), (4096, 4096))
+
+        with TemporaryDirectory() as tmp:
+            blob = Path(tmp) / "unaligned.bin"
+            blob.write_bytes(bytes((i * 29) & 255 for i in range(page_size * 3 + 123)))
+
+            for small_size in (1, min(1024, page_size - 1)):
+                stats = chd_benchmark.benchmark_mmap_blocks(
+                    blob, block_size=small_size, iterations=16, prefetch=True, require_page_aligned=False
+                )
+                self.assertEqual(stats["pages_touched_per_block"], 1)
+                self.assertFalse(stats["page_aligned"])
+
+            non_multiple = page_size + 1904
+            stats_nm = chd_benchmark.benchmark_mmap_blocks(
+                blob, block_size=non_multiple, iterations=16, prefetch=True, require_page_aligned=False
+            )
+            self.assertEqual(stats_nm["pages_touched_per_block"], 2)
+            self.assertFalse(stats_nm["page_aligned"])
+
+    def test_mmap_prefetch_posix_and_fallback_without_madvise(self):
+        with TemporaryDirectory() as tmp:
+            blob = Path(tmp) / "prefetch.bin"
+            block_size = 65536
+            payload = bytes((i * 97) & 255 for i in range(block_size * 4))
+            blob.write_bytes(payload)
+
+            stats = chd_benchmark.benchmark_mmap_blocks(
+                blob, block_size=block_size, iterations=16, prefetch=True, prefetch_window_blocks=2
+            )
+            self.assertTrue(stats["prefetch_enabled"])
+            self.assertEqual(stats["prefetch_window_blocks"], 2)
+            if hasattr(mmap, "MADV_WILLNEED"):
+                self.assertTrue(stats["prefetch_applied"])
+
+            class NoMadviseMapping(bytearray):
+                def close(self):
+                    pass
+
+            with mock.patch.object(chd_benchmark.mmap, "mmap", return_value=NoMadviseMapping(payload)):
+                fallback = chd_benchmark.benchmark_mmap_blocks(
+                    blob, block_size=block_size, iterations=8, prefetch=True
+                )
+            self.assertTrue(fallback["prefetch_enabled"])
+            self.assertFalse(fallback["prefetch_applied"])
+            self.assertEqual(fallback["pages_touched_per_block"], max(1, block_size // mmap.PAGESIZE))
+
+    def test_cli_mmap_prefetch_flag_propagates_to_receipt(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, folder = _build_index_fixture(root, count=64)
+            fake_oracle = root / "fake_oracle"
+            fake_oracle.write_bytes(b"oracle-stub")
+            blob = root / "cli_blocks.bin"
+            blob.write_bytes(bytes((i * 41) & 255 for i in range(65536 * 2)))
+            report = root / "cli_prefetch_report.json"
+
+            batch = 1000
+            canonical = [30 * batch] * 1000
+            prehashed = [10 * batch] * 1000
+            specs = [(3001, canonical, prehashed), (3002, canonical, prehashed), (3003, canonical, prehashed)]
+            argv = [
+                str(fake_oracle),
+                str(folder),
+                str(report),
+                "--mmap-block-file",
+                str(blob),
+                "--block-size",
+                "65536",
+                "--block-iterations",
+                "8",
+                "--mmap-prefetch",
+                "--mmap-prefetch-window-blocks",
+                "2",
+            ]
+            with mock.patch.object(
+                chd_benchmark.subprocess, "Popen", side_effect=_make_fake_popen(64, specs, batch)
+            ), mock.patch("sys.stdout", new=io.StringIO()):
+                code = chd_benchmark.main(argv)
+
+            self.assertEqual(code, 0)
+            receipt = json.loads(report.read_text(encoding="utf-8"))
+            mm_stats = receipt["mmap_blocks"]
+            self.assertTrue(mm_stats["prefetch_enabled"])
+            self.assertEqual(mm_stats["prefetch_window_blocks"], 2)
+            self.assertEqual(mm_stats["page_size"], mmap.PAGESIZE)
+            self.assertEqual(mm_stats["pages_touched_per_block"], max(1, 65536 // mmap.PAGESIZE))
+            if hasattr(mmap, "MADV_WILLNEED"):
+                self.assertTrue(mm_stats["prefetch_applied"])
+
 
 if __name__ == "__main__":
     unittest.main()
