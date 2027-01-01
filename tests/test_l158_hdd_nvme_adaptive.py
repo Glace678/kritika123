@@ -8,12 +8,16 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kritika_client_toolkit.fast_streaming.chd_pack import ResourceCache, stage_pack
+from kritika_client_toolkit.fast_streaming import l158_stage_prefetch_scheduler as scheduler_mod
 from kritika_client_toolkit.fast_streaming.l158_stage_prefetch_scheduler import (
     AdaptiveConcurrencyController,
     ExtentCoalescer,
+    ExtentEntry,
+    ExtentSpan,
     MAX_EXTENT_BYTES_LIMIT,
     MAX_INFLIGHT_LIMIT,
     PrefetchPriority,
@@ -190,6 +194,24 @@ class AdaptiveConcurrencyControllerTests(unittest.TestCase):
         self.assertEqual(forced_nvme.tier, StorageTier.NVME)
         self.assertEqual(forced_nvme.max_inflight, 4)
 
+    def test_hdd_recovers_to_sata_on_4ms_random_samples_after_cooldown(self):
+        now = [0.0]
+        controller = AdaptiveConcurrencyController(StorageTier.AUTO, cooldown_s=1.0, clock=lambda: now[0])
+        for _ in range(3):
+            controller.record_sample(latency_ms=10.0, bytes_read=64 << 10, throughput_mib_s=80.0)
+            now[0] += 0.1
+        self.assertEqual(controller.tier, StorageTier.HDD)
+        self.assertEqual(controller.max_inflight, 1)
+
+        # 连续 10 次 4.0 ms 随机样本（间隔满足冷却期），验证单并发 IOPS 公式不再锁死恢复分支
+        for _ in range(10):
+            now[0] += 0.25
+            controller.record_sample(latency_ms=4.0, bytes_read=16 << 10, is_random=True)
+        self.assertEqual(controller.tier, StorageTier.SATA_SSD)
+        self.assertGreater(controller.max_inflight, 1)
+        self.assertEqual(controller.max_inflight, 2)
+        self.assertTrue(controller.allow_cold_prefetch)
+
 
 class StorageMediaAdapterTests(unittest.TestCase):
     def setUp(self):
@@ -235,6 +257,29 @@ class StorageMediaAdapterTests(unittest.TestCase):
             self.assertEqual(len(nvme_data), 60)
             for key, src in files.items():
                 self.assertEqual(nvme_data[key], src.read_bytes())
+
+    def test_sata_2mib_coalesced_reads_do_not_misclassify_as_hdd(self):
+        pack_dir, keys, _ = _build_rcm_60_pack(self.root, mode="stored")
+        with ResourceCache(pack_dir) as cache:
+            ctrl = AdaptiveConcurrencyController(StorageTier.AUTO)
+            adapter = StorageMediaAdapter(cache.index, cache.data, ctrl)
+            # 构造 2 MiB 多资产合并跨度，模拟 250 MiB/s SATA SSD 每次耗时 8.0 ms
+            two_mib = 2 << 20
+            entries = (
+                ExtentEntry("stage/a.bin", 0, 1 << 20, 1 << 20, 0, 0),
+                ExtentEntry("stage/b.bin", 1 << 20, 1 << 20, 1 << 20, 0, 0),
+            )
+            span = ExtentSpan(0, two_mib, entries, PrefetchPriority.WARM)
+            ns_ticks = iter([i * 8_000_000 for i in range(20)])
+            with (
+                patch.object(adapter.coalescer, "read_span", return_value={"stage/a.bin": b""}),
+                patch.object(scheduler_mod.time, "perf_counter_ns", side_effect=lambda: next(ns_ticks)),
+            ):
+                for _ in range(10):
+                    adapter._read_one(span, measure_io=True)
+            self.assertEqual(ctrl.tier, StorageTier.SATA_SSD)
+            self.assertEqual(ctrl.max_inflight, 2)
+            self.assertEqual(ctrl.transition_count, 0)
 
 
 if __name__ == "__main__":

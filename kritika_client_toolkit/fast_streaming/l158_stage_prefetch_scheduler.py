@@ -29,6 +29,9 @@ NVME_MAX_LATENCY_MS = 0.5
 NVME_MIN_THROUGHPUT_MIB_S = 400.0
 NVME_CONFIRM_STREAK = 5
 NVME_DEGRADE_LATENCY_MS = 0.8
+SMALL_RANDOM_READ_BYTES = 64 << 10
+SATA_MIN_THROUGHPUT_MIB_S = 150.0
+DEFAULT_COOLDOWN_S = 1.0
 
 
 class StorageTier(Enum):
@@ -255,20 +258,19 @@ class ExtentCoalescer:
 
 
 class AdaptiveConcurrencyController:
-    def __init__(self, tier=StorageTier.AUTO, window_size=16):
-        if not isinstance(tier, StorageTier):
-            raise ValueError("tier must be a StorageTier")
-        if window_size < 3:
-            raise ValueError("window_size must be at least 3")
+    def __init__(self, tier=StorageTier.AUTO, window_size=16, cooldown_s=DEFAULT_COOLDOWN_S, clock=time.monotonic):
+        if not isinstance(tier, StorageTier) or window_size < 3 or cooldown_s < 0:
+            raise ValueError("invalid tier, window_size, or cooldown_s")
         self._lock = Lock()
         self.configured_tier = tier
         self._current_tier = StorageTier.SATA_SSD if tier == StorageTier.AUTO else tier
         self._random_latencies = deque(maxlen=window_size)
         self._throughputs = deque(maxlen=window_size)
-        self._hdd_streak = 0
-        self._nvme_streak = 0
-        self._sata_streak = 0
-        self._transition_count = 0
+        self._seq_throughputs = deque(maxlen=window_size)
+        self._cooldown_s = float(cooldown_s)
+        self._clock = clock
+        self._last_transition_ts = None
+        self._hdd_streak = self._nvme_streak = self._sata_streak = self._transition_count = 0
 
     @property
     def tier(self):
@@ -310,8 +312,10 @@ class AdaptiveConcurrencyController:
                 self._random_latencies.append(float(latency_ms))
             if computed_tp > 0.0:
                 self._throughputs.append(computed_tp)
+                if not is_random:
+                    self._seq_throughputs.append(computed_tp)
             if self.configured_tier == StorageTier.AUTO:
-                self._evaluate_transition(latency_ms, computed_tp, random_iops)
+                self._evaluate_transition(latency_ms, computed_tp, random_iops, is_random)
             return TIER_PROFILES[self._current_tier]
 
     @staticmethod
@@ -324,54 +328,67 @@ class AdaptiveConcurrencyController:
             return (bytes_read / (1024.0 * 1024.0)) / (latency_ms / 1000.0)
         return 0.0
 
-    def _evaluate_transition(self, latency_ms, sample_tp, random_iops):
+    def _evaluate_transition(self, latency_ms, sample_tp, random_iops, is_random=True):
+        if not is_random:
+            return
         p90_ms = _percentile(self._random_latencies, 0.90) if self._random_latencies else float(latency_ms)
         avg_tp = sum(self._throughputs) / len(self._throughputs) if self._throughputs else sample_tp
-        inflight = TIER_PROFILES[self._current_tier].max_inflight
-        est_iops = self._estimate_iops(p90_ms, inflight, random_iops)
-        if p90_ms >= HDD_P90_LATENCY_MS or est_iops < HDD_MIN_RANDOM_IOPS:
+        if self._is_hdd_signal(p90_ms, random_iops):
             self._hdd_streak += 1
-            self._nvme_streak = 0
-            self._sata_streak = 0
+            self._nvme_streak = self._sata_streak = 0
             if self._hdd_streak >= HDD_CONFIRM_STREAK:
                 self._set_tier(StorageTier.HDD)
             return
         if latency_ms <= NVME_MAX_LATENCY_MS and sample_tp >= NVME_MIN_THROUGHPUT_MIB_S and avg_tp >= NVME_MIN_THROUGHPUT_MIB_S:
             self._nvme_streak += 1
-            self._hdd_streak = 0
-            self._sata_streak = 0
+            self._hdd_streak = self._sata_streak = 0
             if self._nvme_streak >= NVME_CONFIRM_STREAK:
                 self._set_tier(StorageTier.NVME)
             return
         self._evaluate_sata_recovery(p90_ms)
 
+    def _is_hdd_signal(self, p90_ms, random_iops):
+        if p90_ms >= HDD_P90_LATENCY_MS:
+            return True
+        if self._current_tier == StorageTier.HDD:
+            return random_iops is not None and random_iops < HDD_MIN_RANDOM_IOPS
+        inflight = TIER_PROFILES[self._current_tier].max_inflight
+        return self._estimate_iops(p90_ms, inflight, random_iops) < HDD_MIN_RANDOM_IOPS
+
     def _evaluate_sata_recovery(self, p90_ms):
-        self._hdd_streak = 0
-        self._nvme_streak = 0
-        if self._current_tier == StorageTier.HDD and p90_ms < SATA_RECOVER_LATENCY_MS:
+        self._hdd_streak = self._nvme_streak = 0
+        seq_ok = not self._seq_throughputs or (
+            sum(self._seq_throughputs) / len(self._seq_throughputs) >= SATA_MIN_THROUGHPUT_MIB_S
+        )
+        if self._current_tier == StorageTier.HDD and p90_ms < SATA_RECOVER_LATENCY_MS and seq_ok:
             self._sata_streak += 1
         elif self._current_tier == StorageTier.NVME and p90_ms > NVME_DEGRADE_LATENCY_MS:
             self._sata_streak += 1
-        elif self._current_tier == StorageTier.SATA_SSD:
+        else:
             self._sata_streak = 0
         if self._sata_streak >= SATA_CONFIRM_STREAK:
             self._set_tier(StorageTier.SATA_SSD)
+
+    def _cooldown_elapsed(self):
+        if self._last_transition_ts is None or self._cooldown_s <= 0.0:
+            return True
+        return (self._clock() - self._last_transition_ts) >= self._cooldown_s
 
     @staticmethod
     def _estimate_iops(p90_ms, inflight, random_iops):
         if random_iops is not None:
             return float(random_iops)
-        if p90_ms <= 0.0:
-            return float("inf")
-        return (inflight * 1000.0) / p90_ms
+        return float("inf") if p90_ms <= 0.0 else (inflight * 1000.0) / p90_ms
 
     def _set_tier(self, target):
         if self._current_tier != target:
+            if not self._cooldown_elapsed():
+                return
             self._current_tier = target
             self._transition_count += 1
-        self._hdd_streak = 0
-        self._nvme_streak = 0
-        self._sata_streak = 0
+            self._last_transition_ts = self._clock()
+            self._random_latencies.clear()
+        self._hdd_streak = self._nvme_streak = self._sata_streak = 0
 
 
 class StorageMediaAdapter:
@@ -417,7 +434,8 @@ class StorageMediaAdapter:
         decoded = self.coalescer.read_span(span, self.backing)
         elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
         if measure_io:
-            self.controller.record_sample(elapsed_ms, span.total_bytes, is_random=True)
+            is_random = len(span.entries) == 1 and span.total_bytes <= SMALL_RANDOM_READ_BYTES
+            self.controller.record_sample(elapsed_ms, span.total_bytes, is_random=is_random)
         return decoded
 
 
