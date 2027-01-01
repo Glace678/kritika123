@@ -178,8 +178,35 @@ void verifyNarrowCorridorStress()
 }
 } // namespace
 
+// The nearest part of this triangle is its corner. Long travel cannot turn a true
+// clearance into a contact; (3/32, 4/32, 5/32) is an exactly representable tangent.
+static void verifyCornerClearance()
+{
+    const double vertices[]{0,0,0, 0,8,0, 0,0,8};
+    const std::uint32_t triangle[]{0, 1, 2};
+    const KpuCameraGeometry mesh{vertices, triangle, 3, 1, nullptr, 0, 0, 0, 0};
+    camera_contract::Scene scene(kpu_camera_create(&mesh), kpu_camera_release);
+    require(scene != nullptr, "corner scene");
+    for (double distance : {2., 800000.})
+    {
+        for (double offset : {-1./1024, 0., 1./1024})
+        {
+            const double start[]{-distance, -3./32, -4./32-offset};
+            const double end[]{distance, start[1], start[2]};
+            KpuCameraProbe probe{};
+            const int contact = kpu_camera_cast(scene.get(), start, end, 5./32, &probe);
+            require(contact == int(offset <= 0), "corner clearance must not depend on travel distance");
+            if (offset == 0)
+            {
+                require(near(probe.fraction, .5), "exact corner tangent occurs halfway");
+            }
+        }
+    }
+}
+
 int main()
 {
+    verifyCornerClearance();
     verifySteadyCurves();
     verifySemigroupAndHighSpeedBraking();
     const auto flat = camera_contract::makeScene({}, 64);

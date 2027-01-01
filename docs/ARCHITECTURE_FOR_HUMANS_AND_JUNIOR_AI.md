@@ -80,6 +80,7 @@ economy-bake --rules [Database] 按原布局读取根下 DBList/强化索引及 
 acoustics rays 只需标准 Python 和操作者选定的原生作业 DLL。声线按六个坐标一行，返回的序号与输入严格相同。共用墙体、材质与原生函数签名在 p18_acoustic_geometry；只有真正的 PCM 渲染才加载 NumPy。
 
 ### 伤害字幕定位与绘制分别计时
+相机树把子节点的最早盒交时间带到栈里，实际命中仍由三角面决定；长距离擦过顶点时，Lens 用垂直距离分辨擦边和真正的空隙，不随行程扩大碰撞半径。
 tools/win22_native_build.py 在一次冷构建内编译一份相机对象供展厅和字幕回归链接。新一次构建仍从源码开始，不复用上次产物。
 kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输出顶点，两段耗时不能混报。用 camera-gallery 导出双房展厅；把自编的 p18-camera-gallery.exe 及其摘要传给命令。
 

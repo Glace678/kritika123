@@ -282,7 +282,8 @@ class Tree
         for (Index i = node.begin; i < node.end; ++i)
         {
             const auto &item = items[i];
-            if (lens.entry(item.limits, hit.t) > hit.t)
+            // A single item has exactly the bounds already tested for its leaf.
+            if (node.end != node.begin + 1 && lens.entry(item.limits, hit.t) > hit.t)
             {
                 continue;
             }
@@ -379,31 +380,40 @@ class Tree
     Hit cast(const Lens &lens) const
     {
         Hit hit{};
-        Index stack[48]{};
-        int count = nodes.empty() ? 0 : 1;
+        if (nodes.empty())
+        {
+            return hit;
+        }
+        struct Pending { Index id; double entry; };
+        Pending stack[48]; // Tree construction caps depth at 40.
+        stack[0] = {0, lens.entry(nodes[0].limits, hit.t)};
+        int count = 1;
         while (count)
         {
-            const Node &node = nodes[stack[--count]];
-            if (lens.entry(node.limits, hit.t) > hit.t)
+            const Pending next = stack[--count];
+            if (next.entry > hit.t)
             {
                 continue;
             }
+            const Node &node = nodes[next.id];
             if (node.left == none)
             {
                 visit(node, lens, hit);
                 continue;
             }
-            const double left = lens.entry(nodes[node.left].limits, hit.t);
-            const double right = lens.entry(nodes[node.right].limits, hit.t);
-            if (left < right)
+            Pending far{node.left, lens.entry(nodes[node.left].limits, hit.t)};
+            Pending near{node.right, lens.entry(nodes[node.right].limits, hit.t)};
+            if (far.entry < near.entry)
             {
-                stack[count++] = node.right;
-                stack[count++] = node.left;
+                std::swap(far, near);
             }
-            else
+            if (far.entry <= hit.t)
             {
-                stack[count++] = node.left;
-                stack[count++] = node.right;
+                stack[count++] = far;
+            }
+            if (near.entry <= hit.t)
+            {
+                stack[count++] = near;
             }
         }
         return hit;

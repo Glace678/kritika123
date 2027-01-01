@@ -141,12 +141,25 @@ struct Lens
             return 2.;
         }
         const long double square = static_cast<long double>(b) * b;
-        const long double disc = square - static_cast<long double>(a) * c;
-        if (disc < -1.e-14L * square)
+        long double disc = square - static_cast<long double>(a) * c;
+        // Subtracting two nearly equal products can discard more than half the input precision.
+        if (std::abs(disc) <= std::sqrt(std::numeric_limits<double>::epsilon()) * square)
+        {
+            // For long, nearly tangent casts, b*b and a*c cancel. Measure the actual
+            // perpendicular separation instead: disc = |v|² R² - |r × v|².
+            const auto crossPart = [](double x, double y, double u, double w) {
+                return static_cast<long double>(x) * y - static_cast<long double>(u) * w;
+            };
+            const long double x = crossPart(r.y, v.z, r.z, v.y);
+            const long double y = crossPart(r.z, v.x, r.x, v.z);
+            const long double z = crossPart(r.x, v.y, r.y, v.x);
+            disc = static_cast<long double>(a) * radius * radius - (x*x + y*y + z*z);
+        }
+        if (disc < 0)
         {
             return 2.;
         }
-        return double(c / (-b + std::sqrt(std::max(disc, 0.L))));
+        return double(c / (-b + std::sqrt(disc)));
     }
 
     void edge(Vector a, Vector b, Index id, Hit &hit) const
