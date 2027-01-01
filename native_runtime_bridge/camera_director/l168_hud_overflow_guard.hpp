@@ -5,6 +5,7 @@
 #pragma once
 #include "coulomb_damage_hud.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,21 @@ inline std::uint64_t saturatingAdd(std::uint64_t a, std::uint64_t b)
 {
     constexpr std::uint64_t maxValue = std::numeric_limits<std::uint64_t>::max();
     return a > maxValue - b ? maxValue : a + b;
+}
+
+inline std::size_t countGlyphSlots(std::uint64_t value, std::uint32_t style)
+{
+    std::size_t slots = 1;
+    while (value >= 10u)
+    {
+        value /= 10u;
+        ++slots;
+    }
+    if ((style & 8u) != 0u)
+    {
+        ++slots;
+    }
+    return slots;
 }
 
 inline bool isValidHudEntry(const HudDamageEntry &entry)
@@ -131,6 +147,26 @@ inline std::size_t findMergeTarget(const HudDamageEntry *survivors, std::size_t 
     return 0;
 }
 
+inline std::size_t collectFastPathEntries(const HudDamageEntry *input, std::size_t count,
+                                          HudDamageEntry *output_64)
+{
+    CaptionSerials seenSerials{};
+    std::size_t written = 0;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (!isValidHudEntry(input[i]))
+        {
+            continue;
+        }
+        if (!seenSerials.insert(input[i].label.serial))
+        {
+            continue;
+        }
+        output_64[written++] = input[i];
+    }
+    return written;
+}
+
 inline std::vector<HudDamageEntry> collectValidUniqueEntries(const HudDamageEntry *input, std::size_t count)
 {
     std::vector<HudDamageEntry> valid;
@@ -152,6 +188,39 @@ inline std::vector<HudDamageEntry> collectValidUniqueEntries(const HudDamageEntr
     return valid;
 }
 
+inline void mergeOverflowEntries(const std::vector<HudDamageEntry> &valid, HudDamageEntry *output_64)
+{
+    constexpr std::size_t maxSlots = static_cast<std::size_t>(limit);
+    std::array<std::uint64_t, limit> oldValues{};
+    std::array<std::size_t, limit> oldSlots{};
+    std::array<double, limit> perGlyphWidths{};
+    for (std::size_t j = 0; j < maxSlots; ++j)
+    {
+        output_64[j] = valid[j];
+        oldValues[j] = output_64[j].value;
+        oldSlots[j] = countGlyphSlots(output_64[j].value, output_64[j].label.style);
+        perGlyphWidths[j] = std::max(8.0, output_64[j].label.size[0] / static_cast<double>(oldSlots[j]));
+    }
+    for (std::size_t i = maxSlots; i < valid.size(); ++i)
+    {
+        const std::size_t target = findMergeTarget(output_64, maxSlots, valid[i]);
+        output_64[target].value = saturatingAdd(output_64[target].value, valid[i].value);
+    }
+    for (std::size_t j = 0; j < maxSlots; ++j)
+    {
+        if (output_64[j].value <= oldValues[j])
+        {
+            continue;
+        }
+        const std::size_t newSlots = countGlyphSlots(output_64[j].value, output_64[j].label.style);
+        if (newSlots > oldSlots[j])
+        {
+            output_64[j].label.size[0] = std::min(32768.0, perGlyphWidths[j] * static_cast<double>(newSlots));
+            output_64[j].label.placed = 0u;
+        }
+    }
+}
+
 inline bool compactLabelsForGrid(const HudDamageEntry *input, std::size_t count,
                                  HudDamageEntry *output_64, std::size_t &out_count)
 {
@@ -169,8 +238,14 @@ inline bool compactLabelsForGrid(const HudDamageEntry *input, std::size_t count,
         return false;
     }
 
-    std::vector<HudDamageEntry> valid = collectValidUniqueEntries(input, count);
     constexpr std::size_t maxSlots = static_cast<std::size_t>(limit);
+    if (count <= maxSlots)
+    {
+        out_count = collectFastPathEntries(input, count, output_64);
+        return true;
+    }
+
+    std::vector<HudDamageEntry> valid = collectValidUniqueEntries(input, count);
     if (valid.size() <= maxSlots)
     {
         std::copy(valid.begin(), valid.end(), output_64);
@@ -179,12 +254,7 @@ inline bool compactLabelsForGrid(const HudDamageEntry *input, std::size_t count,
     }
 
     std::sort(valid.begin(), valid.end(), higherHudPriority);
-    std::copy_n(valid.begin(), maxSlots, output_64);
-    for (std::size_t i = maxSlots; i < valid.size(); ++i)
-    {
-        const std::size_t target = findMergeTarget(output_64, maxSlots, valid[i]);
-        output_64[target].value = saturatingAdd(output_64[target].value, valid[i].value);
-    }
+    mergeOverflowEntries(valid, output_64);
     out_count = maxSlots;
     return true;
 }
