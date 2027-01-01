@@ -10,6 +10,7 @@ namespace zenith::cinema
 {
 constexpr double radians = std::numbers::pi / 180.;
 constexpr double lensRadius = .28;
+constexpr double maxFitExpansionRate = 24.;
 
 // 使用环面高斯密度的逐级去团簇和填空隙生成。每个整数秩只出现一次。
 constexpr std::array<std::uint8_t, 64> ranks{
@@ -110,9 +111,10 @@ struct Framing
         const double preferred = input.length + perpendicular * .5 / tanX;
         const double required = fit(input, view);
         // 临界阻尼伸展的低频群时延为 2/ω。留 20% 斜率余量和四分之一基础臂长的构图余量，
-        // 只预测正在增大的画幅，不把下一帧的真实对象位置泄漏给控制器。
-        const double rate = prior.live && prior.fit > 0. ? (required - prior.fit) / input.seconds : 0.;
-        const double lead = std::max(0., rate) * (2.4 / 5.5);
+        // 只预测正在增大的画幅，并按物理展开速率上限限幅，避免极小合法步长下微分爆炸。
+        const double rawRate = prior.live && prior.fit > 0. ? (required - prior.fit) / input.seconds : 0.;
+        const double rate = std::clamp(rawRate, 0., maxFitExpansionRate);
+        const double lead = rate * (2.4 / 5.5);
         const double forecast = required + .25 * input.length + lead;
         return std::clamp(std::max(preferred, forecast), input.minimum, input.maximum);
     }
