@@ -5,6 +5,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -405,12 +406,13 @@ public static class L153AtomicTransaction
 
     private static bool IsDiskFull(IOException error)
     {
-        return error.HResult == HResultDiskFull || error.HResult == HResultHandleDiskFull;
+        int hr = Marshal.GetHRForException(error);
+        return hr == HResultDiskFull || hr == HResultHandleDiskFull;
     }
 
     private static bool IsRetryableLockError(IOException error)
     {
-        int hr = error.HResult;
+        int hr = Marshal.GetHRForException(error);
         return hr == HResultSharingViolation || hr == HResultLockViolation || hr == HResultAccessDenied;
     }
 
