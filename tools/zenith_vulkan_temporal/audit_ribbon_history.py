@@ -29,6 +29,12 @@ SOURCES = {
 BUILDS = {"current.spv", "quad.spv", "motion.so", "unclipped.spv", "draw", "ribbon_history.py"}
 MEMBERS = {"region", "input", "ref", "control_keys", "native_ribbon",
            "current", "current-only", "no-depth", "no-ray", "neither", "gles"}
+DEFAULT_WIDTH = 80
+DEFAULT_HEIGHT = 52
+MAX_DIMENSION = 4096
+RAW_BYTES_PER_ROI_PIXEL = (7 * 8 + 4 + 6 * 7 * 4) * 4
+RAW_METADATA_ALLOWANCE = 64 * 1024
+MAX_RAW_ARCHIVE_BYTES = 1024 * 1024 * 1024
 PSNR_CEILING_DB = 120.0
 EXPOSED_PSNR_MIN_DB = 45.0
 EXPOSED_SSIM_MIN = 0.99
@@ -88,15 +94,20 @@ def roi_clamping_violation_rate(region, output_seq, frame_seq, eps=CLAMPING_EPS)
     inner = _interior_mask(region)
     if not np.any(inner):
         return 0.0
-    h, w = region.shape
+    ys, xs = np.nonzero(region)
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    sub_region = region[y0:y1, x0:x1]
+    sub_inner = inner[y0:y1, x0:x1]
+    sh, sw = sub_region.shape
     worst = 0.0
     for tick in range(frame_seq.shape[0]):
-        cur_2d = np.zeros((h, w, 3), dtype=np.float64)
-        out_2d = np.zeros((h, w, 3), dtype=np.float64)
-        vel_2d = np.zeros((h, w, 2), dtype=np.float64)
-        cur_2d[region] = frame_seq[tick, :, :3]
-        out_2d[region] = output_seq[tick, :, :3]
-        vel_2d[region] = frame_seq[tick, :, 4:6]
+        cur_2d = np.zeros((sh, sw, 3), dtype=np.float64)
+        out_2d = np.zeros((sh, sw, 3), dtype=np.float64)
+        vel_2d = np.zeros((sh, sw, 2), dtype=np.float64)
+        cur_2d[sub_region] = frame_seq[tick, :, :3]
+        out_2d[sub_region] = output_seq[tick, :, :3]
+        vel_2d[sub_region] = frame_seq[tick, :, 4:6]
         cur_y = cur_2d @ YCOCG_MATRIX.T
         out_y = out_2d @ YCOCG_MATRIX.T
         padded = np.pad(cur_y, ((1, 1), (1, 1), (0, 0)), mode="edge")
@@ -110,25 +121,55 @@ def roi_clamping_violation_rate(region, output_seq, frame_seq, eps=CLAMPING_EPS)
         low = np.minimum(cur_y, mu - gamma * sigma) - float(eps)
         high = np.maximum(cur_y, mu + gamma * sigma) + float(eps)
         violated = np.any((out_y < low) | (out_y > high), axis=-1)
-        worst = max(worst, float(np.mean(violated[inner])))
+        worst = max(worst, float(np.mean(violated[sub_inner])))
     return worst
 
 
-def validate_raw(raw):
-    require(0 < raw.stat().st_size <= 1024 * 1024, "unbounded raw archive")
+def _receipt_dimensions(receipt):
+    width = receipt.get("width", DEFAULT_WIDTH)
+    height = receipt.get("height", DEFAULT_HEIGHT)
+    require(not isinstance(width, bool) and not isinstance(height, bool)
+            and isinstance(width, int) and isinstance(height, int),
+            "receipt dimensions must be integers")
+    require(1 <= width <= MAX_DIMENSION and 1 <= height <= MAX_DIMENSION,
+            f"receipt dimensions out of range [1, {MAX_DIMENSION}]: {width}x{height}")
+    return width, height
+
+
+def raw_size_limit(width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, region_pixels=None):
+    require(not isinstance(width, bool) and not isinstance(height, bool)
+            and isinstance(width, int) and isinstance(height, int)
+            and 1 <= width <= MAX_DIMENSION and 1 <= height <= MAX_DIMENSION,
+            "invalid raw archive dimensions")
+    canvas_pixels = width * height
+    if region_pixels is None:
+        roi_pixels = canvas_pixels
+    else:
+        require(not isinstance(region_pixels, bool) and isinstance(region_pixels, int)
+                and 0 <= region_pixels <= canvas_pixels,
+                "invalid receipt region_pixels")
+        roi_pixels = region_pixels
+    theoretical_max = canvas_pixels + roi_pixels * RAW_BYTES_PER_ROI_PIXEL + RAW_METADATA_ALLOWANCE
+    return min(theoretical_max, MAX_RAW_ARCHIVE_BYTES)
+
+
+def validate_raw(raw, width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, region_pixels=None):
+    limit = raw_size_limit(width=width, height=height, region_pixels=region_pixels)
+    require(0 < raw.stat().st_size <= limit, "unbounded raw archive")
     with ZipFile(raw) as archive:
         children = archive.infolist()
         require(len(children) == len(MEMBERS), "duplicate raw members")
         require({child.filename for child in children} == {name + ".npy" for name in MEMBERS},
                 "incomplete or unexpected raw members")
-        require(sum(child.file_size for child in children) <= 1024 * 1024, "unbounded raw tensors")
+        require(sum(child.file_size for child in children) <= limit, "unbounded raw tensors")
 
 
 def _verify_receipt_hashes(where, frozen, build, tool, index):
     receipt = json.loads((where / "receipt.json").read_text())
     require(receipt["case"] == index, "bound case ordinal")
+    width, height = _receipt_dimensions(receipt)
     raw = where / "raw.npz"
-    validate_raw(raw)
+    validate_raw(raw, width=width, height=height, region_pixels=receipt.get("region_pixels"))
     require(digest(raw) == receipt["raw_sha256"], "raw digest changed")
     require(set(receipt["source"]) == SOURCES, "source list changed")
     require(set(receipt["build"]) == BUILDS, "build list changed")
@@ -179,15 +220,24 @@ def _verify_thresholds(receipt, values, exp_psnr, exp_ssim, roi_clamp):
         require(rates["current"] == 0.0 and rates["gles"] == 0.0, "strict full-frame clamping rate")
 
 
+def _visibility_thresholds(width, height):
+    area_scale = (width * height) / (DEFAULT_WIDTH * DEFAULT_HEIGHT)
+    return min(60, int(60 * area_scale)), min(120, int(120 * area_scale))
+
+
 def verify(root, frozen, build, tool, index):
     where = root / f"fixed-case-{index}"
     receipt, raw = _verify_receipt_hashes(where, frozen, build, tool, index)
+    width, height = _receipt_dimensions(receipt)
     values, exp_psnr, exp_ssim, roi_clamp = {}, {}, {}, {}
     with np.load(raw, allow_pickle=False) as clip:
         region, frames = clip["region"], clip["input"]
-        require(region.shape == (52, 80) and region.dtype == np.bool_, "authored measurement region")
+        require(region.shape == (height, width) and region.dtype == np.bool_, "authored measurement region")
+        roi_count = int(np.count_nonzero(region))
+        if "region_pixels" in receipt:
+            require(roi_count == receipt["region_pixels"], "receipt region_pixels mismatch")
         require(np.isfinite(frames).all() and np.isin(frames[..., 7], (0, 1)).all(), "finite owned pixels")
-        require(frames.shape == (7, int(np.count_nonzero(region)), 8), "raw tensor footprint")
+        require(frames.shape == (7, roi_count, 8), "raw tensor footprint")
         require(np.array_equal(clip["current-only"][..., :3], frames[..., :3]), "current-only color")
         require(np.all(clip["current-only"][..., 3] == 0), "current-only weight")
         require(np.all(frames[0, :, 4:6] == 0), "first motion is zero")
@@ -196,7 +246,9 @@ def verify(root, frozen, build, tool, index):
         old = np.logical_or.accumulate(mask, axis=0)
         exposed = np.vstack((np.zeros_like(old[0]), old[:-1])) & ~mask
         just = mask[:-1] & ~mask[1:]
-        require(np.count_nonzero(just) > 60 and np.count_nonzero(exposed) > 120, "nontrivial visibility change")
+        min_just, min_exposed = _visibility_thresholds(width, height)
+        require(np.count_nonzero(just) > min_just and np.count_nonzero(exposed) > min_exposed,
+                "nontrivial visibility change")
         backdrop = require_finite(clip["ref"][None, ..., :3], "ref backdrop")
         ref_span = max(1.0, float(np.max(np.abs(backdrop))))
         contrast = np.abs(frames[..., :3] - backdrop).max(axis=2)

@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 from audit_ribbon_history import review
+from ribbon_history import validate_dimensions
 
 TOOL = Path(__file__).resolve().parent
 CLIENT = TOOL.parents[1]
@@ -68,15 +69,19 @@ def collect(opts, evidence, compiled):
                        LP_NUM_THREADS="1", MESA_SHADER_CACHE_DISABLE="true", PYTHONDONTWRITEBYTECODE="1")
     if opts.driver_library_dir:
         environment["LD_LIBRARY_PATH"] = str(opts.driver_library_dir)
+    size_args = []
+    if opts.width is not None or opts.height is not None:
+        validate_dimensions(opts.width, opts.height)
+        size_args = ["--width", str(opts.width), "--height", str(opts.height)]
     for case in range(3):
         command = [sys.executable, "-B", TOOL / "ribbon_history.py",
-                   opts.source, compiled, evidence, str(case)]
+                   opts.source, compiled, evidence, str(case), *size_args]
         log = invoke(command, evidence, environment)
         (evidence / f"case-{case}.log").write_text(log, encoding="utf-8")
     return review(evidence, opts.source, compiled, TOOL)
 
 
-def parse():
+def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=CLIENT)
     parser.add_argument("--output", type=Path, required=True)
@@ -86,7 +91,9 @@ def parse():
     parser.add_argument("--icd", type=Path, required=True, help="installed SwiftShader ICD JSON")
     parser.add_argument("--driver-library-dir", type=Path)
     parser.add_argument("--spirv-validator", type=Path)
-    return parser.parse_args()
+    parser.add_argument("--width", type=int, default=None)
+    parser.add_argument("--height", type=int, default=None)
+    return parser.parse_args(argv)
 
 
 def identify(opts):
@@ -98,6 +105,8 @@ def identify(opts):
 
 def main():
     opts = parse()
+    if opts.width is not None or opts.height is not None:
+        validate_dimensions(opts.width, opts.height)
     for key in ("source", "cxx", "dxc", "sdk", "icd", "driver_library_dir", "spirv_validator"):
         value = getattr(opts, key)
         if value is not None:
