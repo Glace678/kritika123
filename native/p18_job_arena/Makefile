@@ -25,10 +25,11 @@ $(OUT)/job-witness: $(SRC) $(HEAD) witness.cpp malloc_witness.cpp
 	mkdir -p "$(@D)"
 	$(CXX) $(FLAGS) -Wno-mismatched-new-delete $(SRC) witness.cpp malloc_witness.cpp $(WRAP) -o "$@"
 $(OUT)/l169-contract-test: $(SRC) $(HEAD) l169_contract_test.cpp malloc_witness.cpp
+	mkdir -p "$(@D)"
 	$(CXX) $(FLAGS) -Wno-mismatched-new-delete $(SRC) l169_contract_test.cpp malloc_witness.cpp $(WRAP) -o "$@"
 $(OUT)/job-tsan: $(SRC) $(HEAD) witness.cpp
 	mkdir -p "$(@D)"
-	$(CXX) $(FLAGS) -Wno-error=tsan -DP18_NO_METER -O1 -g -fsanitize=thread -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
+	$(CXX) $(FLAGS) -DP18_NO_METER -O1 -g -fsanitize=thread -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
 $(OUT)/job-asan-ubsan: $(SRC) $(HEAD) witness.cpp
 	mkdir -p "$(@D)"
 	$(CXX) $(FLAGS) -DP18_NO_METER -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SRC) witness.cpp -o "$@"
@@ -62,6 +63,8 @@ test-asan: $(OUT)/l169-arena-uaf-asan
 test-debug-poison: $(OUT)/l169-arena-uaf-debug
 	"$(OUT)/l169-arena-uaf-debug"
 $(OUT)/l169-arena-uaf-asan: $(SRC) $(HEAD) l169_arena_uaf_test.cpp
+	mkdir -p "$(@D)"
 	$(CXX) $(FLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SRC) l169_arena_uaf_test.cpp -o "$@"
 $(OUT)/l169-arena-uaf-debug: $(SRC) $(HEAD) l169_arena_uaf_test.cpp
+	mkdir -p "$(@D)"
 	$(CXX) $(FLAGS) -O1 -g -DP18_ARENA_DEBUG_POISON $(SRC) l169_arena_uaf_test.cpp -o "$@"
