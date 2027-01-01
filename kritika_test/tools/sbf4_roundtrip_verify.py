@@ -123,21 +123,38 @@ def read_slot(cursor: Cursor, payload_end: int) -> tuple[int, tuple[int, ...]]:
     return key, words
 
 
+def single_occurrence_slots(element, slots, mirrored):
+    """A one-to-one ordered set needs no per-key counters during the payload walk."""
+    if mirrored or len(element) != len(slots):
+        return None
+    for field, (key, positions) in zip(element, slots.items()):
+        if len(positions) != 2 or key != hash_name(field.tag):
+            return None
+    return iter(slots.values())
+
+
 def check_tree(element: ET.Element, scope: Context, indexes: Cursor, payload: Cursor, review, depth=0) -> None:
     slots, children = read_index_node(indexes, payload.end, depth)
-    consumed: dict[int, int] = {}
-    names: dict[int, str] = {}
     next_child = 0
     mirrored = mirror_radius(element, scope)
+    single = single_occurrence_slots(element, slots, mirrored)
+    if single is None:
+        consumed: dict[int, int] = {}
+        names: dict[int, str] = {}
     source_review = review if isinstance(review, SourceReview) else None
     type_receipt = None if source_review is None else source_review.type_normalizations
     for ordinal, child in enumerate(element, 1):
         kind, value = field_for(child, scope, type_receipt)
-        key = hash_name(child.tag)
-        if names.setdefault(key, child.tag) != child.tag:
-            raise InvalidSbf4(f"name hash collision for {scope.parent_tag}/{child.tag}")
-        copies = 2 if mirrored and value is not None and child.tag == "Radius" else 1
-        consume_slot(slots, consumed, key, next_child, payload.offset, copies)
+        if single is None:
+            key = hash_name(child.tag)
+            if names.setdefault(key, child.tag) != child.tag:
+                raise InvalidSbf4(f"name hash collision for {scope.parent_tag}/{child.tag}")
+            copies = 2 if mirrored and value is not None and child.tag == "Radius" else 1
+            consume_slot(slots, consumed, key, next_child, payload.offset, copies)
+        else:
+            position, child_index = next(single)
+            if position != payload.offset or child_index != next_child:
+                raise InvalidSbf4(f"wrong data cursor or child index at payload byte {payload.offset}")
         if value is not None:
             palette = (scope.palette_state == CLASS_PALETTE and child.tag == "item"
                        and child.get("type") == "float3" and kind == "float3")
@@ -151,7 +168,8 @@ def check_tree(element: ET.Element, scope: Context, indexes: Cursor, payload: Cu
             next_child += 1
     if next_child != children:
         raise InvalidSbf4("extra nested index records")
-    check_exhausted_slots(slots, consumed)
+    if single is None:
+        check_exhausted_slots(slots, consumed)
 
 
 def consume_slot(slots: dict, consumed: dict, key: int, child: int, offset: int, copies: int) -> None:
