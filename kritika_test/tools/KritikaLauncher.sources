@@ -34,3 +34,6 @@ Launcher/PicturePreset.cs
 Launcher/PlayerVideoChoices.cs
 Launcher/PlayerSettingsWindow.cs
 Launcher/InGameSettingsAccess.cs
+L153_AtomicTransaction.cs
+L153_ProcessBoundaryGuard.cs
+L153_ManifestVerifier.cs
