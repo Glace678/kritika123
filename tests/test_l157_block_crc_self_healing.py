@@ -397,3 +397,44 @@ def test_quarantine_thread_safety_under_concurrent_reads():
     assert not quarantine.is_quarantined("thread/asset_0.bin")
     quarantine.clear()
     assert len(quarantine) == 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires Linux system liblz4")
+def test_read_block_with_fallback_recovers_from_non_contiguous_memoryview():
+    original = _make_asset_payload(15789, 4096)
+    expected_crc = crc32c(original)
+    compressed = compress(original)
+    cases = (
+        ("assets/noncontig/lz4.bin", CODEC_LZ4, compressed),
+        ("assets/noncontig/stored.bin", CODEC_STORED, original),
+    )
+
+    for block_id, codec, payload in cases:
+        quarantine = BadBlockQuarantine()
+        padded = bytearray(len(payload) * 2)
+        padded[::2] = payload
+        fallback_calls = []
+
+        def fallback(key):
+            fallback_calls.append(key)
+            return original
+
+        with memoryview(padded) as base, base[::2] as strided:
+            res = read_block_with_fallback(
+                block_id,
+                strided,
+                len(original),
+                codec=codec,
+                expected_crc=expected_crc,
+                quarantine=quarantine,
+                fallback_reader=fallback,
+            )
+
+        assert res.status is BlockErrorCode.OK
+        assert res.source == "fallback"
+        assert res.recovered_via_fallback is True
+        assert res.quarantined is True
+        assert res.initial_error is BlockErrorCode.INVALID_BOUNDS
+        assert res.data == original
+        assert quarantine.is_quarantined(block_id)
+        assert fallback_calls == [block_id]
