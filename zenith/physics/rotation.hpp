@@ -5,6 +5,7 @@
 #pragma once
 #include "vectors.hpp"
 #include <limits>
+#include <stdexcept>
 
 namespace zenith::physics
 {
@@ -99,9 +100,34 @@ inline bool solveTurn(Vector principal, Vector target, Vector &turn)
 // 指数映射 exponential map [rad]。存储单位四元数而非逐帧累乘有舍入误差的 3×3 矩阵。
 inline Rotation exponential(Vector turn)
 {
-    const double halfSquared = .25 * turn.dot(turn);
-    const double scale = .5 * Rodrigues::evaluate(halfSquared).sinc;
-    return Rotation{std::cos(std::sqrt(halfSquared)), turn * scale}.normalized();
+    if (!std::isfinite(turn.x) || !std::isfinite(turn.y) || !std::isfinite(turn.z))
+    {
+        return {1, {0, 0, 0}};
+    }
+    const double peak = turn.maxAbs();
+    if (!(peak > 0))
+    {
+        return {1, {0, 0, 0}};
+    }
+    if (peak <= 1.e150)
+    {
+        const double halfSquared = .25 * turn.dot(turn);
+        const double scale = .5 * Rodrigues::evaluate(halfSquared).sinc;
+        return Rotation{std::cos(std::sqrt(halfSquared)), turn * scale}.normalized();
+    }
+    const Vector scaled{turn.x / peak, turn.y / peak, turn.z / peak};
+    const double scaledNorm = scaled.norm();
+    if (!std::isfinite(scaledNorm) || !(scaledNorm > 0))
+    {
+        return {1, {0, 0, 0}};
+    }
+    const Vector unitAxis = scaled * (1 / scaledNorm);
+    const double halfAngle = (.5 * peak) * scaledNorm;
+    if (!std::isfinite(halfAngle))
+    {
+        return {1, {0, 0, 0}};
+    }
+    return Rotation{std::cos(halfAngle), unitAxis * std::sin(halfAngle)}.normalized();
 }
 
 struct Spin
@@ -149,7 +175,7 @@ inline Rotation advanceIsotropic(Rotation current, Vector worldRate, double seco
     Spin freeBody{current, current.inverse().apply(worldRate)};
     if (!freeBody.advance({1, 1, 1}, seconds))
     {
-        throw "invalid rotation step";
+        throw std::invalid_argument("invalid rotation step");
     }
     return freeBody.attitude;
 }
