@@ -13,7 +13,7 @@ from xml.parsers import expat
 from . import words_descriptions, words_fixtures, words_world
 from .catalog import is_sha256_hex, validate_clean_text
 from .l155_encoding_audit_pr62 import audit_raw_bytes, check_text_cleanliness
-from .l155_encoding_audit_pr65 import assert_placeholder_parity
+from .l155_encoding_audit import assert_placeholder_parity
 from .polish import HANGUL
 
 

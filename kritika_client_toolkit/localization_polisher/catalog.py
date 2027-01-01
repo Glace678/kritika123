@@ -8,7 +8,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from .l155_encoding_audit_pr65 import audit_catalog_edit
+from .l155_encoding_audit import audit_catalog_edit
 from .l155_encoding_audit_pr62 import check_text_cleanliness
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 VALID_KINDS = frozenset({"translation", "escape", "bullet"})
