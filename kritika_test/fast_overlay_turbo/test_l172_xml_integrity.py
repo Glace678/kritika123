@@ -143,6 +143,72 @@ class TestL172XmlIntegrityGate(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any(f.category == "header_contract" and f.file == "Database/DBList.xml" for f in unexpected))
 
+    def test_negative_xml_prolog_blocks_in_baseline_lock_and_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+            db_file = dst / "Database/DBList.xml"
+            db_file.write_bytes(b'<?xml version="1.0" encoding="utf-8"?>' + db_file.read_bytes())
+
+            findings = gate.audit_directory(dst)
+            passed_lock, _, unexpected_lock = gate.evaluate_findings(findings, strict=False)
+            passed_strict, _, unexpected_strict = gate.evaluate_findings(findings, strict=True)
+            self.assertFalse(passed_lock)
+            self.assertFalse(passed_strict)
+            db_header = [f for f in unexpected_lock if f.category == "header_contract" and f.file == "Database/DBList.xml"]
+            self.assertEqual(len(db_header), 1)
+            self.assertIn("xml_prolog", db_header[0].key)
+            self.assertIn("second_byte_not_ascii_alpha", db_header[0].key)
+            self.assertTrue(any(f.category == "header_contract" and f.file == "Database/DBList.xml" for f in unexpected_strict))
+
+    def test_negative_bom_plus_xml_prolog_breaks_historical_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+            preset_file = dst / "DefaultHigh.xml"
+            raw = preset_file.read_bytes()
+            self.assertTrue(raw.startswith(gate.UTF8_BOM))
+            mutated = gate.UTF8_BOM + b'<?xml version="1.0" encoding="utf-8"?>' + raw[len(gate.UTF8_BOM) :]
+            preset_file.write_bytes(mutated)
+
+            findings = gate.audit_directory(dst)
+            passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+            self.assertFalse(passed)
+            self.assertTrue(any(f.category == "header_contract" and f.file == "DefaultHigh.xml" for f in unexpected))
+
+    def test_header_contract_short_and_non_ascii_second_byte_edge_cases(self) -> None:
+        for payload in (b"", b"<", b"<1tag/>", b"<\xc3\xa9/>"):
+            findings, _ = gate.check_encoding_and_header("EdgeCase.xml", payload)
+            header_findings = [f for f in findings if f.category == "header_contract"]
+            self.assertEqual(len(header_findings), 1, payload)
+            self.assertIn("second_byte_not_ascii_alpha", header_findings[0].key)
+
+    def test_negative_dblist_third_baseline_duplicate_tag_blocks(self) -> None:
+        cases = (
+            ("BattleExpTablePath", '<BattleExpTablePath value="/Database/BattleExpTable_Extra.xml"/>'),
+            ("PreventLeaveInfoPath", '<PreventLeaveInfoPath value="/Database/PreventLeave/Extra.xml"/>'),
+        )
+        for tag, extra_node in cases:
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as tmp:
+                dst = Path(tmp)
+                _copy_turbo_xmls(dst)
+                db_file = dst / "Database/DBList.xml"
+                txt = db_file.read_text(encoding="utf-8")
+                db_file.write_text(txt.replace("</DatabaseList>", extra_node + "</DatabaseList>", 1), encoding="utf-8")
+
+                findings = gate.audit_directory(dst)
+                passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+                self.assertFalse(passed)
+                self.assertTrue(
+                    any(
+                        f.file == "Database/DBList.xml"
+                        and f.category == "dblist_duplicate_tag"
+                        and f.key == f"{tag}#3"
+                        for f in unexpected
+                    ),
+                    unexpected,
+                )
+
     def test_negative_broken_xml_syntax_blocks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)
