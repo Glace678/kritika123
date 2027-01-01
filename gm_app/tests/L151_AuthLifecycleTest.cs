@@ -25,15 +25,33 @@ internal static class L151_AuthLifecycleTest
         volatile bool running;
         bool disposed;
         int requestCount;
+        int logoutCount;
         public readonly Uri Root;
         public int RequestCount
         {
             get { return Interlocked.CompareExchange(ref requestCount, 0, 0); }
         }
+        public int LogoutCount
+        {
+            get { return Interlocked.CompareExchange(ref logoutCount, 0, 0); }
+        }
         public volatile int LogoutStatus = 200;
         public volatile int ViewStatus = 200;
         public volatile int GmStatus = 200;
         public volatile int LabStatus = 200;
+        public volatile bool AbortLogoutConnection;
+        public volatile string LastLogoutMethod;
+        public volatile string LastLogoutCsrf;
+        public volatile string LastLogoutCookie;
+
+        public void ResetLogoutProbe()
+        {
+            Interlocked.Exchange(ref logoutCount, 0);
+            AbortLogoutConnection = false;
+            LastLogoutMethod = null;
+            LastLogoutCsrf = null;
+            LastLogoutCookie = null;
+        }
 
         public LoopbackServer()
         {
@@ -94,6 +112,15 @@ internal static class L151_AuthLifecycleTest
             }
             else if (path == "/api/logout")
             {
+                Interlocked.Increment(ref logoutCount);
+                LastLogoutMethod = context.Request.HttpMethod;
+                LastLogoutCsrf = context.Request.Headers["X-P9-CSRF"];
+                LastLogoutCookie = context.Request.Headers["Cookie"];
+                if (AbortLogoutConnection)
+                {
+                    context.Response.Abort();
+                    return;
+                }
                 status = LogoutStatus;
             }
             else if (path == "/api/view")
@@ -404,6 +431,64 @@ internal static class L151_AuthLifecycleTest
         client.Call("logout", "");
     }
 
+    static void TestStoppedDisconnectStillSendsLogout(LoopbackServer server)
+    {
+        server.LogoutStatus = 200;
+        server.ResetLogoutProbe();
+        GMApp.Connection ok = LoginSession(server.Root, null);
+        int okUnauth = 0;
+        ok.OnUnauthorized = delegate { Interlocked.Increment(ref okUnauth); };
+        ok.Stopped = true;
+        string diagBeforeOk = GmViewDiagnostics.Summary();
+        GMApp.LogoutConnectionAsync(ok);
+        Check(server.LogoutCount == 1, "Stopped disconnect must send exactly 1 /api/logout");
+        Check(server.LastLogoutMethod == "POST", "Stopped disconnect logout must use POST");
+        Check(server.LastLogoutCsrf == SecretCsrf, "Stopped disconnect logout must carry X-P9-CSRF");
+        Check(server.LastLogoutCookie != null && server.LastLogoutCookie.IndexOf("sid=" + SecretCookie, StringComparison.Ordinal) >= 0,
+            "Stopped disconnect logout must carry session Cookie");
+        Check(GmViewDiagnostics.Summary() == diagBeforeOk, "normal 200 logout must not increment DisconnectUnconfirmed");
+        Check(okUnauth == 0, "normal logout must not fire OnUnauthorized");
+        AssertCleared(ok, "Stopped disconnect logout 200");
+
+        AssertStoppedLogoutFailure(server, false, "Stopped disconnect logout 500");
+        AssertStoppedLogoutFailure(server, true, "Stopped disconnect logout aborted");
+
+        server.LogoutStatus = 200;
+        server.ResetLogoutProbe();
+        GMApp.Connection expired = LoginSession(server.Root, null);
+        int expiredUnauth = 0;
+        expired.OnUnauthorized = delegate { Interlocked.Increment(ref expiredUnauth); };
+        expired.Stopped = true;
+        expired.IdleTtl = TimeSpan.FromMilliseconds(1);
+        expired.LastActivityUtc = DateTime.UtcNow - TimeSpan.FromMinutes(5);
+        GMApp.LogoutConnectionAsync(expired);
+        Check(server.LogoutCount == 0, "expired session logout must skip network request");
+        Check(expiredUnauth == 0, "expired session logout must not fire OnUnauthorized");
+        AssertCleared(expired, "Stopped disconnect logout expired");
+    }
+
+    static void AssertStoppedLogoutFailure(LoopbackServer server, bool abortConnection, string context)
+    {
+        server.LogoutStatus = abortConnection ? 200 : 500;
+        server.ResetLogoutProbe();
+        server.AbortLogoutConnection = abortConnection;
+        GMApp.Connection connection = LoginSession(server.Root, null);
+        connection.Stopped = true;
+        string diagBefore = GmViewDiagnostics.Summary();
+        try
+        {
+            GMApp.LogoutConnectionAsync(connection);
+        }
+        finally
+        {
+            server.AbortLogoutConnection = false;
+            server.LogoutStatus = 200;
+        }
+        Check(server.LogoutCount == 1, context + ": must attempt /api/logout once without retry");
+        Check(GmViewDiagnostics.Summary() != diagBefore, context + ": failure must record DisconnectUnconfirmed");
+        AssertCleared(connection, context);
+    }
+
     static void Main()
     {
         using (var server = new LoopbackServer())
@@ -415,9 +500,10 @@ internal static class L151_AuthLifecycleTest
             TestHttp401AcrossPaths(server);
             TestErrorSanitization(server);
             TestIsolatedTransportCompatibility(server);
+            TestStoppedDisconnectStillSendsLogout(server);
         }
 
-        Console.WriteLine("L151 auth lifecycle tests passed: 7/7");
+        Console.WriteLine("L151 auth lifecycle tests passed: 8/8");
     }
 }
 }

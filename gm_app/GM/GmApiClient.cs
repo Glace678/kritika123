@@ -145,6 +145,27 @@ internal sealed partial class GMApp
                 item.Expired = true;
             }
         }
+        bool HasActiveCookies()
+        {
+            return HasActiveCookies(Root) || (Root != null && HasActiveCookies(new Uri(Root, "api/")));
+        }
+        bool HasActiveCookies(Uri uri)
+        {
+            if (uri == null)
+            {
+                return false;
+            }
+
+            foreach (Cookie item in Cookies.GetCookies(uri))
+            {
+                if (!item.Expired && !string.IsNullOrEmpty(item.Value))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
         void HandleUnauthorized()
         {
             ClearCredentials();
@@ -195,6 +216,19 @@ internal sealed partial class GMApp
             Interlocked.Increment(ref viewSequence);
             var previous = Interlocked.Exchange(ref activeViewRequest, null);
             if (previous != null) previous.Abort();
+        }
+        internal void SendLogout()
+        {
+            if (IsExpired(CurrentUtc()) || (Csrf == null && !HasActiveCookies()))
+            {
+                return;
+            }
+
+            var request = CreateRequest("logout", ViewTimeoutMs);
+            WriteFormBody(request, "");
+            using (request.GetResponse())
+            {
+            }
         }
         public Json Call(string path, string form)
         {
@@ -561,7 +595,7 @@ internal sealed partial class GMApp
     {
         try
         {
-            connection.Call("logout", "");
+            connection.SendLogout();
         }
         catch (WebException error)
         {
