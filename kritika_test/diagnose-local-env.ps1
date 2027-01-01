@@ -711,7 +711,6 @@ if ($null -ne $worldInfo -and $worldInfo.ok -and $null -ne $patchInfo -and $patc
 } else {
     Mark 'world_id_consistency' 'fail' 'PatchConfig.ini [World] Current does not match WorldList.xml WorldNumber.'
 }
-$win = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $opt = $null
 try {
     $opt = Option-Values ([IO.File]::ReadAllBytes((Bounded-Path (Join-Path $dir 'option.xml') 33554432)))
