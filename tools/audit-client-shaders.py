@@ -163,6 +163,9 @@ def check_ps_position_semantic(cleaned, vs_entry, ps_params, ps_body):
                 violations.append(f"pixel shader reads forbidden POSITION field '{pname}.{fname}' from '{stype}'")
             else:
                 shared_unused = True
+                violations.append(
+                    f"pixel shader input struct '{stype}' shares VS output with forbidden POSITION semantic on '{fname}'"
+                )
     return violations, shared_unused
 
 
