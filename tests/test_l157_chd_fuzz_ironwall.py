@@ -1,7 +1,7 @@
 # 【模块职责】提供 L157 CHD 索引 C++(ASan/UBSan) 与 Python 双端 Fuzz 门禁、跨端哈希逐比特一致性与 C++ 校验缺口基线。
 # 【上游入口与下游输出】直接编译调用 fast_streaming/chd_index.hpp、chd_map.hpp、chd_crc.cpp 及 Python Index/chd_hash；全部产物落在临时目录。
 # 【线程模型与不变量】严格只读源码仓，不修改任何现有文件；非 Linux 或缺少 g++/Python 头文件时显式跳过 C++ 子项，不伪造通过。
-# 【安全修改指南（供人类与轻量 AI 阅读）】运行 pytest tests/test_l157_chd_fuzz_ironwall.py -v；待 chd_index.hpp 加固后移除 3 项 xfail 转为强断言。
+# 【安全修改指南（供人类与轻量 AI 阅读）】运行 pytest tests/test_l157_chd_fuzz_ironwall.py -v；校验 C++/Python 双端 0 崩溃、0 误放行与 64 位记录边界。
 
 import hashlib
 import json
@@ -109,11 +109,13 @@ static void mutate_case(std::vector<Byte>& buf, std::mt19937_64& rng, U32 iter) 
 static int run_fuzz(const char* base_path, const char* work_path, U32 iters, U64 seed) {
     const std::vector<Byte> base = read_file(base_path);
     std::mt19937_64 rng(seed);
-    U32 accepted = 0, rejected = 0, lookup_exc = 0;
+    U32 accepted = 0, rejected = 0, lookup_exc = 0, tested = 0;
     const U64 probes[] = {xxh64(""), xxh64("scene/mesh0"), xxh64("missing/key"), 0ULL, ~0ULL};
-    for (U32 i = 0; i < iters; ++i) {
+    for (U32 i = 0; tested < iters; ++i) {
         std::vector<Byte> cur = base;
         mutate_case(cur, rng, i);
+        if (cur == base) continue;
+        ++tested;
         write_file(work_path, cur);
         try {
             Mapping map(work_path);
@@ -347,8 +349,9 @@ def test_cpp_asan_ubsan_fuzz_10000_zero_crashes(cpp_fuzz_binary, baseline_index)
         assert "AddressSanitizer" not in proc.stderr and "UndefinedBehaviorSanitizer" not in proc.stderr
         summary = json.loads(proc.stdout.strip())
         assert summary["total_cases"] == 10000
-        assert summary["accepted_ctor"] + summary["rejected_ctor"] == 10000
-        assert summary["rejected_ctor"] > 0
+        assert summary["accepted_ctor"] == 0
+        assert summary["rejected_ctor"] == 10000
+        assert summary["lookup_exceptions"] == 0
 
 
 def _python_index_accepts(path):
@@ -396,10 +399,6 @@ def test_cpp_python_xxh64_crc32c_1000_bit_parity():
     assert report["crc_mismatches"] == 0 and report["xxh_mismatches"] == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="基线缺口 #1 (e835d6b): chd_index.hpp 构造未校验头部 32..63 字节 SHA-256 摘要，待方案 2 加固后转强断言",
-)
 def test_cpp_gap_sha256_tamper_rejected(cpp_fuzz_binary, baseline_index):
     _, base_bytes = baseline_index
     tampered = bytearray(base_bytes)
@@ -413,10 +412,6 @@ def test_cpp_gap_sha256_tamper_rejected(cpp_fuzz_binary, baseline_index):
     assert not result["ctor_ok"], "期望 C++ Index 拒绝 SHA-256 被篡改的索引"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="基线缺口 #2 (e835d6b): chd_index.hpp 未校验 Record offset+stored 64 位回绕与语义矛盾，待方案 2 加固后转强断言",
-)
 def test_cpp_gap_offset_stored_u64_wrap_rejected(cpp_fuzz_binary, baseline_index):
     _, base_bytes = baseline_index
     buf = bytearray(base_bytes)
@@ -427,10 +422,6 @@ def test_cpp_gap_offset_stored_u64_wrap_rejected(cpp_fuzz_binary, baseline_index
     assert not result["ctor_ok"], "期望 C++ Index 拒绝 offset+stored 64 位回绕记录"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="基线缺口 #3 (e835d6b): chd_index.hpp validate() 仅校验存在键，空桶缺失 rare 项在打开时被放行并在 lookup() 抛异常",
-)
 def test_cpp_gap_empty_bucket_missing_rare_rejected(cpp_fuzz_binary, baseline_index):
     keys, base_bytes = baseline_index
     tampered, probe_hash = _build_empty_bucket_missing_rare(base_bytes, keys)
@@ -440,6 +431,77 @@ def test_cpp_gap_empty_bucket_missing_rare_rejected(cpp_fuzz_binary, baseline_in
         with pytest.raises(ValueError, match="missing extended seed"), Index(path):
             pass
     result = _run_cpp_probe(cpp_fuzz_binary, tampered, lookup_hashes=(probe_hash,))
-    if result["ctor_ok"]:
-        assert not result["lookup_ok"] and "missing extended seed" in result["lookup_error"]
     assert not result["ctor_ok"], "期望 C++ Index 在打开阶段即拒绝空桶缺失 rare 项的索引"
+
+
+def test_python_record_validate_bounds_and_codecs(baseline_index):
+    bad_records = [
+        Record(-1, 16, 16, 0, STORED, WITH_CRC, 0),
+        Record(0, -1, 16, 0, LZ4, WITH_CRC, 0),
+        Record(0, 16, -1, 0, INDEX_ONLY, 0, 0),
+        Record((1 << 64) - 16, 64, 64, 0, STORED, WITH_CRC, 0),
+        Record((1 << 64) - 16, 16, 16, 0, STORED, WITH_CRC, 0),
+        Record(1 << 64, 0, 0, 0, STORED, WITH_CRC, 0),
+        Record(0, 0, 32, 0, LZ4, WITH_CRC, 0),
+        Record(0, 32, 32, 0, LZ4, WITH_CRC, 0),
+        Record(0, 64, 32, 0, LZ4, WITH_CRC, 0),
+    ]
+    for bad in bad_records:
+        with pytest.raises(ValueError):
+            bad.validate(4)
+        with pytest.raises(ValueError):
+            serialize(["scene/mesh0"], [bad], archives=4)
+    keys, base_bytes = baseline_index
+    slots = struct.unpack_from("<I", base_bytes, 24)[0]
+    key_hash_0, _, _, _, _, _, _, checksum = SLOT.unpack_from(base_bytes, slots)
+    target_key = next(k for k in keys if chd_hash.xxh64(k.encode("utf-8")) == key_hash_0)
+    for off, st, dec, codec in (((1 << 64) - 16, 64, 64, STORED), (0, 64, 32, LZ4)):
+        buf = bytearray(base_bytes)
+        SLOT.pack_into(buf, slots, key_hash_0, off, st, dec, 0, codec, WITH_CRC, checksum)
+        tampered = _recompute_sha256(buf)
+        with TemporaryDirectory(prefix="l157_py_rec_") as tmp:
+            path = Path(tmp) / "bad_rec.idx"
+            path.write_bytes(tampered)
+            with Index(path) as idx, pytest.raises(ValueError):
+                idx.locate(target_key)
+
+
+def test_cpp_codec_and_rare_order_rejected(cpp_fuzz_binary, baseline_index):
+    keys, base_bytes = baseline_index
+    slots = struct.unpack_from("<I", base_bytes, 24)[0]
+    key, _, _, _, _, _, _, checksum = SLOT.unpack_from(base_bytes, slots)
+    for st, dec, codec in ((64, 32, LZ4), (32, 32, LZ4), (0, 32, LZ4), (16, 32, STORED)):
+        buf = bytearray(base_bytes)
+        SLOT.pack_into(buf, slots, key, 0, st, dec, 0, codec, WITH_CRC, checksum)
+        result = _run_cpp_probe(cpp_fuzz_binary, _recompute_sha256(buf))
+        assert not result["ctor_ok"], f"期望 C++ Index 拒绝非法编码记录 codec={codec} stored={st} decoded={dec}"
+    keys_big, big_bytes = _build_baseline_index(512)
+    magic, total, count, over, salt, old_slots, archives, _ = HEADER.unpack_from(big_bytes)
+    used = {parts(chd_hash.xxh64(k.encode("utf-8")), count, salt)[0] for k in keys_big}
+    empty = [b for b in range(count) if b not in used]
+    assert len(empty) >= 2
+    b0, b1 = empty[0], empty[1]
+    blocks = (count + BLOCK - 1) // BLOCK
+    directory = HEADER.size + count + 4 * blocks
+    rare_count = struct.unpack_from("<I", big_bytes, directory)[0]
+    seeds = bytearray(big_bytes[HEADER.size:HEADER.size + count])
+    overflow = bytearray(big_bytes[directory + 4:directory + 4 + over])
+    rare_orig = big_bytes[directory + 4 + over:directory + 4 + over + 8 * rare_count]
+    for b in (b0, b1):
+        seeds[b] = ESCAPE
+        overflow.insert(sum(1 for s in seeds[:b] if s >= ESCAPE), 255)
+    ranks = b"".join(struct.pack("<I", sum(1 for s in seeds[:g * BLOCK] if s >= ESCAPE)) for g in range(blocks))
+    existing_rare = [struct.unpack_from("<II", rare_orig, i * 8) for i in range(rare_count)]
+    valid_rare = sorted(existing_rare + [(b0, 8384), (b1, 9000)])
+    unsorted_rare = list(valid_rare)
+    unsorted_rare[-1], unsorted_rare[-2] = unsorted_rare[-2], unsorted_rare[-1]
+    dup_rare = list(valid_rare)
+    dup_rare[-1] = (dup_rare[-2][0], 9000)
+    for label, entries, expect_ok in (("valid", valid_rare, True), ("unsorted", unsorted_rare, False), ("dup", dup_rare, False)):
+        rare_bytes = b"".join(struct.pack("<II", b, s) for b, s in entries)
+        body = bytearray(seeds + ranks + struct.pack("<I", len(entries)) + overflow + rare_bytes)
+        new_slots = (HEADER.size + len(body) + 63) & ~63
+        body += bytes(new_slots - HEADER.size - len(body)) + big_bytes[old_slots:]
+        hdr = HEADER.pack(magic, total, count, over + 2, salt, new_slots, archives, bytes(32))
+        res = _run_cpp_probe(cpp_fuzz_binary, _recompute_sha256(hdr + bytes(body)))
+        assert res["ctor_ok"] is expect_ok, f"rare_ case={label} expected ctor_ok={expect_ok}, got {res}"
