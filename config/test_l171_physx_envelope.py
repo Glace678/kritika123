@@ -9,6 +9,11 @@ import tempfile
 import unittest
 from xml.etree import ElementTree as ET
 
+try:
+    from config.test_l171_xml_guard import parse_safe_xml_file
+except ModuleNotFoundError:
+    from test_l171_xml_guard import parse_safe_xml_file
+
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = ROOT / "kritika_test" / "profiles"
 
@@ -117,16 +122,16 @@ def check_step_envelope(rel_path, tier, steps, whitelist, errors):
 
 def check_physx_hw_limits(rel_path, physx_map, errors):
     bounds = (
-        ("gpuHeapSize", MAX_GPU_HEAP_SIZE),
-        ("hwPageMax", MAX_HW_PAGE_MAX),
-        ("hwConvexMax", MAX_HW_CONVEX_MAX),
+        ("gpuheapsize", "gpuHeapSize", MAX_GPU_HEAP_SIZE),
+        ("hwpagemax", "hwPageMax", MAX_HW_PAGE_MAX),
+        ("hwconvexmax", "hwConvexMax", MAX_HW_CONVEX_MAX),
     )
-    for key, upper in bounds:
+    for key, label, upper in bounds:
         if key not in physx_map:
             continue
-        val = parse_int(physx_map[key], f"Physx/{key}", rel_path, errors)
+        val = parse_int(physx_map[key], f"Physx/{label}", rel_path, errors)
         if val is not None and not (1 <= val <= upper):
-            errors.append(f"{rel_path}: Physx/{key}={val} outside [1, {upper}]")
+            errors.append(f"{rel_path}: Physx/{label}={val} outside [1, {upper}]")
     if "enablevisualization" in physx_map and physx_map["enablevisualization"] != "false":
         errors.append(
             f"{rel_path}: Physx/enablevisualization={physx_map['enablevisualization']!r} != 'false'"
@@ -141,7 +146,13 @@ def check_physx_section(rel_path, tier, physx_el, whitelist, errors):
     if physx_el is None:
         errors.append(f"{rel_path}: missing Physx element")
         return
-    physx_map = {child.tag: child.get("value") for child in physx_el}
+    physx_map = {}
+    for child in physx_el:
+        key = child.tag.casefold()
+        if key in physx_map:
+            errors.append(f"{rel_path}: duplicate Physx child <{child.tag}>")
+            continue
+        physx_map[key] = child.get("value")
     step = parse_int(physx_map.get("timestepinverse"), "Physx/timestepinverse", rel_path, errors)
     iters = parse_int(physx_map.get("interation"), "Physx/interation", rel_path, errors)
     if step is not None:
@@ -272,7 +283,11 @@ def audit_profiles_dir(profiles_dir, whitelist=OUT_OF_BAND_WHITELIST):
         rel = path.relative_to(profiles_dir).as_posix()
         tier = profile_tier(rel)
         tier_counts[tier] = tier_counts.get(tier, 0) + 1
-        root = ET.parse(path).getroot()
+        try:
+            root = parse_safe_xml_file(path, rel)
+        except ValueError as exc:
+            violations.append(str(exc))
+            continue
         violations.extend(validate_profile_xml(rel, root, whitelist))
         if rel in whitelist:
             out_of_band_files.add(rel)
@@ -280,7 +295,7 @@ def audit_profiles_dir(profiles_dir, whitelist=OUT_OF_BAND_WHITELIST):
 
 
 def clone_xml(rel_path):
-    return ET.parse(PROFILES_DIR / rel_path).getroot()
+    return parse_safe_xml_file(PROFILES_DIR / rel_path, rel_path)
 
 
 class PhysxEnvelopeGateTest(unittest.TestCase):
@@ -400,6 +415,34 @@ class PhysxEnvelopeGateTest(unittest.TestCase):
             total, _, _, violations = audit_profiles_dir(root_dir)
             self.assertEqual(total, 1)
             self.assertTrue(any("unapproved out-of-band" in msg for msg in violations))
+
+    def test_duplicate_timestepinverse_and_mixed_case_hw_keys_rejected(self):
+        dup_root = clone_xml("p9/physx-60.xml")
+        ET.SubElement(dup_root, "TimeStepInverse", value="99999")
+        self.assertTrue(any("duplicate Physx child" in m for m in validate_profile_xml("p9/physx-60.xml", dup_root)))
+        cases = (
+            ("gpuHeapSize", "GPUHEAPSIZE", "128"), ("hwPageMax", "HwPageMax", "1024"),
+            ("hwConvexMax", "HWCONVEXMAX", "8192"), ("enablevisualization", "EnableVisualization", "true"),
+            ("loadstaticobject", "LoadStaticObject", "false"),
+        )
+        for old_tag, mixed_tag, bad_val in cases:
+            with self.subTest(tag=mixed_tag):
+                root = clone_xml("balanced-144hz.xml")
+                node = root.find("System/Physx/" + old_tag)
+                node.tag, node.attrib["value"] = mixed_tag, bad_val
+                self.assertTrue(validate_profile_xml("balanced-144hz.xml", root))
+
+    def test_directory_audit_blocks_xxe_and_casefold_duplicate_xml(self):
+        xxe = '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><Physx><timestepinverse value="60"/></Physx>'
+        dup = b'<Physx><timestepinverse value="99999"/><TimeStepInverse value="60"/><interation value="10"/></Physx>'
+        with tempfile.TemporaryDirectory(prefix="l171-physx-sec-") as tmp:
+            p9_dir = Path(tmp) / "p9"
+            p9_dir.mkdir(parents=True)
+            for name, payload in (("xxe-utf8.xml", xxe.encode("utf-8")), ("xxe-utf16.xml", xxe.encode("utf-16")), ("dup-step.xml", dup)):
+                (p9_dir / name).write_bytes(payload)
+            total, _, _, violations = audit_profiles_dir(Path(tmp))
+            self.assertEqual((total, len(violations)), (3, 3))
+            self.assertTrue(any("DTD/XXE" in m for m in violations) and any("duplicate XML child" in m for m in violations))
 
 
 if __name__ == "__main__":
