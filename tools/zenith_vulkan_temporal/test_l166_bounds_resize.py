@@ -3,6 +3,7 @@
 【线程模型与不变量】单进程隔离临时目录；不触碰游戏资产，不在测试中分配满尺寸 4K 缓冲。
 【安全修改指南】保持对 7 个非 TemporalMain 入口的 UBO 语义回归，覆盖 1x1 至 4K 边界。
 """
+import ast
 import math
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ TOOL_DIR = Path(__file__).resolve().parent
 if str(TOOL_DIR) not in sys.path:
     sys.path.insert(0, str(TOOL_DIR))
 
+import audit_ribbon_history
 import check as temporal_check
 import ribbon_history
 
@@ -73,10 +75,11 @@ class DrawBoundsAndUboTests(unittest.TestCase):
                str(self.empty_spv), str(input_path), str(self.out_raw), entry]
         return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=30)
 
-    def _write_input(self, name, width, height, ubo_w, ubo_h):
+    def _write_input(self, name, width, height, ubo_w, ubo_h,
+                     fast_at=8.0, depth_limit=0.03, stable_alpha=0.9):
         path = self.work / name
         tex_bytes = b"\x00" * (width * height * 16 * 5)
-        ubo = struct.pack("<5fI8x", ubo_w, ubo_h, 8.0, 0.03, 0.9, 0)
+        ubo = struct.pack("<5fI8x", ubo_w, ubo_h, fast_at, depth_limit, stable_alpha, 0)
         path.write_bytes(tex_bytes + ubo)
         return path
 
@@ -116,6 +119,21 @@ class DrawBoundsAndUboTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("UBO dimensions mismatch", res.stderr)
         self.assertIn("Bad module size", res.stderr)
+
+    def test_temporal_main_non_finite_ubo_params_rejected(self):
+        cases = (
+            ("ubo_fast_nan.raw", math.nan, 0.03, 0.9),
+            ("ubo_depth_inf.raw", 8.0, math.inf, 0.9),
+            ("ubo_alpha_nan.raw", 8.0, 0.03, math.nan),
+        )
+        for name, fast_at, depth_limit, stable_alpha in cases:
+            payload = self._write_input(
+                name, 8, 8, 8.0, 8.0,
+                fast_at=fast_at, depth_limit=depth_limit, stable_alpha=stable_alpha,
+            )
+            res = self._run_draw(8, 8, payload, entry="TemporalMain")
+            self.assertNotEqual(res.returncode, 0, f"expected failure for {name}")
+            self.assertIn("Non-finite uniform parameter", res.stderr, f"{name}: {res.stderr}")
 
     def test_non_temporal_entries_preserve_ubo_semantics(self):
         payload = self._write_input("ubo_other_entry.raw", 8, 8, 999.0, -42.0)
@@ -191,6 +209,27 @@ class RibbonHistoryBoundsTests(unittest.TestCase):
             self.assertEqual(motion.shape, (h, w, 4))
             self.assertEqual(depth.shape, (h, w))
             self.assertTrue(np.isfinite(present).all() and np.isfinite(motion).all())
+
+    def test_source_hash_manifests_include_finite_guard_and_match(self):
+        target = "tools/zenith_vulkan_temporal/finite_guard.hpp"
+        self.assertIn(target, audit_ribbon_history.SOURCES)
+        tree = ast.parse((TOOL_DIR / "ribbon_history.py").read_text(encoding="utf-8"))
+        ribbon_sources = None
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Assign)
+                    and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Subscript)
+                    and isinstance(node.targets[0].value, ast.Name)
+                    and node.targets[0].value.id == "report"
+                    and isinstance(node.targets[0].slice, ast.Constant)
+                    and node.targets[0].slice.value == "source"
+                    and isinstance(node.value, ast.DictComp)):
+                iter_node = node.value.generators[0].iter
+                ribbon_sources = set(ast.literal_eval(iter_node))
+                break
+        self.assertIsNotNone(ribbon_sources, "report['source'] manifest not found in ribbon_history.py")
+        self.assertIn(target, ribbon_sources)
+        self.assertEqual(ribbon_sources, audit_ribbon_history.SOURCES)
 
 
 if __name__ == "__main__":

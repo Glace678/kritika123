@@ -418,8 +418,8 @@ public:
         if (!source || source.peek() != EOF) {
             throw std::runtime_error("Texture/UBO length mismatch");
         }
-        zenith_temporal::guard_inputs(g.transfer.mapped, g.uniform.mapped, bytes, entry, strict_finite);
         validate_ubo(g.uniform.mapped, entry);
+        zenith_temporal::guard_inputs(g.transfer.mapped, g.uniform.mapped, bytes, entry, strict_finite);
         for (auto& in : g.images) {
             image(in, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         }
@@ -445,7 +445,7 @@ public:
         ok(vkBeginCommandBuffer(cmd, &bi));
         copy(cmd, g.transfer, g.output, g.images, g.target, bytes, g.rp, g.fb, g.active, g.layout, g.live.set);
         submit(cmd);
-        zenith_temporal::guard_output(output.mapped, bytes);
+        zenith_temporal::guard_output(g.output.mapped, bytes);
         std::ofstream result(argv[6], std::ios::binary);
         result.write(static_cast<char*>(g.output.mapped), bytes);
         if (!result) {
@@ -503,12 +503,8 @@ int main(int argc, char** argv) {
                 && entry != "SixWayShade" && entry != "SixWayResolve" && entry != "AccessibilityResolve") {
             throw std::runtime_error("Unsupported authored fragment entry");
         }
-        const unsigned long limit = entry == "TemporalMain" ? 512 : 1024;
         uint32_t w = parse_dim(argv[1]);
         uint32_t h = parse_dim(argv[2]);
-        if (!w || !h || w > limit || h > limit) {
-            throw std::runtime_error("Wrong dimensions");
-        }
         Draw draw(w, h, opts.timing, opts.strict_finite);
         draw.init();
         draw.run(argv, entry.c_str());
