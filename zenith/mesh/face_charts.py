@@ -8,8 +8,12 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
 
 from .rig import require
+
+EXACT_ASSIGNMENT_LIMIT = 2048
 
 
 def topology_charts(surface):
@@ -24,19 +28,30 @@ def topology_charts(surface):
 
 def opposite_sides(positions, group_a, group_b):
     a, b = positions[group_a], positions[group_b]
+    require(len(a) == len(b) and len(a) > 0, "Paired charts must have equal non-empty sizes")
+    require(np.isfinite(a).all() and np.isfinite(b).all(), "Expected finite positions")
     span = float(np.linalg.norm(np.ptp(positions, axis=0)))
+    require(np.isfinite(span) and span > 0.0, "Degenerate mesh span")
     epsilon = span * 1e-5
     require(a[:, 0].max() <= epsilon and b[:, 0].min() >= -epsilon, "Charts cross declared mirror plane")
     require(a[:, 0].min() < -epsilon and b[:, 0].max() > epsilon, "No clearly opposed sides")
-    mirrored = a * np.asarray([-1, 1, 1])
-    costs = np.linalg.norm(mirrored[:, None] - b[None], axis=2)
-    row_index, column_index = linear_sum_assignment(costs)
-    error = float(costs[row_index, column_index].max())
-    require(error <= .03 * span, "Paired charts do not pass the mirror check")
+    mirrored = a * np.asarray([-1.0, 1.0, 1.0])
+    if len(a) <= EXACT_ASSIGNMENT_LIMIT:
+        costs = cdist(mirrored, b)
+        row_index, column_index = linear_sum_assignment(costs)
+        error = float(costs[row_index, column_index].max())
+    else:
+        distances, column_index = cKDTree(b).query(mirrored, k=1)
+        row_index = np.arange(len(a), dtype=np.intp)
+        column_index = np.asarray(column_index, dtype=np.intp)
+        require(len(np.unique(column_index)) == len(a), "Paired charts do not form a one-to-one mirror match")
+        error = float(np.max(distances))
+    require(np.isfinite(error) and error <= .03 * span, "Paired charts do not pass the mirror check")
     return row_index, column_index, error, span
 
 
 def primary_pair(surface):
+    require(np.isfinite(surface.positions).all() and np.isfinite(surface.uv).all(), "Expected finite positions and UV")
     total, per_vertex, per_face = topology_charts(surface)
     sizes = np.bincount(per_vertex)
     by_size = np.argsort(-sizes, kind="stable")

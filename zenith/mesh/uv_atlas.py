@@ -16,16 +16,28 @@ class AmbiguousAtlas(ValueError):
         self.metrics = metrics
 
 
+MAX_UV_EDGE_SCALE = 1e6
+
+
 def barycentric(pixels, triangle):
-    first = triangle[1] - triangle[0]
-    second = triangle[2] - triangle[0]
-    det = first[0] * second[1] - first[1] * second[0]
-    if abs(det) < 1e-14:
+    pixels = np.asarray(pixels, dtype=np.float64)
+    triangle = np.asarray(triangle, dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        first = triangle[1] - triangle[0]
+        second = triangle[2] - triangle[0]
+        edge_scale = float(max(np.max(np.abs(first)), np.max(np.abs(second))))
+        if not np.isfinite(edge_scale) or edge_scale <= 0.0 or edge_scale > MAX_UV_EDGE_SCALE:
+            return None
+        det = float(first[0] * second[1] - first[1] * second[0])
+        if not np.isfinite(det) or abs(det) < 1e-14:
+            return None
+        controls = pixels - triangle[0]
+        left = (controls[..., 0] * second[1] - controls[..., 1] * second[0]) / det
+        right = (first[0] * controls[..., 1] - first[1] * controls[..., 0]) / det
+        weights = np.stack((1.0 - left - right, left, right), axis=-1)
+    if not np.isfinite(weights).all():
         return None
-    controls = pixels - triangle[0]
-    left = (controls[..., 0] * second[1] - controls[..., 1] * second[0]) / det
-    right = (first[0] * controls[..., 1] - first[1] * controls[..., 0]) / det
-    return np.stack((1 - left - right, left, right), axis=-1)
+    return weights
 
 
 def scene_atlas(coords, faces, normals, size):
@@ -68,8 +80,8 @@ class NormalRaster:
         if np.any(low > 1.0) or np.any(high < 0.0):
             self.outside += 1
             return
-        lower = np.floor(np.clip(low * self.size - .5, 0, self.size - 1)).astype(int)
-        upper = np.ceil(np.clip(high * self.size - .5, 0, self.size - 1)).astype(int)
+        lower = np.floor(np.clip(np.clip(low, 0.0, 1.0) * self.size - .5, 0, self.size - 1)).astype(int)
+        upper = np.ceil(np.clip(np.clip(high, 0.0, 1.0) * self.size - .5, 0, self.size - 1)).astype(int)
         horizontal = np.arange(lower[0], upper[0] + 1)
         vertical = np.arange(lower[1], upper[1] + 1)
         xx, yy = np.meshgrid(horizontal, vertical)
@@ -110,14 +122,22 @@ class NormalRaster:
 
 
 def directional_shadows(normals, valid, angles=24):
+    normals = np.asarray(normals, dtype=np.float64)
+    valid = np.asarray(valid)
     count_ok = type(angles) is int and 16 <= angles <= 32
-    if normals.shape != valid.shape + (3,) or not np.any(valid) or not count_ok:
+    shape_ok = valid.ndim == 2 and valid.dtype == bool and normals.shape == valid.shape + (3,)
+    if not shape_ok or not np.any(valid) or not count_ok:
         raise ValueError("Unexpected atlas geometry or azimuth sampling")
+    active = normals[valid]
+    if not np.isfinite(active).all():
+        raise ValueError("Expected finite normals on valid atlas pixels")
     steps = []
     phases = np.arange(angles) * 2 * np.pi / angles
     for angle in phases:
         light = unit((np.sin(angle), .25, np.cos(angle)))
-        steps.append(valid & ((normals @ light) > 0))
+        lit = np.zeros(valid.shape, dtype=bool)
+        lit[valid] = (active @ light) > 0
+        steps.append(lit)
     return np.asarray(steps)
 
 
