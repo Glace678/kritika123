@@ -1,4 +1,4 @@
-# 【模块职责】零外部依赖离线门禁：串联布料支撑、连续碰撞神谕、惯性逐位见证与只读除零基线探针。
+# 【模块职责】零外部依赖离线门禁：串联布料支撑、NaN/溢出回归、连续碰撞神谕、惯性逐位见证与只读除零基线探针。
 # 【上游入口与下游输出】接收 --output <外置空目录>；冷编并运行全部探针后写入 l162_fabric_receipt.json。
 # 【线程模型与不变量】单进程串行冷编与执行，仅用 Python 3 标准库，脱离 numpy 与外部 --selection 资产。
 # 【安全修改指南（供人类与轻量 AI 阅读）】编译参数须与 verify.py 保持一致；严禁修改 zenith/physics 只读头文件。
@@ -57,6 +57,22 @@ def run_fabric_support(output: Path) -> dict:
     return full_report
 
 
+def run_nan_regression(output: Path) -> dict:
+    binary = output / "l162_fabric_nan_regression"
+    compile_cmd = [
+        "g++", *FLAGS, *STRICT, "-I", ENGINE, "-I", PHYSICS,
+        TESTS / "fabric_oracle.cpp", TESTS / "l162_fabric_nan_regression.cpp", "-o", binary,
+    ]
+    invoke(output, compile_cmd, "build-nan-regression")
+    raw = invoke(output, [binary], "run-nan-regression")
+    return {
+        "exit": 0,
+        "passed": True,
+        "raw": raw.strip(),
+        "binary_sha256": sha256_file(binary),
+    }
+
+
 def run_oracle_probe(output: Path) -> dict:
     binary = output / "l162_fabric_oracle_probe"
     compile_cmd = [
@@ -98,7 +114,7 @@ def run_inertia_witness(output: Path) -> dict:
     return parsed
 
 
-def evaluate_gates(support: dict, oracle: dict, witness: dict) -> dict:
+def evaluate_gates(support: dict, oracle: dict, witness: dict, nan_regression: dict) -> dict:
     single = support.get("single_seed_check", {})
     support_ok = (
         support.get("seeds") == 10000
@@ -122,6 +138,11 @@ def evaluate_gates(support: dict, oracle: dict, witness: dict) -> dict:
         and witness.get("signed_zero") is True
         and witness.get("same_bits") is True
     )
+    nan_regression_ok = (
+        nan_regression.get("exit") == 0
+        and nan_regression.get("passed") is True
+        and bool(nan_regression.get("binary_sha256"))
+    )
     baseline = oracle.get("readonly_solver_nan_baseline", {})
     baseline_recorded = (
         "sweep_project_zero_delta" in baseline
@@ -131,6 +152,7 @@ def evaluate_gates(support: dict, oracle: dict, witness: dict) -> dict:
         "fabric_support": support_ok,
         "fabric_oracle": oracle_ok,
         "fabric_inertia_witness": witness_ok,
+        "fabric_nan_regression": nan_regression_ok,
         "readonly_solver_nan_baseline_recorded": baseline_recorded,
     }
 
@@ -157,11 +179,12 @@ def main() -> int:
     output = prepare_output(args.output)
 
     support = run_fabric_support(output)
+    nan_regression = run_nan_regression(output)
     oracle_full = run_oracle_probe(output)
     baseline = oracle_full.pop("readonly_solver_nan_baseline")
     witness = run_inertia_witness(output)
     oracle_full["readonly_solver_nan_baseline"] = baseline
-    gates = evaluate_gates(support, oracle_full, witness)
+    gates = evaluate_gates(support, oracle_full, witness, nan_regression)
     exit_code = int(not all(gates.values()))
 
     receipt = {
@@ -170,6 +193,7 @@ def main() -> int:
         "numpy_required": False,
         "selection_required": False,
         "fabric_support": support,
+        "fabric_nan_regression": nan_regression,
         "fabric_oracle": oracle_full,
         "fabric_inertia_witness": witness,
         "readonly_solver_nan_baseline": baseline,

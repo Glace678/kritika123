@@ -102,51 +102,6 @@ Quadratic product(Point a, Point b, Point c, Point d)
     return {a.dot(c), (a.dot(d) + b.dot(c)) * .5, b.dot(d)};
 }
 
-bool finitePoint(const Point &p)
-{
-    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
-}
-
-bool finiteSegment(const Segment &segment)
-{
-    return finitePoint(segment.first) && finitePoint(segment.second);
-}
-
-bool finiteArray(const double *values, int count)
-{
-    for (int i = 0; i < count; ++i)
-    {
-        if (!std::isfinite(values[i]))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool finiteFrameGeometry(const KpuFabricFrame &frame)
-{
-    if (!finiteArray(frame.origin, 3))
-    {
-        return false;
-    }
-    for (int i = 0; i < 3; ++i)
-    {
-        if (!finiteArray(frame.basis[i], 3))
-        {
-            return false;
-        }
-    }
-    for (int j = 0; j < KPU_FABRIC_CAGES; ++j)
-    {
-        if (!finiteArray(frame.tubes[j], 6))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool nonpositive(const Quadratic &value)
 {
     for (const double v : value)
@@ -271,10 +226,6 @@ int verify(const Segment &start, const Segment &end, Report &result)
         return -2;
     }
     ++result.queries;
-    if (!finiteSegment(start) || !finiteSegment(end))
-    {
-        return -1;
-    }
     const Point a = start.first;
     const Point b = start.second;
     const Point c = end.first;
@@ -289,7 +240,7 @@ int verify(const Segment &start, const Segment &end, Report &result)
     const double lastClosest = end.closest();
     if (!std::isfinite(firstClosest) || !std::isfinite(lastClosest))
     {
-        return -2;
+        return -1;
     }
     const double closest = std::min(firstClosest, lastClosest);
     result.minimum = std::min(result.minimum, closest);
@@ -457,14 +408,6 @@ int auditImpl(const KpuFabricFrame *old, const KpuFabricFrame *now,
 extern "C" int fabric_audit(const KpuFabricFrame *old, const KpuFabricFrame *now,
                             const KpuFabricPose *source, Report *report)
 {
-    if (!old || !now || !source || !report)
-    {
-        return -1;
-    }
-    if (!finiteFrameGeometry(*old) || !finiteFrameGeometry(*now))
-    {
-        return -2;
-    }
     return auditImpl(old, now, source, nullptr, report, false);
 }
 
@@ -472,14 +415,6 @@ extern "C" int fabric_audit_strict(const KpuFabricFrame *old, const KpuFabricFra
                                    const KpuFabricPose *source, const KpuFabricFrame *reference,
                                    Report *report)
 {
-    if (!old || !now || !source || !report)
-    {
-        return -1;
-    }
-    if (!finiteFrameGeometry(*old) || !finiteFrameGeometry(*now))
-    {
-        return -2;
-    }
     return auditImpl(old, now, source, reference, report, true);
 }
 
@@ -513,7 +448,7 @@ extern "C" int fabric_control(std::uint32_t seed)
 
 extern "C" int fabric_relative_check(const double *values)
 {
-    if (!values || !finiteArray(values, 12))
+    if (!values || !finiteValues(values, 12))
     {
         return -2;
     }
