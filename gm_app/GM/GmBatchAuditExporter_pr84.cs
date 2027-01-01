@@ -181,7 +181,7 @@ internal static partial class GmBatchAuditExporter
             {
                 sb.Append(",");
             }
-            sb.Append("\"").Append(EscapeJson(values[i])).Append("\"");
+            sb.Append("\"").Append(EscapeDryRunJson(values[i])).Append("\"");
         }
         sb.Append("]");
     }
@@ -192,7 +192,7 @@ internal static partial class GmBatchAuditExporter
         {
             sb.Append(",");
         }
-        sb.Append("\"").Append(key).Append("\":\"").Append(EscapeJson(value)).Append("\"");
+        sb.Append("\"").Append(key).Append("\":\"").Append(EscapeDryRunJson(value)).Append("\"");
     }
 
     static void AppendJsonInt(StringBuilder sb, string key, int value, bool comma)
@@ -213,7 +213,7 @@ internal static partial class GmBatchAuditExporter
         sb.Append("\"").Append(key).Append("\":").Append(value ? "true" : "false");
     }
 
-    static string EscapeJson(string input)
+    static string EscapeDryRunJson(string input)
     {
         if (string.IsNullOrEmpty(input))
         {
@@ -271,15 +271,97 @@ internal static partial class GmBatchAuditExporter
         }
     }
 
+    internal static GmAuditSnapshot CreateDryRunSnapshot(
+        GmBatchDryRunReport report, IList<GmBatchBookmarkItem> sourceItems, string batchId, DateTime exportedUtc)
+    {
+        if (report == null)
+        {
+            throw new ArgumentNullException("report");
+        }
+        List<GmBatchDryRunItemResult> items = report.Items ?? new List<GmBatchDryRunItemResult>();
+        if (sourceItems != null && sourceItems.Count != items.Count)
+        {
+            throw new ArgumentException("原始批量条目数与预演报告明细数不一致。", "sourceItems");
+        }
+        List<GmAuditEntryInput> inputs = BuildDryRunAuditInputs(items, sourceItems);
+        return CreateSnapshot(
+            batchId, exportedUtc, report.OperatorId, report.OperatorRole, true, report.CanCommit, inputs);
+    }
+
+    static List<GmAuditEntryInput> BuildDryRunAuditInputs(
+        List<GmBatchDryRunItemResult> items, IList<GmBatchBookmarkItem> sourceItems)
+    {
+        var inputs = new List<GmAuditEntryInput>(items.Count);
+        for (int i = 0; i < items.Count; i++)
+        {
+            GmBatchDryRunItemResult item = items[i];
+            if (item == null)
+            {
+                throw new ArgumentException("预演报告包含空明细项。", "report");
+            }
+            IDictionary<string, string> parameters = ResolveDryRunItemParams(item, sourceItems, i);
+            inputs.Add(new GmAuditEntryInput
+            {
+                Action = string.IsNullOrWhiteSpace(item.Action) ? "unknown" : item.Action,
+                TargetScope = string.IsNullOrWhiteSpace(item.TargetScope) ? "unknown" : item.TargetScope,
+                Valid = item.Passed,
+                Conflict = item.HasConflict,
+                Parameters = parameters
+            });
+        }
+        return inputs;
+    }
+
+    static IDictionary<string, string> ResolveDryRunItemParams(
+        GmBatchDryRunItemResult item, IList<GmBatchBookmarkItem> sourceItems, int index)
+    {
+        if (sourceItems != null && sourceItems[index] != null && sourceItems[index].Parameters != null)
+        {
+            return sourceItems[index].Parameters;
+        }
+        return item.Parameters;
+    }
+
+    static string BuildDefaultDryRunBatchId(GmBatchDryRunReport report)
+    {
+        string digest = ComputeReportDigest(report);
+        return "dryrun-" + digest.Substring(0, 16);
+    }
+
+    internal static GmAuditSnapshot ExportReportAtomic(
+        string baseDir, string targetPath, GmBatchDryRunReport report,
+        IList<GmBatchBookmarkItem> sourceItems, string batchId, DateTime exportedUtc, out string writtenPath)
+    {
+        if (report == null)
+        {
+            throw new ArgumentNullException("report");
+        }
+        ValidateExportPath(baseDir, targetPath);
+        GmAuditSnapshot snapshot = CreateDryRunSnapshot(report, sourceItems, batchId, exportedUtc);
+        GmAuditVerificationResult check = VerifyAuditChain(snapshot);
+        if (!check.IsValid)
+        {
+            throw new InvalidOperationException("批量预演审计链自检失败：" + check.Reason);
+        }
+        writtenPath = ExportSnapshotToFile(snapshot, baseDir, targetPath);
+        return snapshot;
+    }
+
+    internal static string ExportReportAtomic(string baseDir, string targetPath, GmBatchDryRunReport report)
+    {
+        if (report == null)
+        {
+            throw new ArgumentNullException("report");
+        }
+        string writtenPath;
+        GmAuditSnapshot snapshot = ExportReportAtomic(
+            baseDir, targetPath, report, null, BuildDefaultDryRunBatchId(report), DateTime.UtcNow, out writtenPath);
+        return snapshot.HeadSha256;
+    }
+
     internal static string ExportReportAtomic(string filePath, GmBatchDryRunReport report)
     {
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            throw new ArgumentException("审计报告输出路径不能为空。", "filePath");
-        }
-        string json = FormatJson(report);
-        GmBookmarkStore.WriteRowsAtomic(filePath, new List<string> { json });
-        return ComputeReportDigest(report);
+        return ExportReportAtomic(Environment.CurrentDirectory, filePath, report);
     }
 }
 }

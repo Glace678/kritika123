@@ -11,9 +11,9 @@ internal static partial class GmBatchAuditExporter
 {
     internal const int MaxCommandLength = 24500;
 
-    private static readonly char[] PathSeparators = new char[] { '\\', '/' };
+    private static readonly char[] LocalPathSeparators = new char[] { '\\', '/' };
 
-    private static readonly HashSet<string> ReservedDeviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> LocalReservedDeviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
@@ -54,7 +54,7 @@ internal static partial class GmBatchAuditExporter
         {
             return false;
         }
-        int lastSep = path.LastIndexOfAny(PathSeparators);
+        int lastSep = path.LastIndexOfAny(LocalPathSeparators);
         if (lastSep < 0)
         {
             return false;
@@ -291,7 +291,7 @@ internal static partial class GmBatchAuditExporter
     private static bool CollectCleanSegments(string body, List<string> clean, out string error)
     {
         error = string.Empty;
-        string[] parts = body.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries);
+        string[] parts = body.Split(LocalPathSeparators, StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < parts.Length; i++)
         {
             string segment = parts[i];
@@ -324,7 +324,7 @@ internal static partial class GmBatchAuditExporter
         int dot = segment.IndexOf('.');
         string baseName = dot >= 0 ? segment.Substring(0, dot) : segment;
         baseName = baseName.TrimEnd(' ');
-        if (ReservedDeviceNames.Contains(baseName))
+        if (LocalReservedDeviceNames.Contains(baseName))
         {
             error = "路径禁止包含 Windows 保留设备名。";
             return false;
@@ -352,7 +352,7 @@ internal static partial class GmBatchAuditExporter
 
     private static bool HasTraversalSegment(string path)
     {
-        string[] parts = path.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries);
+        string[] parts = path.Split(LocalPathSeparators, StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < parts.Length; i++)
         {
             if (parts[i] == "..")
@@ -378,9 +378,9 @@ internal static partial class GmBatchAuditExporter
     {
         if (IsWindowsDriveRooted(path))
         {
-            return path.Substring(2).Trim(PathSeparators).Length == 0;
+            return path.Substring(2).Trim(LocalPathSeparators).Length == 0;
         }
-        return path.Trim(PathSeparators).Length == 0;
+        return path.Trim(LocalPathSeparators).Length == 0;
     }
 
     private static string ExtractParentSlice(string path, int lastSep)

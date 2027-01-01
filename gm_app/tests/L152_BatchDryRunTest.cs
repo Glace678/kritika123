@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 
 namespace Kritika
 {
@@ -249,6 +250,175 @@ internal static class L152_BatchDryRunTest
         }
     }
 
+    static void TestDryRunChainedSnapshotExportAndVerify()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "l152_chain_ok_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var fixedUtc = new DateTime(2026, 12, 31, 10, 20, 30, 456, DateTimeKind.Utc);
+            var items = GmBatchDryRunEngine.ParseBatchBookmarks(new string[]
+            {
+                "send_mail | owner=1001; title=补偿; message=发放金币; gold=5000",
+                "edit_character | id=1002; level=65; gold=12000",
+                "rates | key=experience; value=2.0"
+            });
+            var report = GmBatchDryRunEngine.DryRunBatch("SUPER_ADMIN", "gm_alice", items);
+            string writtenPath;
+            GmAuditSnapshot snap = GmBatchAuditExporter.ExportReportAtomic(
+                tempDir, Path.Combine("2026", "dryrun_audit.json"), report, items,
+                "batch-dryrun-001", fixedUtc, out writtenPath);
+            Check(File.Exists(writtenPath), "chained snapshot file exists");
+            Check(Directory.GetFiles(Path.GetDirectoryName(writtenPath), "*.tmp").Length == 0, "no tmp leftovers");
+
+            byte[] raw = File.ReadAllBytes(writtenPath);
+            Check(!(raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF), "utf8 without bom");
+            string diskJson = Encoding.UTF8.GetString(raw);
+            Check(diskJson == GmBatchAuditExporter.SerializeSnapshot(snap), "disk json equals canonical snapshot");
+            AssertSnapshotJsonFields(diskJson, snap);
+            Check(GmBatchAuditExporter.VerifyAuditChain(snap).IsValid, "exported dry-run snapshot chain verifies");
+            Check(GmBatchAuditExporter.CreateDryRunSnapshot(report, null, "batch-dryrun-001", fixedUtc).HeadSha256
+                == snap.HeadSha256, "report-captured params match explicit sourceItems");
+
+            var blockedItems = GmBatchDryRunEngine.ParseBatchBookmarks(new string[]
+            {
+                " | missing_action=1", "broadcast | message=正常公告"
+            });
+            var blockedReport = GmBatchDryRunEngine.DryRunBatch("GM_OPERATOR", "gm_bob", blockedItems);
+            string blockedPath;
+            GmAuditSnapshot blockedSnap = GmBatchAuditExporter.ExportReportAtomic(
+                tempDir, "blocked_audit.json", blockedReport, blockedItems, "batch-blocked-001", fixedUtc, out blockedPath);
+            Check(blockedSnap.DryRun && !blockedSnap.CanCommit, "blocked snapshot flags");
+            Check(GmBatchAuditExporter.VerifyAuditChain(blockedSnap).IsValid, "blocked snapshot chain verifies");
+        }
+        finally { if (Directory.Exists(tempDir)) { Directory.Delete(tempDir, true); } }
+    }
+
+    static void AssertSnapshotJsonFields(string diskJson, GmAuditSnapshot snap)
+    {
+        string[] requiredKeys = new string[]
+        {
+            "\"schema_version\":\"1.0\"", "\"batch_id\":\"batch-dryrun-001\"",
+            "\"exported_utc\":\"2026-12-31T10:20:30.456Z\"", "\"operator_id\":\"gm_alice\"",
+            "\"operator_role\":\"SUPER_ADMIN\"", "\"dry_run\":true", "\"can_commit\":true",
+            "\"genesis_sha256\":\"" + GmBatchAuditExporter.GenesisSha256 + "\"", "\"entries\":[",
+            "\"params_sha256\":\"", "\"prev_sha256\":\"", "\"entry_sha256\":\"",
+            "\"head_sha256\":\"" + snap.HeadSha256 + "\""
+        };
+        for (int i = 0; i < requiredKeys.Length; i++)
+        {
+            Check(diskJson.IndexOf(requiredKeys[i], StringComparison.Ordinal) >= 0, "snapshot json has " + requiredKeys[i]);
+        }
+    }
+
+    static void TestDryRunSnapshotTamperDetection()
+    {
+        var fixedUtc = new DateTime(2026, 12, 31, 10, 20, 30, 456, DateTimeKind.Utc);
+        var items = GmBatchDryRunEngine.ParseBatchBookmarks(new string[]
+        {
+            "send_mail | owner=1001; title=补偿; message=发放金币; gold=5000",
+            "edit_character | id=1002; level=65; gold=12000"
+        });
+        var report = GmBatchDryRunEngine.DryRunBatch("SUPER_ADMIN", "gm_alice", items);
+
+        GmAuditSnapshot s1 = GmBatchAuditExporter.CreateDryRunSnapshot(report, items, "b-tamper", fixedUtc);
+        string p = s1.Entries[1].ParamsSha256;
+        s1.Entries[1].ParamsSha256 = (p[0] == '0' ? "1" : "0") + p.Substring(1);
+        GmAuditVerificationResult r1 = GmBatchAuditExporter.VerifyAuditChain(s1);
+        Check(!r1.IsValid && r1.MismatchEntryIndex == 1 && r1.MismatchField == "params_sha256", "params_sha256 tamper");
+
+        GmAuditSnapshot s2 = GmBatchAuditExporter.CreateDryRunSnapshot(report, items, "b-tamper", fixedUtc);
+        string e = s2.Entries[0].EntrySha256;
+        s2.Entries[0].EntrySha256 = (e[0] == '0' ? "1" : "0") + e.Substring(1);
+        GmAuditVerificationResult r2 = GmBatchAuditExporter.VerifyAuditChain(s2);
+        Check(!r2.IsValid && r2.MismatchEntryIndex == 0 && r2.MismatchField == "entry_sha256", "entry_sha256 tamper");
+
+        GmAuditSnapshot s3 = GmBatchAuditExporter.CreateDryRunSnapshot(report, items, "b-tamper", fixedUtc);
+        s3.ExportedUtc = "2026-12-31T10:20:30.457Z";
+        GmAuditVerificationResult r3 = GmBatchAuditExporter.VerifyAuditChain(s3);
+        Check(!r3.IsValid && r3.MismatchEntryIndex == 0 && r3.MismatchField == "entry_sha256", "utc tamper");
+
+        GmAuditSnapshot s4 = GmBatchAuditExporter.CreateDryRunSnapshot(report, items, "b-tamper", fixedUtc);
+        s4.OperatorId = "gm_mallory";
+        GmAuditVerificationResult r4 = GmBatchAuditExporter.VerifyAuditChain(s4);
+        Check(!r4.IsValid && r4.MismatchEntryIndex == 0 && r4.MismatchField == "entry_sha256", "operator tamper");
+
+        GmAuditSnapshot s5 = GmBatchAuditExporter.CreateDryRunSnapshot(report, items, "b-tamper", fixedUtc);
+        GmAuditEntry first = s5.Entries[0];
+        s5.Entries[0] = s5.Entries[1];
+        s5.Entries[1] = first;
+        GmAuditVerificationResult r5 = GmBatchAuditExporter.VerifyAuditChain(s5);
+        Check(!r5.IsValid && r5.MismatchEntryIndex == 0 && r5.MismatchField == "seq", "order tamper");
+    }
+
+    static void TestDryRunSnapshotSensitiveKeyRejection()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "l152_sens_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var fixedUtc = new DateTime(2026, 12, 31, 10, 20, 30, 456, DateTimeKind.Utc);
+            string[] lines = new string[]
+            {
+                "broadcast | message=hi; password=plain",
+                "rollback | token=snap_20261231_01",
+                "broadcast | message=hi; client_secret=xyz"
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var items = GmBatchDryRunEngine.ParseBatchBookmarks(new string[] { lines[i] });
+                var report = GmBatchDryRunEngine.DryRunBatch("SUPER_ADMIN", "gm_alice", items);
+                ExpectThrows<ArgumentException>(delegate
+                {
+                    string outPath;
+                    GmBatchAuditExporter.ExportReportAtomic(
+                        tempDir, "sensitive_" + i + ".json", report, items, "b-sens", fixedUtc, out outPath);
+                }, "sensitive key blocked: " + lines[i]);
+            }
+            Check(Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories).Length == 0, "zero files on sensitive key");
+        }
+        finally { if (Directory.Exists(tempDir)) { Directory.Delete(tempDir, true); } }
+    }
+
+    static void TestDryRunExportMaliciousPathsBlocked()
+    {
+        string parentDir = Path.Combine(Path.GetTempPath(), "l152_mal_parent_" + Guid.NewGuid().ToString("N"));
+        string baseDir = Path.Combine(parentDir, "audit_root");
+        Directory.CreateDirectory(baseDir);
+        string previousDir = Environment.CurrentDirectory;
+        try
+        {
+            Environment.CurrentDirectory = baseDir;
+            var fixedUtc = new DateTime(2026, 12, 31, 10, 20, 30, 456, DateTimeKind.Utc);
+            var items = GmBatchDryRunEngine.ParseBatchBookmarks(new string[] { "broadcast | message=safe" });
+            var report = GmBatchDryRunEngine.DryRunBatch("GM_OPERATOR", "gm_sec", items);
+            string[] badPaths = new string[]
+            {
+                "../escape.json", "sub/../../escape.json", "\\\\attacker\\share\\audit.json",
+                "//attacker/share/audit.json", "CON.json", "NUL.json", "audit\r\n.json", "audit\0.json"
+            };
+            for (int i = 0; i < badPaths.Length; i++)
+            {
+                string badPath = badPaths[i];
+                ExpectThrows<ArgumentException>(delegate
+                {
+                    string outPath;
+                    GmBatchAuditExporter.ExportReportAtomic(baseDir, badPath, report, items, "b-mal", fixedUtc, out outPath);
+                }, "controlled overload blocks: " + badPath);
+                ExpectThrows<ArgumentException>(delegate
+                {
+                    GmBatchAuditExporter.ExportReportAtomic(badPath, report);
+                }, "legacy overload blocks: " + badPath);
+            }
+            Check(Directory.GetFiles(parentDir, "*", SearchOption.AllDirectories).Length == 0, "zero files for bad paths");
+        }
+        finally
+        {
+            Environment.CurrentDirectory = previousDir;
+            if (Directory.Exists(parentDir)) { Directory.Delete(parentDir, true); }
+        }
+    }
+
     static void Main()
     {
         TestAllGreenBatchAndRollbackManifest();
@@ -258,7 +428,11 @@ internal static class L152_BatchDryRunTest
         TestOversizedBookmarkFileTruncationAndNullSafety();
         TestRelativePathWithoutParentDirWrite();
         TestZeroNetworkSideEffectByReflection();
-        Console.WriteLine("L152_BatchDryRunTest: ALL 7 SCENARIOS PASSED (zero network side effects)");
+        TestDryRunChainedSnapshotExportAndVerify();
+        TestDryRunSnapshotTamperDetection();
+        TestDryRunSnapshotSensitiveKeyRejection();
+        TestDryRunExportMaliciousPathsBlocked();
+        Console.WriteLine("L152_BatchDryRunTest: ALL 11 SCENARIOS PASSED (zero network side effects)");
     }
 }
 }

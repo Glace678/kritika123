@@ -60,6 +60,22 @@ internal sealed partial class GMApp
     }
 
     void WriteBookmarkRows(List<string> rows) { GmBookmarkStore.WriteRowsAtomic(bookmarks, rows); }
+
+    internal static GmBatchPreviewReport PreviewCommandBookmarkBatch(string operatorRole,
+        IEnumerable<GmBatchCommandRequest> batch)
+    {
+        return GmBatchAuditExporter.PreviewBatch(operatorRole, batch);
+    }
+
+    internal GmBatchPreviewReport PreviewActiveCommandBatch(IEnumerable<GmBatchCommandRequest> batch)
+    {
+        string role = active != null ? active.Role : string.Empty;
+        GmBatchPreviewReport report = PreviewCommandBookmarkBatch(role, batch);
+        info.Text = report.AllPassed
+            ? "批量书签预演通过：" + report.AcceptedCount + "/" + report.TotalCount + " 条合法，未发送网络请求。"
+            : "批量书签预演拦截：" + report.RejectedCount + "/" + report.TotalCount + " 条异常，已阻断发送。";
+        return report;
+    }
 }
 
 internal static class GmBookmarkStore
@@ -126,6 +142,7 @@ internal sealed class GmBatchDryRunItemResult
     public string Action = "", TargetScope = "", ConflictKey = "", ImpactSummary = "";
     public bool Passed, HasConflict;
     public List<string> Errors = new List<string>();
+    public Dictionary<string, string> Parameters = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 internal sealed class GmBatchConflict
 {
@@ -325,6 +342,10 @@ internal static class GmBatchDryRunEngine
         int seq = (item != null && item.Sequence > 0) ? item.Sequence : fallbackSeq;
         string action = (item != null && item.Action != null) ? item.Action.Trim() : "";
         var result = new GmBatchDryRunItemResult { Sequence = seq, Action = action };
+        if (item != null && item.Parameters != null)
+        {
+            foreach (KeyValuePair<string, string> pair in item.Parameters) { result.Parameters[pair.Key] = pair.Value; }
+        }
         GmCommandSchemaValidator.Validate(report.OperatorRole, report.OperatorId, item, result.Errors);
         result.TargetScope = ResolveScope(action, item);
         result.ConflictKey = (action == "rates" && item != null)
@@ -442,22 +463,6 @@ internal static class GmBatchDryRunEngine
         int executed = 0;
         for (int i = 0; i < report.Items.Count; i++) { executor(report.Items[i]); executed++; }
         return executed;
-    }
-
-    internal static GmBatchPreviewReport PreviewCommandBookmarkBatch(string operatorRole,
-        IEnumerable<GmBatchCommandRequest> batch)
-    {
-        return GmBatchAuditExporter.PreviewBatch(operatorRole, batch);
-    }
-
-    internal GmBatchPreviewReport PreviewActiveCommandBatch(IEnumerable<GmBatchCommandRequest> batch)
-    {
-        string role = active != null ? active.Role : string.Empty;
-        GmBatchPreviewReport report = PreviewCommandBookmarkBatch(role, batch);
-        info.Text = report.AllPassed
-            ? "批量书签预演通过：" + report.AcceptedCount + "/" + report.TotalCount + " 条合法，未发送网络请求。"
-            : "批量书签预演拦截：" + report.RejectedCount + "/" + report.TotalCount + " 条异常，已阻断发送。";
-        return report;
     }
 }
 }
