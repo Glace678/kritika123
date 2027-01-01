@@ -27,6 +27,7 @@ REQUIRED_CHECKS = (
     "WorldList.xml",
     "PatchConfig.ini",
     "systemconfig.xml",
+    "world_id_consistency",
     "option_xml",
 )
 
@@ -71,8 +72,10 @@ def build_isolated_fixture(root, ports=(23331, 23332, 23333)):
     )
     (kt / "WorldList.xml").write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n'
-        "<allm><WorldStatusServerList><item>"
-        f'<WorldStatusServiceAddress value="127.0.0.1:{ws_port}" />'
+        '<allm><WorldStatusServerList type="array"><item type="WorldStatusServiceInfo">'
+        '<WorldNumber type="int" value="1" />'
+        '<WorldName type="wstring" value="LocalTest" />'
+        f'<WorldStatusServiceAddress type="wstring" value="127.0.0.1:{ws_port}" />'
         "</item></WorldStatusServerList></allm>\n",
         encoding="utf-8",
     )
@@ -147,6 +150,8 @@ class TestDiagnoseLocalEnv(unittest.TestCase):
                 self.assertIn(item["status"], VALID_STATUSES, f"Invalid status in {item}")
                 self.assertTrue(isinstance(item["detail"], str) and item["detail"].strip())
             self.assertEqual(by_name["file_readonly_locks"]["status"], "pass")
+            for cfg_key in ("WorldList.xml", "PatchConfig.ini", "systemconfig.xml", "world_id_consistency"):
+                self.assertEqual(by_name[cfg_key]["status"], "pass", by_name[cfg_key])
 
     def test_readonly_patch_config_detected(self):
         with tempfile.TemporaryDirectory(prefix="l154-diag-ro-") as tmp:
