@@ -255,10 +255,16 @@ def validated_history(frame, label):
 
 def vulkan(base, work, api, scene, mode, cut=False, width=WIDTH, height=HEIGHT):
     validate_dimensions(width, height)
+    present = np.asarray(scene[1])
+    if present.ndim < 2:
+        raise ValueError(f"Invalid scene tensor shape: {present.shape}")
+    scene_h, scene_w = present.shape[:2]
+    validate_dimensions(scene_w, scene_h)
+    if (scene_w, scene_h) != (width, height):
+        raise ValueError(f"Scene dimensions {scene_w}x{scene_h} do not match requested {width}x{height}")
     cut = bool(cut) or mode == "current-only"
     distance = 1 if mode in ("no-depth", "neither") else .03
     module = "unclipped" if mode in ("no-ray", "neither") else "current"
-    height, width = scene[1].shape[:2]
     params = struct.pack("<5fI8x", width, height, 8, distance, .9, int(cut))
     textures = api.inputs(scene)
     source = work / "planes"
@@ -454,7 +460,8 @@ def capture(client, base, sub, report, points, case, width=WIDTH, height=HEIGHT)
 
 def run(client, base, destination, case, width=WIDTH, height=HEIGHT):
     validate_dimensions(width, height)
-    report = {"pid": os.getpid(), "case": case, "client": str(client), "start_ns": time.monotonic_ns()}
+    report = {"pid": os.getpid(), "case": case, "client": str(client),
+              "width": width, "height": height, "start_ns": time.monotonic_ns()}
     sub = destination / ("fixed-case-" + str(case))
     sub.mkdir()
     keyframes, points = samples(base / "motion.so", case)

@@ -97,17 +97,21 @@ def faint(color, width=32, height=24):
 
 
 def whip_pan(width=64, height=48):
+    validate_dimensions(width, height)
     y, x = np.indices((height, width))
     bg = np.stack((.15 + .04 * np.sin(x * 1.7), .22 + .05 * np.cos(y * 1.3),
                    .38 + .06 * np.sin((x + y) * 1.1)), axis=2).astype("f4")
     prior, current = bg.copy(), bg.copy()
-    strip = (y >= 10) & (y < 38)
-    before = strip & (x >= 8) & (x <= 18)
-    after = strip & (x >= 34) & (x <= 44)
+    y0, y1 = (10 * height) // 48, (38 * height) // 48
+    bx0, bx1 = (8 * width) // 64, (19 * width) // 64
+    ax0, ax1 = (34 * width) // 64, (45 * width) // 64
+    strip = (y >= y0) & (y < y1)
+    before = strip & (x >= bx0) & (x < bx1)
+    after = strip & (x >= ax0) & (x < ax1)
     emissive = np.asarray([.96, .18, .06], dtype="f4")
     prior[before], current[after] = emissive, emissive
     vel = np.zeros((height, width, 4), dtype="f4")
-    vel[after, 0] = 26.0
+    vel[after, 0] = float(ax0 - bx0)
     vel[:, :, 3] = 1.0
     z = np.full((height, width), .78, dtype="f4")
     oldz = np.full((height, width), .78, dtype="f4")
@@ -116,11 +120,14 @@ def whip_pan(width=64, height=48):
 
 
 def foreground_jump(width=64, height=48):
+    validate_dimensions(width, height)
     y, x = np.indices((height, width))
     bg = np.stack((.12 + .03 * np.cos(x * 1.4), .18 + .04 * np.sin(y * 1.6),
                    .34 + .05 * np.cos((x - y) * 1.2)), axis=2).astype("f4")
     prior, current = bg.copy(), bg.copy()
-    block = (y >= 12) & (y < 36) & (x >= 20) & (x < 40)
+    y0, y1 = (12 * height) // 48, (36 * height) // 48
+    x0, x1 = (20 * width) // 64, (40 * width) // 64
+    block = (y >= y0) & (y < y1) & (x >= x0) & (x < x1)
     prior[block] = np.asarray([.92, .14, .08], dtype="f4")
     current[block] = np.asarray([.12, .88, .96], dtype="f4")
     vel = np.zeros((height, width, 4), dtype="f4")
@@ -272,13 +279,17 @@ def worker(source, root, work, width=None, height=None):
         validate_dimensions(width, height)
         faint_w, faint_h = width, height
         motion_scene = temporal_reference.moving_plate(width=width, height=height)
+        whip_scene = whip_pan(width=width, height=height)
+        jump_scene = foreground_jump(width=width, height=height)
     else:
         faint_w, faint_h = 32, 24
         motion_scene = temporal_reference.moving_plate()
+        whip_scene = whip_pan()
+        jump_scene = foreground_jump()
     scenes = {"faint": faint([.86, .859, .86], width=faint_w, height=faint_h),
               "saturated": faint([.91, .22, .38], width=faint_w, height=faint_h),
-              "motion": motion_scene, "whipPan": whip_pan(),
-              "foregroundJump": foreground_jump()}
+              "motion": motion_scene, "whipPan": whip_scene,
+              "foregroundJump": jump_scene}
     with egl32.Context() as ctx:
         report = {name: measure(ctx, api, case, name, root, work) for name, case in scenes.items()}
         report["glesDevice"] = ctx.renderer
