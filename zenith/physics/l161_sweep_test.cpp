@@ -216,6 +216,59 @@ void checkWallSlideAndSeparationEarlyExit()
             "separating rotating body must early-exit in 1 step");
     std::printf("L161 wall slide & separation early-exit PASS\n");
 }
+
+double firstDenseContactTime(const Travel &a, const Travel &b, double skin, int samples)
+{
+    for (int i = 0; i <= samples; ++i)
+    {
+        const double t = static_cast<double>(i) / static_cast<double>(samples);
+        if (distance(a.at(t), b.at(t), 1.e-12).upper <= skin)
+        {
+            return t;
+        }
+    }
+    return 1.0;
+}
+
+void checkSingleStepConservativeToiPrecision()
+{
+    const auto box = boxVertices({0.1, 0.1, 0.1});
+    const auto wall = boxVertices({0.05, 4.0, 4.0});
+    const double boxRad = Vector{0.1, 0.1, 0.1}.norm();
+    const double wallRad = Vector{0.05, 4.0, 4.0}.norm();
+    const Travel wallB{wall, {0., 0., 0.}, {0., 0., 0.}, {1., {0., 0., 0.}}, {0., 0., 0.}, wallRad};
+
+    // 静止物体 speed == 0 无除零且一步判分离
+    const Travel still{box, {0.5, 0., 0.}, {0., 0., 0.}, {1., {0., 0., 0.}}, {0., 0., 0.}, boxRad};
+    const auto stillRes = sweep(still, wallB, kDefaultSkin);
+    require(stillRes.status == 0 && stillRes.fraction == 1.0 && stillRes.advances == 1,
+            "static separated bodies must return status==0 without division by zero");
+
+    // 高速直撞薄墙：若存在双重推进会直接跳过首次接触或穿墙，单一保守步进应精确命中小数点后 7 位内
+    const Travel fastDash{box, {20.15, 0., 0.}, {-40.0, 0., 0.},
+                          {1., {0., 0., 0.}}, {0., 0., 0.}, boxRad};
+    const auto fastRes = sweep(fastDash, wallB, kDefaultSkin);
+    const double expectedToi = (20.0 - kDefaultSkin) / 40.0;
+    require(fastRes.status == 1 && std::abs(fastRes.fraction - expectedToi) < 1.e-7,
+            "high-speed head-on dash must match analytical TOI without double-step overshoot");
+    const auto atFast = distance(fastDash.at(fastRes.fraction), wallB.at(fastRes.fraction), 1.e-12);
+    require(atFast.upper <= kDefaultSkin + 1.e-7 && atFast.lower >= 0.,
+            "high-speed head-on contact must not penetrate wall");
+
+    // 大角速度旋转近掠撞击：保守推进绝不晚于高密度采样真值首次接触时间
+    const auto rod = boxVertices({0.4, 0.04, 0.04});
+    const double rodRad = Vector{0.4, 0.04, 0.04}.norm();
+    const Travel spinHit{rod, {0.65, -0.5, 0.}, {-0.35, 1.0, 0.},
+                         {1., {0., 0., 0.}}, {0., 0., 10.0}, rodRad};
+    const double denseFirst = firstDenseContactTime(spinHit, wallB, kDefaultSkin, 20000);
+    require(denseFirst > 0. && denseFirst < 1., "high-spin fixture must hit inside (0, 1)");
+    const auto spinRes = sweep(spinHit, wallB, kDefaultSkin);
+    require(spinRes.status == 1 && spinRes.fraction <= denseFirst + 1.e-4 &&
+            spinRes.fraction >= denseFirst - 2.e-4,
+            "high-spin rotating contact must not overshoot first contact TOI");
+    std::printf("L161 single-step conservative TOI precision PASS (fast=%.8f, spin=%.6f vs dense=%.6f)\n",
+                fastRes.fraction, spinRes.fraction, denseFirst);
+}
 } // namespace
 
 int main()
@@ -225,6 +278,7 @@ int main()
     checkAdversarial500NearMisses();
     checkTrueContactsNoTunneling();
     checkWallSlideAndSeparationEarlyExit();
+    checkSingleStepConservativeToiPrecision();
     std::printf("ALL L161 SWEEP TESTS PASSED\n");
     return 0;
 }
