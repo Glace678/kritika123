@@ -123,6 +123,45 @@ class StaticPreflightTests(unittest.TestCase):
             ):
                 direct.dictionary()
 
+    def test_direct_dictionary_rejects_mojibake_degenerate_and_malformed_placeholders(self):
+        sample_key = next(iter(words_world.WORDS))
+        dirty_values = [
+            "锟斤拷",
+            "°ø°Ý·Â",
+            "Ã©",
+            "???",
+            "未知???技能",
+            "...",
+            "伤害 %q",
+            "目标 {0",
+            "目标 0}",
+        ]
+        for bad_val in dirty_values:
+            with (
+                self.subTest(bad_val=repr(bad_val)),
+                patch.dict(words_world.WORDS, {sample_key: bad_val}),
+                self.assertRaises(ValueError),
+            ):
+                direct.dictionary()
+
+    def test_direct_dictionary_allows_legitimate_symbols_and_valid_placeholders(self):
+        sample_key = next(iter(words_world.WORDS))
+        valid_values = [
+            "Lv.1 技能（强化）",
+            "伤害提升 100%",
+            "暴击率 +100%%",
+            "造成 %d 点伤害",
+            "目标 {0} 受到效果",
+            "消耗 %itemName% 道具",
+        ]
+        for good_val in valid_values:
+            with (
+                self.subTest(good_val=repr(good_val)),
+                patch.dict(words_world.WORDS, {sample_key: good_val}),
+            ):
+                table = direct.dictionary()
+                self.assertEqual(table[sample_key], good_val)
+
 
 if __name__ == "__main__":
     unittest.main()
