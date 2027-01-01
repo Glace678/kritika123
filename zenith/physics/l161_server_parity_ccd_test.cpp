@@ -103,7 +103,14 @@ void testInitialOverlapAndTouching()
                                              SweepPolicy::ServerParityStop);
     require(parityOut.hit && parityOut.initialOverlap, "Parity must flag 1e-12 overlap");
     require(parityOut.fraction == 0.0, "Parity overlap fraction must be 0");
+    require(vecNear(parityOut.normal, {-1.0, 0.0, 0.0}, 0.0), "Parity overlap mtvNormal (-1,0,0)");
     require(vecNear(parityOut.position, overlapped, 0.0), "Parity overlap must lock origin");
+
+    const SweepResult paritySlideOut = sweepDelta(overlapped, {-10.0, 0.0, 5.0}, half, wall,
+                                                  SweepPolicy::ServerParitySlide);
+    require(paritySlideOut.hit && paritySlideOut.initialOverlap, "ParitySlide flags overlap");
+    require(vecNear(paritySlideOut.normal, {-1.0, 0.0, 0.0}, 0.0), "ParitySlide overlap mtvNormal");
+    require(vecNear(paritySlideOut.position, overlapped, 0.0), "ParitySlide overlap locks origin");
 
     const SweepResult slideOut = sweepDelta(overlapped, {-10.0, 0.0, 5.0}, half, wall,
                                             SweepPolicy::SlideProjected);
@@ -115,6 +122,43 @@ void testInitialOverlapAndTouching()
     const SweepResult exitClean = sweepDelta(touching, {-5.0, 0.0, 0.0}, half, wall);
     require(exitClean.status == QueryStatus::Ok && !exitClean.hit, "Exit from face must pass");
     require(vecNear(exitClean.position, {4.8, 0.0, 0.0}), "Exit position exact");
+}
+
+void testGrazingParallelAndMtvNormal()
+{
+    // PR #875 grazing parallel slide: x = 1.2 touches max X face (1.0 + 0.2), delta = (0, 2, 0).
+    const std::array<AabbObstacle, 1> pillar{
+        AabbObstacle{5, {0.0, 0.0, 0.0}, {1.0, 5.0, 1.0}},
+    };
+    const HitResult grazeMax = firstHit({1.2, 0.0, 0.5}, {0.0, 2.0, 0.0}, kServerActorHull, pillar);
+    require(grazeMax.status == QueryStatus::Ok && !grazeMax.hit, "Max-face grazing must not hit");
+    const SweepResult grazeSweep = sweepDelta({1.2, 0.0, 0.5}, {0.0, 2.0, 0.0}, kServerActorHull,
+                                              pillar, SweepPolicy::ServerParitySlide);
+    require(!grazeSweep.hit && vecNear(grazeSweep.position, {1.2, 2.0, 0.5}), "Graze moves freely");
+    const HitResult grazeMin = firstHit({-0.2, 0.0, 0.5}, {0.0, 2.0, 0.0}, kServerActorHull, pillar);
+    require(grazeMin.status == QueryStatus::Ok && !grazeMin.hit, "Min-face grazing must not hit");
+
+    // PR #875 mtvNormal: zero displacement inside box and axis/sign tie-breaking (X > Y > Z, -1).
+    const std::array<AabbObstacle, 1> cube{
+        AabbObstacle{6, {0.0, 0.0, 0.0}, {2.0, 2.0, 2.0}},
+    };
+    const Vector unitHalf{0.5, 0.5, 0.5};
+    const HitResult centerTie = firstHit({1.0, 1.0, 1.0}, {0.0, 0.0, 0.0}, unitHalf, cube);
+    require(centerTie.hit && centerTie.fraction == 0.0, "Zero-delta center overlap hits at t=0");
+    require(vecNear(centerTie.normal, {-1.0, 0.0, 0.0}, 0.0), "Center tie picks -X");
+
+    const HitResult nearPosZ = firstHit({1.0, 1.0, 2.4}, {0.0, 0.0, 0.0}, unitHalf, cube);
+    require(nearPosZ.hit && vecNear(nearPosZ.normal, {0.0, 0.0, 1.0}, 0.0), "Near +Z picks +Z");
+
+    const HitResult nearNegY = firstHit({1.0, -0.4, 1.0}, {1.0, 0.0, 0.0}, unitHalf, cube);
+    require(nearNegY.hit && vecNear(nearNegY.normal, {0.0, -1.0, 0.0}, 0.0), "Near -Y picks -Y");
+
+    // Large-coordinate 0.25 scaling prevents overflow in mtvNormal.
+    const std::array<AabbObstacle, 1> huge{
+        AabbObstacle{8, {-1.0e308, -1.0e308, -1.0e308}, {1.0e308, 1.0e308, 1.0e308}},
+    };
+    const HitResult hugeHit = firstHit({0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, unitHalf, huge);
+    require(hugeHit.hit && vecNear(hugeHit.normal, {-1.0, 0.0, 0.0}, 0.0), "Huge mtvNormal valid");
 }
 
 void testSlideProjectionAndCornerStability()
@@ -143,6 +187,31 @@ void testSlideProjectionAndCornerStability()
     require(!isPenetratingAny(cornerRes.position, half, corner), "Corner must not penetrate");
     require(cornerRes.position.x < 9.8 && cornerRes.position.z < 9.8, "Corner stays outside");
     require(cornerRes.iterations <= 3, "Corner converges without oscillation");
+
+    // PR #887 ServerParitySlide: oblique wall, 90-degree corner, and 3-wall tight pocket.
+    const SweepResult pSlide = sweepDelta({0.0, 0.0, 0.0}, {20.0, 0.0, 30.0}, half, singleWall,
+                                          SweepPolicy::ServerParitySlide);
+    require(pSlide.hit && vecNear(pSlide.normal, {-1.0, 0.0, 0.0}, 0.0), "ServerSlide hits wall");
+    require(!isPenetratingAny(pSlide.position, half, singleWall), "ServerSlide zero penetration");
+    require(pSlide.position.x < 9.8 && pSlide.position.x > 9.799, "ServerSlide SKIN_EPS backoff");
+    require(nearEq(pSlide.position.z, 30.0, 1.0e-4), "ServerSlide preserves tangential travel");
+    require(pSlide.iterations <= kServerMaxSlideIterations, "ServerSlide <= 4 iters");
+
+    const SweepResult pCorner = sweepDelta({0.0, 0.0, 0.0}, {25.0, 0.0, 25.0}, half, corner,
+                                           SweepPolicy::ServerParitySlide);
+    require(pCorner.hit && !isPenetratingAny(pCorner.position, half, corner), "ServerCorner safe");
+    require(pCorner.position.x < 9.8 && pCorner.position.z < 9.8, "ServerCorner outside both");
+    require(pCorner.iterations <= kServerMaxSlideIterations, "ServerCorner <= 4 iters");
+
+    const std::array<AabbObstacle, 3> pocket{
+        AabbObstacle{1, {10.0, -5.0, -5.0}, {12.0, 5.0, 12.0}},
+        AabbObstacle{2, {-5.0, -5.0, 10.0}, {12.0, 5.0, 12.0}},
+        AabbObstacle{3, {-5.0, 4.0, -5.0}, {12.0, 6.0, 12.0}},
+    };
+    const SweepResult pPocket = sweepDelta({0.0, 0.0, 0.0}, {20.0, 10.0, 20.0}, half, pocket,
+                                           SweepPolicy::ServerParitySlide);
+    require(pPocket.hit && !isPenetratingAny(pPocket.position, half, pocket), "3-wall pocket safe");
+    require(pPocket.iterations <= kServerMaxSlideIterations, "3-wall pocket <= 4 iters");
 }
 
 void testInvalidInputGuards()
@@ -225,32 +294,27 @@ void run600SelfConsistencyCheck(bool emitTsv)
         const auto &c = cases[i];
         const SweepResult stopRes = sweepToTarget(c.origin, c.target, c.half, c.boxes,
                                                   SweepPolicy::ServerParityStop);
+        const SweepResult parityRes = sweepToTarget(c.origin, c.target, c.half, c.boxes,
+                                                    SweepPolicy::ServerParitySlide);
         const SweepResult slideRes = sweepToTarget(c.origin, c.target, c.half, c.boxes,
                                                    SweepPolicy::SlideProjected);
         require(stopRes.status == QueryStatus::Ok, "600-case stop ok");
+        require(parityRes.status == QueryStatus::Ok, "600-case parity slide ok");
         require(slideRes.status == QueryStatus::Ok, "600-case slide ok");
-        if (stopRes.hit)
-        {
-            ++hits;
-        }
-        if (!stopRes.initialOverlap && isPenetratingAny(stopRes.position, c.half, c.boxes))
-        {
-            ++tunnels;
-        }
-        if (!slideRes.initialOverlap && isPenetratingAny(slideRes.position, c.half, c.boxes))
-        {
-            ++tunnels;
-        }
+        if (parityRes.hit) { ++hits; }
+        if (!stopRes.initialOverlap && isPenetratingAny(stopRes.position, c.half, c.boxes)) { ++tunnels; }
+        if (!parityRes.initialOverlap && isPenetratingAny(parityRes.position, c.half, c.boxes)) { ++tunnels; }
+        if (!slideRes.initialOverlap && isPenetratingAny(slideRes.position, c.half, c.boxes)) { ++tunnels; }
         if (emitTsv)
         {
             std::cout << "CASE\t" << i << "\t" << c.origin.x << "\t" << c.origin.y << "\t"
                       << c.origin.z << "\t" << c.target.x << "\t" << c.target.y << "\t"
                       << c.target.z << "\t" << c.half.x << "\t" << c.half.y << "\t" << c.half.z
-                      << "\t" << c.boxes.size() << "\t" << (stopRes.hit ? 1 : 0) << "\t"
-                      << stopRes.hitId << "\t" << stopRes.fraction << "\t" << stopRes.normal.x
-                      << "\t" << stopRes.normal.y << "\t" << stopRes.normal.z << "\t"
-                      << stopRes.position.x << "\t" << stopRes.position.y << "\t"
-                      << stopRes.position.z;
+                      << "\t" << c.boxes.size() << "\t" << (parityRes.hit ? 1 : 0) << "\t"
+                      << parityRes.hitId << "\t" << parityRes.fraction << "\t"
+                      << parityRes.normal.x << "\t" << parityRes.normal.y << "\t"
+                      << parityRes.normal.z << "\t" << parityRes.position.x << "\t"
+                      << parityRes.position.y << "\t" << parityRes.position.z;
             for (const auto &b : c.boxes)
             {
                 std::cout << "\t" << b.id << "\t" << b.min.x << "\t" << b.min.y << "\t" << b.min.z
@@ -272,16 +336,18 @@ void testDegeneratePlaneAndExtremeSplit()
     require(deg.status == QueryStatus::Ok && deg.hit && deg.fraction == 0.0,
             "Degenerate plane at t=0 must hit");
 
-    // 50m high-speed dash exact server backoff verification.
+    // 50m high-speed dash exact PR #887 world-space SKIN_EPS backoff verification.
     const std::array<AabbObstacle, 1> wall{
         AabbObstacle{4, {25.0, -5.0, -5.0}, {26.0, 5.0, 5.0}},
     };
     const SweepResult dash50 = sweepDelta({0.0, 0.0, 0.0}, {50.0, 0.0, 0.0}, kServerActorHull,
                                           wall, SweepPolicy::ServerParityStop);
     const double expectedT = (25.0 - kServerActorHull.x) / 50.0;
-    const double expectedX = 50.0 * (expectedT - kServerBackoff);
+    const double expectedSafeT = detail::safeAdvanceFraction(expectedT, 50.0);
+    const double expectedX = 50.0 * expectedSafeT;
     require(dash50.hit && nearEq(dash50.fraction, expectedT, 0.0), "50m dash exact fraction");
-    require(nearEq(dash50.position.x, expectedX, 0.0), "50m dash exact server backoff position");
+    require(nearEq(dash50.position.x, expectedX, 0.0), "50m dash exact SKIN_EPS backoff position");
+    require(detail::safeAdvanceFraction(1.0e-12, 1.0e100) < 1.0e-12, "nextafter strict backoff");
 
     // Extreme coordinate midpoint split without delta overflow.
     const SweepResult extreme = sweepToTarget({-1.0e308, 0.0, 0.0}, {1.0e308, 0.0, 0.0},
@@ -296,6 +362,7 @@ int main(int argc, char **argv)
     const bool emitTsv = argc > 1 && std::string(argv[1]) == "--emit-oracle";
     testDihedralAxisPriority();
     testInitialOverlapAndTouching();
+    testGrazingParallelAndMtvNormal();
     testSlideProjectionAndCornerStability();
     testInvalidInputGuards();
     testDegeneratePlaneAndExtremeSplit();
