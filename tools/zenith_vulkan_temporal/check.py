@@ -25,9 +25,30 @@ SSIM_CPU_MIN = 0.9999
 EXPOSED_PSNR_MIN_DB = 45.0
 EXPOSED_SSIM_MIN = 0.99
 CLAMPING_EPS = 1e-4
+HDR_MAX = 65504.0
+KARIS_MIN_DENOM = 1.0 / (1.0 + HDR_MAX)
 YCOCG_MATRIX = np.asarray([[0.25, 0.5, 0.25], [0.5, 0.0, -0.5], [-0.25, 0.5, -0.25]], dtype=np.float64)
-
+FROM_YCOCG_MATRIX = np.asarray([[1.0, 1.0, -1.0], [1.0, 0.0, 1.0], [1.0, -1.0, -1.0]], dtype=np.float64)
 MAX_DIMENSION = 4096
+GLES_LINEAR_STATS = (
+    "void stats(ivec2 at, out vec3 mu, out vec3 sigma) {\n"
+    "    // Center before squaring to preserve faint texture on bright surfaces.\n"
+    "    vec3 origin = toYCoCg(current(at));\n    mu = vec3(0);\n    vec3 second = vec3(0);\n"
+    "    for(int y=-1; y<=1; ++y) {\n      for(int x=-1; x<=1; ++x) {\n        vec3 value = toYCoCg(current(at+ivec2(x,y))) - origin;\n"
+    "        mu += value;\n        second += value * value;\n      }\n    }\n    mu /= 9.0;\n    sigma = sqrt(max(vec3(0), second/9.0-mu*mu));\n    mu += origin;\n}"
+)
+GLES_KARIS_STATS = (
+    "bool tryCurrent(ivec2 at, out vec3 color) {\n    vec3 raw = current(at);\n    if (!isFinite3(raw)) { color = vec3(0.0); return false; }\n"
+    "    color = clamp(raw, vec3(0.0), vec3(65504.0)); return true;\n}\nvec3 compressYCoCg(vec3 ycocg) { return ycocg / (1.0 + max(ycocg.x, 0.0)); }\n"
+    "void stats(ivec2 at, out vec3 mu, out vec3 sigma) {\n    vec3 centerColor, origin = vec3(0.0), meanOffset = vec3(0.0), squared = vec3(0.0);\n"
+    "    if (tryCurrent(at, centerColor)) { origin = compressYCoCg(toYCoCg(centerColor)); }\n    float validCount = 0.0;\n"
+    "    for (int y = -1; y <= 1; ++y) {\n      for (int x = -1; x <= 1; ++x) {\n        vec3 sampleColor;\n        if (tryCurrent(at + ivec2(x, y), sampleColor)) {\n"
+    "          vec3 c = compressYCoCg(toYCoCg(sampleColor)) - origin;\n          meanOffset += c; squared += c * c; validCount += 1.0;\n        }\n      }\n    }\n"
+    "    if (validCount <= 0.0) { mu = vec3(0.0); sigma = vec3(0.0); return; }\n    meanOffset /= validCount;\n"
+    "    vec3 cStd = sqrt(max(vec3(0.0), squared / validCount - meanOffset * meanOffset)), cMean = meanOffset + origin;\n"
+    "    float invScale = 1.0 / max(1.0 - cMean.x, 1.0 / (1.0 + 65504.0));\n    mu = clamp(cMean * invScale, vec3(0.0, -65504.0, -65504.0), vec3(65504.0));\n"
+    "    sigma = clamp(vec3(cStd.x * invScale * invScale, cStd.y * invScale, cStd.z * invScale), vec3(0.0), vec3(65504.0));\n}"
+)
 
 
 def validate_dimensions(width, height):
@@ -44,18 +65,96 @@ def sha(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def exact_replace(text, old, new):
+def exact_replace(text, old, new, message="Cannot construct old unstable-variance control on this source"):
     if text.count(old) != 1:
-        raise ValueError("Cannot construct old unstable-variance control on this source")
+        raise ValueError(message)
     return text.replace(old, new, 1)
 
 
 def old_fragment(source, output):
-    text = source.read_text()
-    text = exact_replace(text, "    float3 origin = toYCoCg(frameColor(pixel));\n", "")
-    text = exact_replace(text, "))) - origin;", ")));")
-    text = exact_replace(text, "    average += origin;\n", "")
+    text = source.read_text(encoding="utf-8")
+    origin_block = ("    float3 centerColor;\n    float3 origin = float3(0.0, 0.0, 0.0);\n"
+                    "    if (tryFrameColor(pixel, centerColor)) {\n"
+                    "        origin = compressYCoCg(toYCoCg(centerColor));\n    }\n")
+    text = exact_replace(text, origin_block, "")
+    text = exact_replace(text, "                float3 compressed = compressYCoCg(toYCoCg(sampleColor)) - origin;\n",
+                         "                float3 compressed = compressYCoCg(toYCoCg(sampleColor));\n")
+    text = exact_replace(text, "    float3 compressedMean = meanOffset + origin;\n",
+                         "    float3 compressedMean = meanOffset;\n")
     output.write_text(text, encoding="utf-8")
+
+
+def karis_shader(base_shader):
+    return exact_replace(base_shader, GLES_LINEAR_STATS, GLES_KARIS_STATS,
+                         "Cannot construct Karis GLES stats() reference on this shader source")
+
+
+def sanitize_hdr(rgb):
+    arr = np.asarray(rgb, dtype=np.float64)
+    return np.where(np.isfinite(arr), np.clip(arr, 0.0, HDR_MAX), 0.0)
+
+
+def karis_neighborhood(current_rgb):
+    raw = np.asarray(current_rgb, dtype=np.float64)
+    valid = np.all(np.isfinite(raw), axis=-1)
+    ycc = np.where(valid[..., None], np.clip(raw, 0.0, HDR_MAX), 0.0) @ YCOCG_MATRIX.T
+    comp = np.where(valid[..., None], ycc / (1.0 + np.maximum(ycc[..., :1], 0.0)), 0.0)
+    win_c = np.lib.stride_tricks.sliding_window_view(np.pad(comp, ((1, 1), (1, 1), (0, 0)), mode="edge"), (3, 3), axis=(0, 1))
+    win_v = np.lib.stride_tricks.sliding_window_view(np.pad(valid, ((1, 1), (1, 1)), mode="edge"), (3, 3), axis=(0, 1))
+    delta = np.where(win_v[:, :, None, :, :], win_c - comp[:, :, :, None, None], 0.0)
+    count = np.sum(win_v, axis=(-2, -1)).astype(np.float64)
+    has_valid = count > 0.0
+    denom = np.where(has_valid, count, 1.0)[..., None]
+    mean_off = np.sum(delta, axis=(-2, -1)) / denom
+    c_std, c_mean = np.sqrt(np.maximum(0.0, np.sum(delta * delta, axis=(-2, -1)) / denom - mean_off * mean_off)), mean_off + comp
+    inv_scale = 1.0 / np.maximum(1.0 - c_mean[..., 0], KARIS_MIN_DENOM)
+    avg = np.clip(c_mean * inv_scale[..., None], [0.0, -HDR_MAX, -HDR_MAX], HDR_MAX)
+    dev = np.clip(np.stack((c_std[..., 0] * inv_scale * inv_scale, c_std[..., 1] * inv_scale, c_std[..., 2] * inv_scale), axis=-1), 0.0, HDR_MAX)
+    return np.where(has_valid[..., None], avg, 0.0), np.where(has_valid[..., None], dev, 0.0)
+
+
+def reproject_linear(old_rgb, prev_x, prev_y):
+    old = np.asarray(old_rgb, dtype=np.float64)
+    h, w, _ = old.shape
+    finite = np.isfinite(prev_x) & np.isfinite(prev_y)
+    bx, by = np.where(finite, prev_x - 0.5, 0.0), np.where(finite, prev_y - 0.5, 0.0)
+    ax, ay = np.floor(bx).astype(int), np.floor(by).astype(int)
+    px, py = np.clip(bx - ax, 0.0, 1.0), np.clip(by - ay, 0.0, 1.0)
+    accum, w_sum = np.zeros((h, w, 3), dtype=np.float64), np.zeros((h, w), dtype=np.float64)
+    for dx, dy, weight in ((0, 0, (1.0 - px) * (1.0 - py)), (1, 0, px * (1.0 - py)), (0, 1, (1.0 - px) * py), (1, 1, px * py)):
+        sample = old[np.clip(ay + dy, 0, h - 1), np.clip(ax + dx, 0, w - 1)]
+        ok = finite & (weight > 0.0) & np.all(np.isfinite(sample), axis=-1)
+        accum += np.where(ok[..., None], weight[..., None] * np.where(ok[..., None], np.clip(sample, 0.0, HDR_MAX), 0.0), 0.0)
+        w_sum += np.where(ok, weight, 0.0)
+    has_w = w_sum > 0.0
+    return sanitize_hdr(np.where(has_w[..., None], accum / np.where(has_w, w_sum, 1.0)[..., None], 0.0))
+
+
+def karis_cpu(scene, ignore_depth=False, cut=False):
+    old, current, movement, depth, past_depth, _ = scene
+    h, w, _ = current.shape
+    mv, cur = np.asarray(movement, dtype=np.float64), sanitize_hdr(current)
+    rows, cols = np.indices((h, w), dtype=np.float64)
+    prev_x, prev_y = cols + 0.5 - mv[..., 0], rows + 0.5 - mv[..., 1]
+    finite_prev = np.isfinite(prev_x) & np.isfinite(prev_y)
+    ix = np.where(finite_prev, np.clip(np.floor(np.where(finite_prev, prev_x, 0.0)).astype(int), 0, w - 1), 0)
+    iy = np.where(finite_prev, np.clip(np.floor(np.where(finite_prev, prev_y, 0.0)).astype(int), 0, h - 1), 0)
+    d, pd = np.asarray(depth, dtype=np.float64), np.asarray(past_depth, dtype=np.float64)[iy, ix]
+    lim = 1.0 if ignore_depth else 0.03
+    allowed = ((not cut) & finite_prev & (prev_x >= 0.5) & (prev_x <= w - 0.5) & (prev_y >= 0.5) & (prev_y <= h - 0.5)
+               & (d >= 0.0) & (d < 1.0) & (pd >= 0.0) & (pd < 1.0) & (np.abs(d - pd) <= lim) & (mv[..., 3] > 0.0))
+    avg, dev = karis_neighborhood(current)
+    prior, mv_xy = reproject_linear(old, prev_x, prev_y), mv[..., :2]
+    speed = np.where(np.all(np.isfinite(mv_xy), axis=-1), np.clip(np.linalg.norm(np.where(np.isfinite(mv_xy), mv_xy, 0.0), axis=-1) / 8.0, 0.0, 1.0), 1.0)
+    gamma, alpha = (1.25 - 0.5 * speed)[..., None], np.clip(0.9 + (0.15 - 0.9) * speed, 0.0, 1.0)
+    direction, extent = (prior @ YCOCG_MATRIX.T) - avg, np.maximum(dev, 0.0) * gamma
+    abs_dir = np.abs(direction)
+    need_clip = (abs_dir > extent) & (abs_dir > 0.0)
+    ray = np.min(np.where(need_clip, extent / np.where(need_clip, abs_dir, 1.0), 1.0), axis=-1, keepdims=True)
+    blended = sanitize_hdr(cur + alpha[..., None] * (sanitize_hdr((avg + ray * direction) @ FROM_YCOCG_MATRIX.T) - cur))
+    out = np.zeros((h, w, 4), dtype=np.float64)
+    out[..., :3], out[..., 3] = np.where(allowed[..., None], blended, cur), np.where(allowed, alpha, 0.0)
+    return out
 
 
 def invoke(args, directory):
@@ -265,8 +364,8 @@ def worker(source, root, work, width=None, height=None):
     for module in (contracts, egl32, temporal_reference):
         if not Path(module.__file__).resolve().is_relative_to(source):
             raise ValueError("Module was not imported from the frozen source tree")
-    api = {"cpu": temporal_reference.cpu, "inputs": temporal_reference.inputs,
-           "shader": temporal_reference.shader, "transform": temporal_reference.to_space,
+    api = {"cpu": karis_cpu, "inputs": temporal_reference.inputs,
+           "shader": lambda: karis_shader(temporal_reference.shader()), "transform": temporal_reference.to_space,
            "vertex": contracts.VERTEX_ES}
     if width is not None or height is not None:
         validate_dimensions(width, height)
