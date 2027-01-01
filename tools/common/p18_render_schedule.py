@@ -19,16 +19,25 @@ NATIVE = "Apple::Sdb::MapRenderTimeInfo"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-def field(node, name):
-    item = node.find(name)
-    if item is None or item.get("value") is None:
-        raise ValueError("missing native field " + name)
-    return item.get("value")
+def one(node, name, kind=None):
+    matches = node.findall(name)
+    if len(matches) != 1 or kind is not None and matches[0].get("type") != kind:
+        label = "native array" if kind == "array" else "native field"
+        raise ValueError("expected one " + label + ": " + name)
+    return matches[0]
+
+
+def field(node, name, kind):
+    value = one(node, name, kind).get("value")
+    if value is None:
+        raise ValueError("missing native value: " + name)
+    return value
 
 
 def minute(obj, name):
-    hour = int(field(obj, name + "/Hour"))
-    value = int(field(obj, name + "/Minute"))
+    time = one(obj, name)
+    hour = int(field(time, "Hour", "int"))
+    value = int(field(time, "Minute", "int"))
     if hour == 24 and value == 0 and name == "EndTime":
         return 1440
     if not (0 <= hour <= 23 and 0 <= value < 60):
@@ -37,10 +46,7 @@ def minute(obj, name):
 
 
 def native_items(node, field_name):
-    groups = node.findall(field_name)
-    if len(groups) != 1 or groups[0].get("type") != "array":
-        raise ValueError("expected exactly one native array: " + field_name)
-    group = groups[0]
+    group = one(node, field_name, "array")
     if any(child.tag != "item" for child in group):
         raise ValueError("unexpected native array member: " + field_name)
     return group
@@ -49,9 +55,7 @@ def native_items(node, field_name):
 def condition(stage, sector, c):
     if c.get("type") != NATIVE + "::Condition":
         raise ValueError("unexpected registered condition type")
-    repeat = c.find("RepeatInfo")
-    if repeat is None or repeat.get("type") != NATIVE + "::Repeat":
-        raise ValueError("no original repeat clause")
+    repeat = one(c, "RepeatInfo", NATIVE + "::Repeat")
     days = []
     for item in native_items(repeat, "DayOfWeek"):
         day = item.get("value")
@@ -60,11 +64,11 @@ def condition(stage, sector, c):
         days.append(day)
     if not days:
         raise ValueError("missing original weekday")
-    name = field(c, "MapPath")
+    name = field(c, "MapPath", "resource")
     if not name.startswith("/Maps/") or not name.endswith(".exportedmap") or ".." in name.split("/"):
         raise ValueError("unrecognized registered map reference")
-    first = field(c, "StartDateTime")
-    last = field(c, "EndDateTime")
+    first = field(c, "StartDateTime", "wstring")
+    last = field(c, "EndDateTime", "wstring")
     if datetime.strptime(first, DATE_FORMAT) > datetime.strptime(last, DATE_FORMAT):
         raise ValueError("reversed original date range")
     return {
@@ -82,7 +86,7 @@ def condition(stage, sector, c):
 def sector_rows(stage, node):
     if node.get("type") != NATIVE + "::SectorRenderInfo":
         raise ValueError("wrong sector type")
-    sector = field(node, "SectorId")
+    sector = field(node, "SectorId", "Apple::IdType")
     return [condition(stage, sector, row) for row in native_items(node, "ConditionInfos")]
 
 
@@ -91,7 +95,7 @@ def bake(tree):
     for item in native_items(tree, "MapRenderTimeInfo"):
         if item.get("type") != NATIVE:
             raise ValueError("unexpected map render table row")
-        stage = field(item, "Id")
+        stage = field(item, "Id", "Apple::IdType")
         for sec in native_items(item, "SectorRenderInfos"):
             result.extend(sector_rows(stage, sec))
     return result
