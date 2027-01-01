@@ -144,6 +144,7 @@ struct Text
 
     void format(std::uint64_t value, bool badge)
     {
+        length = 0;
         do
         {
             digits[length++] = static_cast<std::uint8_t>(value % 10);

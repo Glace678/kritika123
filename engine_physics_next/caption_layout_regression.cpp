@@ -3,6 +3,7 @@
 // 【不变量】每个成功图框均可读、无超界，拒绝时保留全部输入字节。
 // 【复核】make caption-layout-regression OUT=...；延时阈值另用完整双房时间记录。
 #include "zenith_bridge.h"
+#include "../native_runtime_bridge/camera_director/caption_atlas.hpp"
 #include "../native_runtime_bridge/camera_director/golden_direction.hpp"
 #include <algorithm>
 #include <array>
@@ -84,6 +85,25 @@ static bool rejectsInconsistentScale(KpuHudLabel valid) {
     }
   }
   return true;
+}
+
+static bool formatterReplacesPreviousNumber(const KpuHudLabel &label) {
+  zenith::overlay::Text text;
+  KpuHudSprite quads[4]{};
+  text.format(907, true);
+  if (text.length != 4) {
+    return false;
+  }
+  text.quads(label, quads);
+  if (quads[0].glyph != 10 || quads[1].glyph != 9 || quads[2].glyph != 0 || quads[3].glyph != 7) {
+    return false;
+  }
+  text.format(4, false);
+  if (text.length != 1) {
+    return false;
+  }
+  text.quads(label, quads);
+  return quads[0].glyph == 4 && quads[0].serial == label.serial;
 }
 
 static bool batchHonorsStableSerials(Labels labels) {
@@ -376,6 +396,9 @@ int main(int argc, char **argv) {
         return 3;
       }
     }
+  }
+  if (!formatterReplacesPreviousNumber(labels[0])) {
+    return 14;
   }
   if (!allBadgesFitThePublicLimit(labels) || !batchHonorsStableSerials(labels)) {
     return 8;
