@@ -8,6 +8,7 @@ param(
     [string]$ManifestPath = '',
     [string]$RootDir = '',
     [switch]$CheckExtraFiles,
+    [switch]$UseTemplateSourceMap,
     [string]$OutputJsonPath = ''
 )
 
@@ -66,6 +67,13 @@ function Resolve-SafeOverlayPath([string]$RootFull, [string]$Relative) {
     return $full
 }
 
+function Resolve-OverlaySourcePath([string]$RootFull, [string]$Relative, [bool]$MapTemplates) {
+    if ($MapTemplates -and ($Relative -ceq 'kritika_test/systemconfig.xml')) {
+        return (Resolve-SafeOverlayPath $RootFull 'tools/templates/systemconfig.xml')
+    }
+    return (Resolve-SafeOverlayPath $RootFull $Relative)
+}
+
 function Add-ExtraFiles([string]$RootFull, [string]$ManifestFull, $ExpectedSet, $TopDirs, $Extras) {
     $rootPrefix = $RootFull.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     foreach ($dirName in $TopDirs) {
@@ -74,6 +82,9 @@ function Add-ExtraFiles([string]$RootFull, [string]$ManifestFull, $ExpectedSet, 
             continue
         }
         foreach ($item in @(Get-ChildItem -LiteralPath $dirPath -Recurse -File -Force)) {
+            if ($item.Name -eq '.gitkeep') {
+                continue
+            }
             $full = [IO.Path]::GetFullPath($item.FullName)
             if ($full -ieq $ManifestFull) {
                 continue
@@ -130,7 +141,7 @@ for ($idx = 0; $idx -lt $rawLines.Count; $idx++) {
     }
     $expectedHash = $Matches[1].ToLowerInvariant()
     $relPath = $Matches[2]
-    $safeFull = Resolve-SafeOverlayPath $rootFull $relPath
+    $safeFull = Resolve-OverlaySourcePath $rootFull $relPath ([bool]$UseTemplateSourceMap)
     if ($null -eq $safeFull) {
         $unsafePaths.Add($relPath)
         continue
@@ -186,6 +197,7 @@ $report = [ordered]@{
     duplicate_count = $duplicates.Count
     extra_count = $extraFiles.Count
     check_extra_files = [bool]$CheckExtraFiles
+    use_template_source_map = [bool]$UseTemplateSourceMap
     missing = $missing.ToArray()
     mismatched = $mismatched.ToArray()
     malformed = $malformed.ToArray()
