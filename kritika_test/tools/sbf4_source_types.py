@@ -51,9 +51,10 @@ def native_text_step(state, parent, tag, kind, version):
 
 
 def native_text_normalization(child, scope):
-    if child.get("version") or len(child):
+    state = scope.native_text_state
+    if state not in (QUIZ_EXAMPLE, SUBMISSION_SKILL) or child.get("version") or len(child):
         return None
-    state, value = scope.native_text_state, child.get("value", "")
+    value = child.get("value", "")
     if (state == QUIZ_EXAMPLE and child.tag == "ExampleName" and child.get("type") == "float"
             and QUIZ_LOCALE_KEY.fullmatch(value) is not None):
         return "native_quiz_example_name_utf16"

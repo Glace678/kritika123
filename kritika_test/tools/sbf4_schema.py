@@ -150,6 +150,7 @@ class Context:
     palette_state: int = 0
     native_text_state: int = 0
 
+    @lru_cache(maxsize=2048)
     def inside(self, tag: str, kind: str, version: str = "") -> Context:
         new_params = tag == "Params" and self.parent_type in (
             "Apple::StaticDatabase::Action::State", "Apple::Sdb::Buff"
@@ -159,15 +160,6 @@ class Context:
             palette = PALETTE_PATH.get((self.palette_state, self.parent_tag, tag, kind), -1)
         text_state = native_text_step(self.native_text_state, self.parent_tag, tag, kind, version)
         return Context(tag, kind, self.parent_tag, self.action, self.parameters or new_params, palette, text_state)
-
-
-@dataclass(frozen=True, slots=True)
-class Field:
-    kind: str
-    value: str | None
-
-    def is_leaf(self) -> bool:
-        return self.value is not None
 
 
 TOKEN = re.compile(
@@ -308,24 +300,25 @@ def version(text: str | None) -> tuple[int, int]:
     return major, minor
 
 
-def field_for(child: ET.Element, scope: Context) -> Field:
+def field_for(child: ET.Element, scope: Context) -> tuple[str, str | None]:
+    """Return the wire type and leaf text; None means a nested container."""
     value = child.get("value")
     label = child.tag
     kind = child.get("type", "").strip()
     if value is None and not len(child) and scope.action and label == "AnimationPath":
-        return Field("wstring", "")
+        return "wstring", ""
     if value is not None and not len(child):
         legacy = legacy_container(scope, label, kind)
         if legacy is not None:
-            return Field(legacy, None)
+            return legacy, None
         if (label == "Probability" and kind == "double" and scope.parent_tag == "Gold"
                 and scope.parent_type == "Apple::Sdb::ItemDropRuleInfo::GoldDropInfo"):
             if scalar := GOLD_DECIMAL.fullmatch(value.strip()):
                 value = scalar[1]
         if native_text_normalization(child, scope):
-            return Field("wstring", value)
-        return Field(leaf_kind(label, kind, value, scope), value)
-    return Field(container_kind(label, kind, scope.parent_tag), None)
+            return "wstring", value
+        return leaf_kind(label, kind, value, scope), value
+    return container_kind(label, kind, scope.parent_tag), None
 
 
 def legacy_container(scope: Context, label: str, declared: str) -> str | None:

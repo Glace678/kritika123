@@ -92,17 +92,17 @@ def serialize(element: ET.Element, node: Node, data: bytearray, scope: Context) 
     mirrored = mirror_radius(element, scope)
     try:
         for ordinal, child in enumerate(element, 1):
-            field = field_for(child, scope)
-            copies = 2 if mirrored and child.tag == "Radius" and field.is_leaf() else 1
+            kind, value = field_for(child, scope)
+            copies = 2 if mirrored and child.tag == "Radius" and value is not None else 1
             node.add(child.tag, len(data), copies)
-            if field.is_leaf():
-                data.extend(encode_leaf(field.kind, field.value, child.tag))
+            if value is not None:
+                data.extend(encode_leaf(kind, value, child.tag))
             else:
                 nested = Node()
                 node.children.append(nested)
                 major, minor = version(child.get("version"))
-                data.extend(struct.pack("<III", sbf4_hash(field.kind), major, minor))
-                serialize(child, nested, data, scope.inside(child.tag, field.kind, child.get("version", "")))
+                data.extend(struct.pack("<III", sbf4_hash(kind), major, minor))
+                serialize(child, nested, data, scope.inside(child.tag, kind, child.get("version", "")))
             child.clear()  # Its payload and index now own everything needed from this subtree.
     except InvalidSourceField as error:
         error.at(scope.parent_tag, child.tag, ordinal)

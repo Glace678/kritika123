@@ -130,25 +130,25 @@ def check_tree(element: ET.Element, scope: Context, indexes: Cursor, payload: Cu
     next_child = 0
     mirrored = mirror_radius(element, scope)
     for ordinal, child in enumerate(element, 1):
-        field = field_for(child, scope)
+        kind, value = field_for(child, scope)
         key = hash_name(child.tag)
         if names.setdefault(key, child.tag) != child.tag:
             raise InvalidSbf4(f"name hash collision for {scope.parent_tag}/{child.tag}")
-        copies = 2 if mirrored and field.is_leaf() and child.tag == "Radius" else 1
+        copies = 2 if mirrored and value is not None and child.tag == "Radius" else 1
         consume_slot(slots, consumed, key, next_child, payload.offset, copies)
-        if field.is_leaf():
+        if value is not None:
             palette = (scope.palette_state == CLASS_PALETTE and child.tag == "item"
-                       and child.get("type") == "float3" and field.kind == "float3")
+                       and child.get("type") == "float3" and kind == "float3")
             if (isinstance(review, SourceReview)
                     and (normalization := native_text_normalization(child, scope))):
                 review.type_normalizations[normalization] += 1
-            issue = check_leaf(payload, field.kind, field.value, review, opaque_palette=palette)
+            issue = check_leaf(payload, kind, value, review, opaque_palette=palette)
             if issue and isinstance(review, SourceReview):
-                review.locate(issue, scope, child, field.kind, ordinal)
+                review.locate(issue, scope, child, kind, ordinal)
         else:
             if next_child >= children:
                 raise InvalidSbf4("missing child index")
-            check_child(indexes, payload, child, field.kind, scope, review, depth + 1)
+            check_child(indexes, payload, child, kind, scope, review, depth + 1)
             next_child += 1
     if next_child != children:
         raise InvalidSbf4("extra nested index records")

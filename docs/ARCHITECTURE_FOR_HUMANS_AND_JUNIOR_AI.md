@@ -38,3 +38,7 @@ FramePacingGovernor 在没有目标、目标退出及已经释放时不再申请
 --settings 只走 EntryCommands 的设置分派；保存与取消由 PlayerSettingsWindow 处理，画质预设不覆盖帧率、音量和热键。GM 传输在 GmApiClient，按钮、状态和错误提示在 GmConnectionWindow；构建必须使用各自的 .sources 清单。
 
 通过 kritika_ctl.py build-book 登记真实 XML，用五张静态表核账后生成私有攻略库。同一物品在不同源表的行不能合并；只有当前参考卡用到的 ID 要求全库恰好一条对应本表记录。KritikaGM.exe --guides 读取生成的目录，/build 与 /coach 走自有 Java 控制台，不需要原版客户端。
+
+### SBF4 字段与回读
+
+sbf4_schema.field_for 返回字段类型和原值。值为 None 表示有嵌套索引的容器，空字符串仍是叶子。Context.inside 只缓存最多 2,048 个不可变路径转换，不缓存 XML 节点或商业文件内容。写入器和独立游标读取器各自走完索引和载荷；处理已有类型、树层级或版本时，先核对原文件读回，再跑 build-turbo 的全库审核。
