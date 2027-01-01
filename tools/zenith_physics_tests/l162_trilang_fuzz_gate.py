@@ -330,21 +330,50 @@ def host_avx512_status():
     return dict(supported=has, status="host_capable_readonly_boundary" if has else "pending_avx512_hardware")
 
 
-def run_offline_suite(out_dir, lib):
-    contact = json.loads(run_cmd([out_dir / "contact_check"], out_dir).stdout)
+def run_contact_check(out_dir, strict_subnormal):
+    cmd = [out_dir / "contact_check", "--strict-subnormal"] if strict_subnormal else [out_dir / "contact_check"]
+    res = run_cmd(cmd, out_dir, check=False)
+    if res.returncode != 0:
+        err = res.stderr.strip()[-2000:]
+        print(f"[contact_check] failed (exit={res.returncode}): {err}", file=sys.stderr)
+        status = "strict_subnormal_failed" if strict_subnormal else "contact_check_failed"
+        baseline = dict(strict_mode=strict_subnormal, readonly_header="zenith/physics/contact.hpp",
+                        status=status, exit_code=res.returncode, total_probes=0,
+                        failed_probes=None, failed_probe_names=[], boundary_probes=[], stderr=err)
+        summary = dict(strict_subnormal=strict_subnormal, exit_code=res.returncode,
+                       passed=False, boundary_probes=[], stderr=err)
+        return summary, baseline
+    contact = json.loads(res.stdout)
+    probes = contact.get("boundary_probes", [])
+    failed = [p for p in probes if not p.get("within_1e12", False)]
+    passed = (len(failed) == 0) if strict_subnormal else True
+    status = "all_within_1e12" if not failed else "readonly_baseline_failures_recorded"
+    baseline = dict(strict_mode=strict_subnormal, readonly_header="zenith/physics/contact.hpp",
+                    status=status, exit_code=res.returncode, total_probes=len(probes),
+                    failed_probes=len(failed), failed_probe_names=[p["name"] for p in failed],
+                    boundary_probes=probes)
+    summary = dict(seeds=contact["seeds"], worst_relative_kkt=contact["worst_relative_kkt"],
+                   strict_subnormal=strict_subnormal, exit_code=res.returncode,
+                   passed=passed, boundary_probes=probes)
+    return summary, baseline
+
+
+def run_offline_suite(out_dir, lib, strict_subnormal=False):
+    contact_summary, contact_baseline = run_contact_check(out_dir, strict_subnormal)
     water = json.loads(run_cmd([out_dir / "water_check"], out_dir).stdout)
     arena = run_arena_suite(out_dir, lib)
     sweep_bench = json.loads(
         run_cmd([sys.executable, "-B", TESTS / "sweep_check.py", "--bench", lib], out_dir).stdout
     )
     ccd = run_ccd_suite(out_dir, lib)
-    return dict(
-        contact_check=dict(seeds=contact["seeds"], worst_relative_kkt=contact["worst_relative_kkt"]),
+    suite = dict(
+        contact_check=contact_summary,
         water_check=dict(seeds=water["seeds"], moving_mass_drift=water["moving_mass_drift"]),
         arena_check=arena,
         sweep_bench=dict(sha256=sweep_bench["sha256"], percentiles_ns=sweep_bench["percentiles_ns"]),
         ccd_checkpoint=ccd,
     )
+    return suite, contact_baseline
 
 
 def main():
@@ -353,6 +382,7 @@ def main():
     parser.add_argument("--samples", type=int, default=5120)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--strict-mxcsr", action="store_true")
+    parser.add_argument("--strict-subnormal", action="store_true")
     args = parser.parse_args()
 
     out_dir = args.output.resolve()
@@ -367,10 +397,7 @@ def main():
     native = bind_native(lib)
     snap = out_dir / "trilang_snapshot.bin"
     gen_cmd = [out_dir / "l162_trilang_oracle", "--generate", snap]
-    if args.seed is not None:
-        gen_cmd.extend(["--seed", str(args.seed)])
-    else:
-        gen_cmd.extend(["--samples", str(args.samples)])
+    gen_cmd.extend(["--seed", str(args.seed)] if args.seed is not None else ["--samples", str(args.samples)])
     run_cmd(gen_cmd, out_dir)
 
     py_res = PyVerifier(native).verify_file(snap)
@@ -379,7 +406,9 @@ def main():
     mxcsr_res = json.loads(run_cmd([out_dir / "l162_trilang_oracle", "--mxcsr-monitor"], out_dir).stdout)
     mxcsr_all_clean = all(v["bit_identical"] for v in mxcsr_res["entries"].values())
 
-    offline = None if args.seed is not None else run_offline_suite(out_dir, lib)
+    offline, contact_baseline = (None, None) if args.seed is not None else run_offline_suite(
+        out_dir, lib, strict_subnormal=args.strict_subnormal
+    )
     trilang_ok = (
         py_res["mismatches"] == 0 and java_rc == 0 and java_res.get("mismatches") == 0
         and py_res["output_sha256"] == java_res.get("output_sha256")
@@ -389,7 +418,8 @@ def main():
     if offline is not None:
         ver = offline["ccd_checkpoint"].get("verification", {})
         offline_ok = (
-            offline["arena_check"]["all_equal"]
+            offline["contact_check"]["passed"]
+            and offline["arena_check"]["all_equal"]
             and ver.get("bad_status") == 0 and ver.get("bad_miss") == 0
             and offline["ccd_checkpoint"].get("negative_control_rejected", False)
         )
@@ -397,15 +427,11 @@ def main():
     passed = trilang_ok and neg_ok and offline_ok and mxcsr_ok
 
     receipt = dict(
-        passed=passed,
-        library_sha256=sha256_file(lib),
-        snapshot_sha256=sha256_file(snap),
-        trilang=dict(
-            samples=py_res["records"], python=py_res, java=java_res,
-            bit_exact_match=trilang_ok,
-        ),
+        passed=passed, library_sha256=sha256_file(lib), snapshot_sha256=sha256_file(snap),
+        trilang=dict(samples=py_res["records"], python=py_res, java=java_res, bit_exact_match=trilang_ok),
         negative_control_1ulp=neg_res,
         mxcsr_monitor=dict(strict_mode=args.strict_mxcsr, all_bit_identical=mxcsr_all_clean, **mxcsr_res),
+        readonly_contact_boundary_baseline=contact_baseline,
         avx512_wide_vector=host_avx512_status(),
         practice_oracle_offline_note="PracticeRecordingOracle.java supports correct() rollback; full replay requires external DuelTimeline JAR.",
         offline_suite=offline,
