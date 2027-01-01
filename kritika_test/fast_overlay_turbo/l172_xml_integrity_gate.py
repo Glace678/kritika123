@@ -65,8 +65,8 @@ HISTORICAL_BASELINE: frozenset[tuple[str, str, str]] = frozenset(
             "action_list_whitespace",
             "/Database/Action/Projectile/NpcProjectile/BossNpc/Projectile_RgRd05_Ruchia.xml",
         ),
-        ("Database/DBList.xml", "dblist_duplicate_tag", "BattleExpTablePath"),
-        ("Database/DBList.xml", "dblist_duplicate_tag", "PreventLeaveInfoPath"),
+        ("Database/DBList.xml", "dblist_duplicate_tag", "BattleExpTablePath#2"),
+        ("Database/DBList.xml", "dblist_duplicate_tag", "PreventLeaveInfoPath#2"),
     }
 )
 
@@ -90,6 +90,12 @@ def check_encoding_and_header(rel_path: str, raw: bytes) -> tuple[list[Finding],
         flags.append("utf8_bom")
     if not raw.startswith(b"<"):
         flags.append("first_byte_not_lt")
+
+    body = raw[len(UTF8_BOM):] if has_bom else raw
+    if body.lstrip().lower().startswith(b"<?xml"):
+        flags.append("xml_prolog")
+    elif len(body) < 2 or body[0:1] != b"<" or not (body[1:2].isalpha() and body[1] < 128):
+        flags.append("second_byte_not_ascii_alpha")
 
     try:
         text = raw.decode("utf-8")
@@ -210,7 +216,7 @@ def check_db_list(rel_path: str, root: ET.Element) -> list[Finding]:
     for tag, count in sorted(tag_counts.items()):
         if count > 1:
             findings.append(
-                Finding(rel_path, "dblist_duplicate_tag", tag, f"duplicate DBList tag <{tag}> ({count}x)")
+                Finding(rel_path, "dblist_duplicate_tag", f"{tag}#{count}", f"duplicate DBList tag <{tag}> ({count}x)")
             )
     return findings
 

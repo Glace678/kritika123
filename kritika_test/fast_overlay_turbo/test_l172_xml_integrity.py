@@ -143,6 +143,92 @@ class TestL172XmlIntegrityGate(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any(f.category == "header_contract" and f.file == "Database/DBList.xml" for f in unexpected))
 
+    def test_negative_xml_prolog_blocks_in_baseline_lock_and_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+            db_file = dst / "Database/DBList.xml"
+            db_file.write_bytes(b'<?xml version="1.0" encoding="utf-8"?>' + db_file.read_bytes())
+
+            findings = gate.audit_directory(dst)
+            for strict in (False, True):
+                passed, _, unexpected = gate.evaluate_findings(findings, strict=strict)
+                self.assertFalse(passed)
+                self.assertTrue(
+                    any(
+                        f.category == "header_contract"
+                        and f.file == "Database/DBList.xml"
+                        and "xml_prolog" in f.key
+                        for f in unexpected
+                    )
+                )
+
+    def test_negative_bom_with_xml_prolog_blocks_even_on_baseline_preset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+            preset_file = dst / "DefaultHigh.xml"
+            raw = preset_file.read_bytes()
+            body = raw[len(gate.UTF8_BOM):]
+            preset_file.write_bytes(gate.UTF8_BOM + b'<?xml version="1.0" encoding="utf-8"?>' + body)
+
+            findings = gate.audit_directory(dst)
+            passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+            self.assertFalse(passed)
+            self.assertTrue(
+                any(
+                    f.category == "header_contract"
+                    and f.file == "DefaultHigh.xml"
+                    and "xml_prolog" in f.key
+                    for f in unexpected
+                )
+            )
+
+    def test_negative_short_or_non_ascii_alpha_second_byte_blocks_safely(self) -> None:
+        samples = (
+            ("empty.xml", b""),
+            ("one_byte.xml", b"<"),
+            ("bom_only.xml", gate.UTF8_BOM),
+            ("digit_second.xml", b"<1bad/>"),
+            ("non_ascii_second.xml", b"<\xc3\xa9/>"),
+            ("leading_comment.xml", b"<!-- comment --><allm/>"),
+        )
+        for rel_path, raw in samples:
+            findings, _ = gate.check_encoding_and_header(rel_path, raw)
+            self.assertTrue(
+                any(
+                    f.category == "header_contract" and "second_byte_not_ascii_alpha" in f.key
+                    for f in findings
+                ),
+                f"expected second_byte_not_ascii_alpha for {rel_path}, got {findings}",
+            )
+
+    def test_negative_dblist_third_baseline_duplicate_blocks(self) -> None:
+        cases = (
+            ("BattleExpTablePath", '<BattleExpTablePath value="/Database/BattleExpTable.xml"/>'),
+            ("PreventLeaveInfoPath", '<PreventLeaveInfoPath value="/Database/PreventLeave/PreventLeaveInfo.xml"/>'),
+        )
+        for tag, extra_elem in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                dst = Path(tmp)
+                _copy_turbo_xmls(dst)
+                db_file = dst / "Database/DBList.xml"
+                txt = db_file.read_text(encoding="utf-8")
+                db_file.write_text(txt.replace("</DatabaseList>", extra_elem + "</DatabaseList>", 1), encoding="utf-8")
+
+                findings = gate.audit_directory(dst)
+                passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+                self.assertFalse(passed, f"expected 3rd {tag} to fail baseline-lock")
+                self.assertTrue(
+                    any(
+                        f.file == "Database/DBList.xml"
+                        and f.category == "dblist_duplicate_tag"
+                        and f.key == f"{tag}#3"
+                        for f in unexpected
+                    ),
+                    f"expected unexpected {tag}#3, got {unexpected}",
+                )
+
     def test_negative_broken_xml_syntax_blocks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)
