@@ -1,5 +1,5 @@
 """【模块职责】读取原版地图时段与替换路径，绝不从不存在的颜色／太阳字段推测灯光。
-【上下游】校验小包、DBList 和精确的 MapRenderTimeInfo，输出有来源的课程场景选择。
+【上下游】校验登记目录或小包中的 DBList 和精确的 MapRenderTimeInfo，输出有来源的课程场景选择。
 【线程模型与不变量】逐成员只读；不解游戏分片、不读实际地图文件、未经验证不决定重叠优先级。
 【修改指南】源表无时区，传入游戏本地日历时间；边界语义不猜，照明美术参数另行提供。
 """
@@ -9,7 +9,7 @@ import hashlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from .p18_npc_sources import payload, source_bytes
+from .p18_npc_sources import catalog_input_options, payload, selected_catalog
 from .p18_quest_item_sources import members, PREFIX
 
 INDEX = "/Database/DBList.xml"
@@ -110,10 +110,21 @@ def originals(raw):
             select_member(anchors, asset_names, t, m)
     if set(anchors) != {INDEX, TABLE}:
         raise ValueError("registered clock inputs unavailable")
+    return anchors, asset_names
+
+
+def render_inputs(args):
+    inputs = selected_catalog(args, (INDEX, TABLE), originals)
+    if args.database_dir is not None:
+        return inputs, None  # A database directory has no map inventory.
+    return inputs
+
+
+def registered_table(anchors):
     item = ET.fromstring(anchors[INDEX]).findall("DatabaseList/MapRenderTimeInfoPath")
     if len(item) != 1 or item[0].get("value") != TABLE or item[0].get("type") != "resource":
         raise ValueError("render table is not selected by DBList")
-    return anchors, asset_names
+    return ET.fromstring(anchors[TABLE])
 
 
 def matching(row, t):
@@ -159,12 +170,11 @@ def evaluate(rows, stage, sector, when):
 def render(args):
     from .p18_quest_item_audit import publish
 
-    raw = source_bytes(args.archive, args.expect_archive_sha256)
-    blobs, names = originals(raw)
-    tree = ET.fromstring(blobs[TABLE])
+    blobs, names = render_inputs(args)
+    tree = registered_table(blobs)
     rows = bake(tree)
     for row in rows:
-        row["map_body_exact_in_this_archive"] = row["map_path"] in names
+        row["map_body_exact_in_this_archive"] = None if names is None else row["map_path"] in names
     fields = sorted({node.tag for node in tree.iter()})
     witness = {
         "scope": "original map variant selection only; no original lighting parameters inferred",
@@ -176,9 +186,12 @@ def render(args):
         "stage_sector_pairs": len({(r["stage"], r["sector"]) for r in rows}),
         "conditions": len(rows),
         "registered_map_paths": len({r["map_path"] for r in rows}),
-        "loose_referenced_map_files": sum(r["map_body_exact_in_this_archive"] for r in rows),
+        "loose_referenced_map_files": None if names is None else sum(r["map_body_exact_in_this_archive"] for r in rows),
         "native_lighting_uniforms": None,
     }
+    if args.database_dir is not None:
+        witness["source"] = "registered original Common/Database; map bodies not inspected"
+        witness["db_list_sha256"] = hashlib.sha256(blobs[INDEX]).hexdigest()
     result = {"original": witness, "query": evaluate(rows, args.stage, args.sector, args.at)}
     if args.output:
         publish(args.output, {**result, "ordered_original_conditions": rows})
@@ -187,8 +200,7 @@ def render(args):
 
 def register(sub):
     cmd = sub.add_parser("codex-map-render", help="对照原版日期、星期和本地时段选择地图变体，不编造光照颜色")
-    cmd.add_argument("--archive", type=Path, required=True)
-    cmd.add_argument("--expect-archive-sha256", required=True)
+    catalog_input_options(cmd)
     cmd.add_argument("--stage", required=True)
     cmd.add_argument("--sector", required=True)
     cmd.add_argument("--at", required=True)
