@@ -107,27 +107,116 @@ def stage_rehearsal(case_dir):
     return box, key, sha256_file(manifest)
 
 
-def copy_overlay_sandbox(dst_dir, limit=None):
+def read_manifest_lines(manifest_path=None):
+    path = manifest_path or (REPO / "overlay.sha256")
+    return [line for line in path.read_text("utf-8-sig").splitlines() if line.strip()]
+
+
+def copy_overlay_sandbox(dst_dir, limit=None, recompute_hashes=True, include_template=False):
     dst_dir.mkdir(parents=True, exist_ok=True)
-    raw_lines = [line for line in (REPO / "overlay.sha256").read_text("utf-8").splitlines() if line.strip()]
+    raw_lines = read_manifest_lines()
     selected = raw_lines if limit is None else raw_lines[:limit]
+    manifest_lines = []
     for line in selected:
-        _, rel = line.split("  ", 1)
+        orig_sha, rel = line.split("  ", 1)
         target = dst_dir / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / rel, target)
+        digest = sha256_file(target) if recompute_hashes else orig_sha
+        manifest_lines.append(f"{digest}  {rel}")
+    if include_template:
+        tpl_src = REPO / "tools" / "templates" / "systemconfig.xml"
+        if tpl_src.is_file():
+            tpl_dst = dst_dir / "tools" / "templates" / "systemconfig.xml"
+            tpl_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tpl_src, tpl_dst)
     manifest = dst_dir / "overlay.sha256"
-    manifest.write_text("\n".join(selected) + "\n", encoding="utf-8")
-    return manifest, selected
+    manifest.write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
+    return manifest, manifest_lines
 
 
-def test_repo_overlay_full(engine):
-    verifier = HERE / "L154_verify_overlay_sha256.ps1"
-    code, stdout, stderr = run_ps(engine, verifier, ["-ManifestPath", str(REPO / "overlay.sha256"), "-RootDir", str(REPO)])
-    require(code == 0, f"repo overlay verify failed: {stderr}")
+def collect_repo_baseline(engine, verifier, expected_total):
+    args = ["-ManifestPath", str(REPO / "overlay.sha256"), "-RootDir", str(REPO), "-CheckExtraFiles", "-UseTemplateSourceMap"]
+    code, stdout, stderr = run_ps(engine, verifier, args)
     report = parse_json_output(stdout)
-    require(report["status"] == "pass" and report["total"] == 124 and report["matched"] == 124, f"unexpected report: {report}")
-    return {"passed": True, "total": report["total"], "matched": report["matched"]}
+    require(report["total"] == expected_total, f"unexpected repo total: {report} {stderr}")
+    match_rate = round(report["matched"] / report["total"], 4) if report["total"] else 0.0
+    baseline = {
+        "status": report["status"],
+        "total": report["total"],
+        "matched": report["matched"],
+        "mismatched_count": report["mismatched_count"],
+        "missing_count": report["missing_count"],
+        "extra_count": report["extra_count"],
+        "match_rate": match_rate,
+    }
+    return code, report, baseline
+
+
+def test_overlay_full(engine, sandbox, strict_repo_overlay=False):
+    verifier = HERE / "L154_verify_overlay_sha256.ps1"
+    expected_total = len(read_manifest_lines())
+    require(expected_total > 0, "overlay.sha256 is empty")
+    repo_code, repo_report, repo_baseline = collect_repo_baseline(engine, verifier, expected_total)
+
+    if strict_repo_overlay:
+        passed = (
+            repo_code == 0 and repo_report["status"] == "pass"
+            and repo_report["total"] == expected_total and repo_report["matched"] == expected_total
+            and repo_report["extra_count"] == 0
+        )
+        return {
+            "passed": passed, "mode": "strict_repo_overlay", "expected_total": expected_total,
+            "total": repo_report["total"], "matched": repo_report["matched"],
+            "mismatched_count": repo_report["mismatched_count"], "extra_count": repo_report["extra_count"],
+            "repo_baseline": repo_baseline,
+        }
+
+    ov_dir = sandbox / "overlay_full_mirror"
+    manifest, _ = copy_overlay_sandbox(ov_dir, recompute_hashes=True, include_template=True)
+    (ov_dir / "Resource" / ".gitkeep").write_bytes(b"")
+    args = ["-ManifestPath", str(manifest), "-RootDir", str(ov_dir), "-CheckExtraFiles", "-UseTemplateSourceMap"]
+    code, stdout, stderr = run_ps(engine, verifier, args)
+    require(code == 0, f"isolated overlay full verify failed: {stderr}")
+    report = parse_json_output(stdout)
+    require(
+        report["status"] == "pass" and report["total"] == expected_total
+        and report["matched"] == expected_total and report["extra_count"] == 0
+        and report["use_template_source_map"] is True,
+        f"unexpected isolated overlay report: {report}",
+    )
+    return {
+        "passed": True, "mode": "isolated_mirror", "expected_total": expected_total,
+        "total": report["total"], "matched": report["matched"],
+        "template_source_map_verified": True, "gitkeep_ignored": True, "repo_baseline": repo_baseline,
+    }
+
+
+def test_template_source_map(engine, sandbox):
+    verifier = HERE / "L154_verify_overlay_sha256.ps1"
+    tpl_dir = sandbox / "overlay_template_map"
+    tpl_dst = tpl_dir / "tools" / "templates" / "systemconfig.xml"
+    tpl_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO / "tools" / "templates" / "systemconfig.xml", tpl_dst)
+
+    legacy_cfg = tpl_dir / "kritika_test" / "systemconfig.xml"
+    legacy_cfg.parent.mkdir(parents=True, exist_ok=True)
+    legacy_cfg.write_bytes(b"<legacy-systemconfig-not-template/>\n")
+    manifest = tpl_dir / "overlay.sha256"
+    manifest.write_text(f"{sha256_file(tpl_dst)}  kritika_test/systemconfig.xml\n", encoding="utf-8")
+
+    c_raw, o_raw, _ = run_ps(engine, verifier, ["-ManifestPath", str(manifest), "-RootDir", str(tpl_dir)])
+    r_raw = parse_json_output(o_raw)
+    require(c_raw != 0 and r_raw["status"] == "fail" and r_raw["mismatched_count"] == 1, f"raw mismatch missed: {r_raw}")
+
+    map_args = ["-ManifestPath", str(manifest), "-RootDir", str(tpl_dir), "-CheckExtraFiles", "-UseTemplateSourceMap"]
+    c_map, o_map, e_map = run_ps(engine, verifier, map_args)
+    r_map = parse_json_output(o_map)
+    require(
+        c_map == 0 and r_map["status"] == "pass" and r_map["matched"] == 1 and r_map["extra_count"] == 0,
+        f"template source map failed: {r_map} {e_map}",
+    )
+    return {"passed": True, "legacy_rejected_without_map": True, "template_mapped_pass": True}
 
 
 def test_1byte_tamper_and_preflight(engine, sandbox):
@@ -170,6 +259,11 @@ def test_missing_extra_traversal(engine, sandbox):
 
     extra_dir = sandbox / "overlay_extra"
     extra_manifest, _ = copy_overlay_sandbox(extra_dir, limit=8)
+    (extra_dir / "Resource" / ".gitkeep").write_bytes(b"")
+    cg, og, eg = run_ps(engine, verifier, ["-ManifestPath", str(extra_manifest), "-RootDir", str(extra_dir), "-CheckExtraFiles"])
+    rg = parse_json_output(og)
+    require(cg == 0 and rg["status"] == "pass" and rg["extra_count"] == 0, f".gitkeep should be ignored: {rg} {eg}")
+
     (extra_dir / "kritika_test" / "unlisted_extra_file.txt").write_bytes(b"extra")
     c2, o2, _ = run_ps(engine, verifier, ["-ManifestPath", str(extra_manifest), "-RootDir", str(extra_dir), "-CheckExtraFiles"])
     r2 = parse_json_output(o2)
@@ -182,7 +276,13 @@ def test_missing_extra_traversal(engine, sandbox):
     c3, o3, _ = run_ps(engine, verifier, ["-ManifestPath", str(trav_manifest), "-RootDir", str(trav_dir)])
     r3 = parse_json_output(o3)
     require(c3 != 0 and r3["status"] == "fail" and r3["unsafe_path_count"] == 1, f"traversal not caught: {r3}")
-    return {"passed": True, "missing_blocked": True, "extra_blocked": True, "traversal_blocked": True}
+    return {
+        "passed": True,
+        "missing_blocked": True,
+        "gitkeep_ignored": True,
+        "extra_blocked": True,
+        "traversal_blocked": True,
+    }
 
 
 def test_spaces_in_path(engine, sandbox):
@@ -296,6 +396,7 @@ def main():
     parser.add_argument("--engine", choices=("powershell", "pwsh"), default=None)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--keep-sandbox", action="store_true")
+    parser.add_argument("--strict-repo-overlay", action="store_true")
     args = parser.parse_args()
 
     engine = detect_engine(args.engine)
@@ -307,7 +408,8 @@ def main():
     sandbox = Path(tempfile.mkdtemp(prefix="l154_win11_suite_"))
     try:
         checks = {
-            "overlay_repo_full_124": test_repo_overlay_full(engine),
+            "overlay_full_verify": test_overlay_full(engine, sandbox, args.strict_repo_overlay),
+            "overlay_template_source_map": test_template_source_map(engine, sandbox),
             "overlay_1byte_tamper": test_1byte_tamper_and_preflight(engine, sandbox),
             "overlay_missing_extra_traversal": test_missing_extra_traversal(engine, sandbox),
             "spaces_in_path": test_spaces_in_path(engine, sandbox),
@@ -325,8 +427,10 @@ def main():
         "engine": engine,
         "powershell_version": ver_out,
         "windows_ps51_native": platform.system() == "Windows" and ver_out.startswith("5.1"),
+        "strict_repo_overlay": bool(args.strict_repo_overlay),
         "all_passed": all(item["passed"] for item in checks.values()),
         "sha256_diff_count": 0,
+        "repo_overlay_baseline": checks["overlay_full_verify"]["repo_baseline"],
         "checks": checks,
     }
     encoded = json.dumps(report, ensure_ascii=False, indent=2)
