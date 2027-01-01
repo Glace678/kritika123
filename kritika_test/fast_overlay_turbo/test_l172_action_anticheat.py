@@ -21,6 +21,7 @@ from l172_action_anticheat_gate import (  # noqa: E402
     CANCEL_WINDOW_TAMPER,
     COOLTIME_TAMPER,
     DROPRULE_TAMPER,
+    DUPLICATE_NODE_ID,
     HIT_INTERVAL_TAMPER,
     SPEED_RATE_TAMPER,
     UNVERIFIED_ACTION_XML,
@@ -210,6 +211,106 @@ class TestBaselineCyclesAndDirectoryGate(unittest.TestCase):
             self.assertFalse(report.passed)
             self.assertIn(UNVERIFIED_ACTION_XML, codes)
             self.assertIn(DROPRULE_TAMPER, codes)
+
+
+class TestAdversarialBypassRegressions(unittest.TestCase):
+    """Adversarial bypass regressions: NaN/Inf, duplicate ID shadowing, and drop-rule whitelist."""
+
+    def test_all_nan_combat_fields_blocked(self) -> None:
+        tampered = STOCK_ACTION_XML
+        for old in (b'value="1.00"', b'value="10.0"', b'value="0.500"', b'value="0.800"', b'value="0.10"', b'value="0.40"', b'value="0.20"'):
+            tampered = _replace_once(tampered, old, b'value="NaN"')
+        violations = audit_action_xml_diff(STOCK_ACTION_XML, tampered)
+        expected = {
+            SPEED_RATE_TAMPER,
+            CANCEL_WINDOW_TAMPER,
+            COOLTIME_TAMPER,
+            ARMOR_FRAME_TAMPER,
+            HIT_INTERVAL_TAMPER,
+        }
+        self.assertEqual(len(violations), 7)
+        self.assertEqual({v.code for v in violations}, expected)
+
+    def test_targeted_inf_neg_inf_and_negative_values_blocked(self) -> None:
+        cases = [
+            (b'value="1.00"', b'value="Inf"', SPEED_RATE_TAMPER),
+            (b'value="1.00"', b'value="-Inf"', SPEED_RATE_TAMPER),
+            (b'value="10.0"', b'value="inf"', COOLTIME_TAMPER),
+            (b'value="0.800"', b'value="-inf"', CANCEL_WINDOW_TAMPER),
+            (b'value="0.40"', b'value="-0.10"', ARMOR_FRAME_TAMPER),
+            (b'value="0.20"', b'value="-inf"', HIT_INTERVAL_TAMPER),
+        ]
+        for old, new, expected_code in cases:
+            tampered = _replace_once(STOCK_ACTION_XML, old, new)
+            violations = audit_action_xml_diff(STOCK_ACTION_XML, tampered)
+            self.assertTrue(violations, msg=f"expected violation for {old!r} -> {new!r}")
+            self.assertIn(expected_code, {v.code for v in violations})
+
+    def test_duplicate_action_id_leading_malicious_shadowing_blocked(self) -> None:
+        malicious_first = (
+            b'<Action id="Warrior_Slash01">'
+            b'<SpeedRate type="float" value="5.00" />'
+            b'<CoolTime type="float" value="0.0" />'
+            b'<CancelWindow><StartTime type="float" value="0.500" /><EndTime type="float" value="0.800" /></CancelWindow>'
+            b'<SuperArmor><StartTime type="float" value="0.10" /><EndTime type="float" value="0.40" /></SuperArmor>'
+            b'<MultiHit><Interval type="float" value="0.20" /></MultiHit>'
+            b"</Action>"
+        )
+        shadowed = _replace_once(
+            STOCK_ACTION_XML,
+            b'<Action id="Warrior_Slash01">',
+            malicious_first + b'\n    <Action id="Warrior_Slash01">',
+        )
+        violations = audit_action_xml_diff(STOCK_ACTION_XML, shadowed)
+        codes = {v.code for v in violations}
+        self.assertIn(DUPLICATE_NODE_ID, codes)
+        self.assertIn(SPEED_RATE_TAMPER, codes)
+        self.assertIn(COOLTIME_TAMPER, codes)
+
+    def test_duplicate_action_id_trailing_malicious_blocked(self) -> None:
+        malicious_second = (
+            b'</Action><Action id="Warrior_Slash01">'
+            b'<SpeedRate value="5.00"/><CoolTime value="0.0"/>'
+            b"</Action>"
+        )
+        trailing = _replace_once(STOCK_ACTION_XML, b"</Action>", malicious_second)
+        violations = audit_action_xml_diff(STOCK_ACTION_XML, trailing)
+        codes = {v.code for v in violations}
+        self.assertIn(DUPLICATE_NODE_ID, codes)
+        self.assertIn(SPEED_RATE_TAMPER, codes)
+        self.assertIn(COOLTIME_TAMPER, codes)
+
+    def test_drop_rule_negative_and_non_finite_rates_blocked(self) -> None:
+        payloads = [
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><Rule><DropRate value="-0.5"/></Rule></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><Rule DropRate="-0.1"/></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><Rule><DropRate value="NaN"/></Rule></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><Rule DropRate="Inf"/></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><Rule DropRate="-Inf"/></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><item value="/Database/Item/DropRules/DropRules01.xml" DropRate="-0.5"/></ItemDropRuleInfos></allm>',
+        ]
+        for payload in payloads:
+            violations = audit_drop_rule_xml(payload)
+            self.assertTrue(violations, msg=f"expected DROPRULE_TAMPER for {payload!r}")
+            self.assertIn(DROPRULE_TAMPER, {v.code for v in violations})
+
+    def test_drop_rule_unauthorized_custom_children_blocked_and_valid_item_passes(self) -> None:
+        unauthorized_payloads = [
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><CustomCheat enabled="1"/></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><Rule><SafeField value="1"/></Rule></ItemDropRuleInfos></allm>',
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array"><item value="/Database/Item/DropRules/DropRules01.xml"><Nested/></item></ItemDropRuleInfos></allm>',
+        ]
+        for payload in unauthorized_payloads:
+            violations = audit_drop_rule_xml(payload)
+            self.assertTrue(violations, msg=f"expected DROPRULE_TAMPER for {payload!r}")
+            self.assertIn(DROPRULE_TAMPER, {v.code for v in violations})
+
+        valid_item = (
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array">'
+            b'<item value="/Database/Item/DropRules/DropRulesBasic.xml"/>'
+            b"</ItemDropRuleInfos></allm>"
+        )
+        self.assertEqual(audit_drop_rule_xml(valid_item), [])
 
 
 if __name__ == "__main__":
