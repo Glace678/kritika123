@@ -72,3 +72,6 @@ l167_rt_audit_probe 的显式链接名称必须保留工具链的普通符号前
 
 ### 普通经济账本：直接传入原 Database 根目录
 economy-bake --rules [Database] 按原布局读取根下 DBList/强化索引及 Item 子目录中的三张表，仍可传既有的五文件平铺摘录。若 Item 目录中的原表损坏，拒绝操作，不尝试旧平铺副本。Quest.xml 核对 SHA 后从同一缓冲解析；经济实验不代表实际玩家市场或全库 SBF4 编译。
+
+### 自有 32 位声学队列与前后台调度
+单线程句柄按原所有者的倒序直接处理声学片段，不再保留跨线程队列；双线程句柄把队列直接放在自己的实例中。两种模式仍调用同一 BVH，帧内不建场景或调整分配器。常规验证使用原生 msvc-win32-queue-witness；要在独立测试进程中实际显示、最小化并恢复本程序窗口，才显式运行 AdapterContract --pacing-restore-cycle。无交互时仍使用既有 --pacing-window-lifecycle。

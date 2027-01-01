@@ -5,8 +5,10 @@
 #include "arena_api.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <new>
 
 #include "../../zenith/audio/p18_geometry.hpp"
@@ -17,13 +19,23 @@ using zenith::acoustic18::Mesh;
 using zenith::acoustic18::V;
 static_assert(sizeof(P18JobFacts) == 40, "P18JobFacts ABI layout must remain 40 bytes");
 struct Runtime {
-    explicit Runtime(unsigned n) : lanes(n) {}
-    p18::jobs::Lanes lanes;
+    virtual ~Runtime() = default;
+    p18::jobs::Lanes* parallel{};
+    bool lockfree = std::atomic<std::int64_t>{}.is_lock_free() &&
+                    std::atomic<std::uint32_t>{}.is_lock_free();
     p18::jobs::FrameArena arena;
     Mesh mesh;
     std::uint64_t frame{};
     bool ready{};
     int last_error{P18_JOBS_OK};
+};
+// A dual-lane handle owns its queue inline; a single-lane handle never reserves it.
+struct ParallelRuntime final : Runtime {
+    p18::jobs::Lanes lanes{2};
+    ParallelRuntime() {
+        parallel = &lanes;
+        lockfree = lanes.lockfree();
+    }
 };
 bool mul_size(std::size_t count, std::size_t elem_size, std::size_t& out) noexcept {
     if (elem_size != 0 && count > (std::numeric_limits<std::size_t>::max)() / elem_size) {
@@ -66,7 +78,10 @@ void* p18_jobs_create(unsigned n) {
       return nullptr;
     }
     try {
-        return new Runtime(n);
+        if (n == 2) {
+            return static_cast<Runtime*>(new ParallelRuntime());
+        }
+        return new Runtime();
     } catch (const std::exception&) {
         return nullptr;
     }
@@ -113,16 +128,22 @@ int p18_jobs_rays(void* h, const double* rays, unsigned n, unsigned grain, uint3
     }
     Batch b{&r.mesh, rays, n, grain, m, v};
     p18::jobs::Counts c{};
-    if (!r.lanes.run(jobs, slice, &b, false, c)) {
-      r.last_error = P18_JOBS_ERR_LANE_FAILED;
-      return 0;
+    if (!r.parallel) {
+        // A lone owner formerly popped these same slices in reverse. It needs no work queue.
+        for (unsigned remaining = jobs; remaining != 0; --remaining) {
+            slice(&b, remaining - 1);
+        }
+        c.owner = jobs;
+    } else if (!r.parallel->run(jobs, slice, &b, false, c)) {
+        r.last_error = P18_JOBS_ERR_LANE_FAILED;
+        return 0;
     }
     std::uint64_t visits = 0;
     for (unsigned i = 0; i < jobs; i++) {
       visits += v[i];
     }
     std::memcpy(masks, m, masks_bytes);
-    *f = {sizeof(*f), c.owner, c.stolen, r.lanes.lockfree(), r.arena.water(), ++r.frame, visits};
+    *f = {sizeof(*f), c.owner, c.stolen, r.lockfree, r.arena.water(), ++r.frame, visits};
     r.last_error = P18_JOBS_OK;
     return 1;
 }

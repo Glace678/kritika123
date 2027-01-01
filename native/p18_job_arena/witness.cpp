@@ -71,12 +71,12 @@ struct FrameStats {
     unsigned hits{};
     double ms{};
 };
-FrameStats frame_study() {
+FrameStats frame_study(unsigned lanes) {
     RayList r;
     Masks expected{}, out{};
     fill(r, expected);
-    void* h = p18_jobs_create(2);
-    require(h, "create two lanes");
+    void* h = p18_jobs_create(lanes);
+    require(h, "create acoustic lanes");
     const double xyz[] = {0, -2, 0, 0, 2, 0, 0, 2, 8, 0, -2, 8};
     const uint32_t faces[] = {0, 1, 2, 0, 0, 0, 2, 3, 0, 0};
     require(p18_jobs_scene(h, xyz, 4, faces, 2), "owned stone wall");
@@ -88,6 +88,9 @@ FrameStats frame_study() {
     for (unsigned i = 0; i < 1000; i++) {
         require(p18_jobs_rays(h, r.data(), rays, 64, out.data(), &f), "acoustic frame failed");
         require(out == expected, "analytic rectangle and live BVH disagree");
+        require(f.owner + f.stolen == rays / 64, "wrong number of slices");
+        require(lanes != 1 || f.stolen == 0, "single owner reported stolen work");
+        require(f.frame == i + 2, "wrong frame sequence after warmup");
         t.owner += f.owner;
         t.stolen += f.stolen;
         t.visits += f.ray_visits;
@@ -186,7 +189,10 @@ int main() {
         dedicated = tickets(q, true);
         mixed = tickets(q, false);
     }
-    auto frames = frame_study();
+    auto frames = frame_study(2);
+    const auto serial = frame_study(1);
+    require(serial.visits == frames.visits && serial.hits == frames.hits &&
+            serial.water == frames.water && !serial.heap, "serial and parallel frames disagree");
     auto a = arena_cost();
     P18Address addr{};
     addr.bytes = sizeof(addr);
@@ -194,8 +200,10 @@ int main() {
     topo.bytes = sizeof(topo);
     require(p18_jobs_address(&addr) && p18_jobs_topology(&topo), "self observation");
     char heap_json[32];
+    char serial_heap_json[32];
     std::printf(
         "{\"dedicated_cross_thread_steals\":%u,\"mixed_owner\":%u,\"mixed_steals\":%u,"
+        "\"serial_owner_tasks\":%llu,\"serial_heap_calls\":%s,\"serial_elapsed_ms\":%.6f,"
         "\"native_indices_lockfree\":%d,\"frames\":1000,\"rays_each\":%u,\"blocked_each\":%u,"
         "\"frame_owner_tasks\":%llu,\"frame_stolen_tasks\":%llu,\"triangle_visits\":%llu,"
         "\"frame_arena_high\":%llu,\"visible_heap_calls\":%s,\"elapsed_ms\":%.6f,"
@@ -203,7 +211,8 @@ int main() {
         "\"arena_max\":%llu,\"checksum\":%llu,\"self_rss\":%llu,\"pointer_bits\":%u,\"free_known\":%u,"
         "\"largest_free_bytes\":%llu,\"executable_laa\":%u,\"logical_affinity\":%u,\"max_lanes\":%"
         "u}\n",
-        dedicated.stolen, mixed.owner, mixed.stolen, int(lockfree), rays, frames.hits,
+        dedicated.stolen, mixed.owner, mixed.stolen, (unsigned long long)serial.owner,
+        measured_heap(serial.heap, serial_heap_json), serial.ms, int(lockfree), rays, frames.hits,
         (unsigned long long)frames.owner, (unsigned long long)frames.stolen,
         (unsigned long long)frames.visits, (unsigned long long)frames.water,
         measured_heap(frames.heap, heap_json), frames.ms, a.p50, a.p99, (unsigned long long)a.high,

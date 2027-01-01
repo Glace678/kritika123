@@ -57,7 +57,9 @@ internal static class AdapterContract
         using (Process probe = Process.GetCurrentProcess()) { return probe.PriorityClass; }
     }
 
-    private static void WaitForOwnWindow(bool minimized)
+    private enum WindowState { NoWindow, Minimized, Active }
+
+    private static void WaitForOwnWindow(WindowState expected)
     {
         var elapsed = Stopwatch.StartNew();
         while (elapsed.ElapsedMilliseconds < 3000)
@@ -66,8 +68,16 @@ internal static class AdapterContract
             using (Process probe = Process.GetCurrentProcess())
             {
                 IntPtr window = probe.MainWindowHandle;
-                if (minimized && window != IntPtr.Zero && NativeMethods.IsIconic(window)) { return; }
-                if (!minimized && window == IntPtr.Zero) { return; }
+                if (expected == WindowState.NoWindow && window == IntPtr.Zero) { return; }
+                if (window != IntPtr.Zero)
+                {
+                    bool iconic = NativeMethods.IsIconic(window);
+                    if (expected == WindowState.Minimized && iconic) { return; }
+                    if (expected == WindowState.Active && !iconic && NativeMethods.IsProcessForeground(probe.Id))
+                    {
+                        return;
+                    }
+                }
             }
             Thread.Sleep(20);
         }
@@ -81,19 +91,45 @@ internal static class AdapterContract
         using (var governor = new FramePacingGovernor(target, null, false, 0, 0, null))
         using (var form = new QuietForm())
         {
-            WaitForOwnWindow(false);
+            WaitForOwnWindow(WindowState.NoWindow);
             governor.Update(2);
             Check(CurrentPriority() == ProcessPriorityClass.AboveNormal, "thermal loading priority");
             form.Text = "Isolated pacing check";
             form.WindowState = FormWindowState.Minimized;
             form.Show();
-            WaitForOwnWindow(true);
+            WaitForOwnWindow(WindowState.Minimized);
             governor.Update(0);
             Check(CurrentPriority() == ProcessPriorityClass.BelowNormal, "minimized background priority");
             form.Close();
-            WaitForOwnWindow(false);
+            WaitForOwnWindow(WindowState.NoWindow);
             governor.Update(2);
             Check(CurrentPriority() == ProcessPriorityClass.AboveNormal, "priority after closing the old window");
+        }
+    }
+
+    // Explicit interactive test only. Restore and minimize this process's own window, never another app.
+    private static void CheckRestoreCycle()
+    {
+        using (Process target = Process.GetCurrentProcess())
+        using (var governor = new FramePacingGovernor(target, null, false, 0, 0, null))
+        using (var form = new Form())
+        {
+            form.Text = "Isolated foreground pacing check";
+            form.WindowState = FormWindowState.Minimized;
+            form.Show();
+            for (int turn = 0; turn < 2; turn++)
+            {
+                form.WindowState = FormWindowState.Minimized;
+                WaitForOwnWindow(WindowState.Minimized);
+                governor.Update(2);
+                Check(CurrentPriority() == ProcessPriorityClass.BelowNormal, "minimized scheduling");
+
+                form.WindowState = FormWindowState.Normal;
+                form.Activate();
+                WaitForOwnWindow(WindowState.Active);
+                governor.Update(2);
+                Check(CurrentPriority() == ProcessPriorityClass.AboveNormal, "real foreground scheduling");
+            }
         }
     }
 
@@ -104,6 +140,12 @@ internal static class AdapterContract
         {
             CheckWindowLifecycle();
             Console.WriteLine("PASS: own foreground-loading / minimized / new loading state");
+            return 0;
+        }
+        if (args.Length == 1 && args[0] == "--pacing-restore-cycle")
+        {
+            CheckRestoreCycle();
+            Console.WriteLine("PASS: two minimized to real foreground restores");
             return 0;
         }
         if (args.Length == 1 && args[0] == "--native-gpu-probe")
