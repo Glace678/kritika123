@@ -44,13 +44,46 @@ end
 -- The rates are long-run targets, not first-roll probabilities. Index 1 means +0 to +1.
 local targets = {1, 0.96, 0.92, 0.88, 0.84, 0.80, 0.75, 0.55, 0.46, 0.38, 0.30, 0.22, 0.15, 0.11, 0.08}
 local limits = {1, 2, 2, 2, 2, 2, 2, 3, 4, 4, 5, 7, 10, 13, 18}
+-- High-tier +15..+19 curves: solo classic (SoloEconomy.java) and journal (EnhanceService.java).
+local highTierSoloTargets = {0.065, 0.055, 0.045, 0.035, 0.025}
+local highTierSoloLimits = {22, 26, 32, 41, 58}
+local highTierJournalTargets = {0.030, 0.025, 0.020, 0.017, 0.015}
+local highTierJournalLimits = {48, 58, 72, 85, 96}
 
-local function attempts(n, limit, slope)
-    if n >= limit then
+local function attemptsRange(first, last, slope, acc)
+    if last - first >= 4 then
+        local mid = math.floor((first + last) / 2)
+        local right = attemptsRange(mid + 1, last, slope, acc)
+        return attemptsRange(first, mid, slope, right)
+    elseif last == first then
+        return 1 + math.max(0, 1 - first * slope) * acc
+    elseif last == first + 1 then
+        return 1 + math.max(0, 1 - first * slope) * (1 + math.max(0, 1 - last * slope) * acc)
+    elseif last == first + 2 then
+        return 1 + math.max(0, 1 - first * slope) * (
+            1 + math.max(0, 1 - (first + 1) * slope) * (1 + math.max(0, 1 - last * slope) * acc)
+        )
+    else
+        return 1 + math.max(0, 1 - first * slope) * (
+            1 + math.max(0, 1 - (first + 1) * slope) * (
+                1 + math.max(0, 1 - (first + 2) * slope) * (1 + math.max(0, 1 - last * slope) * acc)
+            )
+        )
+    end
+end
+
+local function attempts(limit, slope)
+    if limit <= 1 then
         return 1
     end
-    local miss = math.max(0, 1 - n * slope)
-    return 1 + miss * attempts(n + 1, limit, slope)
+    if slope <= 0 then
+        return limit
+    end
+    local last = math.min(limit - 1, math.floor(1 / slope))
+    if last < 1 then
+        return 1
+    end
+    return attemptsRange(1, last, slope, 1)
 end
 
 -- Split 64 bisections into equal halves to keep the call stack logarithmic.
@@ -63,7 +96,7 @@ local function bracket(goal, limit, bounds, depth)
     local lo = bounds[1]
     local hi = bounds[2]
     local mid = (lo + hi) / 2
-    if attempts(1, limit, mid) > goal then
+    if attempts(limit, mid) > goal then
         return {mid, hi}
     end
     return {lo, mid}
@@ -82,25 +115,41 @@ local function validIndex(value, maximum)
     return true
 end
 
-function SoloZenithEnhanceChance(level, misses)
-    if not validIndex(level, 14) or not validIndex(misses) then
-        return nil
+local function journalTarget(level)
+    if level <= 14 then
+        return targets[level + 1]
     end
-    local index = level + 1
-    local limit = limits[index]
+    return highTierJournalTargets[level - 14]
+end
+
+local function journalLimit(level)
+    if level <= 14 then
+        return limits[level + 1]
+    end
+    return highTierJournalLimits[level - 14]
+end
+
+local function prdChance(target, limit, misses)
     if misses >= limit - 1 then
         return 1
     end
-    local bounds = bracket(1 / targets[index], limit, {0, 1}, 6)
+    local bounds = bracket(1 / target, limit, {0, 1}, 6)
     local slope = (bounds[1] + bounds[2]) / 2
     return math.min(1, (misses + 1) * slope)
 end
 
-function SoloZenithEnhanceCharge(level, misses)
-    if not validIndex(level, 14) or not validIndex(misses) then
+function SoloZenithEnhanceChance(level, misses)
+    if not validIndex(level, 19) or not validIndex(misses) then
         return nil
     end
-    local threshold = limits[level + 1] - 1
+    return prdChance(journalTarget(level), journalLimit(level), misses)
+end
+
+function SoloZenithEnhanceCharge(level, misses)
+    if not validIndex(level, 19) or not validIndex(misses) then
+        return nil
+    end
+    local threshold = journalLimit(level) - 1
     if threshold == 0 then
         return 1
     end
@@ -109,16 +158,18 @@ end
 
 function SoloEnhanceChanceBasisPoints(level, misses, journal)
     if journal == true then
-        if validIndex(level, 14) then
-            local chance = SoloZenithEnhanceChance(level, misses)
-            if not chance then
-                return nil
-            end
-            return math.floor(10000 * chance + 0.5)
-        end
-        if not validIndex(level, 20) then
+        local chance = SoloZenithEnhanceChance(level, misses)
+        if not chance then
             return nil
         end
+        return math.max(1, math.floor(10000 * chance + 0.5))
     end
-    return cap(10000 - 420 * cap(level, 0, 20) + 1000 * cap(misses, 0, 10), 1800, 10000)
+    local lv = cap(level, 0, 20)
+    if lv >= 15 then
+        local index = math.min(lv, 19) - 14
+        local limit = highTierSoloLimits[index]
+        local chance = prdChance(highTierSoloTargets[index], limit, cap(misses, 0, limit - 1))
+        return math.floor(10000 * chance + 0.5)
+    end
+    return cap(10000 - 420 * lv + 1000 * cap(misses, 0, 10), 1800, 10000)
 end
