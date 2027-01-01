@@ -101,11 +101,20 @@ nm -D --defined-only /tmp/verify_std/libkpu_authored_scene_v1.so
 # 3. Python ctypes layout & physics regression
 python3 -B engine_physics_next/check_authored_scene.py /tmp/verify_std/libkpu_authored_scene_v1.so
 
-# 4. ASan/UBSan strict-FP build and standalone 7-struct ABI regression
+# 4. ASan/UBSan strict-FP build and L159 ABI/ASan regressions
 make -C engine_physics_next all OUT=/tmp/verify_asan \
   CXXFLAGS="-O1 -g -std=c++20 -Wall -Wextra -Werror -fPIC -ffp-contract=off -fno-fast-math -fno-associative-math -fsanitize=address,undefined -fno-omit-frame-pointer"
+
+# 4a. Full L159 regression (7-struct ABI static_asserts + FFM + fracture + kpu_authored_scene_v1)
 g++ -O1 -g -std=c++20 -Wall -Wextra -Werror -fPIC -ffp-contract=off -fno-fast-math -fno-associative-math \
-  -fsanitize=address,undefined -fno-omit-frame-pointer \
-  engine_physics_next/l159_abi_asan_tests.cpp -o /tmp/verify_asan/l159_abi_asan_tests
+  -fsanitize=address,undefined -fno-omit-frame-pointer -Iengine_physics_next \
+  engine_physics_next/l159_abi_asan_tests.cpp engine_physics_next/kpu_authored_scene_v1.cpp \
+  -o /tmp/verify_asan/l159_abi_asan_tests
 /tmp/verify_asan/l159_abi_asan_tests
+
+# 4b. Header-only quick check (7-struct ABI static_asserts + FFM + fracture, without linking kpu_authored_scene_v1.cpp)
+g++ -O1 -g -std=c++20 -Wall -Wextra -Werror -fPIC -ffp-contract=off -fno-fast-math -fno-associative-math \
+  -fsanitize=address,undefined -fno-omit-frame-pointer -Iengine_physics_next -DL159_HEADER_ONLY_ABI_CHECK \
+  engine_physics_next/l159_abi_asan_tests.cpp -o /tmp/verify_asan/l159_abi_asan_tests_header_only
+/tmp/verify_asan/l159_abi_asan_tests_header_only
 ```
