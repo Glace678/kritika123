@@ -75,3 +75,6 @@ economy-bake --rules [Database] 按原布局读取根下 DBList/强化索引及 
 
 ### 自有 32 位声学队列与前后台调度
 单线程句柄按原所有者的倒序直接处理声学片段，不再保留跨线程队列；双线程句柄把队列直接放在自己的实例中。两种模式仍调用同一 BVH，帧内不建场景或调整分配器。常规验证使用原生 msvc-win32-queue-witness；要在独立测试进程中实际显示、最小化并恢复本程序窗口，才显式运行 AdapterContract --pacing-restore-cycle。无交互时仍使用既有 --pacing-window-lifecycle。
+
+### 声学墙体的两种入口
+acoustics rays 只需标准 Python 和操作者选定的原生作业 DLL。声线按六个坐标一行，返回的序号与输入严格相同。共用墙体、材质与原生函数签名在 p18_acoustic_geometry；只有真正的 PCM 渲染才加载 NumPy。

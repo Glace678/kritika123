@@ -12,12 +12,12 @@ import os
 from pathlib import Path
 import wave
 import numpy as np
+from .p18_acoustic_geometry import pointers, wall
 
 SR = 48000
 F = ct.POINTER(ct.c_float)
 D = ct.POINTER(ct.c_double)
 U = ct.POINTER(ct.c_uint32)
-MATS = {"stone": 0, "wood": 1, "metal": 2, "water": 3, "air": 4}
 CASES = ("open", "stone", "wood", "metal", "water", "corner", "clear", "reflection", "above", "below")
 
 
@@ -69,13 +69,6 @@ def wav_bytes(stereo):
     return out.getvalue()
 
 
-def wall(name):
-    if name == "open" or name in ("above", "below"):
-        return (), ()
-    mat = MATS.get(name, 0)
-    return ((0, -2, 0), (0, 2, 0), (0, 2, 8), (0, -2, 8)), ((0, 1, 2, 0, mat), (0, 2, 3, 0, mat))
-
-
 def positions(name):
     if name == "reflection":
         return (-2, -1, 3), (-2, 1, 3)
@@ -85,12 +78,6 @@ def positions(name):
         return (-3, 0, 0), (3, 0, 3)
     y = {"corner": 1.99, "clear": 2.5}.get(name, 0.0)
     return (-3, y, 3), (3, y, 3)
-
-
-def pointers(fn, result, args):
-    fn.restype = result
-    fn.argtypes = args
-    return fn
 
 
 class Native:
