@@ -281,11 +281,11 @@ try {
 try {
     SweepResiduals $rootPath
     $current, $previous = ReadSelection $rootPath
-    CheckRelease $rootPath $current
     if ($Action -eq 'Rollback') {
         InvokeRollback $rootPath $current $previous
         return
     }
+    CheckRelease $rootPath $current
     InvokeInstall $rootPath $fixtureParent $current
 } finally {
     $lock.Dispose()

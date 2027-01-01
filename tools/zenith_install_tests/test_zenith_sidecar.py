@@ -267,6 +267,17 @@ def verify_upgrade_and_rollback(fix, old, new, startup):
     assert fix.pointer.read_bytes() == startup and inventory(old_tree) == original_release
     assert transient_entries(fix.root) == []
     assert new_tree.is_dir() and sha(new_tree / "manifest.tsv") == new[1]
+    fix.run("reinstall-new-for-corrupt-current", "Install", new)
+    assert fix.pointer.read_text(encoding="ascii") == new[1] + "|" + old[1]
+    new_payload = new_tree / "tools/a.txt"
+    raw_new = bytearray(new_payload.read_bytes())
+    raw_new[0] ^= 0x01
+    new_payload.write_bytes(bytes(raw_new))
+    fix.run("corrupt-current-rollback", "Rollback")
+    assert fix.pointer.read_text(encoding="ascii") == old[1] + "|-"
+    assert inventory(old_tree) == original_release
+    assert transient_entries(fix.root) == [] and release_entries(fix.root) == [old_tree.name]
+    assert not new_tree.exists()
 
 
 def scenario(fix):
