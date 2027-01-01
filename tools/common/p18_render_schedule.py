@@ -42,9 +42,14 @@ def condition(stage, sector, c):
     repeat = c.find("RepeatInfo")
     if repeat is None or repeat.get("type") != NATIVE + "::Repeat":
         raise ValueError("no original repeat clause")
-    days = [r.get("value") for r in repeat.findall("DayOfWeek/item") if r.get("type") == "wstring"]
-    if not days or not set(days) <= set(DAYS):
-        raise ValueError("unknown original weekday")
+    days = []
+    for item in repeat.findall("DayOfWeek/item"):
+        day = item.get("value")
+        if item.get("type") != "wstring" or day not in DAYS:
+            raise ValueError("unknown original weekday")
+        days.append(day)
+    if not days:
+        raise ValueError("missing original weekday")
     name = field(c, "MapPath")
     if not name.startswith("/Maps/") or not name.endswith(".exportedmap") or ".." in name.split("/"):
         raise ValueError("unrecognized registered map reference")
