@@ -11,7 +11,21 @@ function clearOwnerNotice() {
     notice.textContent = "";
   }
 }
-const fmt = (v, k = 1) => (Number.isFinite(v) ? v.toFixed(k) : "—");
+// A frozen numeric value has the same label until that particular metric changes.
+function fixedLabel(places) {
+  let previous, label = "—";
+  return (value) => {
+    if (!Object.is(value, previous)) {
+      previous = value;
+      label = Number.isFinite(value) ? value.toFixed(places) : "—";
+    }
+    return label;
+  };
+}
+const frameRate = fixedLabel(1), roundTrip = fixedLabel(1), lowFrameRate = fixedLabel(1);
+const drawCpu = fixedLabel(3), jitter = fixedLabel(3), failureRate = fixedLabel(1);
+const matchedCanvas = fixedLabel(1), acknowledgment = fixedLabel(1);
+const hudCost = fixedLabel(3), serverTick = fixedLabel(3);
 const csvKeys = [
   "relative_second",
   "raf_intervals",
@@ -36,9 +50,9 @@ function label(q) {
 }
 function simple(s) {
   return (
-    fmt(s.raf_fps) +
+    frameRate(s.raf_fps) +
     " rAF/s · RTT " +
-    fmt(s.net.median_rtt_ms) +
+    roundTrip(s.net.median_rtt_ms) +
     " ms · " +
     label(s.net)
   );
@@ -49,13 +63,13 @@ function detailed(s) {
     q.http_failure_fraction === null ? null : q.http_failure_fraction * 100;
   return (
     "1% low " +
-    fmt(s.raf_1pct_low_fps) +
+    lowFrameRate(s.raf_1pct_low_fps) +
     " · 道场 CPU " +
-    fmt(s.cpu_draw_p50_ms, 3) +
+    drawCpu(s.cpu_draw_p50_ms) +
     " ms · 应用抖动 " +
-    fmt(q.interarrival_jitter_ms, 3) +
+    jitter(q.interarrival_jitter_ms) +
     " ms · HTTP 失败 " +
-    fmt(fail) +
+    failureRate(fail) +
     "%"
   );
 }
@@ -65,13 +79,13 @@ function extended(s) {
     s.authoritative_owner?.last?.last_work_ms;
   return (
     "格挡→匹配画布 " +
-    fmt(s.guard_ack_state_to_canvas_submit_p50_ms) +
+    matchedCanvas(s.guard_ack_state_to_canvas_submit_p50_ms) +
     " ms · 应答 " +
-    fmt(s.guard_command_ack_p50_ms) +
+    acknowledgment(s.guard_command_ack_p50_ms) +
     " ms · HUD P95 " +
-    fmt(s.hud_update_p95_ms, 3) +
+    hudCost(s.hud_update_p95_ms) +
     " ms · 服务 tick " +
-    fmt(server, 3) +
+    serverTick(server) +
     " ms · GPU/显存/温度/按键到光子：未测"
   );
 }
