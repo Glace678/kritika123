@@ -13,7 +13,10 @@ from xml.parsers import expat
 from . import words_descriptions, words_fixtures, words_world
 from .catalog import is_sha256_hex, validate_clean_text
 from .l155_encoding_audit_pr62 import audit_raw_bytes, check_text_cleanliness
-from .l155_encoding_audit_pr65 import assert_placeholder_parity
+from .l155_encoding_audit_pr65 import (
+    assert_placeholder_parity,
+    extract_placeholder_signature,
+)
 from .polish import HANGUL
 
 
@@ -97,6 +100,16 @@ def _validate_entry(key, value):
     if not is_sha256_hex(key):
         raise ValueError(f"Invalid SHA-256 dictionary key: {key!r}")
     validate_clean_text(value, allow_empty=False, allow_quotes=False)
+    check_text_cleanliness(value, allow_newline=False)
+    if QUESTION_RUN.search(value):
+        raise ValueError(f"Untranslated placeholder in direct dictionary entry {key}")
+    if _is_punctuation_only(value):
+        raise ValueError(f"Punctuation-only degenerate direct dictionary entry {key}")
+    sig = extract_placeholder_signature(value)
+    if sig.errors:
+        raise ValueError(
+            f"Malformed placeholder in direct dictionary entry {key}: {'; '.join(sig.errors)}"
+        )
 
 
 def dictionary():
