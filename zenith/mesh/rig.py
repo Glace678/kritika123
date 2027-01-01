@@ -68,6 +68,37 @@ def _read_bounded_member(bundle, info, limit):
     return payload
 
 
+def _get_member(bundle, name):
+    try:
+        return bundle.getinfo(name)
+    except KeyError as exc:
+        raise ValueError("Missing archive member") from exc
+
+
+def _parse_anim_header(header):
+    require(isinstance(header, dict), "Invalid animation header")
+    counts = header.get("counts")
+    require(isinstance(counts, dict), "Invalid animation header")
+    frame_count = counts.get("frame")
+    require(type(frame_count) is int, "Invalid animation frames")
+    fps_raw = header.get("fps")
+    require(not isinstance(fps_raw, bool), "Unsourced clip frame rate")
+    try:
+        fps = float(fps_raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Unsourced clip frame rate") from exc
+    require(np.isfinite(fps) and 0 < fps <= 144.0, "Unsourced clip frame rate")
+    return fps, frame_count
+
+
+def _source_digests(files):
+    digests = {}
+    for name, info in files.items():
+        require(isinstance(info, dict) and isinstance(info.get("sha256"), str), "Invalid member metadata")
+        digests[name] = info["sha256"]
+    return digests
+
+
 def checked_member(bundle, directory, info, max_bytes=MAX_FILE_BYTES):
     require(isinstance(info, dict), "Invalid member descriptor")
     basename = info.get("filename")
@@ -77,7 +108,7 @@ def checked_member(bundle, directory, info, max_bytes=MAX_FILE_BYTES):
     file = PurePosixPath(basename)
     valid_file = file.name == basename and len(file.parts) == 1 and basename not in (".", "..")
     require(valid_file, "Unexpected member path")
-    member = bundle.getinfo(str(directory / file))
+    member = _get_member(bundle, str(directory / file))
     require(not member.is_dir() and member.file_size == size <= MAX_FILE_BYTES, "Unexpected member size")
     data = _read_bounded_member(bundle, member, min(MAX_FILE_BYTES, max_bytes))
     found = hashlib.sha256(data).hexdigest()
@@ -86,10 +117,11 @@ def checked_member(bundle, directory, info, max_bytes=MAX_FILE_BYTES):
 
 
 def descriptor(bundle, name, max_bytes=MAX_DESCRIPTOR_BYTES):
+    require(isinstance(name, str), "Provide the owner descriptor")
     path = PurePosixPath(name)
     require(not path.is_absolute() and ".." not in path.parts, "Use explicit in-archive safe member")
     require(name.endswith("_owner_rig_descriptor.json"), "Provide the owner descriptor")
-    entry = bundle.getinfo(name)
+    entry = _get_member(bundle, name)
     require(128 <= entry.file_size <= MAX_DESCRIPTOR_BYTES, "Unexpected descriptor size")
     data = _read_bounded_member(bundle, entry, min(MAX_DESCRIPTOR_BYTES, max_bytes))
     try:
@@ -106,7 +138,7 @@ def load(path, entry):
     remaining = MAX_TOTAL_EXTRACTED
     with zipfile.ZipFile(path, "r") as bundle:
         directory, record, checksum = descriptor(bundle, entry, max_bytes=min(MAX_DESCRIPTOR_BYTES, remaining))
-        remaining -= bundle.getinfo(entry).file_size
+        remaining -= _get_member(bundle, entry).file_size
         files = record["source_files"]
         for name in ("bone", "mesh", "anim"):
             require(name in files, "Absent sibling asset")
@@ -125,11 +157,11 @@ def load(path, entry):
     except (struct.error, IndexError, KeyError, TypeError) as exc:
         raise ValueError("Invalid native skeleton or animation payload") from exc
     require(model.has_skin and 0 <= int(model.bones.min()) <= int(model.bones.max()) < len(bones), "Unbound mesh")
-    fps = float(header["fps"])
-    require(np.isfinite(fps) and 0 < fps <= 144.0, "Unsourced clip frame rate")
+    fps, frame_count = _parse_anim_header(header)
+    source_sha = _source_digests(files)
     skin = pose(parents, *arrays) @ inverse
-    require(skin.shape[0] == header["counts"]["frame"] and np.isfinite(skin).all(), "Invalid animation frames")
-    inspection.update(descriptorSha256=checksum, sourceSha256={name: info["sha256"] for name, info in files.items()},
+    require(skin.shape[0] == frame_count and np.isfinite(skin).all(), "Invalid animation frames")
+    inspection.update(descriptorSha256=checksum, sourceSha256=source_sha,
                       fps=fps, frames=len(skin), boundBones=len(model.bones), animatedVectors=len(tracks),
                       dynamicTrackKeys=[int(np.count_nonzero(mask)) for mask in masks])
     return Motion(model, skin, tuple(bone["name"] for bone in bones), fps, inspection)
@@ -142,15 +174,25 @@ def posed(surface, transforms):
         raise ValueError("Unresolved palette")
     if not np.isfinite(surface.positions).all():
         raise ValueError("Expected finite mesh positions")
-    current = surface.weights @ transforms[surface.bones].reshape(len(surface.bones), 16)
+    bound = transforms[surface.bones]
+    if not np.isfinite(surface.weights).all() or not np.isfinite(bound).all():
+        raise ValueError("Expected finite skin pose matrices")
+    with np.errstate(over="ignore"):
+        current = surface.weights @ bound.reshape(len(surface.bones), 16)
     matrices = current.reshape(len(surface.positions), 4, 4)
     if not np.isfinite(matrices).all():
         raise ValueError("Expected finite skin pose matrices")
     if not np.allclose(matrices[:, 3], [0, 0, 0, 1], rtol=0, atol=1e-6):
         raise ValueError("Nonaffine skin pose")
     linear = matrices[:, :3, :3]
-    points = np.einsum("nji,ni->nj", linear, surface.positions) + matrices[:, :3, 3]
-    rotate = np.swapaxes(np.linalg.inv(linear), 1, 2)
+    with np.errstate(over="ignore"):
+        points = np.einsum("nji,ni->nj", linear, surface.positions) + matrices[:, :3, 3]
+    if not np.isfinite(points).all():
+        raise ValueError("Expected finite posed positions")
+    try:
+        rotate = np.swapaxes(np.linalg.inv(linear), 1, 2)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("Singular skin pose matrix") from exc
     normals = unit(np.einsum("nji,ni->nj", rotate, surface.normals))
     return replace(surface, positions=points, normals=normals)
 
