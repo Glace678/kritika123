@@ -2,7 +2,12 @@ KritikaGM.cs
 GM/GmApiClient.cs
 GM/GmConnectionWindow.cs
 GM/GmBookmarks.cs
-GM/GmBatchAuditExporter_pr81.cs
+GM/GmBatchAuditExporter.cs
+GM/GmAuditSnapshotModels.cs
+GM/GmAuditText.cs
+GM/GmAuditSnapshots.cs
+GM/GmBatchCommandPreview.cs
+GM/GmBatchDryRunReports.cs
 GM/GmCommandCatalog.cs
 GM/GmCommandDialog.cs
 GM/GmDataViews.cs

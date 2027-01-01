@@ -6,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Kritika
@@ -181,7 +180,7 @@ internal static partial class GmBatchAuditExporter
             {
                 sb.Append(",");
             }
-            sb.Append("\"").Append(EscapeJson(values[i])).Append("\"");
+            sb.Append("\"").Append(GmAuditText.EscapeDryRun(values[i])).Append("\"");
         }
         sb.Append("]");
     }
@@ -192,7 +191,7 @@ internal static partial class GmBatchAuditExporter
         {
             sb.Append(",");
         }
-        sb.Append("\"").Append(key).Append("\":\"").Append(EscapeJson(value)).Append("\"");
+        sb.Append("\"").Append(key).Append("\":\"").Append(GmAuditText.EscapeDryRun(value)).Append("\"");
     }
 
     static void AppendJsonInt(StringBuilder sb, string key, int value, bool comma)
@@ -213,62 +212,9 @@ internal static partial class GmBatchAuditExporter
         sb.Append("\"").Append(key).Append("\":").Append(value ? "true" : "false");
     }
 
-    static string EscapeJson(string input)
-    {
-        if (string.IsNullOrEmpty(input))
-        {
-            return "";
-        }
-        var sb = new StringBuilder(input.Length + 8);
-        for (int i = 0; i < input.Length; i++)
-        {
-            char ch = input[i];
-            if (ch == '\\')
-            {
-                sb.Append("\\\\");
-            }
-            else if (ch == '"')
-            {
-                sb.Append("\\\"");
-            }
-            else if (ch == '\r')
-            {
-                sb.Append("\\r");
-            }
-            else if (ch == '\n')
-            {
-                sb.Append("\\n");
-            }
-            else if (ch == '\t')
-            {
-                sb.Append("\\t");
-            }
-            else if (ch < 0x20)
-            {
-                sb.Append("\\u").Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture));
-            }
-            else
-            {
-                sb.Append(ch);
-            }
-        }
-        return sb.ToString();
-    }
-
     internal static string ComputeReportDigest(GmBatchDryRunReport report)
     {
-        string canonicalJson = FormatJson(report);
-        byte[] payload = Encoding.UTF8.GetBytes(canonicalJson);
-        using (var sha = SHA256.Create())
-        {
-            byte[] hash = sha.ComputeHash(payload);
-            var hex = new StringBuilder(hash.Length * 2);
-            for (int i = 0; i < hash.Length; i++)
-            {
-                hex.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
-            }
-            return hex.ToString();
-        }
+        return GmAuditText.Digest(FormatJson(report));
     }
 
     internal static string ExportReportAtomic(string filePath, GmBatchDryRunReport report)
@@ -279,7 +225,7 @@ internal static partial class GmBatchAuditExporter
         }
         string json = FormatJson(report);
         GmBookmarkStore.WriteRowsAtomic(filePath, new List<string> { json });
-        return ComputeReportDigest(report);
+        return GmAuditText.Digest(json);
     }
 }
 }

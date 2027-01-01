@@ -135,7 +135,7 @@ internal static partial class GmBatchAuditExporter
             return "{\"operatorRole\":\"\",\"total\":0,\"accepted\":0,\"rejected\":0,\"allPassed\":true,\"entries\":[]}";
         }
         var sb = new StringBuilder();
-        sb.Append("{\"operatorRole\":\"").Append(EscapeJson(report.OperatorRole)).Append("\",\"total\":")
+        sb.Append("{\"operatorRole\":\"").Append(GmAuditText.EscapePreview(report.OperatorRole)).Append("\",\"total\":")
           .Append(report.TotalCount.ToString(CultureInfo.InvariantCulture)).Append(",\"accepted\":")
           .Append(report.AcceptedCount.ToString(CultureInfo.InvariantCulture)).Append(",\"rejected\":")
           .Append(report.RejectedCount.ToString(CultureInfo.InvariantCulture)).Append(",\"allPassed\":")
@@ -144,10 +144,10 @@ internal static partial class GmBatchAuditExporter
         {
             if (i > 0) { sb.Append(","); }
             GmCommandValidationResult e = report.Results[i];
-            sb.Append("{\"commandId\":\"").Append(EscapeJson(e.CommandId)).Append("\",\"valid\":")
-              .Append(e.IsValid ? "true" : "false").Append(",\"errorCode\":\"").Append(EscapeJson(e.ErrorCode))
-              .Append("\",\"field\":\"").Append(EscapeJson(e.FieldName)).Append("\",\"message\":\"")
-              .Append(EscapeJson(e.ErrorMessage)).Append("\"}");
+            sb.Append("{\"commandId\":\"").Append(GmAuditText.EscapePreview(e.CommandId)).Append("\",\"valid\":")
+              .Append(e.IsValid ? "true" : "false").Append(",\"errorCode\":\"").Append(GmAuditText.EscapePreview(e.ErrorCode))
+              .Append("\",\"field\":\"").Append(GmAuditText.EscapePreview(e.FieldName)).Append("\",\"message\":\"")
+              .Append(GmAuditText.EscapePreview(e.ErrorMessage)).Append("\"}");
         }
         return sb.Append("]}").ToString();
     }
@@ -408,20 +408,6 @@ internal static partial class GmBatchAuditExporter
         for (int i = 0; i < keys.Count; i++)
         {
             sb.Append("&").Append(Uri.EscapeDataString(keys[i])).Append("=").Append(Uri.EscapeDataString(fields[keys[i]]));
-        }
-        return sb.ToString();
-    }
-
-    private static string EscapeJson(string text)
-    {
-        if (string.IsNullOrEmpty(text)) { return string.Empty; }
-        var sb = new StringBuilder(text.Length);
-        for (int i = 0; i < text.Length; i++)
-        {
-            char ch = text[i];
-            if (ch == '"' || ch == '\\') { sb.Append('\\').Append(ch); }
-            else if (ch <= 0x1F || ch == 0x7F) { sb.Append("\\u").Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture)); }
-            else { sb.Append(ch); }
         }
         return sb.ToString();
     }

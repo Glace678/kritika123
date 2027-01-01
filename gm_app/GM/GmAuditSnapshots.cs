@@ -6,73 +6,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Kritika
 {
-internal sealed class GmAuditEntryInput
-{
-    public string Action { get; set; }
-    public string TargetScope { get; set; }
-    public bool Valid { get; set; }
-    public bool Conflict { get; set; }
-    public IDictionary<string, string> Parameters { get; set; }
-}
-
-internal sealed class GmAuditEntry
-{
-    public int Seq { get; set; }
-    public string Action { get; set; }
-    public string TargetScope { get; set; }
-    public bool Valid { get; set; }
-    public bool Conflict { get; set; }
-    public Dictionary<string, string> Params { get; set; }
-    public string ParamsSha256 { get; set; }
-    public string PrevSha256 { get; set; }
-    public string EntrySha256 { get; set; }
-}
-
-internal sealed class GmAuditSnapshot
-{
-    public string SchemaVersion { get; set; }
-    public string BatchId { get; set; }
-    public string ExportedUtc { get; set; }
-    public string OperatorId { get; set; }
-    public string OperatorRole { get; set; }
-    public bool DryRun { get; set; }
-    public bool CanCommit { get; set; }
-    public string GenesisSha256 { get; set; }
-    public List<GmAuditEntry> Entries { get; set; }
-    public string HeadSha256 { get; set; }
-}
-
-internal sealed class GmAuditVerificationResult
-{
-    public bool IsValid { get; private set; }
-    public int MismatchEntryIndex { get; private set; }
-    public string MismatchField { get; private set; }
-    public string Reason { get; private set; }
-
-    private GmAuditVerificationResult(bool isValid, int entryIndex, string field, string reason)
-    {
-        IsValid = isValid;
-        MismatchEntryIndex = entryIndex;
-        MismatchField = field ?? string.Empty;
-        Reason = reason ?? string.Empty;
-    }
-
-    internal static GmAuditVerificationResult Pass()
-    {
-        return new GmAuditVerificationResult(true, -1, string.Empty, string.Empty);
-    }
-
-    internal static GmAuditVerificationResult Fail(int entryIndex, string field, string reason)
-    {
-        return new GmAuditVerificationResult(false, entryIndex, field, reason);
-    }
-}
-
 internal static partial class GmBatchAuditExporter
 {
     internal const string SchemaVersion = "1.0";
@@ -81,15 +18,6 @@ internal static partial class GmBatchAuditExporter
         "0000000000000000000000000000000000000000000000000000000000000000";
 
     private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
-    private static readonly char[] PathSeparators = { '/', '\\' };
-    private static readonly HashSet<string> ReservedDeviceNames = new HashSet<string>(
-        new[]
-        {
-            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
-            "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-        },
-        StringComparer.OrdinalIgnoreCase);
-
     private static readonly string[] SensitiveKeyMarkers =
     {
         "password", "passwd", "pwd", "token", "secret",
@@ -126,7 +54,7 @@ internal static partial class GmBatchAuditExporter
     {
         var sb = new StringBuilder();
         AppendCanonicalParamsJson(sb, parameters);
-        return ComputeUtf8Sha256Hex(sb.ToString());
+        return GmAuditText.Digest(sb.ToString());
     }
 
     internal static string ComputeEntrySha256(
@@ -138,7 +66,7 @@ internal static partial class GmBatchAuditExporter
             seq, exportedUtc ?? string.Empty, operatorId ?? string.Empty,
             action ?? string.Empty, targetScope ?? string.Empty,
             paramsSha256 ?? string.Empty, prevSha256 ?? string.Empty);
-        return ComputeUtf8Sha256Hex(payload);
+        return GmAuditText.Digest(payload);
     }
 
     internal static GmAuditVerificationResult VerifyAuditChain(GmAuditSnapshot snapshot)
@@ -425,40 +353,8 @@ internal static partial class GmBatchAuditExporter
             return;
         }
         sb.Append('"');
-        for (int i = 0; i < value.Length; i++) { AppendEscapedChar(sb, value[i]); }
+        GmAuditText.AppendEscaped(sb, value, GmAuditText.Style.Snapshot);
         sb.Append('"');
-    }
-
-    private static void AppendEscapedChar(StringBuilder sb, char c)
-    {
-        string simple = GetSimpleJsonEscape(c);
-        if (simple != null) { sb.Append(simple); }
-        else if (c < 0x20) { sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture)); }
-        else { sb.Append(c); }
-    }
-
-    private static string GetSimpleJsonEscape(char c)
-    {
-        if (c == '"') { return "\\\""; }
-        if (c == '\\') { return "\\\\"; }
-        if (c == '\b') { return "\\b"; }
-        if (c == '\f') { return "\\f"; }
-        if (c == '\n') { return "\\n"; }
-        if (c == '\r') { return "\\r"; }
-        if (c == '\t') { return "\\t"; }
-        return null;
-    }
-
-    private static string ComputeUtf8Sha256Hex(string text)
-    {
-        using (SHA256 sha = SHA256.Create())
-        {
-            byte[] hash = sha.ComputeHash(Utf8NoBom.GetBytes(text));
-            var sb = new StringBuilder(hash.Length * 2);
-            for (int i = 0; i < hash.Length; i++)
-            { sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture)); }
-            return sb.ToString();
-        }
     }
 
     private static void RequireNonEmpty(string value, string paramName)
