@@ -191,7 +191,33 @@ def staged_parent_setup(root):
     print("SBF4 private stage parents exist before real two-worker dispatch")
 
 
+def rejected_large_field_keeps_published_file(root):
+    """Even a late semantic error must close the Windows mapped file before cleanup."""
+    import struct
+    sys.path.insert(0, str(COMPILER.parent))
+    from compile_sbf4 import write_and_verify
+    from sbf4_roundtrip_verify import Cursor, InvalidSbf4, check_string
+
+    final = root / "last-good.b"
+    final.write_bytes(b"previous")
+    text = b"x" * (1024 * 1024) + bytes(1)
+    field = bytearray(struct.pack("<I", len(text)) + text)
+
+    def read_field(persisted):
+        check_string(Cursor(persisted, 0, len(persisted)), "string", "other")
+
+    try:
+        write_and_verify(final, field, read_field)
+    except InvalidSbf4 as error:
+        assert "string payload differs" in str(error)
+    else:
+        raise AssertionError("the independently read string should not match")
+    assert final.read_bytes() == b"previous"
+    assert not list(root.glob(".sbf4-*"))
+
+
 def verify_aliases(root):
+    rejected_large_field_keeps_published_file(root)
     staged_parent_setup(root)
     for mode in (*CASES, *REDIRECT_CASES):
         one(root, mode)
@@ -199,7 +225,9 @@ def verify_aliases(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        if sys.argv[1:] == ["--staging-parents"]:
+        if sys.argv[1:] == ["--mapped-error"]:
+            rejected_large_field_keeps_published_file(Path(temp))
+        elif sys.argv[1:] == ["--staging-parents"]:
             staged_parent_setup(Path(temp))
         elif len(sys.argv) == 2:
             one(Path(temp), sys.argv[1])

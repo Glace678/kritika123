@@ -6,6 +6,8 @@
 """Compile owner-supplied XML into the established Structured Binary v4 format."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import mmap
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -151,6 +153,22 @@ def persisted_bytes(temp, expected):
     return actual
 
 
+@contextmanager
+def verified_disk_bytes(path, expected):
+    # Small outputs stay cheaper as ordinary bytes. Large compiler buffers compare to the
+    # mapped file itself through bytearray's contiguous buffer comparison, not a digest.
+    if len(expected) < 1024 * 1024 or not isinstance(expected, bytearray):
+        yield persisted_bytes(path, expected)
+        return
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size != len(expected):
+            raise OSError("staged SBF4 readback differs byte-for-byte from compiler output")
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as actual:
+            if expected != actual:
+                raise OSError("staged SBF4 readback differs byte-for-byte from compiler output")
+            yield actual
+
+
 def write_and_verify(path, expected, validate):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = None
@@ -160,10 +178,11 @@ def write_and_verify(path, expected, validate):
             out.write(expected)
             out.flush()
             os.fsync(out.fileno())
-        actual = persisted_bytes(temp, expected)
-        validate(actual)
-        os.replace(temp, path)
-        return sha256(actual).hexdigest()
+        with verified_disk_bytes(temp, expected) as actual:
+            validate(actual)
+            checksum = sha256(actual).hexdigest()
+        os.replace(temp, path)  # On Windows, finish using the mapping before publishing.
+        return checksum
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)

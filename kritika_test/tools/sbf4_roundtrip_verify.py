@@ -38,7 +38,7 @@ class InvalidSbf4(ValueError):
 
 class Cursor:
     def __init__(self, data: bytes, start: int, end: int):
-        self.data = memoryview(data)
+        self.data = data
         self.offset = start
         self.end = end
 
@@ -46,7 +46,7 @@ class Cursor:
         end = self.offset + count
         if count < 0 or end > self.end:
             raise InvalidSbf4(f"byte range outside section at {self.offset}")
-        chunk = self.data[self.offset:end]
+        chunk = memoryview(self.data)[self.offset:end]
         self.offset = end
         return chunk
 
@@ -226,12 +226,12 @@ def zero_signs(values: tuple) -> tuple:
 def check_string(cursor: Cursor, kind: str, value: str) -> None:
     encoding, terminator = string_encoding(kind)
     byte_count = cursor.word()
-    raw = cursor.take(byte_count)
-    if byte_count < terminator or byte_count % terminator or any(raw[-terminator:]):
-        raise InvalidSbf4(f"invalid {encoding} length or terminator at byte {cursor.offset - byte_count}")
-    text = bytes(raw[:-terminator]).decode(encoding, errors="strict")
-    if "\0" in text or text != value:
-        raise InvalidSbf4(f"string payload differs at byte {cursor.offset - byte_count}")
+    with cursor.take(byte_count) as raw:
+        if byte_count < terminator or byte_count % terminator or any(raw[-terminator:]):
+            raise InvalidSbf4(f"invalid {encoding} length or terminator at byte {cursor.offset - byte_count}")
+        text = bytes(raw[:-terminator]).decode(encoding, errors="strict")
+        if "\0" in text or text != value:
+            raise InvalidSbf4(f"string payload differs at byte {cursor.offset - byte_count}")
 
 
 def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=None) -> None:
