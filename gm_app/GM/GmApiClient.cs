@@ -49,7 +49,7 @@ internal sealed partial class GMApp
         }
         internal static void EnsureTlsPolicy()
         {
-            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
         }
 
         public DateTime IssuedUtc;
