@@ -12,7 +12,10 @@ from .native import Surface
 
 
 def authored_transforms(raw, mesh, bind, identities):
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError, UnicodeDecodeError, RecursionError) as exc:
+        raise ValueError("Invalid author LOD pose JSON") from exc
     fields = {"format", "meshSha256", "bindSha256", "boneIds", "frames"}
     if not isinstance(data, dict) or data.keys() - {"timesMs", "jointAngleLimitsDegrees"} != fields:
         raise ValueError("Author LOD pose format")
@@ -23,13 +26,21 @@ def authored_transforms(raw, mesh, bind, identities):
         raise ValueError("Author LOD pose does not bind to this mesh and rig")
     if not identities or data["boneIds"] != identities:
         raise ValueError("Author LOD pose joint order differs from original boneIds")
-    values = np.asarray(data["frames"], dtype=np.float64)
+    try:
+        values = np.asarray(data["frames"], dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Author LOD expects numeric 4x4 rigid transforms") from exc
     if values.ndim != 4 or values.shape[1:] != (len(identities), 4, 4) or not 2 <= len(values) <= 4:
         raise ValueError("Author LOD expects 2..4 frames of model-space 4x4 rigid transforms")
     if not np.isfinite(values).all() or np.max(abs(values[:, :, :3, 3])) > 10:
         raise ValueError("Author LOD pose translation outside preview range")
     if "jointAngleLimitsDegrees" in data:
         verify_joint_limits(values, identities, data["jointAngleLimitsDegrees"], "timesMs" in data)
+    elif "timesMs" not in data:
+        from .dqs import rigid_palette
+
+        for joint in range(values.shape[1]):
+            rigid_palette(values[:, joint])
     if "timesMs" not in data:
         return values, None
     timings = data["timesMs"]
@@ -120,7 +131,11 @@ def restore_poses(models, frames, timed=False):
 def restore_surface(model, row):
     if not isinstance(row, dict) or row.keys() != {"positions", "normals"}:
         raise ValueError("Author LOD pose geometry fields")
-    points, normals = (np.asarray(row[key], dtype=np.float64) for key in ("positions", "normals"))
+    try:
+        points = np.asarray(row["positions"], dtype=np.float64)
+        normals = np.asarray(row["normals"], dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Author LOD pose geometry must be numeric arrays") from exc
     if points.shape != model.positions.shape or normals.shape != points.shape:
         raise ValueError("Pose must preserve LOD vertex indexing")
     if not np.isfinite(points).all() or np.max(abs(points - model.positions)) > 200_010:
@@ -135,4 +150,6 @@ def one_pose(subjects, frame, deform):
 
 
 def one_restored_pose(models, frame):
+    if not isinstance(frame, list) or len(frame) != len(models):
+        raise ValueError("Author LOD pose frame must match LOD level count")
     return [restore_surface(model, row) for model, row in zip(models, frame, strict=True)]
