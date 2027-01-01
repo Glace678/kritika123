@@ -74,6 +74,7 @@ class PreemptiveTierQueue:
         self._aging_step = float(aging_step)
         self._heap: list[tuple[int, float, int, int, str]] = []
         self._pending: dict[str, tuple[int, PrefetchRequest]] = {}
+        self._background = 0
         self._seq = self.current_round = self.generation = 0
         self.cancelled_stale_count = self.cancelled_budget_count = self.preemptions = 0
 
@@ -84,17 +85,39 @@ class PreemptiveTierQueue:
         self.generation += 1
         return self.generation
 
+    def _heap_entry(self, seq, request):
+        score = request.priority_score
+        if request.tier == PrefetchPriority.WARM:
+            score -= self._aging_step * request.enqueued_round
+        return int(request.tier), -score, request.physical_offset, seq, request.key
+
+    def _trim_obsolete(self) -> None:
+        # Reprioritizing one key repeatedly must not retain every old request until the worker drains.
+        if len(self._heap) > 2 * len(self._pending) + 64:
+            self._heap = [self._heap_entry(seq, req) for seq, req in self._pending.values()]
+            heapq.heapify(self._heap)
+
+    def _remove_pending(self, key: str) -> PrefetchRequest:
+        _, request = self._pending.pop(key)
+        if request.tier > PrefetchPriority.HOT:
+            self._background -= 1
+        return request
+
     def push(self, request: PrefetchRequest) -> tuple[bool, PrefetchRequest | None]:
         existing = self._pending.get(request.key)
         if existing is not None and request.tier > existing[1].tier and request.generation <= existing[1].generation:
             return False, None
         self._seq += 1
         stored = replace(request, enqueued_round=self.current_round)
-        aged = stored.priority_score - (self._aging_step * self.current_round if stored.tier == PrefetchPriority.WARM else 0.0)
-        if stored.tier == PrefetchPriority.HOT and any(r.tier > PrefetchPriority.HOT for _, r in self._pending.values()):
+        if stored.tier == PrefetchPriority.HOT and self._background:
             self.preemptions += 1
+        if existing is not None and existing[1].tier > PrefetchPriority.HOT:
+            self._background -= 1
+        if stored.tier > PrefetchPriority.HOT:
+            self._background += 1
         self._pending[stored.key] = (self._seq, stored)
-        heapq.heappush(self._heap, (int(stored.tier), -aged, stored.physical_offset, self._seq, stored.key))
+        heapq.heappush(self._heap, self._heap_entry(self._seq, stored))
+        self._trim_obsolete()
         return True, (existing[1] if existing is not None else None)
 
     def pop(self) -> tuple[PrefetchRequest | None, list[PrefetchRequest]]:
@@ -104,19 +127,22 @@ class PreemptiveTierQueue:
             entry = self._pending.get(key)
             if entry is None or entry[0] != seq:
                 continue
-            req = self._pending.pop(key)[1]
+            req = self._remove_pending(key)
             if req.tier > PrefetchPriority.HOT and req.generation < self.generation:
                 self.cancelled_stale_count += 1
                 discarded.append(req)
                 continue
             self.current_round += 1
+            self._trim_obsolete()
             return req, discarded
         return None, discarded
 
     def cancel_stale(self) -> list[PrefetchRequest]:
         stale = [k for k, (_, r) in self._pending.items() if r.tier > PrefetchPriority.HOT and r.generation < self.generation]
         self.cancelled_stale_count += len(stale)
-        return [self._pending.pop(k)[1] for k in stale]
+        cancelled = [self._remove_pending(k) for k in stale]
+        self._trim_obsolete()
+        return cancelled
 
     def cancel_evictable(self, needed_bytes: int, max_tier_exclusive: PrefetchPriority) -> list[PrefetchRequest]:
         if needed_bytes <= 0:
@@ -130,15 +156,17 @@ class PreemptiveTierQueue:
         for _, _, _, key in candidates:
             if reclaimed >= needed_bytes:
                 break
-            req = self._pending.pop(key)[1]
+            req = self._remove_pending(key)
             self.cancelled_budget_count += 1
             reclaimed += req.size_bytes
             cancelled.append(req)
+        self._trim_obsolete()
         return cancelled
 
     def clear_all(self) -> list[PrefetchRequest]:
         cancelled = [req for _, req in self._pending.values()]
         self._pending.clear()
+        self._background = 0
         self._heap.clear()
         return cancelled
 

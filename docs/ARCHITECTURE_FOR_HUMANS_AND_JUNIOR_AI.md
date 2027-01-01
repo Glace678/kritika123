@@ -16,6 +16,7 @@
 | SBF4 独立回读的索引槽 | [回读器](../kritika_test/tools/sbf4_roundtrip_verify.py) | 每槽按实际磁盘顺序存一组整数：前半是载荷偏移，后半是子索引。逐项核对字段、顺序、重复半径和最终耗尽；不要用少分配代替检查。 |
 
 ## 怎么验证
+流式关卡预取由 StagePrefetchScheduler 提交。PreemptiveTierQueue 只给每个资源保留最后一次优先级；旧排序条目过多就按原优先级、物理偏移和提交序号重建，不改变读取次序。运行 tests/test_l158_prefetch_scheduler.py 可检查真实本地包、双门换向和预算。
 
 1. 新 PowerShell 会话先运行 `. D:\AstraTools\env_init.ps1`。工作分支 `feat/p23-astra-ultimate-client`，不改 main。
 2. 公式入口例：`python tools/kritika_ctl.py formula-parity five --strict-all`。暂时改坏公式的对照只在独立临时副本运行；失败是结果，不能用预期值充当实测。
