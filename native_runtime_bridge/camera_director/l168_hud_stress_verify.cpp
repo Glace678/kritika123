@@ -383,40 +383,65 @@ bool verify500CoincidentAnchors()
     }
     return actualSum == expectedSum && pipelinePassed(runFullPipeline(outA.data(), countA, 1280., 720.));
 }
+bool verifyQuadWidths(const KpuHudLabel &label, std::uint64_t value, std::uint8_t wantLen, double wantWidth) {
+    Text text{};
+    text.format(value, (label.style & 8u) != 0u);
+    std::array<KpuHudSprite, 21> quads{};
+    text.quads(label, quads.data());
+    if (text.length != wantLen) { return false; }
+    for (int q = 0; q < text.length; ++q) {
+        const double w = quads[q].rect[2] - quads[q].rect[0];
+        if (!(w >= 8.0) || std::abs(w - wantWidth) > 1e-6) { return false; }
+    }
+    return true;
+}
+
+bool verify500OverflowWidthExpansion() {
+    std::array<HudDamageEntry, 500> input{};
+    for (std::uint32_t i = 0; i < 500u; ++i) {
+        const bool isSurvivor = i < 64u;
+        const double ax = (i == 0u || !isSurvivor) ? 300. : 900.;
+        const double ay = (i == 0u || !isSurvivor) ? 200. : 500.;
+        const double age = isSurvivor ? 0.01 : 0.20;
+        const std::uint64_t dmg = isSurvivor ? 9u : 9999u;
+        input[i] = makeEntry(20000u + i, 0u, age, ax, ay, dmg);
+        input[i].label.size[0] = isSurvivor ? 17. : 68.;
+        input[i].label.placed = isSurvivor ? 1u : 0u;
+        input[i].label.center[0] = ax;
+        input[i].label.center[1] = ay;
+    }
+    std::array<HudDamageEntry, limit> out{};
+    std::size_t outCount = 0;
+    if (!compactLabelsForGrid(input.data(), input.size(), out.data(), outCount) || outCount != limit) { return false; }
+    std::size_t target = limit;
+    std::array<KpuHudLabel, limit> labels{};
+    for (std::size_t i = 0; i < outCount; ++i) {
+        labels[i] = out[i].label;
+        if (out[i].label.serial == 20000u) { target = i; }
+        else if (std::abs(out[i].label.size[0] - 17.) > 1e-9 || out[i].label.placed != 1u) { return false; }
+    }
+    if (target >= outCount || out[target].value != 4359573u
+        || std::abs(out[target].label.size[0] - 119.) > 1e-9 || out[target].label.placed != 0u) { return false; }
+    return runHudRelax(labels.data(), outCount, 1280., 720.) == 1
+        && verifyQuadWidths(labels[target], out[target].value, 7u, 17.0)
+        && pipelinePassed(runFullPipeline(out.data(), outCount, 1280., 720.));
+}
 } // namespace
 
-int main()
-{
-    if (!verifyFilteringAndEdgeCases())
-    {
-        std::puts("FAIL: filtering and edge cases");
-        return 1;
+int main() {
+    struct Case { const char *name; bool (*fn)(); };
+    constexpr Case cases[] = {
+        {"filtering and edge cases", verifyFilteringAndEdgeCases},
+        {"64 full load passthrough", verifyFullLoad64Passthrough},
+        {"66 concurrent duel overflow", verifyDuel66Overflow},
+        {"500 concurrent random stress", verify500RandomStress},
+        {"500 UINT64_MAX saturation", verify500Saturation},
+        {"500 coincident anchors", verify500CoincidentAnchors},
+        {"500 overflow width expansion", verify500OverflowWidthExpansion},
+    };
+    for (std::size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if (!cases[i].fn()) { std::printf("FAIL: %s\n", cases[i].name); return static_cast<int>(i + 1); }
     }
-    if (!verifyFullLoad64Passthrough())
-    {
-        std::puts("FAIL: 64 full load passthrough");
-        return 2;
-    }
-    if (!verifyDuel66Overflow())
-    {
-        std::puts("FAIL: 66 concurrent duel overflow");
-        return 3;
-    }
-    if (!verify500RandomStress())
-    {
-        std::puts("FAIL: 500 concurrent random stress");
-        return 4;
-    }
-    if (!verify500Saturation())
-    {
-        std::puts("FAIL: 500 UINT64_MAX saturation");
-        return 5;
-    }
-    if (!verify500CoincidentAnchors())
-    {
-        std::puts("FAIL: 500 coincident anchors");
-        return 6;
-    }
-    std::puts("PASS: l168 HUD overflow guard verified (filter, 64 passthrough, 66 duel, 500 stress, UINT64_MAX saturation, coincident anchors)");
+    std::puts("PASS: l168 HUD overflow guard verified (filter, 64 passthrough, 66 duel, 500 stress, UINT64_MAX saturation, coincident anchors, width expansion)");
     return 0;
 }
