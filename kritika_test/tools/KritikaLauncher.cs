@@ -42,26 +42,6 @@ internal static partial class Program
         return fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
-    private static int RunHealthOnly(string baseDir, LaunchOptions flags)
-    {
-        if (flags.P6Combo != null || flags.RepairOnly || flags.SelfTest)
-        {
-            return 9;
-        }
-        try
-        {
-            return RunP6Health(baseDir, flags);
-        }
-        catch (IOException)
-        {
-            return 9;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return 9;
-        }
-    }
-
     [STAThread]
     private static int Main(string[] args)
     {
@@ -98,71 +78,6 @@ internal static partial class Program
         {
             ShowError("启动器设置或参数无效：\r\n" + error.Message);
             return 9;
-        }
-    }
-
-    private static int DispatchCommand(string baseDir, string[] args)
-    {
-        if (args.Length == 3 && args[0] == "--p9-frame-report")
-        {
-            return ThermalMonitor.FrameReport(args[1], args[2]);
-        }
-
-        if (args.Length == 1 && args[0] == "--settings")
-        {
-            L153ManifestGate.VerifyProfilesBeforeSettings(baseDir);
-            Application.EnableVisualStyles();
-            OpenPlayerSettings(baseDir);
-            return 0;
-        }
-
-        LaunchOptions flags = LaunchOptions.Parse(args, baseDir);
-        if (flags.P6Health)
-        {
-            return RunHealthOnly(baseDir, flags);
-        }
-        if (flags.P6Combo != null)
-        {
-            return RunP6Combo(baseDir, flags);
-        }
-
-        if (!string.IsNullOrEmpty(flags.CompatReportOut))
-        {
-            return RunCompatReport(baseDir, flags);
-        }
-
-        if (!string.IsNullOrEmpty(flags.PerfDiagnoseOut))
-        {
-            return RunPerfDiagnose(baseDir, flags);
-        }
-
-        if (flags.SelfTest)
-        {
-            return RunSelfTest(baseDir, flags.SelfTestOut);
-        }
-
-        L153ManifestGate.VerifyBeforeLaunch(baseDir, flags);
-        return RunWithDesktop(baseDir, flags);
-    }
-
-    private static int RunWithDesktop(string root, LaunchOptions flags)
-    {
-        if (NativeMethods.IsVistaOrLater())
-        {
-            try
-            {
-                NativeMethods.SetProcessDPIAware();
-            }
-            catch
-            {
-                FallbackJournal.Observe(FallbackKind.Display);
-            }
-        }
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-        using (LaunchTrace trace = new LaunchTrace(flags.TracePath))
-        {
-            return Launch(root, flags, trace);
         }
     }
 }

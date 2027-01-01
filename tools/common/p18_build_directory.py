@@ -119,14 +119,13 @@ def used_ids(db):
     return used
 
 
-def stock_rows(other, native, source_names):
-    result = Counter()
+def stock_rows(other, native, registered):
     query = "SELECT Id,src_file FROM " + native + " WHERE Id IS NOT NULL AND Id<>''"
-    for key, path in other.execute(query):
-        original = "/database/" + str(path).replace("\\", "/").casefold()
-        if original in source_names:
-            result[(str(key), original)] += 1
-    return result
+    for key, source in other.execute(query):
+        canonical = "/database/" + str(source).replace("\\", "/").casefold()
+        path = registered.get(canonical)
+        if path is not None:
+            yield str(key), path
 
 
 def verify_preset_rows(table, selected, xml, stock):
@@ -145,14 +144,32 @@ def verify_preset_rows(table, selected, xml, stock):
 
 def compare_table(db, other, table, kind, native, selected):
     source_query = "SELECT actual FROM source WHERE kind=? AND actual IS NOT NULL"
-    names = {path.casefold() for (path,) in db.execute(source_query, (kind,))}
-    xml = Counter((str(key), path.casefold()) for key, path in db.execute("SELECT id,src FROM " + table))
-    stock = stock_rows(other, native, names)
-    verify_preset_rows(table, selected, xml, stock)
-    return {"registered_xml_rows": sum(xml.values()),
-            "registered_static_rows": sum(stock.values()),
-            "xml_only_rows": sum((xml - stock).values()),
-            "static_only_rows": sum((stock - xml).values()),
+    paths = {name: name.casefold() for (name,) in db.execute(source_query, (kind,))}
+    registered = {lower: lower for lower in paths.values()}
+    missing = Counter()
+    for key, path in db.execute("SELECT id,src FROM " + table):
+        canonical = paths.get(path)
+        if canonical is None:
+            canonical = path.casefold()
+        missing[str(key), canonical] += 1
+    xml_rows = sum(missing.values())
+    preset_xml = {pair: count for pair, count in missing.items() if pair[0] in selected}
+    preset_stock = Counter()
+    static_rows = extra = 0
+    for pair in stock_rows(other, native, registered):
+        static_rows += 1
+        if pair[0] in selected:
+            preset_stock[pair] += 1
+        copies = missing.get(pair, 0)
+        if copies == 0:
+            extra += 1
+        elif copies == 1:
+            del missing[pair]
+        else:
+            missing[pair] = copies - 1
+    verify_preset_rows(table, selected, preset_xml, preset_stock)
+    return {"registered_xml_rows": xml_rows, "registered_static_rows": static_rows,
+            "xml_only_rows": sum(missing.values()), "static_only_rows": extra,
             "verified_distinct_preset_ids": len(selected)}
 
 

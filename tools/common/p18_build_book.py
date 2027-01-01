@@ -134,7 +134,8 @@ def publish(target, expected, populate, static=None):
         with closing(sqlite3.connect(stage)) as db:
             report, expected = populate_book(db, populate, expected, static)
         os.chmod(stage, 0o600)
-        sha = hashlib.sha256(stage.read_bytes()).hexdigest()
+        with stage.open("rb") as index_file:
+            sha = hashlib.file_digest(index_file, "sha256").hexdigest()
         os.link(stage, target)
     return dict(report, index_bytes=target.stat().st_size, index_sha256=sha, source_sha256=expected)
 

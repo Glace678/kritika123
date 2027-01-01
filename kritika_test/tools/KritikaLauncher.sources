@@ -1,4 +1,5 @@
 KritikaLauncher.cs
+Launcher/EntryCommands.cs
 L153_PathGuard.cs
 L153_AtomicTransaction.cs
 L153_ProcessBoundaryGuard.cs

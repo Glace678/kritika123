@@ -1,5 +1,6 @@
 KritikaGM.cs
 GM/GmApiClient.cs
+GM/GmConnectionWindow.cs
 GM/GmBookmarks.cs
 GM/GmBatchAuditExporter_pr81.cs
 GM/GmCommandCatalog.cs

@@ -32,3 +32,9 @@ FramePacingGovernor 在没有目标、目标退出及已经释放时不再申请
 - 要交付可用二进制：从 compile_sbf4.py 编译到新目录，再用 sbf4_roundtrip_verify.py 读回落盘文件。回读器沿原 XML 遍历二进制前序索引，逐项检查字段、顺序、次数、偏移和浮点位；它不依赖编译器的内存索引树。
 - 只想知道哪些输入仍需原生字段证据：走 kritika_ctl.py build-turbo --audit-only，看逐文件状态和退出码。最多两进程、每块两份、最多四块待处理；先完成的先补任务，结果仍按原路径顺序排列。
 - 报告只在完整 JSON 刷盘后以新文件发布，不覆盖已有结果。已验证、保留原明文、需要字段证据、无法编译分开报告。单独微基准或未落盘的编译摘要，都不能证明全库通过。
+
+### Windows 原生窗口与职业攻略
+
+--settings 只走 EntryCommands 的设置分派；保存与取消由 PlayerSettingsWindow 处理，画质预设不覆盖帧率、音量和热键。GM 传输在 GmApiClient，按钮、状态和错误提示在 GmConnectionWindow；构建必须使用各自的 .sources 清单。
+
+通过 kritika_ctl.py build-book 登记真实 XML，用五张静态表核账后生成私有攻略库。同一物品在不同源表的行不能合并；只有当前参考卡用到的 ID 要求全库恰好一条对应本表记录。KritikaGM.exe --guides 读取生成的目录，/build 与 /coach 走自有 Java 控制台，不需要原版客户端。
