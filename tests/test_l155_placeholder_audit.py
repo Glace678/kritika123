@@ -8,7 +8,8 @@ import json
 import unittest
 
 from kritika_client_toolkit.localization_polisher import catalog, direct
-from kritika_client_toolkit.localization_polisher.l155_encoding_audit_pr65 import (
+from kritika_client_toolkit.localization_polisher.l155_encoding_audit import (
+    PlaceholderParityError,
     assert_placeholder_parity,
     audit_catalog_edit,
     audit_fontconfig_line,
@@ -69,7 +70,7 @@ class PlaceholderSignatureParserTests(unittest.TestCase):
         self.assertGreaterEqual(len(DESTRUCTIVE_CASES), 25)
         for case_name, source, target in DESTRUCTIVE_CASES:
             with self.subTest(case=case_name):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(PlaceholderParityError):
                     assert_placeholder_parity(source, target)
                 with self.assertRaises(ValueError):
                     _pair_check(source, target)
@@ -142,9 +143,11 @@ class PlaceholderSignatureParserTests(unittest.TestCase):
         self.assertEqual(bad_hangul["status"], "CRITICAL")
 
     def test_catalog_validate_edits_and_static_corpus_zero_false_positives(self):
-        reports = catalog.validate_edits()
-        self.assertEqual(len(reports), 18)
-        self.assertTrue(all(report["status"] == "OK" for report in reports))
+        validated = catalog.validate_edits()
+        self.assertEqual(len(validated), 18)
+        self.assertTrue(
+            all(audit_catalog_edit(key, edit)["status"] == "OK" for key, edit in validated.items())
+        )
 
         corpus_report = audit_static_corpus()
         self.assertEqual(corpus_report["status"], "OK")

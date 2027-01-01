@@ -10,9 +10,11 @@ import unittest
 from unittest.mock import patch
 
 from kritika_client_toolkit.localization_polisher import catalog, direct
-from kritika_client_toolkit.localization_polisher.l155_encoding_audit_pr62 import (
+from kritika_client_toolkit.localization_polisher.l155_encoding_audit import (
+    EncodingPollutionError,
     audit_raw_bytes,
     check_text_cleanliness,
+    find_encoding_violations,
 )
 
 
@@ -126,7 +128,7 @@ class L155EncodingAuditTests(unittest.TestCase):
                 self.assertEqual(direct.checked(root, xml_name), good_bytes)
 
     def test_catalog_validate_edits_blocks_pollution_and_passes_existing(self):
-        self.assertEqual(catalog.validate_edits(), 18)
+        self.assertEqual(len(catalog.validate_edits()), 18)
         bad_edit = catalog.Edit("0" * 64, 0, 1, "异常\u200b文本", "translation")
         with self.assertRaisesRegex(ValueError, "zero_width_format"):
             catalog.validate_edits({"Sample.Key": bad_edit})
@@ -155,3 +157,29 @@ class L155EncodingAuditTests(unittest.TestCase):
         for sample in legit_samples:
             with self.subTest(sample=sample):
                 check_text_cleanliness(sample)
+
+    def test_raw_bytes_audit_links_post_decode_cleanliness_checks(self):
+        polluted_utf8_cases = [
+            ("utf8_zwsp", "暴击\u200b伤害".encode("utf-8"), "zero_width_format"),
+            ("utf8_replacement_char", "未知\ufffd道具".encode("utf-8"), "replacement_char"),
+            ("utf8_bidi_rlo", "伤害\u202e逆序".encode("utf-8"), "bidi_override"),
+            ("utf8_mojibake", "道具说明锟斤拷异常".encode("utf-8"), "mojibake_signature"),
+            ("utf8_bom_with_zwsp", b"\xef\xbb\xbf" + "暴击\u200b伤害".encode("utf-8"), "zero_width_format"),
+        ]
+        for name, payload, expected_kind in polluted_utf8_cases:
+            with self.subTest(case=name):
+                result = audit_raw_bytes(payload, expected_encoding="utf-8")
+                self.assertFalse(result["ok"])
+                kinds = {item["kind"] for item in result["issues"]}
+                self.assertIn(expected_kind, kinds)
+
+        clean_xml = b"\xef\xbb\xbf<Root>\r\n\t<Item value='EX\xc2\xb7\xe6\xb5\x8b\xe8\xaf\x95'/>\r\n</Root>\r\n"
+        clean_result = audit_raw_bytes(clean_xml, expected_encoding="utf-8")
+        self.assertTrue(clean_result["ok"])
+        self.assertTrue(clean_result["reversible"])
+        self.assertEqual(clean_result["issues"], [])
+
+    def test_check_text_cleanliness_raises_encoding_pollution_error_and_violations_match(self):
+        with self.assertRaises(EncodingPollutionError):
+            check_text_cleanliness("暴击\u200b伤害")
+        self.assertIn("zero_width_format", find_encoding_violations("暴击\u200b伤害"))
