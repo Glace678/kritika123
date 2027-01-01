@@ -193,6 +193,62 @@ class TestSegmentedPackReader(unittest.TestCase):
             blk_path.write_bytes(raw)
             self.assertRaises(ValueError, self._read_all, pack_dir, keys)
 
+    def _build_concurrent_pack(self, base_dir):
+        src_dir = base_dir / "src"
+        src_dir.mkdir()
+        rng = random.Random(15802)
+        paths = {}
+        for key, size in (("stage/big_64k.bin", 64 << 10), ("stage/small_4k.bin", 4 << 10)):
+            p = src_dir / key.replace("/", "_")
+            p.write_bytes(rng.randbytes(size))
+            paths[key] = p
+        pack_dir = base_dir / "pack"
+        stage_pack(paths, {}, pack_dir, "stored")
+        return pack_dir
+
+    def test_concurrent_window_accounting_preserves_inflight_reader_bytes(self):
+        with TemporaryDirectory() as tmp:
+            pack_dir = self._build_concurrent_pack(Path(tmp))
+            lock = MemoryResidencyHardLock(hard_cap_bytes=256 << 10)
+            with SegmentedPackReader(pack_dir, window_bytes=64 << 10, io_mode="pread", memory_lock=lock) as reader:
+                orig_read_at = reader._read_at
+                both_entered = threading.Barrier(2)
+                small_done = threading.Event()
+                release_big = threading.Event()
+                errors = []
+
+                def gated_read_at(offset, length):
+                    both_entered.wait(timeout=5.0)
+                    if length == 64 << 10:
+                        self.assertTrue(small_done.wait(timeout=5.0))
+                        self.assertTrue(release_big.wait(timeout=5.0))
+                    return orig_read_at(offset, length)
+
+                def run_read(key, expected_len, done_event=None):
+                    try:
+                        self.assertEqual(len(reader.read(key)), expected_len)
+                    except Exception as exc:
+                        errors.append(exc)
+                    finally:
+                        if done_event is not None:
+                            done_event.set()
+
+                reader._read_at = gated_read_at
+                t_big = threading.Thread(target=run_read, args=("stage/big_64k.bin", 64 << 10))
+                t_small = threading.Thread(target=run_read, args=("stage/small_4k.bin", 4 << 10, small_done))
+                t_big.start()
+                t_small.start()
+                t_small.join(timeout=5.0)
+                self.assertFalse(t_small.is_alive())
+                self.assertEqual(lock.active_window_bytes, 65536)
+                self.assertEqual(reader.active_window_bytes, 65536)
+                release_big.set()
+                t_big.join(timeout=5.0)
+                self.assertFalse(t_big.is_alive())
+                self.assertEqual(errors, [])
+                self.assertEqual(lock.active_window_bytes, 0)
+                self.assertEqual(reader.active_window_bytes, 0)
+
 
 class TestMipBakeBudgetGuard(unittest.TestCase):
     def test_peak_estimation_accuracy_and_bounds(self):
@@ -207,7 +263,7 @@ class TestMipBakeBudgetGuard(unittest.TestCase):
                 MipBakeBudgetGuard.estimate_peak_bytes(*bad)
 
     def test_serialization_and_cold_cache_shrink(self):
-        lock = MemoryResidencyHardLock(hard_cap_bytes=64 << 10)
+        lock = MemoryResidencyHardLock(hard_cap_bytes=8 << 20)
         lock.try_acquire(16 << 10, TIER_HOT, key="hud")
         lock.try_acquire(24 << 10, TIER_COLD, key="far_terrain")
         guard = MipBakeBudgetGuard(
@@ -257,7 +313,7 @@ class TestMipBakeBudgetGuard(unittest.TestCase):
             self._run_mip_bake_matrix(binary)
 
     def _run_mip_bake_matrix(self, binary):
-        lock = MemoryResidencyHardLock(hard_cap_bytes=64 << 20)
+        lock = MemoryResidencyHardLock(hard_cap_bytes=512 << 20)
         guard = MipBakeBudgetGuard(memory_lock=lock, win32_constrained=True)
         for width, height in EXTREME_MIP_DIMENSIONS:
             rgba = bytes(width * height * 4)
@@ -270,6 +326,30 @@ class TestMipBakeBudgetGuard(unittest.TestCase):
             else:
                 self.assertGreater(len(result.stdout), 0)
         self.assertEqual(guard.peak_concurrent_bakes, 1)
+
+    def test_bake_slot_enforces_hard_cap_and_tracks_reservation(self):
+        lock = MemoryResidencyHardLock(hard_cap_bytes=192 << 20)
+        self.assertTrue(lock.try_acquire(150 << 20, TIER_HOT, key="stage_hot"))
+        guard = MipBakeBudgetGuard(memory_lock=lock, win32_constrained=True)
+        with self.assertRaises(MemoryError):
+            with guard.acquire_slot(4096, 4096):
+                pass
+        self.assertEqual(lock.bake_reserved_bytes, 0)
+        self.assertEqual(lock.total_bytes, 150 << 20)
+        self.assertEqual(guard.active_bakes, 0)
+        self.assertEqual(guard.total_bakes, 0)
+        self.assertGreaterEqual(lock.rejected_count, 1)
+
+        # 释放热区后在 192 MiB 硬锁内执行 2048x2048（112 MiB）烘焙，验证预留精确计入与归零
+        self.assertEqual(lock.release("stage_hot"), 150 << 20)
+        est_2k = MipBakeBudgetGuard.estimate_peak_bytes(2048, 2048)
+        with guard.acquire_slot(2048, 2048) as permit:
+            self.assertEqual(permit.estimated_bytes, est_2k)
+            self.assertEqual(lock.bake_reserved_bytes, est_2k)
+            self.assertEqual(lock.total_bytes, est_2k)
+            self.assertEqual(lock.stats()["bake_reserved_bytes"], est_2k)
+        self.assertEqual(lock.bake_reserved_bytes, 0)
+        self.assertEqual(lock.total_bytes, 0)
 
 
 if __name__ == "__main__":

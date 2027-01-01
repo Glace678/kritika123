@@ -18,11 +18,8 @@ from .chd_pack import MAX_PACK
 from .chd_perfect_hash import Index, LZ4, STORED, WITH_CRC
 
 
-TIER_COLD = "COLD"
-TIER_WARM = "WARM"
-TIER_HOT = "HOT"
+TIER_COLD, TIER_WARM, TIER_HOT = "COLD", "WARM", "HOT"
 VALID_TIERS = (TIER_COLD, TIER_WARM, TIER_HOT)
-
 DEFAULT_WINDOW_BYTES = 16 << 20
 DEFAULT_HARD_CAP_BYTES = 192 << 20
 MIP_BYTES_PER_PIXEL = 28
@@ -30,15 +27,10 @@ MAX_MIP_EDGE = 16384
 MAX_MIP_PIXELS = 16 * 1024 * 1024
 
 
-def _validate_positive_int(value, name):
-    if type(value) is not int or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
-    return value
-
-
-def _validate_non_negative_int(value, name):
-    if type(value) is not int or value < 0:
-        raise ValueError(f"{name} must be a non-negative integer")
+def _validate_int(value, name, min_val=0):
+    if type(value) is not int or value < min_val:
+        kind = "positive" if min_val > 0 else "non-negative"
+        raise ValueError(f"{name} must be a {kind} integer")
     return value
 
 
@@ -46,33 +38,36 @@ class MemoryResidencyHardLock:
     """Global 32-bit memory residency hard lock with deterministic LRU eviction."""
 
     def __init__(self, hard_cap_bytes=DEFAULT_HARD_CAP_BYTES):
-        self.hard_cap_bytes = _validate_positive_int(hard_cap_bytes, "hard_cap_bytes")
+        self.hard_cap_bytes = _validate_int(hard_cap_bytes, "hard_cap_bytes", 1)
         self._lock = threading.RLock()
         self._tiers = {tier: OrderedDict() for tier in VALID_TIERS}
         self._entry_tier = {}
-        self._anon_seq = 0
-        self.resident_bytes = 0
-        self.inflight_bytes = 0
-        self.active_window_bytes = 0
-        self.peak_bytes = 0
-        self.eviction_count = 0
-        self.evicted_bytes = 0
-        self.rejected_count = 0
+        self._anon_seq = self.resident_bytes = self.inflight_bytes = 0
+        self._active_window_bytes = self._bake_reserved_bytes = 0
+        self.peak_bytes = self.eviction_count = self.evicted_bytes = self.rejected_count = 0
+
+    @property
+    def active_window_bytes(self):
+        with self._lock:
+            return self._active_window_bytes
+
+    @property
+    def bake_reserved_bytes(self):
+        with self._lock:
+            return self._bake_reserved_bytes
 
     @property
     def total_bytes(self):
         with self._lock:
-            return self.resident_bytes + self.inflight_bytes + self.active_window_bytes
+            return self._current_total()
 
     @property
     def available_bytes(self):
         with self._lock:
-            return self.hard_cap_bytes - self.total_bytes
+            return self.hard_cap_bytes - self._current_total()
 
     def _record_peak(self):
-        current = self.resident_bytes + self.inflight_bytes + self.active_window_bytes
-        if current > self.peak_bytes:
-            self.peak_bytes = current
+        self.peak_bytes = max(self.peak_bytes, self._current_total())
 
     def _evict_from_tier(self, tier, needed_free, exclude_key=None):
         bucket = self._tiers[tier]
@@ -91,12 +86,10 @@ class MemoryResidencyHardLock:
         return freed
 
     def _current_total(self):
-        return self.resident_bytes + self.inflight_bytes + self.active_window_bytes
+        return self.resident_bytes + self.inflight_bytes + self._active_window_bytes + self._bake_reserved_bytes
 
     def _ensure_headroom(self, needed_bytes, tiers, exclude_key=None):
-        if needed_bytes <= 0:
-            return True
-        if self._current_total() + needed_bytes <= self.hard_cap_bytes:
+        if needed_bytes <= 0 or self._current_total() + needed_bytes <= self.hard_cap_bytes:
             return True
         for tier in tiers:
             self._evict_from_tier(tier, needed_bytes, exclude_key=exclude_key)
@@ -111,7 +104,7 @@ class MemoryResidencyHardLock:
         return f"__anon_{self._anon_seq}"
 
     def try_acquire(self, size_bytes, tier=TIER_WARM, key=None, *, evict_hot=False):
-        _validate_non_negative_int(size_bytes, "size_bytes")
+        _validate_int(size_bytes, "size_bytes")
         if tier not in self._tiers:
             raise ValueError(f"invalid tier: {tier}")
         with self._lock:
@@ -179,66 +172,82 @@ class MemoryResidencyHardLock:
                 freed += size
             return freed
 
-    def reserve_inflight(self, size_bytes, *, shrink_tiers=(TIER_COLD, TIER_WARM)):
-        _validate_non_negative_int(size_bytes, "size_bytes")
+    def _reserve_counter(self, attr, size_bytes, shrink_tiers):
+        _validate_int(size_bytes, "size_bytes")
         with self._lock:
             if not self._ensure_headroom(size_bytes, shrink_tiers):
                 self.rejected_count += 1
                 return False
-            self.inflight_bytes += size_bytes
+            setattr(self, attr, getattr(self, attr) + size_bytes)
             self._record_peak()
             return True
 
-    def release_inflight(self, size_bytes):
-        _validate_non_negative_int(size_bytes, "size_bytes")
+    def _release_counter(self, attr, size_bytes, label):
+        _validate_int(size_bytes, "size_bytes")
         with self._lock:
-            if size_bytes > self.inflight_bytes:
-                raise ValueError("cannot release more inflight bytes than reserved")
-            self.inflight_bytes -= size_bytes
+            current = getattr(self, attr)
+            if size_bytes > current:
+                raise ValueError(f"cannot release more {label} bytes than reserved")
+            setattr(self, attr, current - size_bytes)
+
+    def reserve_inflight(self, size_bytes, *, shrink_tiers=(TIER_COLD, TIER_WARM)):
+        return self._reserve_counter("inflight_bytes", size_bytes, shrink_tiers)
+
+    def release_inflight(self, size_bytes):
+        self._release_counter("inflight_bytes", size_bytes, "inflight")
 
     def set_active_window(self, size_bytes):
-        _validate_non_negative_int(size_bytes, "size_bytes")
+        _validate_int(size_bytes, "size_bytes")
         with self._lock:
-            delta = size_bytes - self.active_window_bytes
+            delta = size_bytes - self._active_window_bytes
             if delta > 0 and not self._ensure_headroom(delta, (TIER_COLD, TIER_WARM)):
                 self.rejected_count += 1
                 return False
-            self.active_window_bytes = size_bytes
+            self._active_window_bytes = size_bytes
             self._record_peak()
             return True
+
+    def acquire_window(self, size_bytes):
+        return self._reserve_counter("_active_window_bytes", size_bytes, (TIER_COLD, TIER_WARM))
+
+    def release_window(self, size_bytes):
+        self._release_counter("_active_window_bytes", size_bytes, "window")
+
+    @contextmanager
+    def window_scope(self, size_bytes):
+        if not self.acquire_window(size_bytes):
+            raise MemoryError("segmented window exceeds hard memory cap")
+        try:
+            yield size_bytes
+        finally:
+            self.release_window(size_bytes)
+
+    def reserve_bake(self, size_bytes, *, shrink_tiers=(TIER_COLD,)):
+        return self._reserve_counter("_bake_reserved_bytes", size_bytes, shrink_tiers)
+
+    def release_bake(self, size_bytes):
+        self._release_counter("_bake_reserved_bytes", size_bytes, "bake")
 
     def stats(self):
         with self._lock:
             tier_bytes = {tier: sum(bucket.values()) for tier, bucket in self._tiers.items()}
             tier_counts = {tier: len(bucket) for tier, bucket in self._tiers.items()}
             return {
-                "hard_cap_bytes": self.hard_cap_bytes,
-                "resident_bytes": self.resident_bytes,
-                "inflight_bytes": self.inflight_bytes,
-                "active_window_bytes": self.active_window_bytes,
-                "total_bytes": self._current_total(),
-                "peak_bytes": self.peak_bytes,
-                "eviction_count": self.eviction_count,
-                "evicted_bytes": self.evicted_bytes,
-                "rejected_count": self.rejected_count,
-                "tier_bytes": tier_bytes,
-                "tier_counts": tier_counts,
+                "hard_cap_bytes": self.hard_cap_bytes, "resident_bytes": self.resident_bytes,
+                "inflight_bytes": self.inflight_bytes, "active_window_bytes": self._active_window_bytes,
+                "bake_reserved_bytes": self._bake_reserved_bytes, "total_bytes": self._current_total(),
+                "peak_bytes": self.peak_bytes, "eviction_count": self.eviction_count,
+                "evicted_bytes": self.evicted_bytes, "rejected_count": self.rejected_count,
+                "tier_bytes": tier_bytes, "tier_counts": tier_counts,
             }
 
 
 class SegmentedPackReader:
     """Bounded-window reader for warmup.blk avoiding full-file 32-bit mmap."""
 
-    def __init__(
-        self,
-        directory,
-        *,
-        window_bytes=DEFAULT_WINDOW_BYTES,
-        io_mode="pread",
-        memory_lock=None,
-    ):
+    def __init__(self, directory, *, window_bytes=DEFAULT_WINDOW_BYTES, io_mode="pread", memory_lock=None):
         self.directory = Path(directory)
-        self.window_bytes = _validate_positive_int(window_bytes, "window_bytes")
+        self.window_bytes = _validate_int(window_bytes, "window_bytes", 1)
         if self.window_bytes > MAX_PACK:
             raise ValueError("window_bytes exceeds MAX_PACK")
         if io_mode not in {"pread", "mmap"}:
@@ -248,11 +257,9 @@ class SegmentedPackReader:
         self.io_mode = io_mode
         self.memory_lock = memory_lock
         self._io_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._closed = False
-        self.active_window_bytes = 0
-        self.peak_window_bytes = 0
-        self.read_count = 0
-        self.bytes_read = 0
+        self._active_window_bytes = self.peak_window_bytes = self.read_count = self.bytes_read = 0
         self.index = Index(self.directory / "fast_vfs_chd.idx")
         try:
             self._file = (self.directory / "warmup.blk").open("rb")
@@ -264,27 +271,38 @@ class SegmentedPackReader:
             self._cleanup_on_error()
             raise
 
+    @property
+    def active_window_bytes(self):
+        with self._state_lock:
+            return self._active_window_bytes
+
     def _cleanup_on_error(self):
         file_obj = getattr(self, "_file", None)
         if file_obj is not None:
             file_obj.close()
         self.index.data.close()
 
-    def _set_window(self, size):
-        if self.memory_lock is not None and not self.memory_lock.set_active_window(size):
+    @contextmanager
+    def _window_scope(self, size):
+        if self.memory_lock is not None and not self.memory_lock.acquire_window(size):
             raise MemoryError("segmented window exceeds hard memory cap")
-        self.active_window_bytes = size
-        if size > self.peak_window_bytes:
-            self.peak_window_bytes = size
+        with self._state_lock:
+            self._active_window_bytes += size
+            self.peak_window_bytes = max(self.peak_window_bytes, self._active_window_bytes)
+        try:
+            yield
+        finally:
+            with self._state_lock:
+                self._active_window_bytes -= size
+            if self.memory_lock is not None:
+                self.memory_lock.release_window(size)
 
     def _pread_exact(self, offset, length):
-        pieces = []
-        cursor = offset
-        remaining = length
+        pieces, cursor, remaining = [], offset, length
         while remaining > 0:
             chunk_len = min(remaining, self.window_bytes)
-            self._set_window(chunk_len)
-            chunk = self._read_at(cursor, chunk_len)
+            with self._window_scope(chunk_len):
+                chunk = self._read_at(cursor, chunk_len)
             if not chunk:
                 raise OSError("unexpected EOF while reading warmup.blk")
             pieces.append(chunk)
@@ -301,28 +319,21 @@ class SegmentedPackReader:
 
     def _mmap_window_read(self, offset, length):
         gran = mmap.ALLOCATIONGRANULARITY
-        pieces = []
-        cursor = offset
-        remaining = length
+        pieces, cursor, remaining = [], offset, length
         while remaining > 0:
             aligned = cursor & ~(gran - 1)
             lead = cursor - aligned
             map_len = min(self.window_bytes, self.file_size - aligned)
-            self._set_window(map_len)
-            with mmap.mmap(self._fd, map_len, access=mmap.ACCESS_READ, offset=aligned) as view:
-                take = min(remaining, map_len - lead)
-                pieces.append(view[lead:lead + take])
+            with self._window_scope(map_len):
+                with mmap.mmap(self._fd, map_len, access=mmap.ACCESS_READ, offset=aligned) as view:
+                    take = min(remaining, map_len - lead)
+                    pieces.append(view[lead:lead + take])
             cursor += take
             remaining -= take
         return b"".join(pieces)
 
     def _read_range(self, offset, length):
-        try:
-            if self.io_mode == "mmap":
-                return self._mmap_window_read(offset, length)
-            return self._pread_exact(offset, length)
-        finally:
-            self._set_window(0)
+        return self._mmap_window_read(offset, length) if self.io_mode == "mmap" else self._pread_exact(offset, length)
 
     def read(self, key):
         if self._closed:
@@ -336,15 +347,15 @@ class SegmentedPackReader:
         data = decompress(raw, record.decoded) if record.codec == LZ4 else raw
         if len(data) != record.decoded or crc32c(data) != record.checksum:
             raise ValueError("resource integrity")
-        self.read_count += 1
-        self.bytes_read += len(data)
+        with self._state_lock:
+            self.read_count += 1
+            self.bytes_read += len(data)
         return data
 
     def close(self):
         if self._closed:
             return
         self._closed = True
-        self._set_window(0)
         self._file.close()
         self.index.data.close()
 
@@ -366,33 +377,23 @@ class BakePermit:
 class MipBakeBudgetGuard:
     """32-bit Mip bake RSS estimator, concurrency serializer, and cold-cache gate."""
 
-    def __init__(
-        self,
-        *,
-        memory_lock=None,
-        win32_constrained=True,
-        max_concurrent_bakes=1,
-        max_bake_bytes=None,
-    ):
-        _validate_positive_int(max_concurrent_bakes, "max_concurrent_bakes")
+    def __init__(self, *, memory_lock=None, win32_constrained=True, max_concurrent_bakes=1, max_bake_bytes=None):
+        _validate_int(max_concurrent_bakes, "max_concurrent_bakes", 1)
         if max_bake_bytes is not None:
-            _validate_positive_int(max_bake_bytes, "max_bake_bytes")
+            _validate_int(max_bake_bytes, "max_bake_bytes", 1)
         self.memory_lock = memory_lock
         self.win32_constrained = bool(win32_constrained)
         self.max_concurrent_bakes = 1 if self.win32_constrained else max_concurrent_bakes
         self.max_bake_bytes = max_bake_bytes
         self._semaphore = threading.Semaphore(self.max_concurrent_bakes)
         self._state_lock = threading.Lock()
-        self.active_bakes = 0
-        self.peak_concurrent_bakes = 0
-        self.total_bakes = 0
-        self.cold_bytes_freed = 0
-        self.last_estimated_bytes = 0
+        self.active_bakes = self.peak_concurrent_bakes = self.total_bakes = 0
+        self.cold_bytes_freed = self.last_estimated_bytes = 0
 
     @staticmethod
     def estimate_peak_bytes(width, height):
-        _validate_positive_int(width, "width")
-        _validate_positive_int(height, "height")
+        _validate_int(width, "width", 1)
+        _validate_int(height, "height", 1)
         if width > MAX_MIP_EDGE or height > MAX_MIP_EDGE:
             raise ValueError("mip dimensions exceed 16384 limit")
         pixels = width * height
@@ -406,19 +407,29 @@ class MipBakeBudgetGuard:
         if self.max_bake_bytes is not None and est_bytes > self.max_bake_bytes:
             raise MemoryError(f"estimated mip bake {est_bytes} exceeds cap {self.max_bake_bytes}")
         self._semaphore.acquire()
+        reserved = False
+        entered = False
         try:
-            freed = self.memory_lock.shrink_cold() if self.memory_lock is not None else 0
+            freed = 0
+            if self.memory_lock is not None:
+                freed = self.memory_lock.shrink_cold()
+                if not self.memory_lock.reserve_bake(est_bytes, shrink_tiers=(TIER_COLD,)):
+                    raise MemoryError(f"mip bake {est_bytes} bytes exceeds hard cap {self.memory_lock.hard_cap_bytes}")
+                reserved = True
             with self._state_lock:
                 self.active_bakes += 1
-                if self.active_bakes > self.peak_concurrent_bakes:
-                    self.peak_concurrent_bakes = self.active_bakes
+                entered = True
+                self.peak_concurrent_bakes = max(self.peak_concurrent_bakes, self.active_bakes)
                 self.total_bakes += 1
                 self.cold_bytes_freed += freed
                 self.last_estimated_bytes = est_bytes
             yield BakePermit(width, height, est_bytes, freed)
         finally:
-            with self._state_lock:
-                self.active_bakes -= 1
+            if entered:
+                with self._state_lock:
+                    self.active_bakes -= 1
+            if reserved:
+                self.memory_lock.release_bake(est_bytes)
             self._semaphore.release()
 
     def run_bake(self, executable, width, height, fmt, rgba_bytes, *, inspect=False, timeout=120):
@@ -430,14 +441,7 @@ class MipBakeBudgetGuard:
 
 
 __all__ = [
-    "BakePermit",
-    "DEFAULT_HARD_CAP_BYTES",
-    "DEFAULT_WINDOW_BYTES",
-    "MIP_BYTES_PER_PIXEL",
-    "MemoryResidencyHardLock",
-    "MipBakeBudgetGuard",
-    "SegmentedPackReader",
-    "TIER_COLD",
-    "TIER_HOT",
-    "TIER_WARM",
+    "BakePermit", "DEFAULT_HARD_CAP_BYTES", "DEFAULT_WINDOW_BYTES", "MIP_BYTES_PER_PIXEL",
+    "MemoryResidencyHardLock", "MipBakeBudgetGuard", "SegmentedPackReader",
+    "TIER_COLD", "TIER_HOT", "TIER_WARM",
 ]
