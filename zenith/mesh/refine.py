@@ -11,12 +11,52 @@ import numpy as np
 from p10_assets_topology import HalfEdgeMesh, edge_key, geometric_groups, split_bowties, triangle_normals
 
 from .cotangent import area_taubin, biharmonic, cotangent, top_four
-from .oct import unit
+from .oct import triangle_directions, unit
 from .qem8 import crease_edges
 from .volume import fair
 
 
+def _as_float_array(values, label):
+    try:
+        array = np.asarray(values, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid surface {label}") from exc
+    if not np.isfinite(array).all():
+        raise ValueError(f"Surface {label} must be finite")
+    return array
+
+
+def _validate_surface(model):
+    positions = _as_float_array(model.positions, "positions")
+    if positions.ndim != 2 or positions.shape[1] != 3 or len(positions) == 0:
+        raise ValueError("Surface positions must be a non-empty (N, 3) array")
+    vertex_count = len(positions)
+    normals = _as_float_array(model.normals, "normals")
+    if normals.shape != (vertex_count, 3):
+        raise ValueError("Surface normals must match positions shape (N, 3)")
+    uv = _as_float_array(model.uv, "uv")
+    if uv.shape != (vertex_count, 2):
+        raise ValueError("Surface uv must have shape (N, 2)")
+    faces = np.asarray(model.faces)
+    if faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0:
+        raise ValueError("Surface faces must be a non-empty (M, 3) integer array")
+    if faces.dtype == np.bool_ or not np.issubdtype(faces.dtype, np.integer):
+        raise ValueError("Surface faces must use integer indices")
+    if int(faces.min()) < 0 or int(faces.max()) >= vertex_count:
+        raise ValueError("Surface face index out of bounds")
+    faces = faces.astype(np.int64, copy=False)
+    materials = np.asarray(model.materials)
+    if materials.ndim != 1 or len(materials) != len(faces):
+        raise ValueError("Surface materials must be 1D with one entry per face")
+    weights = _as_float_array(model.weights, "weights")
+    if weights.ndim != 2 or weights.shape[0] != vertex_count:
+        raise ValueError("Surface weights must be 2D with one row per vertex")
+    return replace(model, positions=positions, normals=normals, uv=uv,
+                   faces=faces, materials=materials, weights=weights)
+
+
 def chart_data(model):
+    model = _validate_surface(model)
     count = len(model.positions)
     ids = np.arange(count, dtype=np.int64)[:, None]
     split, fan_count = split_bowties((model.positions, model.faces, model.uv, ids))
@@ -125,17 +165,52 @@ def cut_triangle(children, edge, midpoint):
     return output
 
 
+def _unit_triangle_normals(positions, faces):
+    _, areas, good = triangle_directions(positions, faces)
+    if not np.all(good):
+        raise ValueError("Degenerate triangle cannot define a unit normal")
+    return unit(areas)
+
+
+def _scaled_area_normals(positions, faces):
+    points = np.asarray(positions, dtype=np.float64)
+    if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
+        raise ValueError("Expected finite mesh positions")
+    lo = points.min(axis=0)
+    hi = points.max(axis=0)
+    span = float(np.max(hi - lo))
+    if not np.isfinite(span):
+        max_abs = float(np.max(np.abs(points)))
+        if max_abs <= 0.0 or not np.isfinite(max_abs):
+            return np.zeros_like(points)
+        scaled = points / max_abs
+    elif span <= 0.0:
+        return np.zeros_like(points)
+    else:
+        scaled = (points - lo) / span
+    areas = triangle_normals(scaled[faces])
+    summed = np.zeros_like(scaled)
+    for column in range(3):
+        np.add.at(summed, faces[:, column], areas)
+    return summed
+
+
 def cosine_floor(positions, faces, before):
-    new = triangle_normals(positions[faces])
-    sizes = np.linalg.norm(new, axis=1)
-    if np.any(sizes <= 0):
+    if not np.isfinite(positions).all() or not np.isfinite(before).all():
         return -1.0
-    return float(np.min(np.einsum("ni,ni->n", before, new) / sizes))
+    _, new, _ = triangle_directions(positions, faces)
+    sizes = np.linalg.norm(new, axis=1)
+    if not np.isfinite(sizes).all() or np.any(sizes <= 0.0):
+        return -1.0
+    cosines = np.einsum("ni,ni->n", before, new) / sizes
+    if not np.isfinite(cosines).all():
+        return -1.0
+    return float(np.min(cosines))
 
 
 def hard_angles(model, result, creases, geometry, midpoints, origins, groups):
-    start = unit(triangle_normals(model.positions[model.faces]))
-    finish = unit(triangle_normals(result.positions[result.faces]))
+    start = _unit_triangle_normals(model.positions, model.faces)
+    finish = _unit_triangle_normals(result.positions, result.faces)
     retained = []
     mates = children_by_face(origins)
     for edge in sorted(creases):
@@ -177,20 +252,51 @@ def decomposed_normals(source, result, parent, edge, mates, mids, groups, normal
 
 
 def normal_field(positions, faces, fixed, previous):
-    areas = triangle_normals(positions[faces])
-    summed = np.zeros_like(positions)
-    for column in range(3):
-        np.add.at(summed, faces[:, column], areas)
-    if np.any(np.linalg.norm(summed, axis=1) <= 1e-12):
-        raise ValueError("Cannot recover a unique geometric normal")
-    result = unit(summed)
-    result[fixed] = previous[fixed]
+    points = np.asarray(positions, dtype=np.float64)
+    pinned = np.asarray(fixed, dtype=bool)
+    if pinned.shape != (len(points),):
+        raise ValueError("Need one pin flag per vertex")
+    result = np.zeros_like(points, dtype=np.float64)
+    free = ~pinned
+    if np.any(free):
+        summed = _scaled_area_normals(points, faces)
+        free_norms = np.linalg.norm(summed[free], axis=1)
+        if not np.isfinite(free_norms).all() or np.any(free_norms <= 1e-12):
+            raise ValueError("Cannot recover a unique geometric normal")
+        result[free] = unit(summed[free])
+    if np.any(pinned):
+        result[pinned] = unit(previous[pinned])
     return result
+
+
+def _pinned_normals(model, ends, pins, positions, faces):
+    count = len(model.positions)
+    normals = np.zeros((len(positions), 3), dtype=np.float64)
+    orig_pins = pins[:count]
+    if np.any(orig_pins):
+        normals[:count][orig_pins] = unit(model.normals[orig_pins])
+    mid_pins = pins[count:]
+    if not np.any(mid_pins):
+        return normals
+    mid_indices = np.flatnonzero(mid_pins) + count
+    mid_avg = model.normals[ends[mid_pins]].mean(axis=1)
+    mid_norms = np.linalg.norm(mid_avg, axis=1)
+    good = np.isfinite(mid_norms) & (mid_norms > 1e-12)
+    if np.any(good):
+        normals[mid_indices[good]] = unit(mid_avg[good])
+    if np.any(~good):
+        summed = _scaled_area_normals(positions, faces)
+        fallback = summed[mid_indices[~good]]
+        fallback_norms = np.linalg.norm(fallback, axis=1)
+        if not np.isfinite(fallback_norms).all() or np.any(fallback_norms <= 1e-12):
+            raise ValueError("Cannot recover a unique pinned midpoint normal")
+        normals[mid_indices[~good]] = unit(fallback)
+    return normals
 
 
 def constrain_motion(base, proposal, faces, reference):
     for factor in (1.0, .5, .25, .125, .0625, 0.0):
-        positions = base + (proposal - base) * factor
+        positions = base.copy() if factor == 0.0 else base + (proposal - base) * factor
         cosine = cosine_floor(positions, faces, reference)
         if cosine > .07:
             return positions, factor, cosine
@@ -243,7 +349,7 @@ def refine(source, fraction=.35, rounds=20, *, conserve_volume=False):
     ends, fixed, candidate, linear = midpoint_geometry(model, selected)
     mapped = {edge: count + index for index, (edge, _) in enumerate(selected)}
     faces, origins = refine_indices(model.faces, mapped)
-    reference = unit(triangle_normals(model.positions[model.faces]))[origins]
+    reference = _unit_triangle_normals(model.positions, model.faces)[origins]
     base = np.concatenate((model.positions, linear))
     proposed = np.concatenate((model.positions, candidate))
     pn, pn_factor, _ = constrain_motion(base, proposed, faces, reference)
@@ -252,7 +358,7 @@ def refine(source, fraction=.35, rounds=20, *, conserve_volume=False):
     positions, smoothing_factor, cosine, volume_report = filter_positions(
         base, pn, adjacency, degree, mass, pins, faces, reference, rounds, conserve_volume)
     tex = np.concatenate((model.uv, model.uv[ends].mean(axis=1)))
-    normal = unit(np.concatenate((model.normals, model.normals[ends].mean(axis=1))))
+    normal = _pinned_normals(model, ends, pins, positions, faces)
     normal = normal_field(positions, faces, pins, normal)
     weights = np.concatenate((model.weights, model.weights[ends].mean(axis=1)))
     weight_metrics = None
