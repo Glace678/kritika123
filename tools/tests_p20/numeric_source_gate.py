@@ -13,6 +13,7 @@ TOOLS = Path(__file__).resolve().parents[2] / "kritika_test/tools"
 sys.path.insert(0, str(TOOLS))
 from compile_sbf4 import compile_xml_bytes
 from sbf4_roundtrip_verify import verify_bytes
+from sbf4_audit import inspect_one
 
 CASES = (
     ("float", "1.2broken", "numeric_text_not_fully_consumed"),
@@ -346,6 +347,27 @@ def full(source, destination):
     return subprocess.run([*args, str(source), str(destination)], capture_output=True, text=True)
 
 
+def verify_interval_catalog_owner():
+    # Stage/Action declares seconds as a scalar; only the first-level Action catalog uses a pair.
+    raw = b'<allm><Repeat><Interval type="float" value="3"/></Repeat></allm>'
+    with TemporaryDirectory() as work:
+        catalog = Path(work) / "Action" / "Common" / "Database"
+        stage = Path("Stage/Action/room.xml")
+        combat = Path("Action/Motions/skill.xml")
+        for relative in (stage, combat):
+            file = catalog / relative
+            file.parent.mkdir(parents=True)
+            file.write_bytes(raw)
+        scalar = sha256(compile_xml_bytes(raw, is_action=False)).hexdigest()
+        for root in (catalog, catalog / "Stage", (catalog / stage).parent):
+            result = inspect_one((root, (catalog / stage).relative_to(root)))
+            assert result["status"] == "verified" and result["binary_sha256"] == scalar
+        for root in (catalog, catalog / "Action", (catalog / combat).parent):
+            result = inspect_one((root, (catalog / combat).relative_to(root)))
+            assert result["status"] == "needs_source_contract"
+            assert result["source_review"] == {"implicit_vector_components": 1}
+
+
 def verify_atomic():
     with TemporaryDirectory() as work:
         root = Path(work)
@@ -379,5 +401,6 @@ if __name__ == "__main__":
     verify_native_star_engrave_requires_original_exact_source()
     verify_native_monster_buff_requires_exact_source()
     verify_unsigned_literals()
+    verify_interval_catalog_owner()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")

@@ -34,11 +34,12 @@ def inspect_one(request):
     root, relative = request
     record = {"path": relative.as_posix()}
     try:
-        raw = (root / relative).read_bytes()
+        source = root / relative
+        raw = source.read_bytes()
         record.update(source_sha256=sha256(raw).hexdigest(), source_bytes=len(raw))
         if must_keep_xml(relative):
             return inspect_plain(raw, record)
-        is_action = action_path(relative)
+        is_action = action_path(source, root)
         binary = compile_xml_bytes(raw, is_action=is_action)
         review = SourceReview()
         verify_bytes(raw, binary, is_action=is_action, source_review=review)
