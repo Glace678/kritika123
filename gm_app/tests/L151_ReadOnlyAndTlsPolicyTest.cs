@@ -104,6 +104,12 @@ internal static class L151_ReadOnlyAndTlsPolicyTest
         GMApp.Connection.EnsureTlsPolicy();
         SecurityProtocolType tls12 = (SecurityProtocolType)3072;
         Check((ServicePointManager.SecurityProtocol & tls12) == tls12, "TLS 1.2 must be enabled");
+        Check((ServicePointManager.SecurityProtocol & SecurityProtocolType.Tls) == 0,
+            "TLS 1.0 must be disabled");
+        Check((ServicePointManager.SecurityProtocol & SecurityProtocolType.Ssl3) == 0,
+            "SSL 3.0 must be disabled");
+        Check(ServicePointManager.SecurityProtocol == tls12,
+            "SecurityProtocol must be restricted strictly to TLS 1.2");
         Check(ServicePointManager.ServerCertificateValidationCallback == null,
             "permissive certificate callback is forbidden");
 
