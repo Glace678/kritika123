@@ -21,6 +21,7 @@ from l172_action_anticheat_gate import (  # noqa: E402
     CANCEL_WINDOW_TAMPER,
     COOLTIME_TAMPER,
     DROPRULE_TAMPER,
+    DUPLICATE_NODE_ID,
     HIT_INTERVAL_TAMPER,
     SPEED_RATE_TAMPER,
     UNVERIFIED_ACTION_XML,
@@ -161,6 +162,109 @@ class TestActionAnticheatVectors(unittest.TestCase):
         }
         self.assertEqual({v.code for v in violations}, expected)
 
+    def test_nan_values_in_all_combat_fields_blocked(self) -> None:
+        nan_xml = _replace_once(STOCK_ACTION_XML, b'value="1.00"', b'value="NaN"')
+        nan_xml = _replace_once(nan_xml, b'value="10.0"', b'value="NaN"')
+        nan_xml = _replace_once(nan_xml, b'value="0.500"', b'value="NaN"')
+        nan_xml = _replace_once(nan_xml, b'value="0.800"', b'value="NaN"')
+        nan_xml = _replace_once(nan_xml, b'value="0.10"', b'value="NaN"')
+        nan_xml = _replace_once(nan_xml, b'value="0.40"', b'value="NaN"')
+        nan_xml = _replace_once(nan_xml, b'value="0.20"', b'value="NaN"')
+        violations = audit_action_xml_diff(STOCK_ACTION_XML, nan_xml)
+        expected = {
+            SPEED_RATE_TAMPER,
+            CANCEL_WINDOW_TAMPER,
+            COOLTIME_TAMPER,
+            ARMOR_FRAME_TAMPER,
+            HIT_INTERVAL_TAMPER,
+        }
+        self.assertEqual({v.code for v in violations}, expected)
+        self.assertEqual(len(violations), 7)
+
+    def test_inf_and_neg_inf_directional_bypasses_blocked(self) -> None:
+        inf_cool = _replace_once(STOCK_ACTION_XML, b'value="10.0"', b'value="inf"')
+        v_cool = audit_action_xml_diff(STOCK_ACTION_XML, inf_cool)
+        self.assertEqual({v.code for v in v_cool}, {COOLTIME_TAMPER})
+
+        neg_inf_end = _replace_once(STOCK_ACTION_XML, b'value="0.800"', b'value="-inf"')
+        v_end = audit_action_xml_diff(STOCK_ACTION_XML, neg_inf_end)
+        self.assertEqual({v.code for v in v_end}, {CANCEL_WINDOW_TAMPER})
+
+        inf_speed = _replace_once(STOCK_ACTION_XML, b'value="1.00"', b'value="Infinity"')
+        v_speed = audit_action_xml_diff(STOCK_ACTION_XML, inf_speed)
+        self.assertEqual({v.code for v in v_speed}, {SPEED_RATE_TAMPER})
+
+        neg_inf_armor = _replace_once(STOCK_ACTION_XML, b'value="0.40"', b'value="-Infinity"')
+        v_armor = audit_action_xml_diff(STOCK_ACTION_XML, neg_inf_armor)
+        self.assertEqual({v.code for v in v_armor}, {ARMOR_FRAME_TAMPER})
+
+        inf_hit = _replace_once(STOCK_ACTION_XML, b'value="0.20"', b'value="inf"')
+        v_hit = audit_action_xml_diff(STOCK_ACTION_XML, inf_hit)
+        self.assertEqual({v.code for v in v_hit}, {HIT_INTERVAL_TAMPER})
+
+    def test_duplicate_action_id_shadowing_blocked(self) -> None:
+        malicious_first = (
+            b'<allm version="(0,0)"><ActionList type="Apple::Sdb::ActionInfo::State">'
+            b'<Action id="Warrior_Slash01">'
+            b'<SpeedRate value="5.00"/><CoolTime value="0.0"/>'
+            b'<CancelWindow><StartTime value="0.000"/><EndTime value="0.800"/></CancelWindow>'
+            b'<SuperArmor><StartTime value="0.10"/><EndTime value="0.40"/></SuperArmor>'
+            b'<MultiHit><Interval value="0.20"/></MultiHit>'
+            b"</Action>"
+            b'<Action id="Warrior_Slash01">'
+            b'<SpeedRate value="1.00"/><CoolTime value="10.0"/>'
+            b'<CancelWindow><StartTime value="0.500"/><EndTime value="0.800"/></CancelWindow>'
+            b'<SuperArmor><StartTime value="0.10"/><EndTime value="0.40"/></SuperArmor>'
+            b'<MultiHit><Interval value="0.20"/></MultiHit>'
+            b"</Action>"
+            b"</ActionList></allm>"
+        )
+        violations = audit_action_xml_diff(STOCK_ACTION_XML, malicious_first)
+        codes = {v.code for v in violations}
+        self.assertIn(DUPLICATE_NODE_ID, codes)
+        self.assertIn(SPEED_RATE_TAMPER, codes)
+        self.assertIn(COOLTIME_TAMPER, codes)
+        self.assertIn(CANCEL_WINDOW_TAMPER, codes)
+
+    def test_drop_rule_negative_nonfinite_rates_and_custom_nodes_blocked(self) -> None:
+        for bad_rate in (b"-0.5", b"-1.0", b"NaN", b"inf", b"-inf"):
+            elem_payload = (
+                b'<allm version="(0,0)"><ItemDropRuleInfos type="array">'
+                b'<Rule><DropRate value="' + bad_rate + b'"/></Rule>'
+                b"</ItemDropRuleInfos></allm>"
+            )
+            v_elem = audit_drop_rule_xml(elem_payload)
+            self.assertTrue(v_elem, msg=f"expected violation for element DropRate={bad_rate!r}")
+            self.assertIn(DROPRULE_TAMPER, {v.code for v in v_elem})
+            self.assertTrue(any("drop rate" in v.message for v in v_elem))
+
+            attr_payload = (
+                b'<allm version="(0,0)"><ItemDropRuleInfos type="array">'
+                b'<item value="/Database/Item/DropRules/DropRulesNormal.xml" DropRate="' + bad_rate + b'"/>'
+                b"</ItemDropRuleInfos></allm>"
+            )
+            v_attr = audit_drop_rule_xml(attr_payload)
+            self.assertTrue(v_attr, msg=f"expected violation for attr DropRate={bad_rate!r}")
+            self.assertEqual({v.code for v in v_attr}, {DROPRULE_TAMPER})
+
+        custom_node = (
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array">'
+            b'<CustomCheat bonus="999"/>'
+            b"</ItemDropRuleInfos></allm>"
+        )
+        v_custom = audit_drop_rule_xml(custom_node)
+        self.assertTrue(v_custom)
+        self.assertEqual({v.code for v in v_custom}, {DROPRULE_TAMPER})
+
+        benign_rule_node = (
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array">'
+            b'<Rule><DropRate value="0.5"/></Rule>'
+            b"</ItemDropRuleInfos></allm>"
+        )
+        v_rule = audit_drop_rule_xml(benign_rule_node)
+        self.assertTrue(v_rule)
+        self.assertEqual({v.code for v in v_rule}, {DROPRULE_TAMPER})
+
 
 class TestBaselineCyclesAndDirectoryGate(unittest.TestCase):
     """Zero false positives on stock/minified XML, cycle detection, and directory gate."""
@@ -177,8 +281,14 @@ class TestBaselineCyclesAndDirectoryGate(unittest.TestCase):
             "</allm>\r\n"
         ).encode("utf-16")
         utf8_valid = b'<allm version="(0,0)"><ItemDropRuleInfos type="array"/></allm>'
+        utf8_stock_item = (
+            b'<allm version="(0,0)"><ItemDropRuleInfos type="array">'
+            b'<item value="/Database/Item/DropRules/DropRulesNormal.xml"/>'
+            b"</ItemDropRuleInfos></allm>"
+        )
         self.assertEqual(audit_drop_rule_xml(utf16_valid), [])
         self.assertEqual(audit_drop_rule_xml(utf8_valid), [])
+        self.assertEqual(audit_drop_rule_xml(utf8_stock_item), [])
 
     def test_action_state_machine_cycles_detected(self) -> None:
         cyclic = {"A": ["B"], "B": ["A"], "C": ["C"], "D": ["E"], "E": []}

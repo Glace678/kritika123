@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -25,6 +26,7 @@ HIT_INTERVAL_TAMPER = "HIT_INTERVAL_TAMPER"
 DROPRULE_TAMPER = "DROPRULE_TAMPER"
 UNVERIFIED_ACTION_XML = "UNVERIFIED_ACTION_XML"
 XML_PARSE_ERROR = "XML_PARSE_ERROR"
+DUPLICATE_NODE_ID = "DUPLICATE_NODE_ID"
 
 XML_DECL_RE = re.compile(r"^\s*<\?xml\b[^?]*\?>\s*", re.IGNORECASE | re.DOTALL)
 STOCK_DROP_RESOURCE_RE = re.compile(r"^/Database/Item/DropRules/DropRules[A-Za-z0-9_]*\.xml$")
@@ -42,9 +44,7 @@ IGNORED_ATTRS = frozenset({"type", "value", "version", "id", "name", "key"})
 DROP_RATE_FIELDS = frozenset({"droprate", "rate", "probability", "dropprobability", "bonusrate", "multiplier"})
 DROP_GUARANTEE_FIELDS = frozenset({"guarantee", "guaranteed", "forcedrop", "alwaysdrop"})
 DROP_FORBIDDEN_TAGS = frozenset({"dropitem", "itemid", "droprule", "itemdroprule", "rewarditem"})
-COMBAT_SCAN_TAGS = (
-    SPEED_FIELDS | COOLTIME_FIELDS | HIT_INTERVAL_FIELDS | CANCEL_CONTAINERS | ARMOR_CONTAINERS | {"cancelstartframe"}
-)
+COMBAT_SCAN_TAGS = SPEED_FIELDS | COOLTIME_FIELDS | HIT_INTERVAL_FIELDS | CANCEL_CONTAINERS | ARMOR_CONTAINERS | {"cancelstartframe"}
 
 
 @dataclass(frozen=True)
@@ -90,9 +90,10 @@ def parse_xml_root(raw: bytes) -> ET.Element:
 
 def _try_float(raw: str) -> float | None:
     try:
-        return float(raw.strip())
+        val = float(raw.strip())
     except ValueError:
         return None
+    return val if math.isfinite(val) else None
 
 
 def _resolve_node_id(elem: ET.Element) -> str:
@@ -157,6 +158,7 @@ def _record_element_attributes(
 def _collect_semantic_tree(
     elem: ET.Element, node_path: str, ancestors: tuple[str, ...],
     fields: dict[str, SemanticField], containers: dict[str, str],
+    duplicates: list[TamperViolation] | None = None,
 ) -> None:
     low_tag = elem.tag.lower()
     if low_tag in ARMOR_CONTAINERS:
@@ -173,29 +175,40 @@ def _collect_semantic_tree(
         if spec is not None:
             fields[node_path] = SemanticField(spec[0], spec[1], leaf_val, _try_float(leaf_val))
 
-    _collect_children(elem, node_path, next_ancestors, fields, containers)
+    _collect_children(elem, node_path, next_ancestors, fields, containers, duplicates)
 
 
 def _collect_children(
     elem: ET.Element, node_path: str, next_ancestors: tuple[str, ...],
     fields: dict[str, SemanticField], containers: dict[str, str],
+    duplicates: list[TamperViolation] | None = None,
 ) -> None:
     tag_counts: dict[str, int] = {}
+    id_counts: dict[tuple[str, str], int] = {}
     for child in elem:
         idx = tag_counts.get(child.tag, 0)
         tag_counts[child.tag] = idx + 1
         node_id = _resolve_node_id(child)
-        segment = f"{child.tag}[id={node_id}]" if node_id else f"{child.tag}[{idx}]"
-        _collect_semantic_tree(child, f"{node_path}/{segment}", next_ancestors, fields, containers)
+        if node_id:
+            id_key = (child.tag, node_id)
+            occ = id_counts.get(id_key, 0)
+            id_counts[id_key] = occ + 1
+            segment = f"{child.tag}[id={node_id}]" if occ == 0 else f"{child.tag}[id={node_id}#{occ}]"
+            if occ > 0 and duplicates is not None:
+                duplicates.append(TamperViolation(DUPLICATE_NODE_ID, f"{node_path}/{segment}", "<unique_id>", node_id, "duplicate sibling node id"))
+        else:
+            segment = f"{child.tag}[{idx}]"
+        _collect_semantic_tree(child, f"{node_path}/{segment}", next_ancestors, fields, containers, duplicates)
 
 
 def _compare_numeric_field(path: str, stock: SemanticField, cand: SemanticField) -> TamperViolation | None:
-    if stock.numeric_value is None or cand.numeric_value is None:
-        if stock.raw_value.strip() != cand.raw_value.strip():
-            return TamperViolation(stock.category, path, stock.raw_value, cand.raw_value, "non-numeric value tampered")
-        return None
-    s_val = stock.numeric_value
-    c_val = cand.numeric_value
+    if cand.numeric_value is None:
+        return TamperViolation(stock.category, path, stock.raw_value, cand.raw_value, "non-finite or non-numeric combat value")
+    if stock.numeric_value is None:
+        return TamperViolation(stock.category, path, stock.raw_value, cand.raw_value, "non-numeric stock value mismatch")
+    s_val, c_val = stock.numeric_value, cand.numeric_value
+    if c_val < -EPS and s_val >= -EPS:
+        return TamperViolation(stock.category, path, stock.raw_value, cand.raw_value, "negative combat value")
     if stock.direction == "exact" and abs(c_val - s_val) > EPS:
         return TamperViolation(stock.category, path, stock.raw_value, cand.raw_value, "zero-tolerance speed mismatch")
     if stock.direction == "no_decrease" and c_val < s_val - EPS:
@@ -217,11 +230,11 @@ def audit_action_xml_diff(stock_xml: bytes, candidate_xml: bytes) -> list[Tamper
     cand_fields: dict[str, SemanticField] = {}
     stock_containers: dict[str, str] = {}
     cand_containers: dict[str, str] = {}
+    violations: list[TamperViolation] = []
 
     _collect_semantic_tree(stock_root, f"/{stock_root.tag}", (), stock_fields, stock_containers)
-    _collect_semantic_tree(cand_root, f"/{cand_root.tag}", (), cand_fields, cand_containers)
+    _collect_semantic_tree(cand_root, f"/{cand_root.tag}", (), cand_fields, cand_containers, violations)
 
-    violations: list[TamperViolation] = []
     _audit_container_additions(stock_containers, cand_containers, violations)
     _audit_field_diffs(stock_fields, cand_fields, violations)
     return violations
@@ -299,13 +312,16 @@ def detect_action_state_cycles(transitions: dict[str, list[str]]) -> list[list[s
     return cycles
 
 
+def _is_valid_drop_rate(raw: str) -> bool:
+    num = _try_float(raw)
+    return num is not None and math.isfinite(num) and 0.0 <= num <= 1.0 + EPS
+
+
 def _audit_drop_value_attrs(elem: ET.Element, node_path: str, violations: list[TamperViolation]) -> None:
     for attr_name, attr_val in elem.attrib.items():
         low = attr_name.lower()
-        if low in DROP_RATE_FIELDS:
-            num = _try_float(attr_val)
-            if num is None or num > 1.0 + EPS:
-                violations.append(TamperViolation(DROPRULE_TAMPER, f"{node_path}/@{attr_name}", "<=1.0", attr_val, "illegal drop rate"))
+        if low in DROP_RATE_FIELDS and not _is_valid_drop_rate(attr_val):
+            violations.append(TamperViolation(DROPRULE_TAMPER, f"{node_path}/@{attr_name}", "0.0..1.0", attr_val, "illegal drop rate"))
         elif low in DROP_GUARANTEE_FIELDS and attr_val.strip().lower() in ("1", "true", "yes"):
             violations.append(TamperViolation(DROPRULE_TAMPER, f"{node_path}/@{attr_name}", "false", attr_val, "guaranteed drop hack"))
 
@@ -315,10 +331,8 @@ def _audit_drop_subtree(elem: ET.Element, node_path: str, violations: list[Tampe
     _audit_drop_value_attrs(elem, node_path, violations)
 
     leaf_val = _extract_leaf_value(elem)
-    if low_tag in DROP_RATE_FIELDS and leaf_val is not None:
-        num = _try_float(leaf_val)
-        if num is None or num > 1.0 + EPS:
-            violations.append(TamperViolation(DROPRULE_TAMPER, node_path, "<=1.0", leaf_val, "illegal drop rate boost"))
+    if low_tag in DROP_RATE_FIELDS and leaf_val is not None and not _is_valid_drop_rate(leaf_val):
+        violations.append(TamperViolation(DROPRULE_TAMPER, node_path, "0.0..1.0", leaf_val, "illegal drop rate boost"))
     elif low_tag in DROP_GUARANTEE_FIELDS and leaf_val is not None and leaf_val.strip().lower() in ("1", "true", "yes"):
         violations.append(TamperViolation(DROPRULE_TAMPER, node_path, "false", leaf_val, "guaranteed drop rewrite"))
     elif low_tag in DROP_FORBIDDEN_TAGS:
@@ -332,12 +346,12 @@ def _audit_drop_rule_children(container: ET.Element, violations: list[TamperViol
     for idx, child in enumerate(container):
         child_path = f"/allm/ItemDropRuleInfos/{child.tag}[{idx}]"
         if child.tag == "item" and len(child) == 0:
+            _audit_drop_value_attrs(child, child_path, violations)
             val = child.attrib.get("value", "")
             if not STOCK_DROP_RESOURCE_RE.fullmatch(val):
-                violations.append(
-                    TamperViolation(DROPRULE_TAMPER, child_path, "<stock_drop_resource>", val or "<empty>", "unauthorized drop item")
-                )
+                violations.append(TamperViolation(DROPRULE_TAMPER, child_path, "<stock_drop_resource>", val or "<empty>", "unauthorized drop item"))
             continue
+        violations.append(TamperViolation(DROPRULE_TAMPER, child_path, "<item>", child.tag, "unauthorized child under ItemDropRuleInfos"))
         _audit_drop_subtree(child, child_path, violations)
 
 
@@ -350,15 +364,11 @@ def audit_drop_rule_xml(raw_bytes: bytes) -> list[TamperViolation]:
 
     violations: list[TamperViolation] = []
     if root.find("./DropRuleInfos") is not None:
-        violations.append(
-            TamperViolation(DROPRULE_TAMPER, f"/{root.tag}/DropRuleInfos", "ItemDropRuleInfos", "DropRuleInfos", "mismatched root child tag")
-        )
+        violations.append(TamperViolation(DROPRULE_TAMPER, f"/{root.tag}/DropRuleInfos", "ItemDropRuleInfos", "DropRuleInfos", "mismatched root child tag"))
 
     container = root.find("./ItemDropRuleInfos")
     if container is None:
-        violations.append(
-            TamperViolation(DROPRULE_TAMPER, f"/{root.tag}", "ItemDropRuleInfos", "<missing>", "missing required <ItemDropRuleInfos>")
-        )
+        violations.append(TamperViolation(DROPRULE_TAMPER, f"/{root.tag}", "ItemDropRuleInfos", "<missing>", "missing required <ItemDropRuleInfos>"))
         return violations
 
     _audit_drop_rule_children(container, violations)
