@@ -85,22 +85,14 @@ export class Ring {
     this.order[newSlot] = value;
   }
 
-  forEachChronological(visit) {
-    let slot = (this.next - this.length + this.values.length) % this.values.length;
-    for (let index = 0; index < this.length; index++) {
-      visit(this.values[slot], index);
-      slot = (slot + 1) % this.values.length;
-    }
-  }
   chronological() {
     const values = new Array(this.length);
-    this.forEachChronological((value, index) => {
-      values[index] = value;
-    });
+    let slot = (this.next - this.length + this.values.length) % this.values.length;
+    for (let index = 0; index < this.length; index++) {
+      values[index] = this.values[slot];
+      slot = (slot + 1) % this.values.length;
+    }
     return values;
-  }
-  sorted() {
-    return Array.from(this.order.subarray(0, this.length));
   }
   quantile(q) {
     if (!this.length) {
