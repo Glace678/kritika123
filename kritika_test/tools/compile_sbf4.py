@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 
 from sbf4_decimal import InvalidVectorSpelling
 from sbf4_work_queue import run_jobs
-from sbf4_manifest import consumed_source_tree, publish_verified_overlay, save_batch_receipt
+from sbf4_manifest import publish_verified_overlay, save_batch_receipt
 from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
