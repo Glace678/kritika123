@@ -261,37 +261,87 @@ function bindControls(view, canvas) {
   };
 }
 
+const EMPTY_VERTICES = new Float32Array(0);
+
+function surfaceBuffers(view, n) {
+  if (!view.surfaceCache) {
+    view.surfaceCache = new Map();
+  }
+  let cached = view.surfaceCache.get(n);
+  if (!cached) {
+    const cells = Math.max(0, n - 1);
+    cached = {
+      grid: new Float32Array(n * n * 6),
+      vertices: new Float32Array(cells * cells * 36)
+    };
+    view.surfaceCache.set(n, cached);
+  }
+  return cached;
+}
+
+function copyVertex(target, targetOffset, source, sourceOffset) {
+  target[targetOffset] = source[sourceOffset];
+  target[targetOffset + 1] = source[sourceOffset + 1];
+  target[targetOffset + 2] = source[sourceOffset + 2];
+  target[targetOffset + 3] = source[sourceOffset + 3];
+  target[targetOffset + 4] = source[sourceOffset + 4];
+  target[targetOffset + 5] = source[sourceOffset + 5];
+}
+
+function copyQuad(vertices, out, grid, index, n) {
+  const v00 = (index - n - 1) * 6;
+  const v01 = (index - 1) * 6;
+  const v10 = (index - n) * 6;
+  const v11 = index * 6;
+  copyVertex(vertices, out, grid, v00);
+  copyVertex(vertices, out + 6, grid, v01);
+  copyVertex(vertices, out + 12, grid, v11);
+  copyVertex(vertices, out + 18, grid, v00);
+  copyVertex(vertices, out + 24, grid, v11);
+  copyVertex(vertices, out + 30, grid, v10);
+}
+
 function surfaceTriangles(view) {
   const water = view.scene === 'water';
   const n = water ? view.wave.n : 43;
   if (water && view.running) {
     view.wave.step();
   }
-  const mesh = [];
-  const output = [];
+  const {grid, vertices} = surfaceBuffers(view, n);
+  let out = 0;
   for (let j = 0; j < n; j++) {
+    const b = j / (n - 1);
     for (let i = 0; i < n; i++) {
       const a = i / (n - 1);
-      const b = j / (n - 1);
       const index = i + j * n;
+      const base = index * 6;
       if (water) {
         const height = view.wave.a[index];
         const slope = i > 0 ? height - view.wave.a[index - 1] : 0;
         const shine = Math.min(1, Math.abs(15 * slope));
-        mesh.push([(a - .5) * 3.05, (.5 - b) * 1.35 + height, b,
-          ...mix([.05, .32 + .12 * b, .47], [.67, 1, .97], shine)]);
+        const inv = 1 - shine;
+        grid[base] = (a - .5) * 3.05;
+        grid[base + 1] = (.5 - b) * 1.35 + height;
+        grid[base + 2] = b;
+        grid[base + 3] = .05 * inv + .67 * shine;
+        grid[base + 4] = (.32 + .12 * b) * inv + shine;
+        grid[base + 5] = .47 * inv + .97 * shine;
       } else {
         const displacement = Math.sin(6 * a - 5 * view.time + 3 * b) * a;
-        mesh.push([(a - .5) * 2.7, (.5 - b) * 1.3 + .14 * displacement - .1 * a, a * displacement,
-          .35 + .3 * displacement, .53 + .25 * displacement, .92 - .18 * b]);
+        grid[base] = (a - .5) * 2.7;
+        grid[base + 1] = (.5 - b) * 1.3 + .14 * displacement - .1 * a;
+        grid[base + 2] = a * displacement;
+        grid[base + 3] = .35 + .3 * displacement;
+        grid[base + 4] = .53 + .25 * displacement;
+        grid[base + 5] = .92 - .18 * b;
       }
       if (i && j) {
-        output.push(mesh[index - n - 1], mesh[index - 1], mesh[index],
-          mesh[index - n - 1], mesh[index], mesh[index - n]);
+        copyQuad(vertices, out, grid, index, n);
+        out += 36;
       }
     }
   }
-  return output;
+  return {data: vertices, count: out / 6};
 }
 
 function impactPoints(view) {
@@ -307,26 +357,31 @@ function impactPoints(view) {
 }
 
 function draw(gl, view) {
-  let output = [];
+  let data = EMPTY_VERTICES;
+  let count = 0;
   let mode = gl.TRIANGLES;
   const {focus, scale, scene} = view;
   if (scene === 'rig' && view.doc) {
-    output = pose(view.doc, view.time, +$('#joint').value).map(([x, y, z, ...color]) => [
+    const output = pose(view.doc, view.time, +$('#joint').value).map(([x, y, z, ...color]) => [
       (x - focus[0] + .25 * (z - focus[2])) * scale,
       (y - focus[1]) * scale,
       (z - focus[2]) * scale,
       ...color
     ]);
+    data = new Float32Array(output.flat());
+    count = output.length;
   } else if (scene === 'water' || scene === 'cloth') {
-    output = surfaceTriangles(view);
+    ({data, count} = surfaceTriangles(view));
   } else if (scene === 'hit') {
     mode = gl.POINTS;
-    output = impactPoints(view);
+    const output = impactPoints(view);
+    data = new Float32Array(output.flat());
+    count = output.length;
   }
   gl.clearColor(.035, .075, .125, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(output.flat()), gl.DYNAMIC_DRAW);
-  gl.drawArrays(mode, 0, output.length);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  gl.drawArrays(mode, 0, count);
 }
 
 function start() {
