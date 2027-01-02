@@ -5,6 +5,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -89,6 +90,39 @@ public static class L153AtomicTransaction
     private const int HResultHandleDiskFull = unchecked((int)0x80070027);
     private const int HResultDiskFull = unchecked((int)0x80070070);
     private static readonly int[] RetryBackoffMs = new int[] { 20, 50, 100, 200 };
+    internal static Func<string, FileAttributes> AttributeReaderOverride { get; set; }
+    internal static Action<string, string> RestoreReplaceOverride { get; set; }
+
+    internal static bool HasReparsePoint(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+        try
+        {
+            FileAttributes attrs = AttributeReaderOverride != null
+                ? AttributeReaderOverride(path)
+                : File.GetAttributes(path);
+            return attrs != (FileAttributes)(-1) && (attrs & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
 
     public static byte[] ComputeSha256(byte[] data)
     {
@@ -145,9 +179,15 @@ public static class L153AtomicTransaction
             throw new ArgumentNullException("payload");
         }
         string fullTarget = Path.GetFullPath(targetPath);
+        string parentDir = Path.GetDirectoryName(fullTarget);
         string token = Guid.NewGuid().ToString("N");
         string stagePath = fullTarget + StageMarker + token;
         string backupPath = fullTarget + BackupMarker + token;
+        if (HasReparsePoint(parentDir) || HasReparsePoint(fullTarget) ||
+            HasReparsePoint(stagePath) || HasReparsePoint(backupPath))
+        {
+            throw new IOException("L153 reparse point denied.");
+        }
         byte[] digest = expectedSha256 != null ? expectedSha256 : ComputeSha256(payload);
         WriteAndVerifyStage(stagePath, payload, digest, validator);
         ReplaceWithBackoff(stagePath, fullTarget, backupPath, replaceOverride);
@@ -160,9 +200,19 @@ public static class L153AtomicTransaction
         {
             return 0;
         }
+        if (HasReparsePoint(baseDir))
+        {
+            L153FaultDiagnostics.Record(L153FaultCode.L153_TX_ROLLBACK_FAILED);
+            return 0;
+        }
         string[] stages = SafeGetFiles(baseDir, "*" + StageMarker + "*");
         for (int index = 0; index < stages.Length; index++)
         {
+            if (HasReparsePoint(stages[index]))
+            {
+                L153FaultDiagnostics.Record(L153FaultCode.L153_TX_ROLLBACK_FAILED);
+                continue;
+            }
             TryDeleteFile(stages[index]);
         }
         string[] backups = SafeGetFiles(baseDir, "*" + BackupMarker + "*");
@@ -323,9 +373,19 @@ public static class L153AtomicTransaction
             return false;
         }
         string targetPath = backupPath.Substring(0, markerIndex);
+        if (HasReparsePoint(backupPath) || HasReparsePoint(targetPath))
+        {
+            L153FaultDiagnostics.Record(L153FaultCode.L153_TX_ROLLBACK_FAILED);
+            return false;
+        }
         if (!NeedsRestore(targetPath))
         {
             TryDeleteFile(backupPath);
+            return false;
+        }
+        if (IsXmlPath(targetPath) && !IsValidXmlFile(backupPath))
+        {
+            L153FaultDiagnostics.Record(L153FaultCode.L153_TX_ROLLBACK_FAILED);
             return false;
         }
         bool ok = TryRestoreBackup(backupPath, targetPath);
@@ -335,21 +395,74 @@ public static class L153AtomicTransaction
 
     private static bool NeedsRestore(string targetPath)
     {
-        return !File.Exists(targetPath) || TryFs(() => new FileInfo(targetPath).Length == 0L);
+        if (!File.Exists(targetPath) || TryFs(() => new FileInfo(targetPath).Length == 0L))
+        {
+            return true;
+        }
+        if (IsXmlPath(targetPath))
+        {
+            return !IsValidXmlFile(targetPath);
+        }
+        return false;
+    }
+
+    private static bool IsXmlPath(string path)
+    {
+        return !string.IsNullOrEmpty(path) && path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsValidXmlFile(string path)
+    {
+        return TryFs(() => ValidateXmlBytes(ReadAllBytesReadOnly(path)));
     }
 
     private static bool TryRestoreBackup(string backupPath, string targetPath)
     {
-        return TryFsAction(() =>
+        try
         {
             if (File.Exists(targetPath))
             {
-                File.Replace(backupPath, targetPath, null, true);
+                if (RestoreReplaceOverride != null)
+                {
+                    RestoreReplaceOverride(backupPath, targetPath);
+                }
+                else
+                {
+                    File.Replace(backupPath, targetPath, null, true);
+                }
             }
             else
             {
                 File.Move(backupPath, targetPath);
             }
+            return true;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return TryCopyVerifiedRestore(backupPath, targetPath);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryCopyVerifiedRestore(string backupPath, string targetPath)
+    {
+        return TryFs(() =>
+        {
+            byte[] expectedDigest = ComputeSha256(ReadAllBytesReadOnly(backupPath));
+            File.Copy(backupPath, targetPath, true);
+            byte[] actualDigest = ComputeSha256(ReadAllBytesReadOnly(targetPath));
+            if (!BytesEqual(expectedDigest, actualDigest))
+            {
+                return false;
+            }
+            return TryDeleteFile(backupPath);
         });
     }
 
@@ -381,6 +494,7 @@ public static class L153AtomicTransaction
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
+        catch (PlatformNotSupportedException) { return false; }
     }
 
     private static bool TryFs(Func<bool> operation)
@@ -388,6 +502,7 @@ public static class L153AtomicTransaction
         try { return operation(); }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
+        catch (PlatformNotSupportedException) { return false; }
     }
 
     private static void RecordReplaceFailure(IOException error)
@@ -405,12 +520,13 @@ public static class L153AtomicTransaction
 
     private static bool IsDiskFull(IOException error)
     {
-        return error.HResult == HResultDiskFull || error.HResult == HResultHandleDiskFull;
+        int hr = Marshal.GetHRForException(error);
+        return hr == HResultDiskFull || hr == HResultHandleDiskFull;
     }
 
     private static bool IsRetryableLockError(IOException error)
     {
-        int hr = error.HResult;
+        int hr = Marshal.GetHRForException(error);
         return hr == HResultSharingViolation || hr == HResultLockViolation || hr == HResultAccessDenied;
     }
 
