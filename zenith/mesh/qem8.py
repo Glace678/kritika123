@@ -8,7 +8,8 @@ from collections import defaultdict
 
 import numpy as np
 from p10_assets_topology import split_bowties, triangle_normals
-from p9_qem import Placement, QEM
+from p9_qem import QEM
+from p9_qem_placement import Placement
 
 from .oct import unit
 
