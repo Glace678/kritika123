@@ -271,15 +271,13 @@ internal sealed class FileCacheWarmer : IDisposable
         trace.Mark("warmup_completed_files", Interlocked.CompareExchange(ref completeFiles, 0, 0));
     }
 
-    internal bool WaitForCompletion(int milliseconds)
-    {
-        return worker == null || worker.Join(milliseconds);
-    }
-
     public void Dispose()
     {
         stopped = true;
-        WaitForCompletion(100);
+        if (worker != null)
+        {
+            worker.Join(100);
+        }
     }
 }
 }
