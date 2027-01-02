@@ -145,17 +145,45 @@ struct Summary
     int better = 0;
     double angular = 0.;
     double surplus = 0.;
+    bool zeroHitWitnessOk = false;
+
+    double prunedRatio() const
+    {
+        return boxes > 0 ? 1.0 - static_cast<double>(retained) / static_cast<double>(boxes) : 0.0;
+    }
 
     void print() const
     {
         std::printf("{\"seeds\":%d,\"collapses\":%d,\"links\":595,", seeds, collapses);
         std::printf("\"boxes\":%d,\"retained\":%d,\"direct\":%d,", boxes, retained, direct);
+        std::printf("\"pruned_ratio\":%.17g,\"zero_hit_witness_ok\":%s,",
+                    prunedRatio(), zeroHitWitnessOk ? "true" : "false");
         std::printf("\"adjusted\":%d,\"original_overlap\":%d,\"negative\":%d,\"feasible\":%d,",
                     adjusted, original, controls, candidates);
         std::printf("\"improved\":%d,\"angle_error\":%.17g,\"sample_surplus\":%.17g}\n",
                     better, angular, surplus);
     }
 };
+
+void zeroHitWitness(Summary &report)
+{
+    // 所有 14 个包围盒严格位于 [-2, 2]^3 且低于 AxisBins 饱和上限 31/32，远端查询须返回零掩码。
+    Sweep bounds[tubes]{};
+    for (int i = 0; i < tubes; ++i)
+    {
+        const double shift = -0.8 + 0.05 * i;
+        bounds[i].low = {shift, -0.8, -0.8};
+        bounds[i].high = {shift + 0.4, 0.8, 0.8};
+    }
+    Envelope envelope{};
+    envelope.build(bounds);
+    const Vector a{10., 10., 10.};
+    const Vector b{11., 11., 11.};
+    const unsigned mask = envelope.candidates(envelope.endpoint(a), b);
+    check(mask == 0U, "broadphase zero-hit witness failed", 0, "zeroHitWitness",
+          Counterexample::metric(static_cast<double>(mask), 0.));
+    report.zeroHitWitnessOk = true;
+}
 
 void bins(Random &rng, int seed, Summary &report)
 {
@@ -393,6 +421,7 @@ int main(int argc, char **argv)
     const int singleSeed = parseSeed(argc, argv);
     topology();
     Summary report{};
+    zeroHitWitness(report);
     const auto grid = directions();
     if (singleSeed > 0)
     {
@@ -404,6 +433,11 @@ int main(int argc, char **argv)
         {
             runSeed(seed, grid, report);
         }
+        check(report.retained < report.boxes, "broadphase retained all boxes", 0, "broadphase",
+              Counterexample::metric(static_cast<double>(report.retained), static_cast<double>(report.boxes - 1)));
+        const double ratio = report.prunedRatio();
+        check(ratio >= 0.30, "broadphase pruning ratio too low", 0, "broadphase",
+              Counterexample::metric(ratio, 0.30));
     }
     report.print();
 }

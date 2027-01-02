@@ -62,6 +62,8 @@ def signatures(native, oracle):
     native.kpu_room_read_fabric.argtypes = [handle, frame, cloth.Word]
     oracle.fabric_audit.argtypes = [frame, frame, pose, ct.POINTER(Report)]
     oracle.fabric_audit.restype = ct.c_int
+    oracle.fabric_audit_strict.argtypes = [frame, frame, pose, frame, ct.POINTER(Report)]
+    oracle.fabric_audit_strict.restype = ct.c_int
     oracle.fabric_control.argtypes = [cloth.Word]
     oracle.fabric_control.restype = ct.c_int
 
@@ -107,7 +109,7 @@ def reference(native, oracle, poses, rates):
                 require(success == 1, f"step {tick} rejected, status {success}")
             now = cloth.read(native, actor)
             require(now.tick == tick, "incorrect physical clock")
-            status = oracle.fabric_audit(previous, now, poses[tick], report)
+            status = oracle.fabric_audit_strict(previous, now, poses[tick], None, report)
             require(status == 1, f"oracle rejected state {tick}, status {status}")
             value = bytes(now)
             for rate, times in expected.items():
@@ -145,7 +147,7 @@ def compare(native, poses, rates, traces, final):
             changes.update(schedule)
         finally:
             native.kpu_fabric_release(actor)
-    return dict(hanging_relative=peak, compared=compared, batches=changes)
+    return dict(cadence_bit_exact=True, hanging_relative=peak, compared=compared, batches=changes)
 
 
 def episode(native, oracle, poses, rates=RATES):
@@ -167,6 +169,68 @@ def bad_pair(poses):
     return invalid
 
 
+def _clone_frame(frame):
+    return cloth.Snapshot.from_buffer_copy(bytes(frame))
+
+
+def _strict_radius_rejection(oracle, initial, pose):
+    for nonfinite in (math.nan, math.inf, -math.inf):
+        rad_nf = _clone_frame(initial)
+        rad_nf.tubes[0][6] = nonfinite
+        require(oracle.fabric_audit_strict(initial, rad_nf, pose, None, Report(minimum=math.inf)) == -2,
+                "nonfinite radius accepted")
+    for bad_radius in (0.0, -0.05):
+        old_bad = _clone_frame(initial)
+        now_bad = _clone_frame(initial)
+        old_bad.tubes[0][6] = bad_radius
+        now_bad.tubes[0][6] = bad_radius
+        require(oracle.fabric_audit_strict(old_bad, now_bad, pose, None, Report(minimum=math.inf)) == -3,
+                "nonpositive radius accepted (no ref)")
+        require(oracle.fabric_audit_strict(old_bad, now_bad, pose, now_bad, Report(minimum=math.inf)) == -3,
+                "nonpositive radius accepted (self ref)")
+    mismatch = _clone_frame(initial)
+    mismatch.tubes[0][6] = initial.tubes[0][6] * 1.5
+    require(oracle.fabric_audit_strict(initial, mismatch, pose, None, Report(minimum=math.inf)) == -3,
+            "mismatched radius accepted (no ref)")
+    require(oracle.fabric_audit_strict(initial, mismatch, pose, mismatch, Report(minimum=math.inf)) == -3,
+            "mismatched radius accepted (self ref)")
+    return 9
+
+
+def _strict_rejection(oracle, initial, pose):
+    require(oracle.fabric_audit_strict(initial, initial, pose, initial, Report(minimum=math.inf)) == 1,
+            "strict baseline failed")
+    require(oracle.fabric_audit_strict(initial, initial, pose, None, Report(minimum=math.inf)) == 1,
+            "strict no-ref baseline failed")
+    # 1-ULP 篡改负对照：origin/basis/tubes 传 reference=None，xyz/directors 传 reference=initial。
+    for field, index, ref in (
+        ("origin", (0,), None), ("basis", (0, 0), None), ("tubes", (0, 0), None),
+        ("xyz", (17, 0), initial), ("directors", (0, 0), initial),
+    ):
+        mutated = _clone_frame(initial)
+        target = getattr(mutated, field)
+        if len(index) == 1:
+            target[index[0]] = math.nextafter(target[index[0]], math.inf)
+        else:
+            target[index[0]][index[1]] = math.nextafter(target[index[0]][index[1]], math.inf)
+        require(oracle.fabric_audit_strict(initial, mutated, pose, ref, Report(minimum=math.inf)) < 0,
+                f"1-ULP strict tamper missed: {field}")
+    for bad in (math.inf, -math.inf):
+        inf_frame = _clone_frame(initial)
+        inf_frame.basis[0][0] = bad
+        require(oracle.fabric_audit_strict(initial, inf_frame, pose, inf_frame, Report(minimum=math.inf)) == -2,
+                "nonfinite strict basis accepted")
+    for args in (
+        (None, initial, pose, initial, Report(minimum=math.inf)),
+        (initial, None, pose, initial, Report(minimum=math.inf)),
+        (initial, initial, None, initial, Report(minimum=math.inf)),
+        (initial, initial, pose, initial, None),
+    ):
+        require(oracle.fabric_audit_strict(*args) == -1, "nullptr strict input accepted")
+    radius_count = _strict_radius_rejection(oracle, initial, pose)
+    return dict(strict_ulp=5, strict_inf=2, strict_nullptr=4, strict_radius=radius_count)
+
+
 def rejection(native, oracle, poses):
     invalid = bad_pair(poses)
     require(not native.kpu_fabric_create(invalid[1]), "nonfinite creation")
@@ -180,17 +244,24 @@ def rejection(native, oracle, poses):
             require(native.kpu_fabric_advance(actor, source, count) < 0, "invalid batch")
         require(bytes(initial) == bytes(cloth.read(native, actor)), "partial batch committed")
         require(not native.kpu_fabric_read(actor, initial, ct.sizeof(initial) - 1), "short buffer")
-        inside = cloth.Snapshot.from_buffer_copy(bytes(initial))
+        perturbed = _clone_frame(initial)
+        perturbed.xyz[110][0] += 1.e-3
+        base_chord = hanging(initial)
+        pert_rel = np.abs(hanging(perturbed) - base_chord) / np.maximum(1.e-12, base_chord)
+        require(float(np.max(pert_rel)) > 0.0, "hanging metric insensitive to perturbation")
+        inside = _clone_frame(initial)
         inside.xyz[17][:] = poses[0].landmarks[5][:]
         control = Report(minimum=math.inf)
         require(oracle.fabric_audit(initial, inside, poses[0], control) == 1, "invalid injected state")
         require(control.intersections > 0, "deliberate vertex overlap missed")
         inside.xyz[17][0] = math.nan
-        require(oracle.fabric_audit(initial, inside, poses[0], control) < 0, "nonfinite oracle input")
+        require(oracle.fabric_audit(initial, inside, poses[0], Report(minimum=math.inf)) < 0, "nonfinite oracle input")
+        strict_counts = _strict_rejection(oracle, initial, poses[0])
         for seed in range(1, 10001):
             require(oracle.fabric_control(seed) == 1, f"interior-only sweep control {seed} failed")
         return dict(injected_overlaps=control.intersections, crossing_seeds=10000, near_clear=10000,
-                    creation=1, malformed_batches=4, invalid_clock=4, oracle_invalid=1, short_buffer=1)
+                    creation=1, malformed_batches=4, invalid_clock=4, oracle_invalid=1, short_buffer=1,
+                    hanging_sensitivity=1, **strict_counts)
     finally:
         native.kpu_fabric_release(actor)
 
