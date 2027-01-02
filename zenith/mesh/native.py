@@ -5,6 +5,7 @@
 """
 
 from dataclasses import dataclass
+import math
 import struct
 
 import numpy as np
@@ -75,8 +76,14 @@ def skin_arrays(source, count):
     if not source["has_skin"]:
         # 单静态通道仅供算法统一处理，不导出为原生骨骼或真实绑定。
         return np.empty(0, dtype=np.int64), np.ones((count, 1), dtype=np.float64)
-    used = sorted({joint for joints, values in zip(source["joints"], source["weights"])
-                   for joint, weight in zip(joints, values) if weight > 0})
+    used_joints = set()
+    for joints, values in zip(source["joints"], source["weights"]):
+        for joint, weight in zip(joints, values):
+            if isinstance(weight, (bool, np.bool_)) or not math.isfinite(weight) or weight < 0:
+                raise ValueError("Source skin weights must be finite and non-negative")
+            if weight > 0:
+                used_joints.add(joint)
+    used = sorted(used_joints)
     if not used or len(used) > 512:
         raise ValueError("Unusable bone palette")
     if count * len(used) > MAX_SKIN_MATRIX_ENTRIES:
