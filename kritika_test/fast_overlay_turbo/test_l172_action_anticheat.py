@@ -145,6 +145,41 @@ class TestActionAnticheatVectors(unittest.TestCase):
         v_guar = audit_drop_rule_xml(guaranteed)
         self.assertIn(DROPRULE_TAMPER, {v.code for v in v_guar})
 
+    def test_vector7_duplicate_drop_container_and_extra_sibling_blocked(self) -> None:
+        dup_container = (
+            b'<allm version="(0,0)">'
+            b'<ItemDropRuleInfos type="array"/>'
+            b'<ItemDropRuleInfos type="array"><Rule DropRate="999.0"/></ItemDropRuleInfos>'
+            b"</allm>"
+        )
+        v_dup = audit_drop_rule_xml(dup_container)
+        self.assertTrue(len(v_dup) >= 2)
+        self.assertTrue(all(v.code == DROPRULE_TAMPER for v in v_dup))
+        self.assertTrue(any("duplicate" in v.message for v in v_dup))
+        self.assertTrue(any("drop rate" in v.message for v in v_dup))
+
+        extra_sibling = (
+            b'<allm version="(0,0)">'
+            b'<ItemDropRuleInfos type="array"/>'
+            b'<ExtraDropTable><Rule DropRate="999.0"/></ExtraDropTable>'
+            b"</allm>"
+        )
+        v_extra = audit_drop_rule_xml(extra_sibling)
+        self.assertTrue(len(v_extra) >= 2)
+        self.assertTrue(all(v.code == DROPRULE_TAMPER for v in v_extra))
+        self.assertTrue(any("ExtraDropTable" in v.message for v in v_extra))
+        self.assertTrue(any("drop rate" in v.message for v in v_extra))
+
+        empty_extra = (
+            b'<allm version="(0,0)">'
+            b'<ItemDropRuleInfos type="array"/>'
+            b"<ExtraDropTable/>"
+            b"</allm>"
+        )
+        v_empty_extra = audit_drop_rule_xml(empty_extra)
+        self.assertEqual([v.code for v in v_empty_extra], [DROPRULE_TAMPER])
+        self.assertIn("ExtraDropTable", v_empty_extra[0].message)
+
     def test_combined_five_action_vectors_all_detected(self) -> None:
         combined = _replace_once(STOCK_ACTION_XML, b'value="1.00"', b'value="1.01"')
         combined = _replace_once(combined, b'value="0.500"', b'value="0.483"')

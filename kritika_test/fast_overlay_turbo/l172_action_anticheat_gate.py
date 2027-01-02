@@ -328,9 +328,11 @@ def _audit_drop_subtree(elem: ET.Element, node_path: str, violations: list[Tampe
         _audit_drop_subtree(child, f"{node_path}/{child.tag}[{idx}]", violations)
 
 
-def _audit_drop_rule_children(container: ET.Element, violations: list[TamperViolation]) -> None:
+def _audit_drop_rule_children(
+    container: ET.Element, violations: list[TamperViolation], container_path: str = "/allm/ItemDropRuleInfos"
+) -> None:
     for idx, child in enumerate(container):
-        child_path = f"/allm/ItemDropRuleInfos/{child.tag}[{idx}]"
+        child_path = f"{container_path}/{child.tag}[{idx}]"
         if child.tag == "item" and len(child) == 0:
             val = child.attrib.get("value", "")
             if not STOCK_DROP_RESOURCE_RE.fullmatch(val):
@@ -349,19 +351,27 @@ def audit_drop_rule_xml(raw_bytes: bytes) -> list[TamperViolation]:
         return [TamperViolation(DROPRULE_TAMPER, "<xml>", "<valid_xml>", "", f"DropRuleInfos parse error: {exc}")]
 
     violations: list[TamperViolation] = []
-    if root.find("./DropRuleInfos") is not None:
-        violations.append(
-            TamperViolation(DROPRULE_TAMPER, f"/{root.tag}/DropRuleInfos", "ItemDropRuleInfos", "DropRuleInfos", "mismatched root child tag")
-        )
+    item_drop_count = 0
+    for idx, child in enumerate(list(root)):
+        if child.tag == "ItemDropRuleInfos":
+            item_drop_count += 1
+            container_path = f"/{root.tag}/ItemDropRuleInfos" if item_drop_count == 1 else f"/{root.tag}/ItemDropRuleInfos[{idx}]"
+            if item_drop_count > 1:
+                violations.append(
+                    TamperViolation(DROPRULE_TAMPER, container_path, "1", str(item_drop_count), "duplicate <ItemDropRuleInfos> container")
+                )
+            _audit_drop_rule_children(child, violations, container_path)
+        else:
+            child_path = f"/{root.tag}/{child.tag}[{idx}]"
+            violations.append(
+                TamperViolation(DROPRULE_TAMPER, child_path, "ItemDropRuleInfos", child.tag, f"unexpected root child tag <{child.tag}>")
+            )
+            _audit_drop_subtree(child, child_path, violations)
 
-    container = root.find("./ItemDropRuleInfos")
-    if container is None:
+    if item_drop_count == 0:
         violations.append(
             TamperViolation(DROPRULE_TAMPER, f"/{root.tag}", "ItemDropRuleInfos", "<missing>", "missing required <ItemDropRuleInfos>")
         )
-        return violations
-
-    _audit_drop_rule_children(container, violations)
     return violations
 
 
