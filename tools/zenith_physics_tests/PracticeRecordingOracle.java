@@ -4,10 +4,10 @@
  * 【安全修改指南（供人类与轻量 AI 阅读）】只接受本地测试字，不能用于线上授权、数据落库或真实账户。
  */
 
-import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -40,22 +40,64 @@ public final class PracticeRecordingOracle {
     return schedule;
   }
 
-  private static void applyCorrections(
-      DuelTimeline room, Map<Long, List<Correction>> schedule, byte[] state) throws IOException {
-    if (schedule.isEmpty()) {
-      return;
-    }
-    List<Correction> due = schedule.remove(room.tick());
+  private static long applyCorrections(
+      DuelTimeline room, Map<Long, List<Correction>> schedule, long tick) throws IOException {
+    List<Correction> due = schedule.remove(tick);
     if (due == null) {
-      return;
+      return tick;
     }
+    long minTarget = tick;
     for (Correction item : due) {
       if (!room.correct(item.targetTick(), item.uid(), item.word())) {
         throw new IOException("practice correction rejected at tick " + item.targetTick());
       }
-      if (room.snapshot(state, 0) != state.length) {
-        throw new IOException("practice rollback snapshot rejected at tick " + room.tick());
+      minTarget = Math.min(minTarget, item.targetTick());
+    }
+    return minTarget;
+  }
+
+  private static void writeFrame(FileChannel out, long tick, byte[] state) throws IOException {
+    long position = (tick - 1L) * DuelTimeline.BYTES;
+    ByteBuffer buf = ByteBuffer.wrap(state);
+    while (buf.hasRemaining()) {
+      int written = out.write(buf, position);
+      if (written <= 0) {
+        throw new IOException("practice frame short write at tick " + tick);
       }
+      position += written;
+    }
+  }
+
+  private static void replayToChannel(
+      DuelTimeline room,
+      ByteBuffer source,
+      Map<Long, List<Correction>> schedule,
+      FileChannel out)
+      throws IOException {
+    byte[] state = new byte[DuelTimeline.BYTES];
+    while (source.hasRemaining()) {
+      if (!room.advance(source.getInt(), source.getInt())) {
+        throw new IOException("practice state rejected");
+      }
+      long tick = room.tick();
+      long start = applyCorrections(room, schedule, tick);
+      for (long at = start; at <= tick; at++) {
+        if (room.history(at, state, 0) != state.length) {
+          throw new IOException("practice history snapshot rejected at tick " + at);
+        }
+        writeFrame(out, at, state);
+      }
+    }
+    if (!schedule.isEmpty()) {
+      throw new IOException("unapplied practice corrections remaining: " + schedule.size());
+    }
+  }
+
+  private static void deleteQuietly(Path output, Throwable err) {
+    try {
+      Files.deleteIfExists(output);
+    } catch (IOException suppressed) {
+      err.addSuppressed(suppressed);
     }
   }
 
@@ -72,22 +114,14 @@ public final class PracticeRecordingOracle {
         args.length == 3 ? loadCorrections(Path.of(args[2])) : new HashMap<>();
     ByteBuffer source = ByteBuffer.wrap(Files.readAllBytes(input)).order(ByteOrder.LITTLE_ENDIAN);
     DuelTimeline room = new DuelTimeline(source.getLong(), source.getLong());
-    byte[] state = new byte[DuelTimeline.BYTES];
-    var opened = Files.newOutputStream(Path.of(args[1]), StandardOpenOption.CREATE_NEW);
-    try (var out = new BufferedOutputStream(opened)) {
-      while (source.hasRemaining()) {
-        if (!room.advance(source.getInt(), source.getInt())) {
-          throw new IOException("practice state rejected");
-        }
-        if (room.snapshot(state, 0) != state.length) {
-          throw new IOException("practice snapshot rejected");
-        }
-        applyCorrections(room, schedule, state);
-        out.write(state);
-      }
-    }
-    if (!schedule.isEmpty()) {
-      throw new IOException("unapplied practice corrections remaining: " + schedule.size());
+    Path output = Path.of(args[1]);
+    FileChannel opened =
+        FileChannel.open(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+    try (FileChannel out = opened) {
+      replayToChannel(room, source, schedule, out);
+    } catch (IOException | RuntimeException err) {
+      deleteQuietly(output, err);
+      throw err;
     }
     System.out.println(room.tick());
   }
