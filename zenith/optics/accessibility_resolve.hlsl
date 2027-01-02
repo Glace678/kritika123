@@ -30,6 +30,13 @@ float3 Sanitize(float3 c) {
     return saturate(r);
 }
 
+float SanitizeAlpha(float a) {
+    if (!isfinite(a)) {
+        return 1.0;
+    }
+    return saturate(a);
+}
+
 float SafeCbrt(float v) {
     if (!isfinite(v) || v <= 1e-8) {
         return 0.0;
@@ -161,13 +168,14 @@ float4 AccessibilityResolve(float4 position: SV_Position): SV_Target {
     int3 p = int3(uint2(position.xy), 0);
     float4 current = Scene.Load(p);
     float3 wanted = Sanitize(current.rgb);
+    float safeAlpha = SanitizeAlpha(current.a);
     uint mode = min(visionMode, 3u);
     float amount = 0.0;
     if (isfinite(intensity)) {
         amount = saturate(intensity);
     }
     if ((mode == 0u || amount <= 0.0) && protect == 0u) {
-        return float4(wanted, current.a);
+        return float4(wanted, safeAlpha);
     }
     if (mode != 0u && amount > 0.0) {
         wanted = Ordinary(wanted, mode, amount);
@@ -188,5 +196,5 @@ float4 AccessibilityResolve(float4 position: SV_Position): SV_Target {
             wanted = ApplySemanticOverlay(wanted, mode, role, tagMask * amount, tagEdge);
         }
     }
-    return float4(wanted, current.a);
+    return float4(wanted, safeAlpha);
 }

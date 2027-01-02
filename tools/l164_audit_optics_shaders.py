@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 【模块职责】全量离线审计 zenith/optics/*.hlsl 的静态语义、16项数值边界、12项三模态WCAG及可选编译门禁。
+# 【模块职责】全量离线审计 zenith/optics/*.hlsl 的静态语义、17项数值边界、12项三模态WCAG及可选编译门禁。
 # 【上游入口与下游输出】只读 zenith/optics/*.hlsl 源码，输出逐文件摘要与可选 JSON 证据报告。
 # 【线程模型与不变量】仅依赖 Python 3 标准库、单线程顺序执行，绝不修改任何着色器或伪造编译器通过。
 # 【安全修改指南】严守 L164 文件锁；新增检测规则需同时验证基线检出与修复后零误报通过。
@@ -203,6 +203,20 @@ def audit_hlsl_file(path: Path, all_names: set[str]) -> tuple[dict, dict[str, st
     return report, {f["name"]: f["body"] for f in funcs}
 
 
+def _accessibility_alpha_sanitized(fn_map: dict[str, dict[str, str]]) -> bool:
+    funcs = fn_map.get("accessibility_resolve.hlsl", {})
+    body = funcs.get("AccessibilityResolve", "")
+    if not body:
+        return False
+    returns = [split_call_args(body, m.end() - 1) for m in re.finditer(r"\breturn\s+float4\s*\(", body)]
+    if not returns or any(len(args) < 2 or re.fullmatch(r"current\s*\.\s*[aw]", args[-1].strip()) for args in returns):
+        return False
+    helper = funcs.get("SanitizeAlpha", "")
+    via_helper = bool(re.search(r"\bSanitizeAlpha\s*\(\s*current\s*\.\s*[aw]\s*\)", body)) and bool(re.search(r"\b(?:isfinite|isnan|isinf)\b", helper)) and bool(re.search(r"\b(?:saturate|clamp)\b", helper))
+    inline = bool(re.search(r"\b(?:isfinite|isnan|isinf)\s*\([^)]*current\s*\.\s*[aw]", body)) and bool(re.search(r"\b(?:saturate|clamp)\s*\([^)]*current\s*\.\s*[aw]", body))
+    return via_helper or inline
+
+
 def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
     def body(filename: str, func: str) -> str:
         return fn_map.get(filename, {}).get(func, "")
@@ -249,6 +263,7 @@ def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
         case("N14_radiance_cascades_bounds", "radiance_cascades.hlsl", "span<=eps" in iv.replace(" ", "") and "max(" in sr, "interval 零步长与 surrounding 网格上界保护"),
         case("N15_six_way_vfx_shade_resolve", "six_way_vfx.hlsl", "max(" in sw and ("dot(toLight" in sw or "length(toLight" in sw or "normalize(" not in sw) and "1e-9" in swr, "SixWayShade 零光向/softLength=0 与 SixWayResolve 零权重"),
         case("N16_shadow_spatial_guards", "shadow_math.hlsl+spatial_math.hlsl", "max(" in scas and "abs(mass)" in sp, "snapCascade 零宽保护与 spatial_math mass 回退"),
+        case("N17_accessibility_resolve_alpha", "accessibility_resolve.hlsl", _accessibility_alpha_sanitized(fn_map), "AccessibilityResolve 出口 Alpha 有限性清洗与 [0,1] 钳制"),
     ]
 
 
