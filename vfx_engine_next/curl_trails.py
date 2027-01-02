@@ -128,6 +128,11 @@ class Particles:
         self.age = self.maxage * self.rng.random(count)
         self.spawn(np.ones(count, dtype=bool))
         self.sites = np.array([0.0, 3.0, 6.0, 9.0])
+        self._site_offsets = self.sites[self.kind]
+        self._flow_gain = np.choose(self.kind, [1.6, 0.7, 2.8, 2.9])[:, None]
+        self._gravity = np.choose(self.kind, [-9.81, 0.19, -0.35, 1.25])
+        self._tether = np.choose(self.kind, [1.8, 2.1, 12.0, 9.5])[:, None]
+        self._drag = np.choose(self.kind, [0.11, 0.41, 0.15, 0.64])[:, None]
 
     def spawn(self, mask):
         kind = self.kind[mask]
@@ -147,14 +152,13 @@ class Particles:
     def advance(self, frame):
         dt = 1 / HZ
         p = self.pos.copy()
-        p[:, 0] += self.sites[self.kind]
+        p[:, 0] += self._site_offsets
         flow = self.field.flow(p, frame * dt)
-        accel = flow * np.choose(self.kind, [1.6, 0.7, 2.8, 2.9])[:, None]
-        accel[:, 2] += np.choose(self.kind, [-9.81, 0.19, -0.35, 1.25])
+        accel = flow * self._flow_gain
+        accel[:, 2] += self._gravity
         # Heat plume convergence, air drag and crystal falloff.
-        tether = np.choose(self.kind, [1.8, 2.1, 12.0, 9.5])
-        accel[:, :2] -= self.pos[:, :2] * tether[:, None]
-        accel -= self.vel * np.choose(self.kind, [0.11, 0.41, 0.15, 0.64])[:, None]
+        accel[:, :2] -= self.pos[:, :2] * self._tether
+        accel -= self.vel * self._drag
         self.vel += dt * accel
         if self.ground is None:
             self.pos += dt * self.vel
@@ -168,8 +172,10 @@ class Particles:
             self.ground.present(self, dt)
 
 
-def display(out, seed, sim, vertices, faces, ground):
+def display(out, seed, sim, vertices, faces, ground, bolts=None):
     sparks = {} if ground is None else ground.frame
+    if bolts is None:
+        bolts = lightning(seed)
     np.savez_compressed(
         out / "display.npz",
         positions=sim.pos,
@@ -177,7 +183,7 @@ def display(out, seed, sim, vertices, faces, ground):
         age=sim.age / sim.maxage,
         ribbon=vertices,
         faces=faces,
-        **{"bolt%d" % i: v for i, v in enumerate(lightning(seed))},
+        **{"bolt%d" % i: v for i, v in enumerate(bolts)},
         **sparks,
     )
 
@@ -220,7 +226,8 @@ def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz
         raise ArithmeticError("non-finite particles")
     if clouds:
         np.save(out / "motion.npy", np.stack(clouds))
-    display(out, seed, sim, vertices, faces, ground)
+    bolts = lightning(seed)
+    display(out, seed, sim, vertices, faces, ground, bolts=bolts)
     result = dict(
         engine="P9/R2 offline curl field + ballistic, plume and crystal forces",
         seed=seed,
@@ -233,7 +240,7 @@ def run(out, seconds, seed, motion, raster=False, physics_library=None, trail_hz
         ribbonVertices=2 * len(vertices),
         ribbonQuads=len(faces),
         minWidth=float(w.min()),
-        lightningLines=len(lightning(seed)),
+        lightningLines=len(bolts),
         samples60Hz=len(clouds),
         snapshots=checkpoints,
     )
