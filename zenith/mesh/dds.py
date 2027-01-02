@@ -16,27 +16,40 @@ DDSCAPS_TEXTURE = 0x1000
 UNORM_MAX = 65535
 
 
+def _validate_scale(scale):
+    if isinstance(scale, (bool, np.bool_)) or not isinstance(
+        scale, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError("Finite, positive common distance scale needed")
+    try:
+        value = float(scale)
+    except OverflowError as exc:
+        raise ValueError("Finite, positive common distance scale needed") from exc
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError("Finite, positive common distance scale needed")
+    return value
+
+
 def encode_unorm(distance, scale):
+    scale = _validate_scale(scale)
     field = np.asarray(distance, dtype=np.float64)
-    if not np.isfinite(scale) or scale <= 0 or not np.isfinite(field).all():
+    if not np.isfinite(field).all():
         raise ValueError("Finite, positive common distance scale needed")
     if np.any(np.abs(field) > scale):
         raise ValueError("Distance scale would clip source pixels")
-    return np.rint((.5 + field / (2.0 * scale)) * UNORM_MAX).astype("<u2")
+    normalized = np.clip(field / scale, -1.0, 1.0)
+    return np.rint((0.5 + 0.5 * normalized) * UNORM_MAX).astype("<u2")
 
 
 def decode_unorm(samples, scale):
-    if (
-        isinstance(scale, bool)
-        or not isinstance(scale, (int, float))
-        or not math.isfinite(scale)
-        or scale <= 0.0
-    ):
-        raise ValueError("Finite, positive common distance scale needed")
+    scale = _validate_scale(scale)
     values = np.asarray(samples, dtype=np.float64)
     if not np.isfinite(values).all():
         raise ValueError("Finite UNORM samples needed")
-    return (values / UNORM_MAX - .5) * (2.0 * scale)
+    decoded = (2.0 * (values / UNORM_MAX) - 1.0) * scale
+    if not np.isfinite(decoded).all():
+        raise ValueError("Decoded UNORM distance must be finite")
+    return decoded
 
 
 def layout(frames, cols=6, gutter=2):
