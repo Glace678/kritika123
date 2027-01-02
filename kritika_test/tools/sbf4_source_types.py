@@ -369,38 +369,31 @@ def elements(parent, ancestry):
 
 
 def restore_declared_peers(root, preserved_labels=()):
-    # Most catalogs either declare all scalar types or use only the schema's fixed field names.
-    candidates = (node for node in root.iter() if node.get("value") is not None and not declaration(node))
-    if not any(node.tag not in preserved_labels and not len(node) for node in candidates):
+    # Only untyped leaves can need a peer; complete declarations need no ancestry walk.
+    wanted = {node.tag for node in root.iter() if node.get("value") is not None
+              and not declaration(node) and not len(node) and node.tag not in preserved_labels}
+    if not wanted:
         return 0
     origin = ((root.tag, declaration(root), root.get("version", "")),)
     missing = defaultdict(list)
-    for ancestors, node in elements(root, origin):
-        if node.tag in preserved_labels or node.get("value") is None or declaration(node) or len(node):
-            continue
-        if any("::" in entry[1] for entry in ancestors):
-            missing[(ancestors, node.tag)].append(node)
-    if not missing:
-        return 0
     observations = defaultdict(list)
     conflicts = set()
-    wanted = {label for _, label in missing}
     for ancestors, node in elements(root, origin):
         if node.tag not in wanted:
             continue
         kind = declaration(node)
+        scalar = not len(node) and node.get("value") is not None
         contract = contract_for(ancestors, node.tag)
         fixed = CATALOG_FIELDS.get(contract)
-        scalar = not len(node) and node.get("value") is not None
         if fixed and (not scalar or kind and kind != fixed):
             conflicts.add(contract)
         key = ancestors, node.tag
-        if key not in missing:
-            continue
         if not scalar:
             record_peer(observations[key], None)
         elif kind:
             record_peer(observations[key], kind)
+        elif any("::" in entry[1] for entry in ancestors):
+            missing[key].append(node)
     count = 0
     for key, nodes in missing.items():
         kind = choose_kind(key, observations[key], conflicts)
