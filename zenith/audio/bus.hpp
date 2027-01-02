@@ -55,21 +55,6 @@ public:
     }
 };
 
-inline float limit(double sample) noexcept {
-    if (!std::isfinite(sample)) {
-        return 0.0f;
-    }
-    // BS.1770-4 附件二四相插值：最大行绝对值和 16571/8192；上界 0.43 留出相间峰值余量。
-    const double amplitude = std::abs(sample);
-    if (amplitude <= 0.30) {
-        return std::clamp(static_cast<float>(sample), -1.0f, 1.0f);
-    }
-    const double excess = amplitude - 0.30;
-    const double eased = 0.30 + (0.13 * excess) / (0.13 + excess);
-    const float shaped = static_cast<float>(std::copysign(eased, sample));
-    return std::isfinite(shaped) ? std::clamp(shaped, -1.0f, 1.0f) : 0.0f;
-}
-
 inline constexpr unsigned voice_slots = 8;
 
 struct PairSpace {

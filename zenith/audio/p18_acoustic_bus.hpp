@@ -38,7 +38,7 @@ class RoomBus {
             dc_block[ch].reset();
             return 0.0f;
         }
-        return zenith::audio::sanitize_clamp(dc_block[ch].process(mixed));
+        return zenith::audio::limit(dc_block[ch].process(mixed));
     }
 
    public:
@@ -85,18 +85,30 @@ class RoomBus {
             return;
         }
         constexpr double glide = .001040582;
-        double raw = (active.echo.meters - active.direct) * 48000. / sound_speed;
-        if (!std::isfinite(raw)) {
-            raw = 1.;
+        const bool has_echo = std::isfinite(active.echo.gain) && active.echo.gain > 0.0 &&
+                              std::isfinite(active.echo.meters) && active.echo.meters > active.direct;
+        double target = 1.0;
+        if (has_echo) {
+            double raw = (active.echo.meters - active.direct) * 48000. / sound_speed;
+            if (!std::isfinite(raw)) {
+                raw = 1.0;
+            }
+            target = std::clamp(raw, 1.0, double(ring - 2));
         }
-        double target = std::clamp(raw, 1., double(ring - 2));
+        const double target_mix = has_echo ? active.echo.gain : 0.0;
         for (unsigned j = 0; j < n; j++) {
             for (unsigned b = 0; b < 3; b++) {
                 smoothed[b] =
                     zenith::audio::flush_denormal(smoothed[b] + glide * (active.gain[b] - smoothed[b]));
             }
-            echoMix = zenith::audio::flush_denormal(echoMix + glide * (active.echo.gain - echoMix));
-            echoDelay += glide * (target - echoDelay);
+            if (has_echo) {
+                if (echoMix < 1e-5) {
+                    echoDelay = target;
+                } else {
+                    echoDelay += glide * (target - echoDelay);
+                }
+            }
+            echoMix = zenith::audio::flush_denormal(echoMix + glide * (target_mix - echoMix));
             if (!std::isfinite(echoDelay)) {
                 echoDelay = 1.0;
             }
