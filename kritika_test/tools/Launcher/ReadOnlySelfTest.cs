@@ -61,7 +61,7 @@ internal static partial class Program
         int[] serverPorts = ReadServerPorts(baseDir);
         bool filesOk =
             File.Exists(gameExe) && File.Exists(configXml) && File.Exists(javaExe) && File.Exists(serverJar);
-        bool portsReady = IsServerReady(serverPorts);
+        bool portsReady = IsServerReady("127.0.0.1", serverPorts);
         bool pingOk = SendControlVerb(controlJson, "PING");
         string optionStatus = CheckOptionXmlReadOnly(optionXml);
         bool gameRunning;
