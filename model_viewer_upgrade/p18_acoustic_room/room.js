@@ -7,6 +7,7 @@ const audio = el("audio"),
   plot = el("plot"),
   select = el("scene");
 let record = null,
+  recordPeak = 0.009,
   version = 0,
   last = -1,
   raf = 0,
@@ -37,8 +38,8 @@ function draw(time) {
     return;
   }
   const all = record.haptics,
-    d = record.input_frames / record.sr;
-  const peak = Math.max(0.009, ...all.flatMap((x) => x.slice(1, 4)));
+    d = record.input_frames / record.sr,
+    peak = recordPeak;
   for (let k = 0; k < 3; k++) {
     c.strokeStyle = ["#ffc386", "#8dd6bf", "#c3adff"][k];
     c.lineWidth = 2;
@@ -62,8 +63,11 @@ function frame() {
   if (!record) {
     return;
   }
-  const time = audio.currentTime;
-  plot.dataset.playing = time >= 0.09 ? "yes" : "no";
+  const time = audio.currentTime,
+    playing = time >= 0.09 ? "yes" : "no";
+  if (plot.dataset.playing !== playing) {
+    plot.dataset.playing = playing;
+  }
   plot.dataset.seconds = time.toFixed(3);
   draw(time);
   const i = record.haptics.findLastIndex((x) => x[0] <= time);
@@ -106,6 +110,7 @@ function pulse(i) {
 async function choose() {
   stop();
   record = null;
+  recordPeak = 0.009;
   const n = ++version;
   el("play").disabled = true;
   const key = select.value;
@@ -119,6 +124,11 @@ async function choose() {
       return;
     }
     record = r;
+    let peak = 0.009;
+    for (const row of r.haptics) {
+      peak = Math.max(peak, row[1], row[2], row[3]);
+    }
+    recordPeak = peak;
     const g = r.geometry;
     el("geometry").textContent =
       "阻挡 " +
