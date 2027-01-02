@@ -115,9 +115,7 @@ export class FrameGraph {
       return;
     }
     const path = new Path2D();
-    if (count) {
-      path.moveTo(0, this.heights[0]);
-    }
+    path.moveTo(0, this.heights[0]);
     for (let x = 1; x < count; ++x) {
       if (x + 1 < count && this.heights[x - 1] === this.heights[x] && this.heights[x] === this.heights[x + 1]) {
         continue;
