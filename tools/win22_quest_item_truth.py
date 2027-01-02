@@ -7,7 +7,6 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
-import hashlib
 import json
 from pathlib import Path
 import sqlite3

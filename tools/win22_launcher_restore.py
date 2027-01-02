@@ -8,7 +8,7 @@ from pathlib import Path
 from hashlib import sha256
 import ctypes as ct
 from ctypes import wintypes as w
-import json, shutil, subprocess, sys, time, uuid
+import json, shutil, subprocess, time, uuid
 import psutil
 from argparse import ArgumentParser
 
