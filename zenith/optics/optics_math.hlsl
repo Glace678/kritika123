@@ -5,15 +5,27 @@
  */
 
 bool isFiniteScalar(float value) {
+#if defined(ZENITH_OPTICS_LEGACY_SM23) || (defined(__SHADER_TARGET_MAJOR) && (__SHADER_TARGET_MAJOR < 4))
+    return abs(value) <= 3.4e38;
+#else
     return !isnan(value) && !isinf(value);
+#endif
 }
 
 bool isFinite2(float2 value) {
+#if defined(ZENITH_OPTICS_LEGACY_SM23) || (defined(__SHADER_TARGET_MAJOR) && (__SHADER_TARGET_MAJOR < 4))
+    return isFiniteScalar(value.x) && isFiniteScalar(value.y);
+#else
     return !(any(isnan(value)) || any(isinf(value)));
+#endif
 }
 
 bool isFinite3(float3 value) {
+#if defined(ZENITH_OPTICS_LEGACY_SM23) || (defined(__SHADER_TARGET_MAJOR) && (__SHADER_TARGET_MAJOR < 4))
+    return isFiniteScalar(value.x) && isFiniteScalar(value.y) && isFiniteScalar(value.z);
+#else
     return !(any(isnan(value)) || any(isinf(value)));
+#endif
 }
 
 float sanitizeHdrChannel(float value) {
@@ -87,7 +99,7 @@ float3 fromYCoCg(float3 value) {
 }
 
 float4 tangentFrame(float3 j) {
-    if (isnan(j.x) || isinf(j.x) || isnan(j.y) || isinf(j.y) || isnan(j.z) || isinf(j.z)) {
+    if (!isFinite3(j)) {
         return float4(1.0, 0.0, 0.0, 0.0);
     }
     float trace = j.x + j.z;
@@ -103,7 +115,7 @@ float4 tangentFrame(float3 j) {
         selected = float2(spectralGap + orientation, 2.0 * j.y);
     }
     float selLen = length(selected);
-    if (isnan(selLen) || isinf(selLen) || selLen <= 0.00000001) {
+    if (!isFiniteScalar(selLen) || selLen <= 0.00000001) {
         return float4(1.0, 0.0, 0.0, largest);
     }
     float2 normal = selected / selLen;
@@ -115,20 +127,20 @@ float4 tangentFrame(float3 j) {
 }
 
 float texelSnap(float position, float worldTexel) {
-    if (isnan(position) || isinf(position)) {
+    if (!isFiniteScalar(position)) {
         return 0.0;
     }
-    if (isnan(worldTexel) || isinf(worldTexel) || worldTexel <= 0.000001) {
+    if (!isFiniteScalar(worldTexel) || worldTexel <= 0.000001) {
         return position;
     }
     return worldTexel * floor(position / worldTexel + 0.5);
 }
 
 float pcssPenumbra(float receiver, float meanBlocker, float sourceRadius) {
-    if (isnan(receiver) || isinf(receiver) || isnan(meanBlocker) || isinf(meanBlocker)) {
+    if (!isFiniteScalar(receiver) || !isFiniteScalar(meanBlocker)) {
         return 0.0;
     }
-    if (isnan(sourceRadius) || isinf(sourceRadius) || sourceRadius <= 0.0) {
+    if (!isFiniteScalar(sourceRadius) || sourceRadius <= 0.0) {
         return 0.0;
     }
     if (meanBlocker <= 0.0 || receiver <= meanBlocker) {
@@ -139,6 +151,9 @@ float pcssPenumbra(float receiver, float meanBlocker, float sourceRadius) {
 }
 
 float opticsSanitizeFinite(float value, float lowerBound, float upperBound) {
+#if defined(ZENITH_OPTICS_LEGACY_SM23) || (defined(__SHADER_TARGET_MAJOR) && (__SHADER_TARGET_MAJOR < 4))
+    return clamp(value, lowerBound, upperBound);
+#else
     if (isnan(value)) {
         return lowerBound;
     }
@@ -146,6 +161,7 @@ float opticsSanitizeFinite(float value, float lowerBound, float upperBound) {
         return value > 0.0 ? upperBound : lowerBound;
     }
     return clamp(value, lowerBound, upperBound);
+#endif
 }
 
 float3 hueShoulder(float3 hdr, float whiteExposure) {
