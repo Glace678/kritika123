@@ -25,10 +25,9 @@ class RoomBus {
     unsigned pos{};
 
     float process_channel(unsigned ch, float raw, unsigned whole, double fraction) noexcept {
-        double sample = raw;
-        if (!std::isfinite(sample)) {
-            sample = 0.0;
-        }
+        bool abnormal = false;
+        const double sample = zenith::audio::sanitize_input_sample(raw, abnormal);
+        (void)abnormal;
         delay[ch][pos] = static_cast<float>(sample);
         unsigned p = (pos + ring - whole) & ring_mask, q = (p + ring - 1) & ring_mask;
         double reflected = delay[ch][p] * (1 - fraction) + delay[ch][q] * fraction;

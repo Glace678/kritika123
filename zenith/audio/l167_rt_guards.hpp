@@ -16,6 +16,20 @@
 
 namespace zenith::audio {
 
+inline constexpr double kMaxSafeInputAmplitude = 4.0;
+
+inline double sanitize_input_sample(double sample, bool& abnormal) noexcept {
+    if (!std::isfinite(sample)) {
+        abnormal = true;
+        return 0.0;
+    }
+    if (std::abs(sample) > kMaxSafeInputAmplitude) {
+        abnormal = true;
+        return std::clamp(sample, -kMaxSafeInputAmplitude, kMaxSafeInputAmplitude);
+    }
+    return sample;
+}
+
 inline double flush_denormal(double value) noexcept {
     constexpr double threshold = 1e-24;
     if (!std::isfinite(value)) {
