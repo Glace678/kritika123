@@ -24,6 +24,7 @@ ARMOR_FRAME_TAMPER = "ARMOR_FRAME_TAMPER"
 HIT_INTERVAL_TAMPER = "HIT_INTERVAL_TAMPER"
 DROPRULE_TAMPER = "DROPRULE_TAMPER"
 UNVERIFIED_ACTION_XML = "UNVERIFIED_ACTION_XML"
+ACTION_STATE_CYCLE = "ACTION_STATE_CYCLE"
 XML_PARSE_ERROR = "XML_PARSE_ERROR"
 
 XML_DECL_RE = re.compile(r"^\s*<\?xml\b[^?]*\?>\s*", re.IGNORECASE | re.DOTALL)
@@ -42,8 +43,17 @@ IGNORED_ATTRS = frozenset({"type", "value", "version", "id", "name", "key"})
 DROP_RATE_FIELDS = frozenset({"droprate", "rate", "probability", "dropprobability", "bonusrate", "multiplier"})
 DROP_GUARANTEE_FIELDS = frozenset({"guarantee", "guaranteed", "forcedrop", "alwaysdrop"})
 DROP_FORBIDDEN_TAGS = frozenset({"dropitem", "itemid", "droprule", "itemdroprule", "rewarditem"})
+TRANSITION_TAGS = frozenset({"linkaction", "cancellink", "nextaction", "targetaction"})
+TRANSITION_TARGET_ATTRS = frozenset({"target", "next", "to", "action", "value"})
+NON_ACTION_CONTAINERS = TRANSITION_TAGS | CANCEL_CONTAINERS | ARMOR_CONTAINERS
 COMBAT_SCAN_TAGS = (
-    SPEED_FIELDS | COOLTIME_FIELDS | HIT_INTERVAL_FIELDS | CANCEL_CONTAINERS | ARMOR_CONTAINERS | {"cancelstartframe"}
+    SPEED_FIELDS
+    | COOLTIME_FIELDS
+    | HIT_INTERVAL_FIELDS
+    | CANCEL_CONTAINERS
+    | ARMOR_CONTAINERS
+    | TRANSITION_TAGS
+    | {"cancelstartframe"}
 )
 
 
@@ -224,6 +234,7 @@ def audit_action_xml_diff(stock_xml: bytes, candidate_xml: bytes) -> list[Tamper
     violations: list[TamperViolation] = []
     _audit_container_additions(stock_containers, cand_containers, violations)
     _audit_field_diffs(stock_fields, cand_fields, violations)
+    _append_cycle_violations(extract_action_transitions(cand_root), f"/{cand_root.tag}", violations)
     return violations
 
 
@@ -297,6 +308,85 @@ def detect_action_state_cycles(transitions: dict[str, list[str]]) -> list[list[s
         if color.get(start, 0) == 0:
             _dfs_visit(start, transitions, color, stack, seen_cycles, cycles)
     return cycles
+
+
+def _add_transition_edge(transitions: dict[str, list[str]], src: str, dst: str) -> None:
+    if not src or not dst:
+        return
+    targets = transitions.setdefault(src, [])
+    if dst not in targets:
+        targets.append(dst)
+
+
+def _extract_transition_targets(elem: ET.Element) -> list[str]:
+    targets: list[str] = []
+    for attr_name, attr_val in elem.attrib.items():
+        low = attr_name.lower()
+        val = attr_val.strip()
+        if (low in TRANSITION_TARGET_ATTRS or low in TRANSITION_TAGS) and val:
+            targets.append(val)
+    if len(elem) == 0 and elem.text and elem.text.strip():
+        targets.append(elem.text.strip())
+    return targets
+
+
+def _walk_action_transitions(elem: ET.Element, current_action: str, transitions: dict[str, list[str]]) -> None:
+    low_tag = elem.tag.lower()
+    if low_tag in TRANSITION_TAGS:
+        for dst in _extract_transition_targets(elem):
+            _add_transition_edge(transitions, current_action, dst)
+        for child in elem:
+            _walk_action_transitions(child, current_action, transitions)
+        return
+
+    next_action = current_action
+    if low_tag not in NON_ACTION_CONTAINERS:
+        resolved_id = _resolve_node_id(elem)
+        if resolved_id:
+            next_action = resolved_id
+
+    for attr_name, attr_val in elem.attrib.items():
+        if attr_name.lower() in TRANSITION_TAGS:
+            _add_transition_edge(transitions, next_action, attr_val.strip())
+
+    for child in elem:
+        _walk_action_transitions(child, next_action, transitions)
+
+
+def extract_action_transitions(root: ET.Element) -> dict[str, list[str]]:
+    """Extract directed action state transitions from LinkAction/CancelLink/NextAction/TargetAction nodes."""
+    transitions: dict[str, list[str]] = {}
+    _walk_action_transitions(root, "", transitions)
+    return transitions
+
+
+def _merge_action_transitions(target: dict[str, list[str]], source: dict[str, list[str]]) -> None:
+    for src, dsts in source.items():
+        for dst in dsts:
+            _add_transition_edge(target, src, dst)
+
+
+def _append_cycle_violations(
+    transitions: dict[str, list[str]],
+    path_prefix: str,
+    violations: list[TamperViolation],
+    reported: set[str] | None = None,
+) -> None:
+    for cycle in detect_action_state_cycles(transitions):
+        cycle_text = " -> ".join(cycle)
+        if reported is not None and cycle_text in reported:
+            continue
+        violations.append(
+            TamperViolation(
+                ACTION_STATE_CYCLE,
+                f"{path_prefix}/ActionStateGraph[{cycle[0]}]",
+                "<acyclic>",
+                cycle_text,
+                f"action state cycle detected: {cycle_text}",
+            )
+        )
+        if reported is not None:
+            reported.add(cycle_text)
 
 
 def _audit_drop_value_attrs(elem: ET.Element, node_path: str, violations: list[TamperViolation]) -> None:
@@ -384,7 +474,11 @@ def _prefix_violations(rel_str: str, items: list[TamperViolation], target: list[
 
 
 def _audit_single_turbo_xml(
-    xml_path: Path, rel_path: Path, stock_dir: Path | None, violations: list[TamperViolation]
+    xml_path: Path,
+    rel_path: Path,
+    stock_dir: Path | None,
+    violations: list[TamperViolation],
+    dir_transitions: dict[str, list[str]] | None = None,
 ) -> None:
     raw = xml_path.read_bytes()
     rel_str = rel_path.as_posix()
@@ -401,8 +495,13 @@ def _audit_single_turbo_xml(
     if not (_is_action_xml_path(rel_path) or _contains_combat_semantics(root)):
         return
 
+    file_transitions = extract_action_transitions(root)
+    if dir_transitions is not None:
+        _merge_action_transitions(dir_transitions, file_transitions)
+
     if stock_dir is None or not (stock_dir / rel_path).is_file():
         violations.append(TamperViolation(UNVERIFIED_ACTION_XML, rel_str, "<stock_baseline_required>", rel_str, "unverified combat XML in turbo"))
+        _append_cycle_violations(file_transitions, f"{rel_str}:/{root.tag}", violations)
         return
 
     _prefix_violations(rel_str, audit_action_xml_diff((stock_dir / rel_path).read_bytes(), raw), violations)
@@ -417,8 +516,12 @@ def audit_turbo_directory(turbo_dir: Path, stock_dir: Path | None = None) -> Gat
 
     xml_files = sorted(resolved.rglob("*.xml"))
     violations: list[TamperViolation] = []
+    dir_transitions: dict[str, list[str]] = {}
     for xml_path in xml_files:
-        _audit_single_turbo_xml(xml_path, xml_path.relative_to(resolved), stock_dir, violations)
+        _audit_single_turbo_xml(xml_path, xml_path.relative_to(resolved), stock_dir, violations, dir_transitions)
+
+    reported_cycles = {v.candidate_value for v in violations if v.code == ACTION_STATE_CYCLE}
+    _append_cycle_violations(dir_transitions, "<turbo_dir>", violations, reported_cycles)
 
     return GateReport(passed=len(violations) == 0, turbo_dir=str(resolved), scanned_files=len(xml_files), violations=violations)
 
