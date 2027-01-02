@@ -4,6 +4,10 @@
 // 【安全修改指南】颜色是展厅展示，不是原版光照测量。
 // Perez 相对亮度只用于太阳高于地平线；地平线以下用显式工坊夜色。只在滑杆变化时采样。
 const tau = 2 * Math.PI;
+const gamma = 1 / 2.2;
+const night = [0.018, 0.03, 0.067];
+const top = [0.14, 0.3, 0.53];
+const low = [0.61, 0.57, 0.49];
 const cap = (x) => Math.max(0, Math.min(1, x));
 const chinese = {
   SUNNY: "晴",
@@ -21,6 +25,7 @@ const haze = {
   SNOW: 4.2,
   AURORA: 3.0,
 };
+let cosCache = new Float64Array(0);
 function distribution(mu, g, c) {
   return (
     (1 + c[0] * Math.exp(c[1] / Math.max(0.015, mu))) *
@@ -36,57 +41,101 @@ function params(t) {
     -0.067 * t + 0.3703,
   ];
 }
-function sample(mu, az, hr, deg, weather, tint) {
-  const s = (deg * Math.PI) / 180,
-    sy = Math.sin(s),
-    sx = Math.cos(s),
-    azSun = ((hr - 6) * tau) / 24;
-  const night = [0.018, 0.03, 0.067],
-    dusk = cap((sy + 0.13) / 0.24);
-  if (dusk === 0) {
-    return night;
+function toByte(base, nightPart, dusk) {
+  const v = nightPart + (dusk * base) / (1 + base);
+  return Math.round(255 * cap(v) ** gamma);
+}
+function fillNight(data, pixels) {
+  const r = Math.round(255 * cap(night[0]) ** gamma),
+    g = Math.round(255 * cap(night[1]) ** gamma),
+    b = Math.round(255 * cap(night[2]) ** gamma);
+  for (let off = 0, end = pixels * 4; off < end; off += 4) {
+    data[off] = r;
+    data[off + 1] = g;
+    data[off + 2] = b;
+    data[off + 3] = 255;
   }
-  const c = params(haze[weather]),
-    y = Math.max(0, sy),
-    a = Math.acos(cap(y));
-  const dot = mu * y + Math.sqrt(1 - mu * mu) * sx * Math.cos(az - azSun);
-  const field =
-    s > 0
-      ? distribution(mu, Math.acos(Math.min(1, Math.max(-1, dot))), c) /
-        distribution(1, a, c)
-      : 1;
-  const top = [0.14, 0.3, 0.53],
-    low = [0.61, 0.57, 0.49];
-  return top.map((color, i) => {
-    const base =
-      (color * mu + low[i] * (1 - mu)) *
-      (0.5 + 1.5 * tint[i]) *
-      Math.max(0.1, field);
-    return (1 - dusk) * night[i] + (dusk * base) / (1 + base);
-  });
+}
+function fillCosDelta(cw, azSun) {
+  if (cosCache.length < cw) {
+    cosCache = new Float64Array(cw);
+  }
+  for (let x = 0; x < cw; x++) {
+    cosCache[x] = Math.cos(((x + 0.5) * tau) / cw - azSun);
+  }
+  return cosCache;
+}
+function fillRow(data, off, cw, r, g, b) {
+  for (let x = 0; x < cw; x++, off += 4) {
+    data[off] = r;
+    data[off + 1] = g;
+    data[off + 2] = b;
+    data[off + 3] = 255;
+  }
+}
+function paintSky(data, cw, ch, s, sy, sx, azSun, dusk, weather, rgb) {
+  const day = s > 0,
+    c = params(haze[weather]),
+    sunY = Math.max(0, sy),
+    zenith = day ? distribution(1, Math.acos(cap(sunY)), c) : 1,
+    [c0, c1, c2, c3, c4] = c;
+  const tint0 = 0.5 + 1.5 * rgb[0],
+    tint1 = 0.5 + 1.5 * rgb[1],
+    tint2 = 0.5 + 1.5 * rgb[2];
+  const night0 = (1 - dusk) * night[0],
+    night1 = (1 - dusk) * night[1],
+    night2 = (1 - dusk) * night[2];
+  const cosDelta = day ? fillCosDelta(cw, azSun) : null;
+  for (let y = 0; y < ch; y++) {
+    const mu = 1 - (y + 0.5) / ch,
+      invMu = 1 - mu,
+      muSun = mu * sunY,
+      rowSin = Math.sqrt(1 - mu * mu) * sx,
+      muFactor = 1 + c0 * Math.exp(c1 / Math.max(0.015, mu));
+    const base0 = (top[0] * mu + low[0] * invMu) * tint0,
+      base1 = (top[1] * mu + low[1] * invMu) * tint1,
+      base2 = (top[2] * mu + low[2] * invMu) * tint2;
+    let off = y * cw * 4;
+    if (!day) {
+      fillRow(
+        data,
+        off,
+        cw,
+        toByte(base0, night0, dusk),
+        toByte(base1, night1, dusk),
+        toByte(base2, night2, dusk),
+      );
+      continue;
+    }
+    for (let x = 0; x < cw; x++, off += 4) {
+      const dot = muSun + rowSin * cosDelta[x],
+        g = Math.acos(Math.min(1, Math.max(-1, dot))),
+        field =
+          (muFactor * (1 + c2 * Math.exp(c3 * g) + c4 * Math.cos(g) ** 2)) /
+          zenith,
+        scale = Math.max(0.1, field);
+      data[off] = toByte(base0 * scale, night0, dusk);
+      data[off + 1] = toByte(base1 * scale, night1, dusk);
+      data[off + 2] = toByte(base2 * scale, night2, dusk);
+      data[off + 3] = 255;
+    }
+  }
 }
 export function paint(canvas, row) {
   const [, hr, deg, w, wet, ...rgb] = row,
     ctx = canvas.getContext("2d"),
     cw = canvas.width,
     ch = canvas.height;
-  const img = ctx.createImageData(cw, ch);
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      const v = sample(
-          1 - (y + 0.5) / ch,
-          ((x + 0.5) * tau) / cw,
-          hr,
-          deg,
-          w,
-          rgb,
-        ),
-        off = (y * cw + x) * 4;
-      for (let k = 0; k < 3; k++) {
-        img.data[off + k] = Math.round(255 * cap(v[k]) ** (1 / 2.2));
-      }
-      img.data[off + 3] = 255;
-    }
+  const img = ctx.createImageData(cw, ch),
+    s = (deg * Math.PI) / 180,
+    sy = Math.sin(s),
+    sx = Math.cos(s),
+    azSun = ((hr - 6) * tau) / 24,
+    dusk = cap((sy + 0.13) / 0.24);
+  if (dusk === 0) {
+    fillNight(img.data, cw * ch);
+  } else {
+    paintSky(img.data, cw, ch, s, sy, sx, azSun, dusk, w, rgb);
   }
   ctx.putImageData(img, 0, 0);
   return (
