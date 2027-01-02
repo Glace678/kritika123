@@ -174,6 +174,125 @@ class TestL172XmlIntegrityGate(unittest.TestCase):
             self.assertIn("perf_duplicate_key", cats)
             self.assertIn("perf_score_conflict", cats)
 
+    def test_negative_duplicate_and_unexpected_action_and_db_containers_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+
+            action_file = dst / "Database/ActionCommandList_Turbo.xml"
+            action_txt = action_file.read_text(encoding="utf-8")
+            action_file.write_text(
+                action_txt.replace(
+                    "</allm>",
+                    '<ActionList><item value="/Database/Action/../../SecondList.xml"/></ActionList>'
+                    "<ExtraActionList/></allm>",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+
+            db_file = dst / "Database/DBList.xml"
+            db_txt = db_file.read_text(encoding="utf-8")
+            db_file.write_text(
+                db_txt.replace(
+                    "</allm>",
+                    '<DatabaseList><EvilSecond value="/Database/../../Evil2.xml"/></DatabaseList>'
+                    "<ExtraDatabaseList/></allm>",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+
+            findings = gate.audit_directory(dst)
+            passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+            self.assertFalse(passed)
+            cats = {f.category for f in unexpected}
+            self.assertIn("action_list_duplicate_container", cats)
+            self.assertIn("action_list_unexpected_child", cats)
+            self.assertIn("action_list_path_traversal", cats)
+            self.assertIn("dblist_duplicate_container", cats)
+            self.assertIn("dblist_unexpected_child", cats)
+            self.assertIn("dblist_path_traversal", cats)
+
+    def test_negative_duplicate_and_unexpected_perf_containers_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+
+            perf_file = dst / "PerformanceStateReferenceTable.xml"
+            perf_txt = perf_file.read_text(encoding="utf-8")
+            perf_txt = perf_txt.replace(
+                "</PerformanceStateReferenceTable>",
+                '<Nvidia><item type="pair"><key value="Injected Second Nvidia"/><value value="-5"/></item></Nvidia>'
+                "<Intel/></PerformanceStateReferenceTable>",
+                1,
+            )
+            perf_txt = perf_txt.replace(
+                "</allm>",
+                "<PerformanceStateReferenceTable><Nvidia/><AMD/><Etc/></PerformanceStateReferenceTable>"
+                "<ExtraPerfTable/></allm>",
+                1,
+            )
+            perf_file.write_text(perf_txt, encoding="utf-8")
+
+            findings = gate.audit_directory(dst)
+            passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+            self.assertFalse(passed)
+            cats = {f.category for f in unexpected}
+            self.assertIn("perf_duplicate_container", cats)
+            self.assertIn("perf_unexpected_child", cats)
+            self.assertIn("perf_invalid_score", cats)
+
+    def test_negative_path_traversal_in_dblist_and_action_lists_blocks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            _copy_turbo_xmls(dst)
+
+            db_file = dst / "Database/DBList.xml"
+            db_txt = db_file.read_text(encoding="utf-8")
+            db_file.write_text(
+                db_txt.replace(
+                    "</DatabaseList>",
+                    '<EvilPath value="/Database/../../Evil.xml"/>'
+                    '<DotPath value="/Database/./Local.xml"/>'
+                    "</DatabaseList>",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+
+            ovr_file = dst / "Database/OverrideCommandList_Turbo.xml"
+            ovr_txt = ovr_file.read_text(encoding="utf-8")
+            ovr_file.write_text(
+                ovr_txt.replace(
+                    "</ActionList>",
+                    '<item value="/Action/../../Cheat.xml"/>'
+                    '<item value="/Database/Action/Player/Fighter.xml|../CHEAT"/>'
+                    '<item value="/Database/Action/./Dot.xml"/>'
+                    "</ActionList>",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+
+            findings = gate.audit_directory(dst)
+            passed, _, unexpected = gate.evaluate_findings(findings, strict=False)
+            self.assertFalse(passed)
+            db_trav = [f for f in unexpected if f.category == "dblist_path_traversal"]
+            act_trav = [f for f in unexpected if f.category == "action_list_path_traversal"]
+            self.assertEqual(len(db_trav), 2)
+            self.assertEqual(len(act_trav), 3)
+
+            script = TURBO_DIR / "l172_xml_integrity_gate.py"
+            res = subprocess.run(
+                [sys.executable, str(script), "--target-dir", str(dst), "--baseline-lock", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn('"passed": false', res.stdout)
+
     def test_cleaned_copy_passes_strict_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)

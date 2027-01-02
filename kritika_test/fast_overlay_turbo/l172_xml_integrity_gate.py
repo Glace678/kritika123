@@ -114,41 +114,59 @@ def check_encoding_and_header(rel_path: str, raw: bytes) -> tuple[list[Finding],
     return findings, root
 
 
+def _has_path_traversal(raw_path: str) -> bool:
+    for part in raw_path.split("|"):
+        segments = part.strip().replace("\\", "/").split("/")
+        if any(seg in (".", "..") for seg in segments):
+            return True
+    return False
+
+
+def _collect_allowed_containers(
+    rel_path: str,
+    parent: ET.Element,
+    allowed_tags: tuple[str, ...],
+    prefix: str,
+    findings: list[Finding],
+) -> dict[str, list[ET.Element]]:
+    allowed_set = set(allowed_tags)
+    grouped: dict[str, list[ET.Element]] = {tag: [] for tag in allowed_tags}
+    for idx, child in enumerate(list(parent)):
+        if child.tag not in allowed_set:
+            findings.append(
+                Finding(rel_path, f"{prefix}_unexpected_child", f"{parent.tag}/{child.tag}[{idx}]", f"unexpected child <{child.tag}> under <{parent.tag}>")
+            )
+            continue
+        grouped[child.tag].append(child)
+        count = len(grouped[child.tag])
+        if count > 1:
+            findings.append(
+                Finding(rel_path, f"{prefix}_duplicate_container", f"{parent.tag}/{child.tag}", f"duplicate <{child.tag}> container under <{parent.tag}> ({count}x)")
+            )
+    return grouped
+
+
 def _validate_action_item(rel_path: str, idx: int, val: str, findings: list[Finding]) -> None:
     stripped = val.strip()
     if not stripped:
         findings.append(Finding(rel_path, "action_list_empty_path", f"item[{idx}]", f"item[{idx}] has empty path"))
         return
     if val != stripped:
-        findings.append(
-            Finding(
-                rel_path,
-                "action_list_whitespace",
-                stripped,
-                f"item[{idx}] has leading/trailing whitespace: {val!r}",
-            )
-        )
+        findings.append(Finding(rel_path, "action_list_whitespace", stripped, f"item[{idx}] has leading/trailing whitespace: {val!r}"))
     if "\\" in val:
-        findings.append(
-            Finding(rel_path, "action_list_backslash", stripped, f"item[{idx}] contains backslash: {val!r}")
-        )
+        findings.append(Finding(rel_path, "action_list_backslash", stripped, f"item[{idx}] contains backslash: {val!r}"))
+    if _has_path_traversal(stripped):
+        findings.append(Finding(rel_path, "action_list_path_traversal", stripped, f"item[{idx}] contains path traversal: {val!r}"))
     if "|" not in stripped:
         return
     parts = stripped.split("|")
     if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
-        findings.append(
-            Finding(rel_path, "action_list_invalid_pipe", stripped, f"item[{idx}] has invalid pipe syntax: {val!r}")
-        )
+        findings.append(Finding(rel_path, "action_list_invalid_pipe", stripped, f"item[{idx}] has invalid pipe syntax: {val!r}"))
 
 
-def check_action_command_list(rel_path: str, root: ET.Element) -> list[Finding]:
-    findings: list[Finding] = []
-    action_list = root.find("ActionList")
-    if action_list is None:
-        return [Finding(rel_path, "action_list_structure", "missing_ActionList", "missing <ActionList> element")]
-
-    seen: Counter[str] = Counter()
-    canonical: dict[str, str] = {}
+def _audit_action_list_container(
+    rel_path: str, action_list: ET.Element, seen: Counter[str], canonical: dict[str, str], findings: list[Finding]
+) -> None:
     for idx, elem in enumerate(action_list.findall("item")):
         val = elem.attrib.get("value", "")
         _validate_action_item(rel_path, idx, val, findings)
@@ -159,59 +177,57 @@ def check_action_command_list(rel_path: str, root: ET.Element) -> list[Finding]:
         seen[low] += 1
         canonical.setdefault(low, stripped)
 
+
+def check_action_command_list(rel_path: str, root: ET.Element) -> list[Finding]:
+    findings: list[Finding] = []
+    action_lists = _collect_allowed_containers(rel_path, root, ("ActionList",), "action_list", findings)["ActionList"]
+    if not action_lists:
+        findings.append(Finding(rel_path, "action_list_structure", "missing_ActionList", "missing <ActionList> element"))
+        return findings
+
+    seen: Counter[str] = Counter()
+    canonical: dict[str, str] = {}
+    for action_list in action_lists:
+        _audit_action_list_container(rel_path, action_list, seen, canonical, findings)
+
     for low, count in sorted(seen.items()):
         if count > 1:
-            findings.append(
-                Finding(
-                    rel_path,
-                    "action_list_duplicate",
-                    canonical[low],
-                    f"duplicate action entry ({count}x): {canonical[low]}",
-                )
-            )
+            findings.append(Finding(rel_path, "action_list_duplicate", canonical[low], f"duplicate action entry ({count}x): {canonical[low]}"))
     return findings
 
 
-def check_db_list(rel_path: str, root: ET.Element) -> list[Finding]:
-    findings: list[Finding] = []
-    db_list = root.find("DatabaseList")
-    if db_list is None:
-        return [Finding(rel_path, "dblist_structure", "missing_DatabaseList", "missing <DatabaseList> element")]
-
-    tag_counts: Counter[str] = Counter()
+def _audit_db_list_container(
+    rel_path: str, db_list: ET.Element, tag_counts: Counter[str], findings: list[Finding]
+) -> None:
     for idx, child in enumerate(db_list):
         tag_counts[child.tag] += 1
         val = child.attrib.get("value", "")
         stripped = val.strip()
         if not stripped:
-            findings.append(
-                Finding(rel_path, "dblist_empty_value", child.tag, f"child[{idx}] <{child.tag}> has empty value")
-            )
+            findings.append(Finding(rel_path, "dblist_empty_value", child.tag, f"child[{idx}] <{child.tag}> has empty value"))
             continue
         if val != stripped:
-            findings.append(
-                Finding(
-                    rel_path,
-                    "dblist_whitespace_value",
-                    child.tag,
-                    f"child[{idx}] <{child.tag}> has leading/trailing whitespace: {val!r}",
-                )
-            )
+            findings.append(Finding(rel_path, "dblist_whitespace_value", child.tag, f"child[{idx}] <{child.tag}> has leading/trailing whitespace: {val!r}"))
         if not stripped.startswith("/Database/") or "\\" in stripped:
-            findings.append(
-                Finding(
-                    rel_path,
-                    "dblist_invalid_path",
-                    f"{child.tag}:{stripped}",
-                    f"child[{idx}] <{child.tag}> invalid relative path: {val!r}",
-                )
-            )
+            findings.append(Finding(rel_path, "dblist_invalid_path", f"{child.tag}:{stripped}", f"child[{idx}] <{child.tag}> invalid relative path: {val!r}"))
+        if _has_path_traversal(stripped):
+            findings.append(Finding(rel_path, "dblist_path_traversal", f"{child.tag}:{stripped}", f"child[{idx}] <{child.tag}> contains path traversal: {val!r}"))
+
+
+def check_db_list(rel_path: str, root: ET.Element) -> list[Finding]:
+    findings: list[Finding] = []
+    db_lists = _collect_allowed_containers(rel_path, root, ("DatabaseList",), "dblist", findings)["DatabaseList"]
+    if not db_lists:
+        findings.append(Finding(rel_path, "dblist_structure", "missing_DatabaseList", "missing <DatabaseList> element"))
+        return findings
+
+    tag_counts: Counter[str] = Counter()
+    for db_list in db_lists:
+        _audit_db_list_container(rel_path, db_list, tag_counts, findings)
 
     for tag, count in sorted(tag_counts.items()):
         if count > 1:
-            findings.append(
-                Finding(rel_path, "dblist_duplicate_tag", tag, f"duplicate DBList tag <{tag}> ({count}x)")
-            )
+            findings.append(Finding(rel_path, "dblist_duplicate_tag", tag, f"duplicate DBList tag <{tag}> ({count}x)"))
     return findings
 
 
@@ -221,24 +237,10 @@ def _parse_perf_score(
     try:
         score = int(raw_val.strip())
     except ValueError:
-        findings.append(
-            Finding(
-                rel_path,
-                "perf_invalid_score",
-                f"{group_name}:{key}",
-                f"{group_name}[{idx}] non-integer score {raw_val!r} for {key!r}",
-            )
-        )
+        findings.append(Finding(rel_path, "perf_invalid_score", f"{group_name}:{key}", f"{group_name}[{idx}] non-integer score {raw_val!r} for {key!r}"))
         return None
     if score <= 0:
-        findings.append(
-            Finding(
-                rel_path,
-                "perf_invalid_score",
-                f"{group_name}:{key}",
-                f"{group_name}[{idx}] non-positive score {score} for {key!r}",
-            )
-        )
+        findings.append(Finding(rel_path, "perf_invalid_score", f"{group_name}:{key}", f"{group_name}[{idx}] non-positive score {score} for {key!r}"))
     return score
 
 
@@ -266,48 +268,37 @@ def _check_perf_item(
         return
 
     prev_group, prev_score = seen_keys[low_key]
-    findings.append(
-        Finding(
-            rel_path,
-            "perf_duplicate_key",
-            key,
-            f"duplicate GPU key {key!r} in {group_name} (first seen in {prev_group})",
-        )
-    )
+    findings.append(Finding(rel_path, "perf_duplicate_key", key, f"duplicate GPU key {key!r} in {group_name} (first seen in {prev_group})"))
     if score is not None and prev_score is not None and score != prev_score:
-        findings.append(
-            Finding(
-                rel_path,
-                "perf_score_conflict",
-                key,
-                f"conflicting scores for {key!r}: {prev_score} ({prev_group}) vs {score} ({group_name})",
-            )
-        )
+        findings.append(Finding(rel_path, "perf_score_conflict", key, f"conflicting scores for {key!r}: {prev_score} ({prev_group}) vs {score} ({group_name})"))
+
+
+def _check_perf_table_element(
+    rel_path: str, table: ET.Element, seen_keys: dict[str, tuple[str, int | None]], findings: list[Finding]
+) -> None:
+    groups = _collect_allowed_containers(rel_path, table, PERF_GROUPS, "perf", findings)
+    for group_name in PERF_GROUPS:
+        group_elems = groups[group_name]
+        if not group_elems:
+            findings.append(Finding(rel_path, "perf_missing_group", group_name, f"missing <{group_name}> section"))
+            continue
+        for group in group_elems:
+            for idx, item in enumerate(group.findall("item")):
+                _check_perf_item(rel_path, group_name, idx, item, seen_keys, findings)
 
 
 def check_performance_table(rel_path: str, root: ET.Element) -> list[Finding]:
     findings: list[Finding] = []
-    table = root.find("PerformanceStateReferenceTable")
-    if table is None:
-        return [
-            Finding(
-                rel_path,
-                "perf_structure",
-                "missing_PerformanceStateReferenceTable",
-                "missing <PerformanceStateReferenceTable> element",
-            )
-        ]
+    tables = _collect_allowed_containers(rel_path, root, ("PerformanceStateReferenceTable",), "perf", findings)[
+        "PerformanceStateReferenceTable"
+    ]
+    if not tables:
+        findings.append(Finding(rel_path, "perf_structure", "missing_PerformanceStateReferenceTable", "missing <PerformanceStateReferenceTable> element"))
+        return findings
 
     seen_keys: dict[str, tuple[str, int | None]] = {}
-    for group_name in PERF_GROUPS:
-        group = table.find(group_name)
-        if group is None:
-            findings.append(
-                Finding(rel_path, "perf_missing_group", group_name, f"missing <{group_name}> section")
-            )
-            continue
-        for idx, item in enumerate(group.findall("item")):
-            _check_perf_item(rel_path, group_name, idx, item, seen_keys, findings)
+    for table in tables:
+        _check_perf_table_element(rel_path, table, seen_keys, findings)
     return findings
 
 

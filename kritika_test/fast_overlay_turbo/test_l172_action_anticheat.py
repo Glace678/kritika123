@@ -145,6 +145,46 @@ class TestActionAnticheatVectors(unittest.TestCase):
         v_guar = audit_drop_rule_xml(guaranteed)
         self.assertIn(DROPRULE_TAMPER, {v.code for v in v_guar})
 
+    def test_vector6_duplicate_item_drop_rule_infos_and_extra_sibling_blocked(self) -> None:
+        dup_container = (
+            b'<allm version="(0,0)">'
+            b'<ItemDropRuleInfos type="array">'
+            b'<item value="/Database/Item/DropRules/DropRulesA.xml"/>'
+            b"</ItemDropRuleInfos>"
+            b'<ItemDropRuleInfos type="array">'
+            b'<Rule DropRate="999.0"/>'
+            b"</ItemDropRuleInfos>"
+            b"</allm>"
+        )
+        v_dup = audit_drop_rule_xml(dup_container)
+        self.assertTrue(v_dup)
+        self.assertEqual({v.code for v in v_dup}, {DROPRULE_TAMPER})
+        self.assertTrue(any("duplicate" in v.message for v in v_dup))
+        self.assertTrue(any(v.candidate_value == "999.0" for v in v_dup))
+
+        extra_sibling = (
+            b'<allm version="(0,0)">'
+            b'<ItemDropRuleInfos type="array"/>'
+            b'<ExtraDropTable><Rule DropRate="999.0"/><DropItem value="MythicBlade"/></ExtraDropTable>'
+            b"</allm>"
+        )
+        v_extra = audit_drop_rule_xml(extra_sibling)
+        self.assertTrue(v_extra)
+        self.assertEqual({v.code for v in v_extra}, {DROPRULE_TAMPER})
+        self.assertTrue(any(v.candidate_value == "ExtraDropTable" for v in v_extra))
+        self.assertTrue(any(v.candidate_value == "999.0" for v in v_extra))
+        self.assertTrue(any(v.candidate_value == "DropItem" for v in v_extra))
+
+        empty_extra = (
+            b'<allm version="(0,0)">'
+            b'<ItemDropRuleInfos type="array"/>'
+            b"<ExtraDropTable/>"
+            b"</allm>"
+        )
+        v_empty_extra = audit_drop_rule_xml(empty_extra)
+        self.assertEqual(len(v_empty_extra), 1)
+        self.assertEqual(v_empty_extra[0].code, DROPRULE_TAMPER)
+
     def test_combined_five_action_vectors_all_detected(self) -> None:
         combined = _replace_once(STOCK_ACTION_XML, b'value="1.00"', b'value="1.01"')
         combined = _replace_once(combined, b'value="0.500"', b'value="0.483"')
