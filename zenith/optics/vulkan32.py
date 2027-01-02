@@ -105,7 +105,7 @@ class Dispatch:
         handle = POINTER()
         create = self.action("vkCreate" + category, INT, POINTER, POINTER, POINTER, POINTER)
         ok(create(self.device, ct.byref(info), None, ct.byref(handle)), "vkCreate" + category)
-        destroy = self.action("vkDestroy" + category, None, POINTER, POINTER)
+        destroy = self.action("vkDestroy" + category, None, POINTER, POINTER, POINTER)
         self.close.callback(destroy, self.device, handle, None)
         return handle
 
