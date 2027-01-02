@@ -34,27 +34,44 @@ def registered(root):
     return result
 
 
+class ItemIds:
+    """Watch only the direct Items/item/Id path; no XML tree needs to outlive an event."""
+
+    def __init__(self, wanted):
+        self.wanted = wanted
+        self.found = set()
+        self.total = 0
+        self.depth = 0
+        self.in_items = False
+        self.need_id = False
+
+    def start(self, tag, attrs):
+        self.depth += 1
+        if self.depth == 2:
+            self.in_items = tag == "Items"
+        elif self.depth == 3:
+            self.need_id = self.in_items and tag == "item" and attrs.get("type") in TYPES
+            if self.need_id:
+                self.total += 1
+        elif self.depth == 4 and self.need_id and tag == "Id":
+            self.need_id = False  # The original .find("Id") selects only the first direct Id.
+            key = attrs.get("value")
+            if attrs.get("type") == "wstring" and key in self.wanted:
+                self.found.add(key)
+
+    def end(self, tag):
+        self.depth -= 1
+
+    def close(self):
+        return self.total, self.found
+
+
 def ids_in_file(path, wanted):
-    stack = []
-    found = set()
-    total = 0
-    for event, node in ET.iterparse(path, events=("start", "end")):
-        if event == "start":
-            stack.append(node.tag)
-            continue
-        if len(stack) == 3 and stack[-2:] == ["Items", "item"]:
-            if node.get("type") in TYPES:
-                total += 1
-                ident = node.find("Id")
-                if ident is not None and ident.get("type") == "wstring":
-                    key = ident.get("value")
-                    if key in wanted:
-                        found.add(key)
-            node.clear()
-        elif len(stack) == 3:
-            node.clear()
-        stack.pop()
-    return total, found
+    parser = ET.XMLParser(target=ItemIds(wanted))
+    with path.open("rb") as source:
+        while chunk := source.read(256 * 1024):
+            parser.feed(chunk)
+    return parser.close()
 
 
 def inspect_xml(root, wanted):
