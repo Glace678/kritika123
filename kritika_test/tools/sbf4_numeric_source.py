@@ -158,3 +158,12 @@ class UnresolvedSourceContract(ValueError):
         self.examples = review.examples
         self.type_normalizations = dict(review.type_normalizations)
         super().__init__(f"numeric source needs native evidence: {self.issues}")
+
+    def first_location(self):
+        """Point the CLI to the source node without exposing its scalar value."""
+        for example in self.examples:
+            path = example.get("source_path")
+            if path:
+                steps = "/".join(f"{step['element']}[{step['child_index']}]" for step in path["steps"])
+                return f"First refused field: {path['root']}/{steps} ({example['type']}: {example['issue']})"
+        return None

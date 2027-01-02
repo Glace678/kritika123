@@ -429,6 +429,10 @@ def main() -> int:
         size, compiled = compile_file(args.source, args.destination)
     except (OSError, ValueError, OverflowError, struct.error, ET.ParseError, RecursionError) as error:
         print(error, file=sys.stderr)
+        if isinstance(error, UnresolvedSourceContract):
+            location = error.first_location()
+            if location:
+                print(location, file=sys.stderr)
         return 1
     print(f"Compiled {args.source.name}: {size:,} -> {compiled:,} bytes")
     return 0
