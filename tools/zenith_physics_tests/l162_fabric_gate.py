@@ -107,14 +107,24 @@ def evaluate_gates(support: dict, oracle: dict, witness: dict) -> dict:
         and support.get("links") == 595
         and support.get("collapses") == 20000
         and support.get("feasible", 0) > 0
+        and support.get("retained", 140000) < support.get("boxes", 140000)
+        and support.get("pruned_ratio", 0.0) >= 0.30
+        and support.get("zero_hit_witness_ok") is True
         and support.get("angle_error", 1.0) <= 2e-16
         and support.get("sample_surplus", 1.0) <= 1e-12
         and single.get("seeds") == 1
+        and single.get("zero_hit_witness_ok") is True
     )
     oracle_ok = (
-        oracle.get("seeds", 0) >= 5000
+        oracle.get("control_seeds") == 10000
+        and oracle.get("grazing_seeds", 0) >= 5000
+        and oracle.get("crossing_seeds", 0) >= 5000
         and oracle.get("one_ulp_negative_control_detected") is True
         and oracle.get("nan_inputs_rejected") is True
+        and oracle.get("inf_inputs_rejected") is True
+        and oracle.get("nullptr_inputs_rejected") is True
+        and oracle.get("degenerate_radius_rejected") is True
+        and oracle.get("control_out_of_range_rejected") is True
         and oracle.get("t_one_third_grazing_detected") is True
     )
     witness_ok = (

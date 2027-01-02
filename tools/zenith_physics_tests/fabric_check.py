@@ -71,6 +71,7 @@ def summary(rows):
         report[key] = sum(r[key] for r in rows)
     report["max_strain"] = {key: max(r["strain_max"][key] for r in rows) for key in audit.METRICS}
     report["min_terminal_chord_m"] = min(r["min_chord_m"] for r in rows)
+    report["cadence_bit_exact"] = all(r["cadence"]["cadence_bit_exact"] for r in rows)
     report["hanging_relative"] = max(r["cadence"]["hanging_relative"] for r in rows)
     report["max_key_error"] = max(r["key_error"] for r in rows)
     report["compared"] = {str(hz): sum(r["cadence"]["compared"][str(hz)] for r in rows) for hz in audit.RATES}
@@ -226,7 +227,9 @@ def contact_controls(output):
     require(report["seeds"] == report["negative"] == 10000, "negative controls missing")
     require(report["boxes"] == 140000 and report["links"] == 595, "incomplete topology")
     require(report["collapses"] == 20000 and report["feasible"] > 0, "insufficient witness coverage")
-    require(report["sample_surplus"] <= 1.e-9 and report["angle_error"] <= 2.e-15, "numeric drift")
+    require(report["sample_surplus"] <= 1.e-12 and report["angle_error"] <= 2.e-16, "numeric drift")
+    require(report["retained"] < report["boxes"] and report["pruned_ratio"] >= 0.30, "broadphase pruning degraded")
+    require(report["zero_hit_witness_ok"] is True, "broadphase zero-hit witness failed")
     report["binary_sha256"] = sha(binary)
     return report
 
@@ -240,7 +243,13 @@ def gates(result):
         sources=result["unchanged"],
         support=result["contact"]["negative"] == 10000,
         complete=real["clips"] == 179 and real["keys"] == 7512 and real["microsteps"] == 58664,
-        cadence=real["hanging_relative"] < .015 and recovery["cadence"]["hanging_relative"] < .015,
+        cadence=(
+            real["cadence_bit_exact"] is True
+            and recovery["cadence"]["cadence_bit_exact"] is True
+            and real["hanging_relative"] == 0.0
+            and recovery["cadence"]["hanging_relative"] == 0.0
+            and real["min_terminal_chord_m"] > 0.0
+        ),
         original_keys=real["max_key_error"] < 1.e-12,
         continuous=cleared and not validation["intersections"] and not validation["undecided"],
         budget=all(row["100"][2] < 120000 for row in result["cold"]["wall_ns"].values()),
