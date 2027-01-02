@@ -91,6 +91,7 @@ kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输�
 sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 文档，由 Expat 跨块解码。其他编码或旧声明仍走原标准化路径；sbf4_schema 继续检查根节点、字段和二进制语义。仅减少临时拷贝，不补猜商业字段。
 
 ### 从真实松散 XML 编译和核对 NPC 图鉴
+sbf4_audit.py 是只读核对，不发布覆盖包。显式 --jobs 1 时在当前进程顺序编译并独立读回；默认仍是双工作进程。ExpTable.xml 后 26 项超过字段声明的 32 位无符号上限，原生短表存的都是上限，不足以无损恢复这些数值；不要截断或改写原文件。
 Windows 的可选关卡读回扩展：用与当前 CPython 位数匹配的 MinGW g++，执行 python tools/zenith_crc_build.py --output 全新仓外目录，再只为当前工具进程把这个目录加入 PYTHONPATH。verified.json 记录本机后端与源码、扩展摘要；不加路径时仍用纯 Python。没有安装游戏文件、修改系统 PATH 或取消逐文件校验。
 普通 Stage XML 可直接由标准 Python 烘焙；含 DTD 的源须走原非展开 lxml 读器。stage-stream hint 先核唯一门及方向/距离，不预热就不遍历地图连接；近门仍按原声明返回并核实预热字节。stage_stream_witness 有任一分项失败会留下各项记录并返回非零。
 SBF4 失败行也分别列出已实证的 numeric_normalizations 与尚未解决的 source_contract。原 PartyMiniGameInfo 四板 80 格能逐格核对；付费券两份数据不一致，绝不照搬另一版道具或价格，也不发布该覆盖文件。

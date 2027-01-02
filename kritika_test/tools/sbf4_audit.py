@@ -67,6 +67,8 @@ def inspect_one(request):
 
 def audit_rows(files, workers):
     """Refill either free process immediately; keep final rows in original source order."""
+    if workers == 1:
+        return [inspect_one(request) for request in files]
     rows = [None] * len(files)
     next_index = 0
     pending = {}
