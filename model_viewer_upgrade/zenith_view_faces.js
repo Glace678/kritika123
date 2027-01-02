@@ -78,18 +78,21 @@ async function loadFaceForPose(data) {
   }
 }
 
-function colorize(pixel, distance, softness, debug) {
-  let blend = Math.max(0, Math.min(1, .5 + distance / (2 * softness)));
+let faceBuffer = null;
+let faceBufferContext = null;
+
+function colorize(out, offset, distance, twoSoftness, debug) {
+  let blend = Math.max(0, Math.min(1, .5 + distance / twoSoftness));
   blend = blend * blend * (3 - 2 * blend);
   if (debug) {
-    pixel[0] = 35 + 220 * blend;
-    pixel[1] = 120 + 90 * (1 - blend);
-    pixel[2] = 230 - 102 * blend;
+    out[offset] = 35 + 220 * blend;
+    out[offset + 1] = 120 + 90 * (1 - blend);
+    out[offset + 2] = 230 - 102 * blend;
     return;
   }
-  pixel[0] = 84 + 159 * blend;
-  pixel[1] = 92 + 115 * blend;
-  pixel[2] = 130 + 53 * blend;
+  out[offset] = 84 + 159 * blend;
+  out[offset + 1] = 92 + 115 * blend;
+  out[offset + 2] = 130 + 53 * blend;
 }
 
 function faceImage(context, data, angle, softness, debug) {
@@ -99,13 +102,18 @@ function faceImage(context, data, angle, softness, debug) {
   const second = (first + 1) % data.frames;
   const size = data.width * data.height;
   const image = context.createImageData(data.width, data.height);
+  const out = image.data;
+  const firstOffset = first * size;
+  const secondOffset = second * size;
+  const oneMinusFactor = 1 - factor;
+  const twoSoftness = 2 * softness;
   for (let index = 0; index < size; index += 1) {
-    const pixel = image.data.subarray(index * 4, index * 4 + 4);
     if (data.inside[index]) {
-      const left = data.distance.getFloat32(4 * (first * size + index), true);
-      const right = data.distance.getFloat32(4 * (second * size + index), true);
-      colorize(pixel, left * (1 - factor) + right * factor, softness, debug);
-      pixel[3] = 255;
+      const left = data.distance.getFloat32(4 * (firstOffset + index), true);
+      const right = data.distance.getFloat32(4 * (secondOffset + index), true);
+      const offset = index * 4;
+      colorize(out, offset, left * oneMinusFactor + right * factor, twoSoftness, debug);
+      out[offset + 3] = 255;
     }
   }
   return image;
@@ -118,18 +126,25 @@ function drawFace() {
   const data = state.atlas;
   const canvas = byId('sdf-canvas');
   const context = canvas.getContext('2d');
-  const source = document.createElement('canvas');
-  source.width = data.width;
-  source.height = data.height;
+  if (!faceBuffer) {
+    faceBuffer = document.createElement('canvas');
+    faceBufferContext = faceBuffer.getContext('2d');
+  }
+  if (faceBuffer.width !== data.width || faceBuffer.height !== data.height) {
+    faceBuffer.width = data.width;
+    faceBuffer.height = data.height;
+  }
   const angle = Number(byId('azimuth').value);
   const mixSize = Number(byId('softness').value);
-  source.getContext('2d').putImageData(faceImage(context, data, angle, mixSize, byId('field').checked), 0, 0);
+  faceBufferContext.putImageData(
+    faceImage(context, data, angle, mixSize, byId('field').checked), 0, 0
+  );
   context.fillStyle = '#0a1520';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
   const side = Math.min(canvas.width, canvas.height) * .92;
-  context.drawImage(source, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side);
+  context.drawImage(faceBuffer, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side);
   metrics.value = angle + '° · ' + data.frames + ' 方向 · ' + data.width + '² 精确像素距离';
   scope.value = '原创示意 · 角度循环';
   status.textContent = '源掩码采用精确欧氏距离；过渡使用相邻方向插值。';
