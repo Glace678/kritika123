@@ -88,8 +88,7 @@ function bindCameraControls() {
     viewSession.painter?.optics?.resetHistory();
     viewSession.painter?.draw();
   });
-  for (const key of ['optic-profile', 'optic-scale', 'optic-temporal', 'optic-target-budget',
-    'optic-orbit', 'optic-horizon', 'optic-idle-reclaim']) {
+  for (const key of ['optic-target-budget', 'optic-orbit', 'optic-horizon', 'optic-idle-reclaim']) {
     byId(key).addEventListener('change', () => viewSession.painter?.draw());
   }
   for (const key of ['azimuth', 'softness', 'field']) {
