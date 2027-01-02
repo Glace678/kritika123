@@ -30,6 +30,7 @@ VAR_DECL_RE = re.compile(r"\b(int[234]?|uint[234]?)\s+([A-Za-z_]\w*)\s*=")
 GLES_BUILTIN_CONFLICTS = ("distance", "reflect", "refract", "mix", "fract", "inversesqrt")
 HLSL_ONLY_TOKENS = ("saturate", "lerp", "frac", "rsqrt", "mul", "sincos", "[unroll]")
 FEEDBACK_BUFFERS = ("historyColor", "Previous", "FarIntervals", "DirectIrradiance")
+FINITENESS_CHECK_RE = re.compile(r"\b(?:isfinite|isnan|isinf|isFiniteScalar|isFinite2|isFinite3)\s*\(")
 POS_EPS_RE = re.compile(r"max\s*\((?:[^,()]+|\([^()]*\))+,\s*(?:1e-\d+|0\.0*[1-9]\d*|[A-Za-z_]*EPS[A-Za-z_]*)\s*\)", re.I)
 SIM_DEFAULT = {
     1: (0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998),
@@ -197,8 +198,12 @@ def audit_hlsl_file(path: Path, all_names: set[str]) -> tuple[dict, dict[str, st
         check_math_guards(func, findings)
     check_sign_narrowing(funcs, findings)
     uses_feedback = any(re.search(rf"\b{tok}\b", cleaned) for tok in FEEDBACK_BUFFERS)
-    if uses_feedback and not re.search(r"\b(?:isfinite|isnan|isinf)\s*\(", cleaned):
-        add_finding(findings, "unchecked_feedback_finiteness", "high", 1, "反馈路径缺少 `isfinite`/`isnan` 有限性校验")
+    if uses_feedback and not FINITENESS_CHECK_RE.search(cleaned):
+        add_finding(findings, "unchecked_feedback_finiteness", "high", 1, "反馈路径缺少 `isfinite`/`isnan`/`isFinite*` 有限性校验")
+    if path.name == "temporal_pixels.hlsl":
+        tm_body = next((f["body"] for f in funcs if f["name"] == "TemporalMain"), "")
+        if re.search(r"\breprojectLinear\s*\(", tm_body) or not re.search(r"\btryReprojectLinear\s*\(", tm_body):
+            add_finding(findings, "unchecked_reproject_validity", "high", 1, "TemporalMain 历史重投影缺少显式布尔有效性校验 `tryReprojectLinear`")
     report = {"file": path.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "role": "entry" if entries else "library", "includes": includes, "entries": entries, "findings": findings}
     return report, {f["name"]: f["body"] for f in funcs}
 
@@ -223,6 +228,7 @@ def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
     pc = body("optics_math.hlsl", "pcssPenumbra")
     ff = body("temporal_math.hlsl", "fastFraction")
     tm = body("temporal_pixels.hlsl", "TemporalMain")
+    trp = body("temporal_pixels.hlsl", "tryReprojectLinear")
     sb = body("froxel_godrays.hlsl", "sliceBoundary")
     pm = body("froxel_godrays.hlsl", "phaseMix")
     iv = body("radiance_cascades.hlsl", "interval")
@@ -244,7 +250,7 @@ def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
         case("N09_optics_math_tangentFrame", "optics_math.hlsl", "0.00000001" in tf and "0.00001" in tf, "tangentFrame 各向同性/零张量谱隙回退"),
         case("N10_optics_math_texelSnap_pcss", "optics_math.hlsl", "max(" in ts and "meanBlocker <= 0.0" in pc, "texelSnap(worldTexel=0) 除零与 pcssPenumbra 保护"),
         case("N11_temporal_math_fastFraction", "temporal_math.hlsl", "max(" in ff, "fastFraction(fastAt=0) 除零保护"),
-        case("N12_temporal_pixels_feedback", "temporal_pixels.hlsl", bool(re.search(r"\b(?:isfinite|isnan)\s*\(", tm)), "TemporalMain 历史反馈 NaN/Inf 毒化拦截"),
+        case("N12_temporal_pixels_feedback", "temporal_pixels.hlsl", bool(FINITENESS_CHECK_RE.search(tm)) and bool(re.search(r"\btryReprojectLinear\s*\(", tm)) and not re.search(r"\breprojectLinear\s*\(", tm) and "weightSum <= 0.0" in trp and "return false;" in trp, "TemporalMain 历史反馈 NaN/Inf 毒化拦截与 tryReprojectLinear 有效性短路"),
         case("N13_froxel_godrays_slice_phase", "froxel_godrays.hlsl", "max(" in sb and "max(.000001" in pm, "sliceBoundary nearZ/slices 下界与 phaseMix g=±1 稳定"),
         case("N14_radiance_cascades_bounds", "radiance_cascades.hlsl", "span<=eps" in iv.replace(" ", "") and "max(" in sr, "interval 零步长与 surrounding 网格上界保护"),
         case("N15_six_way_vfx_shade_resolve", "six_way_vfx.hlsl", "max(" in sw and ("dot(toLight" in sw or "length(toLight" in sw or "normalize(" not in sw) and "1e-9" in swr, "SixWayShade 零光向/softLength=0 与 SixWayResolve 零权重"),

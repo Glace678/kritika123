@@ -109,9 +109,10 @@ void accumulateCorner(int2 corner, float weight, inout float3 accum, inout float
     }
 }
 
-float3 reprojectLinear(float2 coord) {
+bool tryReprojectLinear(float2 coord, out float3 color) {
     if (!isFinite2(coord)) {
-        return float3(0.0, 0.0, 0.0);
+        color = float3(0.0, 0.0, 0.0);
+        return false;
     }
     float2 base = coord - 0.5;
     int2 anchor = int2(floor(base));
@@ -123,9 +124,16 @@ float3 reprojectLinear(float2 coord) {
     accumulateCorner(anchor + int2(0, 1), (1.0 - phase.x) * phase.y, accum, weightSum);
     accumulateCorner(anchor + int2(1, 1), phase.x * phase.y, accum, weightSum);
     if (weightSum <= 0.0) {
-        return float3(0.0, 0.0, 0.0);
+        color = float3(0.0, 0.0, 0.0);
+        return false;
     }
-    return sanitizeHdrColor(accum / weightSum);
+    float3 resolved = accum / weightSum;
+    if (!isFinite3(resolved)) {
+        color = float3(0.0, 0.0, 0.0);
+        return false;
+    }
+    color = sanitizeHdrColor(resolved);
+    return true;
 }
 
 float4 TemporalMain(float4 fragment : SV_Position) : SV_Target0 {
@@ -141,9 +149,14 @@ float4 TemporalMain(float4 fragment : SV_Position) : SV_Target0 {
     if (!allowed) {
         return float4(current, 0.0);
     }
+    float3 prior = float3(0.0, 0.0, 0.0);
+    bool historyValid = tryReprojectLinear(previous, prior);
+    if (!historyValid) {
+        return float4(current, 0.0);
+    }
     float3 average;
     float3 deviation;
     neighborhood(pixel, average, deviation);
-    return resolveTemporal(current, reprojectLinear(previous), average, deviation,
+    return resolveTemporal(current, prior, average, deviation,
         motionAndValid.xy, fastAt, stableAlpha, true);
 }
