@@ -5,6 +5,35 @@
 
 from collections import Counter
 from math import cos, hypot, isfinite, radians
+from functools import cache
+
+
+def plain_stage_reader():
+    from xml.etree import ElementTree
+
+    class OrdinaryStageTree(ElementTree.TreeBuilder):
+        def doctype(self, name, public_id, system_id):
+            raise ValueError("Stage XML with a DTD requires the non-expanding lxml reader")
+
+    def read(raw):
+        return ElementTree.fromstring(raw, parser=ElementTree.XMLParser(target=OrdinaryStageTree()))
+    return read
+
+
+@cache
+def stage_reader():
+    """Lookup-only tools never import an XML library; each document still gets its own parser."""
+    try:
+        from lxml import etree
+    except ModuleNotFoundError as error:
+        if error.name != "lxml":
+            raise
+        return plain_stage_reader()
+
+    def read(raw):
+        parser = etree.XMLParser(no_network=True, load_dtd=False, resolve_entities=False)
+        return etree.fromstring(raw, parser)
+    return read
 
 
 def value(node, tag):
@@ -21,17 +50,13 @@ def point(row):
 
 
 def inspect(raw):
-    from lxml import etree as E
-
-    r = E.fromstring(
-        raw, E.XMLParser(no_network=True, load_dtd=False, resolve_entities=False)
-    )
+    r = stage_reader()(raw)
     kinds = [n.tag for n in r if isinstance(n.tag, str)]
     if r.tag != "allm" or len(kinds) != 1:
         raise ValueError("仅接受一个已知 allm 普通数据根")
     kind = kinds[0]
     if kind == "DatabaseList":
-        links = r.xpath("DatabaseList/StageListFilePath/@value")
+        links = [x.attrib["value"] for x in r.findall("DatabaseList/StageListFilePath") if "value" in x.attrib]
         if links != ["/Database/StageList.xml"]:
             raise ValueError("DBList 未登记指定普通 StageList")
         return {"type": kind, "stage_registry": links[0]}
@@ -96,20 +121,26 @@ def graph(meta):
     return routes, points, refs, files
 
 
-def source_gate(meta, current):
-    positions = set()
-    destinations = set()
-    stage, sector, gate = current
+def gate_position(meta, stage, sector, gate):
+    positions = {
+        (x, z)
+        for _, row in stage_entries(meta) if row["id"] == stage
+        for sec, label, x, z in row["gates"] if sec == sector and label == gate
+    }
+    if len(positions) != 1:
+        raise ValueError("该门位置不存在或不唯一")
+    return positions.pop()
+
+
+def gate_targets(meta, current):
+    targets = set()
+    source = list(current)  # Stored JSON uses lists; in-process callers can supply tuples.
     for _, row in stage_entries(meta):
-        if row["id"] == stage:
-            positions.update(
-                (x, z) for sec, label, x, z in row["gates"] if sec == sector and label == gate
-            )
         for ends in row["links"]:
-            group = list(map(tuple, ends))
-            if current in group:
-                destinations.update(end for end in group if end != current)
-    return positions, destinations
+            if source in ends or current in ends:
+                targets.update(tuple(end) for end in ends)
+    targets.discard(current)
+    return targets
 
 
 def destination_refs(meta, destinations):
@@ -128,10 +159,8 @@ def destination_refs(meta, destinations):
     return refs, files
 
 
-def reach(meta, stage, sector, gate):
-    loc, targets = source_gate(meta, (stage, sector, gate))
-    if len(loc) != 1:
-        raise ValueError("该门位置不存在或不唯一")
+def linked_resources(meta, current):
+    targets = gate_targets(meta, current)
     refs, files = destination_refs(meta, targets)
     result = []
     for sid, sec, tid in sorted(targets):
@@ -146,7 +175,7 @@ def reach(meta, stage, sector, gate):
                 "map_refs": maps,
             }
         )
-    return next(iter(loc)), result
+    return result
 
 
 def unit_vector(x, z):
@@ -168,7 +197,7 @@ def heading_dot(dx, dz, vx, vz, distance):
 def hint(meta, stage, sector, gate, x, z, dx, dz):
     if not all(map(isfinite, (x, z, dx, dz))) or hypot(dx, dz) == 0:
         raise ValueError("需要有限位置与非零方向")
-    (gx, gz), nexts = reach(meta, stage, sector, gate)
+    gx, gz = gate_position(meta, stage, sector, gate)
     vx, vz = gx - x, gz - z
     distance = hypot(vx, vz)
     if not isfinite(distance):
@@ -180,7 +209,7 @@ def hint(meta, stage, sector, gate, x, z, dx, dz):
         "gate_position": [gx, gz],
         "distance_source_units": distance,
         "heading_dot": dot,
-        "declared_destinations": nexts if eligible else [],
+        "declared_destinations": linked_resources(meta, (stage, sector, gate)) if eligible else [],
         "map_bodies_loaded": 0,
         "movement_authority": False,
     }

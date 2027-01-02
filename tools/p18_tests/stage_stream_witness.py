@@ -294,15 +294,18 @@ def main():
         "native_chd": lambda: oracle(d),
         "texture": lambda: texture(d),
     }
+    failed = False
     for key, fn in checks.items():
         try:
             out[key] = fn()
         except Exception as e:
+            failed = True
             out[key] = {"failure": str(e)[-600:], "error_type": type(e).__name__}
         out["seconds"] = time.perf_counter() - start
         (d / "proof.json").write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
     print(json.dumps(out, allow_nan=False))
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
