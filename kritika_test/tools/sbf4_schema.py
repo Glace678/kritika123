@@ -7,16 +7,17 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
-import math
 import re
 import xml.etree.ElementTree as ET
-from sbf4_decimal import FLOAT_LEAD_RE, STRIP_NUMERIC, as_float, as_float32, as_int
-from sbf4_decimal import EXACT_EXPONENT, INTEGRAL_POINT, InvalidVectorSpelling, unsigned_decimal_text
+from sbf4_decimal import (
+    EXACT_EXPONENT, FLOAT_LEAD_RE, INTEGRAL_POINT, InvalidVectorSpelling,
+    STRIP_NUMERIC, as_float, as_float32, as_int, unsigned_decimal_text,
+)
 from sbf4_source_types import (
     native_text_normalization, native_text_step, restore_declared_peers, restore_authored_type_aliases,
     restore_native_string_maps, restore_native_event_values,
 )
-from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml, plain_document
+from sbf4_xml_physical import FOUR_BYTE_XML, parse_four_byte_xml
 
 SBF4_MAGIC = 0x000FE126
 
@@ -442,7 +443,3 @@ def number_field(kind: str, value: str) -> tuple[str, tuple] | None:
 
 def string_encoding(kind: str) -> tuple[str, int]:
     return ("utf-8", 1) if kind == "string" else ("utf-16-le", 2)
-
-
-def finite_values(values: tuple) -> bool:
-    return all(not isinstance(value, float) or math.isfinite(value) for value in values)

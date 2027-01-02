@@ -25,8 +25,9 @@ from sbf4_source_types import action_path
 from sbf4_numeric_source import SourceReview, UnresolvedSourceContract
 from sbf4_schema import (
     Context, SBF4_MAGIC, field_for, mirror_radius,
-    number_field, parse_xml, plain_document, sbf4_hash, string_encoding, version,
+    number_field, parse_xml, sbf4_hash, string_encoding, version,
 )
+from sbf4_xml_physical import plain_document
 
 # These top-level XML manifests have direct XML readers; the old layout remains active.
 # StageList is loaded by UniversalStageCatalog/StageReferences in the server source.
