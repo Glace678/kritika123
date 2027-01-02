@@ -83,64 +83,76 @@ public final class TouchController {
     pitch = elevation;
   }
 
-  private boolean validSnapshot(TouchPacket frame) {
-    int count = frame.count();
-    int index = frame.index();
-    if (count < 1 || count > LIMIT || index < 0 || index >= count || frame.timeMillis() < 0) {
-      return false;
+  // Return the selected pointer only after every coordinate and the complete mask are valid.
+  private int selectedPointer(TouchPacket frame, int action, int count, int index, long time) {
+    if (count < 1 || count > LIMIT || index < 0 || index >= count || time < 0 || time < eventTime) {
+      return -1;
     }
     long present = 0;
+    int selected = -1;
     for (int i = 0; i < count; ++i) {
       int id = frame.id(i);
       if (id < 0 || id >= LIMIT || (present & (1L << id)) != 0) {
-        return false;
+        return -1;
       }
       if (!(Math.abs(frame.x(i)) <= 1.e6f && Math.abs(frame.y(i)) <= 1.e6f)) {
-        return false;
+        return -1;
       }
       present |= 1L << id;
+      if (i == index) {
+        selected = id;
+      }
     }
-    if (frame.timeMillis() < eventTime) {
-      return false;
-    }
-    if (frame.action() == TouchPacket.DOWN) {
-      return count == 1;
+    if (action == TouchPacket.DOWN) {
+      return count == 1 ? selected : -1;
     }
     if (active == 0) {
-      return false;
+      return -1;
     }
-    if (frame.action() == TouchPacket.POINTER_DOWN) {
-      return (present ^ active) == (1L << frame.id(index)) && (present & active) == active;
+    if (action == TouchPacket.POINTER_DOWN) {
+      boolean addsOne = (present ^ active) == (1L << selected) && (present & active) == active;
+      return addsOne ? selected : -1;
     }
-    boolean lift = frame.action() == TouchPacket.UP && count == 1;
-    boolean partial = frame.action() == TouchPacket.POINTER_UP && count > 1;
-    return present == active && (lift || partial || frame.action() == TouchPacket.MOVE);
+    boolean lift = action == TouchPacket.UP && count == 1;
+    boolean partial = action == TouchPacket.POINTER_UP && count > 1;
+    return present == active && (lift || partial || action == TouchPacket.MOVE) ? selected : -1;
+  }
+
+  private boolean rejectSnapshot() {
+    ++invalidPackets;
+    cancel();
+    return false;
   }
 
   public boolean dispatch(TouchPacket frame) {
-    if (frame != null && frame.action() == TouchPacket.CANCEL) {
+    if (frame == null) {
+      return rejectSnapshot();
+    }
+    int action = frame.action();
+    if (action == TouchPacket.CANCEL) {
       cancel();
       return true;
     }
-    if (frame == null || !validSnapshot(frame)) {
-      ++invalidPackets;
-      cancel();
-      return false;
+    // MotionEvent reports these for one whole frame: do not re-enter its bridge per pointer.
+    int count = frame.count();
+    int index = frame.index();
+    long time = frame.timeMillis();
+    int selected = selectedPointer(frame, action, count, index, time);
+    if (selected < 0) {
+      return rejectSnapshot();
     }
-    int action = frame.action();
-    int selected = frame.id(frame.index());
     if (action == TouchPacket.DOWN && active != 0) {
       cancel();
     }
-    eventTime = frame.timeMillis();
-    for (int i = 0; i < frame.count(); ++i) {
+    eventTime = time;
+    for (int i = 0; i < count; ++i) {
       int id = frame.id(i);
       if ((active & (1L << id)) != 0) {
         move(id, frame.x(i), frame.y(i));
       }
     }
     if (action == TouchPacket.DOWN || action == TouchPacket.POINTER_DOWN) {
-      return down(selected, frame.x(frame.index()), frame.y(frame.index()));
+      return down(selected, frame.x(index), frame.y(index));
     }
     if (action == TouchPacket.UP || action == TouchPacket.POINTER_UP) {
       return up(selected);
