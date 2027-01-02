@@ -17,6 +17,11 @@ from pathlib import Path
 import sys
 from typing import Any
 
+try:
+    import l172_fs_guard as fs_guard
+except ImportError:
+    from . import l172_fs_guard as fs_guard
+
 SCHEMA_VERSION = "kritika-turbo-sha256-lock.v1"
 DEFAULT_LOCK_FILENAME = "turbo_sha256_lock.json"
 DEFAULT_ALLOW_EXTRA_PATTERNS: tuple[str, ...] = (
@@ -198,6 +203,13 @@ def _verify_single_entry(
     if parse_issue is not None or expected_sha is None or expected_bytes is None:
         return parse_issue
 
+    symlink_comp = fs_guard.find_symlink_in_rel_path(turbo_root, rel_path)
+    if symlink_comp is not None:
+        return AuditIssue(
+            rel_path, "symlink_rejected", f"Protected path traverses symlink component '{symlink_comp}'",
+            expected_sha256=expected_sha, expected_bytes=expected_bytes,
+        )
+
     target = (turbo_root / rel_path).resolve()
     if not target.is_relative_to(turbo_root) or not target.is_file():
         return AuditIssue(
@@ -207,7 +219,13 @@ def _verify_single_entry(
             expected_sha256=expected_sha,
             expected_bytes=expected_bytes,
         )
-    actual_sha, actual_bytes = compute_file_digest(target)
+    try:
+        actual_sha, actual_bytes = compute_file_digest(target)
+    except OSError as exc:
+        return AuditIssue(
+            rel_path, "file_read_error", f"Failed to read protected file: {exc}",
+            expected_sha256=expected_sha, expected_bytes=expected_bytes,
+        )
     if actual_sha == expected_sha and actual_bytes == expected_bytes:
         return None
     kind = "sha256_mismatch" if actual_sha != expected_sha else "size_mismatch"
@@ -231,13 +249,20 @@ def _scan_unregistered_files(
     allow_patterns: tuple[str, ...],
 ) -> list[AuditIssue]:
     issues: list[AuditIssue] = []
-    for candidate in sorted(turbo_root.rglob("*")):
-        if not candidate.is_file():
-            continue
+    walk = fs_guard.safe_walk_directory(turbo_root)
+    for entry in walk.symlinks:
+        issues.append(AuditIssue(entry.rel_path, "symlink_rejected", fs_guard.format_symlink_message(entry)))
+    for rel_err, err_msg in walk.walk_errors:
+        issues.append(AuditIssue(rel_err, "file_read_error", f"Failed to scan directory: {err_msg}"))
+    for candidate in walk.files:
         rel_path = candidate.relative_to(turbo_root).as_posix()
         if rel_path in registered or _is_allowed_extra(rel_path, allow_patterns):
             continue
-        actual_sha, actual_bytes = compute_file_digest(candidate)
+        try:
+            actual_sha, actual_bytes = compute_file_digest(candidate)
+        except OSError as exc:
+            issues.append(AuditIssue(rel_path, "file_read_error", f"Failed to read unregistered file: {exc}"))
+            continue
         issues.append(
             AuditIssue(
                 path=rel_path,
@@ -324,10 +349,12 @@ def refresh_turbo_lock(
                 known_drift = existing_drift
 
     pattern_tuple = tuple(allow_patterns)
+    walk = fs_guard.safe_walk_directory(turbo_root)
+    if walk.symlinks:
+        flagged = ", ".join(entry.rel_path for entry in walk.symlinks)
+        raise ValueError(f"Refusing to refresh lockfile while symlinks exist: {flagged}")
     files_map: dict[str, dict[str, Any]] = {}
-    for candidate in sorted(turbo_root.rglob("*")):
-        if not candidate.is_file():
-            continue
+    for candidate in walk.files:
         rel_path = candidate.relative_to(turbo_root).as_posix()
         if _is_allowed_extra(rel_path, pattern_tuple):
             continue
