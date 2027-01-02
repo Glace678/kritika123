@@ -74,11 +74,7 @@ internal static partial class Program
             OpenPlayerSettings(root);
         });
         InGameSettingsAccess.Attach(tray, game, root);
-        tray.ContextMenuStrip.Items.Add("下次启动：保留原设置", null,
-                                        delegate
-                                        {
-                                            SaveTrayChoice(root, LaunchOptions.Existing, tray);
-                                        });
+        AddTrayChoice(tray.ContextMenuStrip.Items, root, tray, LaunchOptions.Existing, "下次启动：保留原设置");
         foreach (string name in LaunchOptions.Names)
         {
             if (LaunchOptions.IsP6Profile(name))
