@@ -4,8 +4,9 @@
 【安全修改指南（供人类与轻量 AI 阅读）】遇新布局先扩展现有适配器的独立字节验证，不猜常量或偏移。
 """
 
-from dataclasses import dataclass
+import math
 import struct
+from dataclasses import dataclass
 
 import numpy as np
 from kritika_skin_addon import parse_mesh_bytes
@@ -71,12 +72,22 @@ def read_surface(data, max_vertices=MAX_PREVIEW_VERTICES):
                    faces, coords, weights, slots, materials, source["has_skin"])
 
 
+def _collect_used_joints(source):
+    used = set()
+    for joints, values in zip(source["joints"], source["weights"]):
+        for joint, weight in zip(joints, values):
+            if isinstance(weight, (bool, np.bool_)) or not math.isfinite(weight) or weight < 0:
+                raise ValueError("Source skin weights must be finite and non-negative")
+            if weight > 0:
+                used.add(joint)
+    return sorted(used)
+
+
 def skin_arrays(source, count):
     if not source["has_skin"]:
         # 单静态通道仅供算法统一处理，不导出为原生骨骼或真实绑定。
         return np.empty(0, dtype=np.int64), np.ones((count, 1), dtype=np.float64)
-    used = sorted({joint for joints, values in zip(source["joints"], source["weights"])
-                   for joint, weight in zip(joints, values) if weight > 0})
+    used = _collect_used_joints(source)
     if not used or len(used) > 512:
         raise ValueError("Unusable bone palette")
     if count * len(used) > MAX_SKIN_MATRIX_ENTRIES:
