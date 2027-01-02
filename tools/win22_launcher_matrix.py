@@ -5,7 +5,7 @@
 """
 
 from pathlib import Path
-import ctypes as ct, json, hashlib, shutil, time, subprocess, sys
+import ctypes as ct, json, hashlib, shutil, time, subprocess
 from ctypes import wintypes as w
 from xml.etree import ElementTree as ET
 from argparse import ArgumentParser

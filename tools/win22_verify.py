@@ -8,12 +8,9 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
-import math
 import os
 from pathlib import Path
 import platform
-import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
