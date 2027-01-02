@@ -178,9 +178,12 @@ def inspect_sources(args):
                 str(output),
             ],
             capture_output=True,
-            check=True,
             timeout=180,
         )
+        if completed.returncode:
+            detail = completed.stderr.decode("utf8", errors="replace").strip().splitlines()
+            reason = detail[-1] if detail else f"退出码 {completed.returncode}"
+            raise ValueError(f"市场输入未生成：{reason}")
         result["market_inputs"] = json.loads(completed.stdout)
     return result
 
