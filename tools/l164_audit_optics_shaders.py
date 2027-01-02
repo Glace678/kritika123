@@ -8,9 +8,11 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
+import operator
 from pathlib import Path
 import re
 import shutil
@@ -19,6 +21,9 @@ import sys
 import tempfile
 
 INCLUDE_RE = re.compile(r'(?m)^[ \t]*#include[ \t]+"([^"]+)"')
+DEFINE_RE = re.compile(r"^[ \t]*#define[ \t]+([A-Za-z_]\w*)(?:[ \t]+([^\r\n]*))?", re.MULTILINE)
+PP_DIRECTIVE_RE = re.compile(r"^[ \t]*#(if|ifdef|ifndef|elif|else|endif)\b([^\r\n]*)")
+SM23_FORBIDDEN_RE = re.compile(r"\b(isnan|isinf)\s*\(")
 ENTRY_RE = re.compile(
     r"\b(?:float4|void)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?::\s*([A-Za-z_]\w*))?\s*\{"
 )
@@ -180,6 +185,100 @@ def check_math_guards(func: dict, findings: list[dict]) -> None:
         _check_single_math_call(match.group(1), arg0, body[: match.start()], body, ln, findings)
 
 
+CMP_OPS = {
+    ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
+    ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne,
+}
+
+
+def _eval_pp_ast(node: ast.AST) -> int:
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, bool)):
+        return int(node.value)
+    if isinstance(node, ast.UnaryOp):
+        val = _eval_pp_ast(node.operand)
+        if isinstance(node.op, ast.Not):
+            return int(not val)
+        return -val if isinstance(node.op, ast.USub) else val
+    if isinstance(node, ast.BoolOp):
+        vals = (_eval_pp_ast(v) for v in node.values)
+        return int(all(vals) if isinstance(node.op, ast.And) else any(vals))
+    if isinstance(node, ast.Compare):
+        left = _eval_pp_ast(node.left)
+        for op, comp in zip(node.ops, node.comparators, strict=True):
+            right = _eval_pp_ast(comp)
+            if not CMP_OPS[type(op)](left, right):
+                return 0
+            left = right
+        return 1
+    raise ValueError("unsupported preprocessor expression")
+
+
+def _eval_pp_expr(expr: str, defines: dict[str, int]) -> bool:
+    def _rep_defined(m: re.Match) -> str:
+        ident = m.group(1) or m.group(2)
+        return "1" if ident in defines else "0"
+
+    step = re.sub(r"\bdefined\s*\(\s*([A-Za-z_]\w*)\s*\)|\bdefined\s+([A-Za-z_]\w*)", _rep_defined, expr)
+    step = re.sub(r"\b([A-Za-z_]\w*)\b", lambda m: str(defines.get(m.group(1), 0)), step)
+    step = re.sub(r"!(?!=)", " not ", step.replace("&&", " and ").replace("||", " or "))
+    try:
+        return bool(_eval_pp_ast(ast.parse(step, mode="eval").body))
+    except (SyntaxError, KeyError, ValueError):
+        return False
+
+
+def _prune_pp_active(text: str, defines: dict[str, int]) -> list[tuple[int, str]]:
+    active: list[tuple[int, str]] = []
+    stack: list[list[bool]] = []
+    for ln, line in enumerate(text.splitlines(), 1):
+        match = PP_DIRECTIVE_RE.match(line)
+        if not match:
+            if all(frame[2] for frame in stack):
+                active.append((ln, line))
+            continue
+        kind, rest = match.group(1), match.group(2).strip()
+        if kind in ("if", "ifdef", "ifndef"):
+            parent = all(frame[2] for frame in stack)
+            tok = rest.split()[0] if rest else ""
+            if kind == "ifdef":
+                cond = tok in defines
+            elif kind == "ifndef":
+                cond = tok not in defines
+            else:
+                cond = _eval_pp_expr(rest, defines)
+            stack.append([parent, parent and cond, parent and cond])
+        elif kind == "elif" and stack:
+            cond = stack[-1][0] and not stack[-1][1] and _eval_pp_expr(rest, defines)
+            stack[-1][1] = stack[-1][1] or cond
+            stack[-1][2] = cond
+        elif kind == "else" and stack:
+            stack[-1][2] = stack[-1][0] and not stack[-1][1]
+            stack[-1][1] = True
+        elif kind == "endif" and stack:
+            stack.pop()
+    return active
+
+
+def _check_sm23_compat(path: Path, cleaned: str, includes: list[str], findings: list[dict]) -> None:
+    defines: dict[str, int] = {}
+    for name, raw_val in DEFINE_RE.findall(cleaned):
+        tokens = (raw_val or "").strip().split()
+        defines[name] = int(tokens[0]) if (tokens and tokens[0].isdigit()) else 1
+    queue: list[tuple[str, str]] = [(path.name, cleaned)]
+    seen = {path.name}
+    for inc in includes:
+        inc_path = path.parent / inc
+        if inc not in seen and inc_path.is_file():
+            seen.add(inc)
+            queue.append((inc, strip_comments_keep_lines(inc_path.read_text(encoding="utf-8"))))
+    for src_name, src_cleaned in queue:
+        for ln, line in _prune_pp_active(src_cleaned, defines):
+            bad = SM23_FORBIDDEN_RE.search(line)
+            if bad:
+                report_ln = ln if src_name == path.name else 1
+                add_finding(findings, "sm23_incompatible_intrinsic", "high", report_ln, f"SM2/SM3 活跃分支包含不兼容内建函数 `{bad.group(1)}()` ({src_name}:L{ln})")
+
+
 def audit_hlsl_file(path: Path, all_names: set[str]) -> tuple[dict, dict[str, str]]:
     raw = path.read_bytes()
     text = raw.decode("utf-8")
@@ -196,6 +295,8 @@ def audit_hlsl_file(path: Path, all_names: set[str]) -> tuple[dict, dict[str, st
         check_uninit_and_gles(func, is_shared_math, findings)
         check_math_guards(func, findings)
     check_sign_narrowing(funcs, findings)
+    if any(entry["profile"] == "ps_3_0" for entry in entries):
+        _check_sm23_compat(path, cleaned, includes, findings)
     uses_feedback = any(re.search(rf"\b{tok}\b", cleaned) for tok in FEEDBACK_BUFFERS)
     if uses_feedback and not re.search(r"\b(?:isfinite|isnan|isinf)\s*\(", cleaned):
         add_finding(findings, "unchecked_feedback_finiteness", "high", 1, "反馈路径缺少 `isfinite`/`isnan` 有限性校验")
@@ -334,12 +435,25 @@ def _run_glslang_check(glslang: str, optics_dir: Path, work: Path) -> dict:
     return {"tool": "glslangValidator", "file": "optics_math.hlsl", "entry": "main", "profile": "gles300", "ok": proc.returncode == 0, "stderr": (proc.stderr or proc.stdout).strip()[:400]}
 
 
+def _run_fxc_checks(fxc: str, optics_dir: Path, file_reports: list[dict], work: Path) -> list[dict]:
+    targets = [(optics_dir / item["file"], entry["name"]) for item in file_reports for entry in item["entries"] if entry["profile"] == "ps_3_0"]
+    results = []
+    for src_path, entry_name in targets:
+        for profile in ("ps_2_0", "ps_3_0"):
+            out_cso = work / f"{src_path.stem}_{entry_name}_{profile}.cso"
+            cmd = [fxc, "/T", profile, "/E", entry_name, "/I", str(optics_dir), "/Fo", str(out_cso), str(src_path)]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            results.append({"tool": "fxc", "file": src_path.name, "entry": entry_name, "profile": profile, "ok": proc.returncode == 0, "stderr": proc.stderr.strip()[:400]})
+    return results
+
+
 def run_optional_compilers(optics_dir: Path, file_reports: list[dict], skip: bool) -> dict:
     dxc = None if skip else shutil.which("dxc")
     glslang = None if skip else shutil.which("glslangValidator")
-    install_hint = "Linux: 安装 DirectXShaderCompiler (dxc) 与 glslang-tools (glslangValidator); Windows: 安装 Vulkan SDK / Windows SDK。"
-    if not dxc and not glslang:
-        return {"compiler_status": "unavailable", "dxc": None, "glslangValidator": None, "install_hint": install_hint, "results": []}
+    fxc = None if skip else shutil.which("fxc")
+    install_hint = "Linux: 安装 DirectXShaderCompiler (dxc) 与 glslang-tools (glslangValidator); Windows: 安装 Vulkan SDK / Windows SDK (含可选 fxc)。"
+    if not dxc and not glslang and not fxc:
+        return {"compiler_status": "unavailable", "dxc": None, "glslangValidator": None, "fxc": None, "fxc_status": "unavailable", "install_hint": install_hint, "results": []}
     results: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="l164-compile-") as temp_dir:
         work = Path(temp_dir)
@@ -347,10 +461,15 @@ def run_optional_compilers(optics_dir: Path, file_reports: list[dict], skip: boo
             results.extend(_run_dxc_checks(dxc, optics_dir, file_reports, work))
         if glslang and (optics_dir / "optics_math.hlsl").is_file():
             results.append(_run_glslang_check(glslang, optics_dir, work))
+        if fxc:
+            results.extend(_run_fxc_checks(fxc, optics_dir, file_reports, work))
     all_ok = all(r["ok"] for r in results)
+    fxc_status = "unavailable"
+    if fxc:
+        fxc_status = "passed" if all(r["ok"] for r in results if r["tool"] == "fxc") else "failed"
     return {
         "compiler_status": "passed" if all_ok else "failed",
-        "dxc": dxc, "glslangValidator": glslang,
+        "dxc": dxc, "glslangValidator": glslang, "fxc": fxc, "fxc_status": fxc_status,
         "install_hint": "" if (dxc and glslang) else install_hint,
         "results": results,
     }

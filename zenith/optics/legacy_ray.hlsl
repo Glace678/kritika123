@@ -4,6 +4,7 @@
  * 【安全修改指南（供人类与轻量 AI 阅读）】需要 Windows FXC 的真实 exit 和汇编预算，不估充指令数。
  */
 
+#define ZENITH_OPTICS_LEGACY_SM23 1
 #include "optics_math.hlsl"
 
 float4 OldClip(float4 center : TEXCOORD0, float4 history : TEXCOORD1,
