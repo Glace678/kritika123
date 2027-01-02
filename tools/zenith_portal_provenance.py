@@ -13,11 +13,11 @@ from xml.etree import ElementTree as ET
 from zenith_portal_book import PortalBook
 from zenith_portal_audit import binding_failures
 from zenith_preload_actors import ActorGraph, MODEL, decode
-from zenith_preload_schedule import build_schedules, token
-from zenith_preload_store import sha
-from zenith_portal_identity import bindings
+from zenith_preload import HEAD, TAIL
+from zenith_preload_schedule import build_schedules, layers, token
+from zenith_portal_identity import bindings, digest
 from zenith_preload_sdb import Reader, stage_hash, require
-from zenith_preload_store import NPCS, reader, rows as records
+from zenith_preload_store import NPCS, PRELOAD, STAGES, reader, rows as records, sha
 
 
 def source_token(value):
@@ -119,9 +119,6 @@ def index_records(records_to_match, wanted):
 
 def authored_sets(pair, handoff, wanted, preview):
     # Independent read of original source-bound preview/later lists, not graph-derived path spelling.
-    from zenith_preload_schedule import layers
-    from zenith_preload import HEAD, TAIL
-    from zenith_preload_store import reader, PRELOAD, STAGES
     out = {}
     with reader(preview / HEAD, PRELOAD) as head, reader(preview / TAIL, (STAGES,)) as tail:
         for item in pair:
@@ -210,7 +207,6 @@ def scope_files(root, path):
 
 
 def inventory_fingerprint(root, files):
-    from zenith_portal_identity import digest
     return digest((file.relative_to(root).as_posix(), sha(file)) for file in files)
 
 
