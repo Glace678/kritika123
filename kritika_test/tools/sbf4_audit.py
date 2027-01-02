@@ -17,7 +17,7 @@ from xml.etree.ElementTree import ParseError
 
 from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, must_keep_xml, xml_paths
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
-from sbf4_schema import plain_document
+from sbf4_xml_physical import plain_document
 from sbf4_numeric_source import SourceReview
 
 

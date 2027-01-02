@@ -16,12 +16,14 @@ import sys
 import xml.etree.ElementTree as ET
 
 from compile_sbf4 import action_path, distinct_roots, must_keep_xml, xml_paths
+from sbf4_decimal import finite_values
 from sbf4_numeric_source import SourceReview, numeric_issue, opaque_class_palette_rgb
 from sbf4_source_types import native_text_normalization
 from sbf4_schema import (
-    CLASS_PALETTE, Context, SBF4_MAGIC, field_for, finite_values, mirror_radius, number_field,
-    parse_xml, plain_document, string_encoding, version,
+    CLASS_PALETTE, Context, SBF4_MAGIC, field_for, mirror_radius, number_field,
+    parse_xml, string_encoding, version,
 )
+from sbf4_xml_physical import plain_document
 
 U32 = Struct("<I")
 PAIR = Struct("<II")
