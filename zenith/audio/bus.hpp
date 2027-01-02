@@ -136,21 +136,54 @@ class Mixer {
     float last_left_{0.0f};
     float last_right_{0.0f};
     unsigned fade_in_remaining_{0};
+    bool has_rendered_{false};
+    unsigned fade_out_remaining_{0};
+    float fade_out_start_left_{0.0f};
+    float fade_out_start_right_{0.0f};
+    float fade_from_left_{0.0f};
+    float fade_from_right_{0.0f};
 
     void fade_out(float* out, unsigned frames) noexcept {
-        const unsigned count = std::min(frames, fade_samples);
-        const float denom = static_cast<float>(count);
+        if (fade_out_remaining_ == 0 && std::abs(last_left_) + std::abs(last_right_) > 1e-6f) {
+            fade_out_start_left_ = last_left_;
+            fade_out_start_right_ = last_right_;
+            fade_out_remaining_ = fade_samples;
+        }
+        const unsigned count = std::min(frames, fade_out_remaining_);
+        const float denom = static_cast<float>(fade_samples);
         for (unsigned pos = 0; pos < count; ++pos) {
-            const float scale = static_cast<float>(count - 1 - pos) / denom;
-            out[pos * 2] = last_left_ * scale;
-            out[pos * 2 + 1] = last_right_ * scale;
+            --fade_out_remaining_;
+            const float scale = static_cast<float>(fade_out_remaining_) / denom;
+            const float left = fade_out_start_left_ * scale;
+            const float right = fade_out_start_right_ * scale;
+            out[pos * 2] = left;
+            out[pos * 2 + 1] = right;
+            last_left_ = left;
+            last_right_ = right;
         }
         if (count < frames) {
             std::fill_n(out + count * 2, (frames - count) * 2, 0.0f);
+            last_left_ = 0.0f;
+            last_right_ = 0.0f;
         }
-        last_left_ = 0.0f;
-        last_right_ = 0.0f;
-        fade_in_remaining_ = fade_samples;
+    }
+
+    void handle_underrun(float* out, unsigned frames, int target) noexcept {
+        if (target == 2) {
+            fade_out(out, frames);
+        } else {
+            std::fill_n(out, frames * static_cast<unsigned>(target), 0.0f);
+            fade_out_remaining_ = 0;
+            last_left_ = 0.0f;
+            last_right_ = 0.0f;
+        }
+        if (has_rendered_) {
+            fade_from_left_ = last_left_;
+            fade_from_right_ = last_right_;
+            fade_in_remaining_ = fade_samples;
+        }
+        ++invalid_count;
+        invalid.store(invalid_count, std::memory_order_relaxed);
     }
 
     double pulse() noexcept {
@@ -288,15 +321,10 @@ public:
         }
         bool legal = (channels == 2 && mode != Mode::source) || (channels == 1 && mode == Mode::source);
         if (!input || !legal || target != 2 || (channels == 1 && input == out)) {
-            if (target == 2 && std::abs(last_left_) + std::abs(last_right_) > 1e-6f) {
-                fade_out(out, frames);
-            } else {
-                std::fill_n(out, frames * static_cast<unsigned>(target), 0.0f);
-            }
-            ++invalid_count;
-            invalid.store(invalid_count, std::memory_order_relaxed);
+            handle_underrun(out, frames, target);
             return;
         }
+        fade_out_remaining_ = 0;
         Control message{};
         for (int index = 0; index < 64 && events.pop(message); ++index) {
             apply(message);
@@ -319,8 +347,8 @@ public:
             if (fade_in_remaining_ > 0) {
                 const float gain = static_cast<float>(fade_samples - fade_in_remaining_ + 1) /
                                    static_cast<float>(fade_samples);
-                out_left *= gain;
-                out_right *= gain;
+                out_left = fade_from_left_ * (1.0f - gain) + out_left * gain;
+                out_right = fade_from_right_ * (1.0f - gain) + out_right * gain;
                 --fade_in_remaining_;
             }
             out[pos * 2] = out_left;
@@ -328,6 +356,7 @@ public:
             last_left_ = out_left;
             last_right_ = out_right;
         }
+        has_rendered_ = true;
         compact();
         publish_stats();
     }
