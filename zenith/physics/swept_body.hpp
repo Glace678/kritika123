@@ -152,7 +152,9 @@ struct Shape
         else
         {
             const double factor = index < 10 ? .155 : .17;
-            const double side = std::clamp(limb * factor, .015, height * .28);
+            const double hi = height * .28;
+            const double lo = std::min(.015, hi);
+            const double side = std::clamp(limb * factor, lo, hi);
             radius = {side, side * .94, side * 1.08};
         }
         if (!(radius.x > .002 && radius.y > .002 && radius.z > .002))

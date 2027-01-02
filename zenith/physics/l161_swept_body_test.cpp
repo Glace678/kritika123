@@ -129,6 +129,80 @@ void testNonDegenerateBaseline()
     verifyProjectedSurface(sweep, to, velocity, "non-degenerate surface");
     require(std::abs(to.x - .2 * clearance) < 1.e-12 && velocity.x >= 0., "non-degenerate normal & velocity");
 }
+
+KpuFabricPose makeScaledPose(double height)
+{
+    KpuFabricPose pose{};
+    const double span = std::max(.04, height * .3);
+    auto set = [&](int i, double x, double y, double z)
+    {
+        pose.landmarks[i][0] = x;
+        pose.landmarks[i][1] = y;
+        pose.landmarks[i][2] = z;
+    };
+    set(0, 0., 0., 0.);
+    set(1, 0., height * .18, 0.);
+    set(2, 0., height * .35, 0.);
+    set(3, 0., height * .68, 0.);
+    set(4, 0., height, 0.);
+    set(5, 0., height * 1.2, 0.);
+    set(6, -span * .5, height * .8, 0.);
+    set(7, -span, height * .8, 0.);
+    set(8, -span - .02, height * .8, 0.);
+    set(9, -span - .22, height * .8, 0.);
+    set(10, span * .5, height * .8, 0.);
+    set(11, span, height * .8, 0.);
+    set(12, span + .2, height * .8, 0.);
+    set(13, span + .4, height * .8, 0.);
+    set(14, -span * .6, 0., 0.);
+    set(15, -span * .6, -2., 0.);
+    set(16, -span * .6, -2.2, 0.);
+    set(17, span * .6, 0., 0.);
+    set(18, span * .6, -.2, 0.);
+    set(19, span * .6, -.4, 0.);
+    return pose;
+}
+
+void testSmallHeightShapeMeasureClampBounds()
+{
+    for (const double height : {.051, .0535, .0536, 1.0})
+    {
+        const KpuFabricPose pose = makeScaledPose(height);
+        Body body{};
+        require(body.fit(pose), "scaled pose Body::fit should succeed");
+        const double hi = height * .28;
+        const double lo = std::min(.015, hi);
+        for (int i = 0; i < tubes; ++i)
+        {
+            Shape shape{};
+            require(shape.measure(body, i), "Shape::measure should succeed for all tubes");
+            require(finiteVec(shape.radius) && shape.radius.x > 0. && shape.radius.y > 0. && shape.radius.z > 0.,
+                    "Shape::measure radius must be finite and positive");
+            require(finiteVec(shape.inverse) && shape.inverse.x > 0. && shape.inverse.y > 0. && shape.inverse.z > 0.,
+                    "Shape::measure inverse must be finite and positive");
+            if (i < 6)
+            {
+                continue;
+            }
+            require(shape.radius.x >= lo - 1.e-12 && shape.radius.x <= hi + 1.e-12,
+                    "limb radius.x must stay within ordered clamp bounds");
+            if (height < .0535714)
+            {
+                require(std::abs(shape.radius.x - hi) < 1.e-12,
+                        "small-height limb radius.x must equal height * 0.28");
+            }
+        }
+        if (height == 1.0)
+        {
+            Shape shortArm{};
+            Shape longLeg{};
+            require(shortArm.measure(body, 6) && std::abs(shortArm.radius.x - .015) < 1.e-12,
+                    "normal-height short limb must hit 0.015 lower clamp bound");
+            require(longLeg.measure(body, 10) && std::abs(longLeg.radius.x - .28) < 1.e-12,
+                    "normal-height long limb must hit 0.28 upper clamp bound");
+        }
+    }
+}
 } // namespace
 
 int main()
@@ -139,6 +213,7 @@ int main()
     testDegenerateSphereCenter();
     testInwardVelocityNoReversePenetration();
     testNonDegenerateBaseline();
-    std::printf("l161_swept_body_test: ALL 6 SUITES PASSED\n");
+    testSmallHeightShapeMeasureClampBounds();
+    std::printf("l161_swept_body_test: ALL 7 SUITES PASSED\n");
     return 0;
 }
