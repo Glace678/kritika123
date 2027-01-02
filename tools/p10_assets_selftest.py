@@ -8,7 +8,8 @@ from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
-from p9_qem import QEM, stable_optimizers
+from p9_qem import QEM
+from p9_qem_placement import stable_optimizers
 from p10_assets_color import ciede2000, color_metrics
 from p10_assets_mipmap import (
     box_filter,

@@ -25,11 +25,9 @@ from p10_assets_topology import (
 
 from p9_qem_placement import (
     MIN_NORMAL_MAGNITUDE,
-    Placement,
     build_quadrics,
     candidate_positions,
     feature_edges,
-    stable_optimizers,
     wedge_partners,
 )
 
