@@ -52,7 +52,8 @@ def publish_new_json(path, report, *, indent=None, newline="\n"):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", newline=newline,
                                          dir=path.parent, prefix=".proof-", delete=False) as out:
             temp = Path(out.name)
-            json.dump(report, out, **options)
+            # json.dump writes many small tokens. Use the buffered text stream directly.
+            json.dump(report, out.file, **options)
             out.write("\n")
             out.flush()
             os.fsync(out.fileno())
