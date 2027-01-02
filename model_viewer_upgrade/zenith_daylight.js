@@ -130,17 +130,23 @@ export function daylight(minute) {
 
 // Perez field integral, not the exposed/camera RGB. The simulation's Y is in kcd/m².
 function diffuseHemisphere(theta, source, rings, slices) {
+  const chi = (4 / 9 - TURBIDITY / 120) * (Math.PI - 2 * theta);
+  const absoluteY = (4.0453 * TURBIDITY - 4.9710) * Math.tan(chi) - .2155 * TURBIDITY + 2.4192;
+  const [a, b, c, d, e] = DISTRIBUTION[0];
+  const zenithDistY = distribution(DISTRIBUTION[0], 1, theta);
   let sum = 0;
   for (let ring = 0; ring < rings; ++ring) {
     const y = (ring + .5) / rings;
     const horizon = Math.sqrt(1 - y * y);
+    const ringFactor = 1 + a * Math.exp(b / Math.max(y, 1e-9));
     for (let sector = 0; sector < slices; ++sector) {
       const angle = 2 * Math.PI * (sector + .5) / slices;
       const x = horizon * Math.cos(angle);
       const z = horizon * Math.sin(angle);
       const dot = x * source[0] + y * source[1] + z * source[2];
       const gamma = Math.acos(Math.min(1, Math.max(-1, dot)));
-      const [luminance] = daylightCoordinates(theta, y, gamma);
+      const distY = ringFactor * (1 + c * Math.exp(d * gamma) + e * Math.cos(gamma) ** 2);
+      const luminance = absoluteY * distY / zenithDistY;
       sum += Math.max(0, luminance) * y;
     }
   }
