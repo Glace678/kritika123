@@ -80,11 +80,13 @@ def shop_sources(db):
     return result
 
 def output_sources(db):
+    # Use the integer key for lookup, but accept only the original exact textual parent reference.
     sql = """
         SELECT d.QuantityRange, p.row_id IS NOT NULL,
                EXISTS (SELECT 1 FROM ItemInfo i WHERE i._parent_table IS NULL AND i.Id=d.ItemId)
         FROM DisassemblyOutput d LEFT JOIN ItemDisassemblyInfo p
-          ON d.src_file=p.src_file AND d._parent_row_id=CAST(p.row_id AS TEXT)
+          ON p.row_id=d._parent_row_id AND d.src_file=p.src_file
+         AND d._parent_row_id=CAST(p.row_id AS TEXT)
          AND p._parent_table IS NULL
         WHERE d._parent_table='ItemDisassemblyInfo'
     """
