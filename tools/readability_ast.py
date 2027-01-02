@@ -9,7 +9,6 @@ import importlib
 import io
 import re
 import tokenize
-from pathlib import Path
 from tree_sitter import Language, Parser
 from readability_phase18 import c_family, py_tree, limits
 
