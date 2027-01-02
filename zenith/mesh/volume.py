@@ -145,22 +145,32 @@ def checked_result(domain, source, actual, count):
 
 
 def fair(reference, positions, faces, adjacency, degree, pins, rounds=20):
-    domain = closed_domain(reference, faces)
+    ref = np.asarray(reference, dtype=np.float64)
+    domain = closed_domain(ref, faces)
     fixed = np.asarray(pins, dtype=bool)
     values = np.asarray(positions, dtype=np.float64)
-    check(values.shape == reference.shape and fixed.shape == (len(reference),), "Invalid closed-shell shapes")
+    check(values.shape == ref.shape and fixed.shape == (len(ref),), "Invalid closed-shell shapes")
     check(type(rounds) is int and 0 <= rounds <= 100, "Invalid iteration request")
-    check(np.array_equal(values[fixed], reference[fixed]), "Pinned positions differ before volume projection")
+    check(np.array_equal(values[fixed], ref[fixed]), "Pinned positions differ before volume projection")
     frames = []
     current, initial = project(domain, values, fixed)
     for _ in range(rounds):
         proposed = smooth(current, adjacency, degree, fixed, rounds=1)
         current, state = project(domain, proposed, fixed)
         frames.append(state)
-    check(np.array_equal(current[fixed], reference[fixed]), "Volume projection moved an immutable vertex")
-    quantized = domain.normalize(current.astype(np.float32).astype(np.float64))
-    single_error = volume(quantized, domain.faces) / domain.target - 1.0
+    check(np.array_equal(current[fixed], ref[fixed]), "Volume projection moved an immutable vertex")
+    check(np.isfinite(current).all(), "Projected positions became non-finite")
+    with np.errstate(over="ignore", invalid="ignore"):
+        quantized32 = current.astype(np.float32)
+        world_volume = np.float64(domain.target) * (np.float64(domain.scale) ** 3)
+    if np.isfinite(quantized32).all():
+        quantized = domain.normalize(quantized32.astype(np.float64))
+        drift = volume(quantized, domain.faces) / domain.target - 1.0
+        single_error = float(drift) if np.isfinite(drift) else None
+    else:
+        single_error = None
+    target_volume = float(world_volume) if np.isfinite(world_volume) else None
     return current, {"mode": "opt-in projected Taubin, not plain formula",
                      "initialProjection": initial, "perRound": frames,
                      "relativeFloat32SignedVolumeDrift": single_error, "pinnedChanged": 0,
-                     "targetSignedVolumeSourceUnitsCubed": domain.target * domain.scale**3}
+                     "targetSignedVolumeSourceUnitsCubed": target_volume}
