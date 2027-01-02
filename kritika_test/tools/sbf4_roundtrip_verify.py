@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import mmap
+import os
 from functools import lru_cache
 import hashlib
 import json
@@ -277,11 +280,27 @@ def verify_bytes(xml: bytes, binary: bytes, *, is_action: bool, source_review=No
         source_review.trace_refused_leaves(root)
 
 
+@contextmanager
+def read_binary(path: Path):
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size < 1024 * 1024:
+            yield stream.read()
+            return
+        # The independent parser reads the NTFS file directly instead of keeping a second heap copy.
+        with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            yield mapped
+
+
 def proof(source: Path, binary: Path, *, catalog=None) -> dict:
     raw = contained_source(source, catalog).read_bytes()
-    output = unredirected_output(binary).read_bytes()
+    is_action = action_path(source, catalog)
+    with read_binary(unredirected_output(binary)) as output:
+        return document_proof(raw, output, is_action)
+
+
+def document_proof(raw, output, is_action) -> dict:
     issues = SourceReview()
-    verify_bytes(raw, output, is_action=action_path(source, catalog), source_review=issues)
+    verify_bytes(raw, output, is_action=is_action, source_review=issues)
     if issues:
         raise InvalidSbf4(f"numeric source needs native evidence: {dict(sorted(issues.items()))}")
     result = {
