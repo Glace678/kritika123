@@ -91,6 +91,7 @@ kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输�
 sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 文档，由 Expat 跨块解码。其他编码或旧声明仍走原标准化路径；sbf4_schema 继续检查根节点、字段和二进制语义。仅减少临时拷贝，不补猜商业字段。
 
 ### 从真实松散 XML 编译和核对 NPC 图鉴
+Windows 的可选关卡读回扩展：用与当前 CPython 位数匹配的 MinGW g++，执行 python tools/zenith_crc_build.py --output 全新仓外目录，再只为当前工具进程把这个目录加入 PYTHONPATH。verified.json 记录本机后端与源码、扩展摘要；不加路径时仍用纯 Python。没有安装游戏文件、修改系统 PATH 或取消逐文件校验。
 普通 Stage XML 可直接由标准 Python 烘焙；含 DTD 的源须走原非展开 lxml 读器。stage-stream hint 先核唯一门及方向/距离，不预热就不遍历地图连接；近门仍按原声明返回并核实预热字节。stage_stream_witness 有任一分项失败会留下各项记录并返回非零。
 SBF4 失败行也分别列出已实证的 numeric_normalizations 与尚未解决的 source_contract。原 PartyMiniGameInfo 四板 80 格能逐格核对；付费券两份数据不一致，绝不照搬另一版道具或价格，也不发布该覆盖文件。
 触控入口 TouchController.dispatch 对一帧只读一次 action/count/index/time，先验完整指针集合再更新移动。历史 MOVE 与当前快照各算一帧；Windows JVM/JNI 重演的速度不是 Android 设备测得的速度。
