@@ -368,6 +368,22 @@ def verify_interval_catalog_owner():
             assert result["source_review"] == {"implicit_vector_components": 1}
 
 
+def verify_refusal_keeps_proven_fields():
+    from compile_sbf4 import compile_job
+
+    raw = event_target("GoingWild", 100, "HIT")
+    raw = raw.replace(b"</allm>", b'<Unproven type="int" value=""/></allm>')
+    with TemporaryDirectory() as work:
+        src, dst = Path(work) / "typed.xml", Path(work) / "old.bin"
+        src.write_bytes(raw)
+        dst.write_bytes(b"previous verified output")
+        row = compile_job((src, dst))
+        assert row["status"] == "failed" and row["source_contract"] == {"implicit_empty_number": 1}
+        assert row["numeric_normalizations"] == {"native_event_option_only_hit_target_true": 1}
+        assert row["source_field_examples"][0]["field"] == "Unproven"
+        assert dst.read_bytes() == b"previous verified output"
+
+
 def verify_atomic():
     with TemporaryDirectory() as work:
         root = Path(work)
@@ -402,5 +418,6 @@ if __name__ == "__main__":
     verify_native_monster_buff_requires_exact_source()
     verify_unsigned_literals()
     verify_interval_catalog_owner()
+    verify_refusal_keeps_proven_fields()
     verify_atomic()
     print(f"SBF4 numeric source: {len(CASES)} leaf cases; clean full overlay and atomic rejection verified")

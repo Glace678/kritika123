@@ -91,6 +91,7 @@ kpu_hud_relax 决定标签位置。其后 kpu_hud_batch 按固定字形 UV 输�
 sbf4_xml_physical 分块读取带有效 BOM 且标记匹配的 UTF-8、UTF-16 文档，由 Expat 跨块解码。其他编码或旧声明仍走原标准化路径；sbf4_schema 继续检查根节点、字段和二进制语义。仅减少临时拷贝，不补猜商业字段。
 
 ### 从真实松散 XML 编译和核对 NPC 图鉴
+SBF4 失败行也分别列出已实证的 numeric_normalizations 与尚未解决的 source_contract。原 PartyMiniGameInfo 四板 80 格能逐格核对；付费券两份数据不一致，绝不照搬另一版道具或价格，也不发布该覆盖文件。
 触控入口 TouchController.dispatch 对一帧只读一次 action/count/index/time，先验完整指针集合再更新移动。历史 MOVE 与当前快照各算一帧；Windows JVM/JNI 重演的速度不是 Android 设备测得的速度。
 economy-sources --write-market-inputs 会先核对六份原版与实际运行公式。若列出不同文件就没有产出市场输入；请保留两份真实来源，不把同一基线的另一份副本当作运行版本。一般的只读来源统计不需要 Lua。
 economy-sources 拆解材料先用父表整数主键定位，再核对原文本和文件名；例如 01 不等于物理行 1 的登记字符串。此统计核对哪些商品有可靠来源，不是物价收敛证明。

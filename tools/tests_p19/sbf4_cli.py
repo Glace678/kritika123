@@ -128,7 +128,7 @@ def rejected_bytes_do_not_change_after_worker_returns(root):
         return future
 
     with patch.object(ProcessPoolExecutor, "submit", publish_revision):
-        assert compiler.run_batch(source, overlay, 1, complete=True, receipt=bad_receipt) == 1
+        assert compiler.run_batch(source, overlay, 2, complete=True, receipt=bad_receipt) == 1
     row = json.loads(bad_receipt.read_bytes())["entries"][0]
     assert not overlay.exists() and row["status"] == "failed" and row["xml_parser_location"]
     assert row["source_sha256"] == sha256(old).hexdigest(), "failure was attributed to the later XML revision"
@@ -172,7 +172,7 @@ def bounded_work_queue(root):
     with patch.object(ProcessPoolExecutor, "submit", watched):
         assert compiler.run_batch(source, output, 2, complete=True) == 0
     assert pending == 0
-    assert peak <= 4, f"unconsumed process chunks grew with the entire source tree: peak={peak}"
+    assert 0 < peak <= 4, f"unconsumed process chunks grew with the entire source tree: peak={peak}"
     assert len(list(output.glob("*.xml"))) == 17
     compile_peak = peak
     from sbf4_audit import audit
@@ -180,7 +180,7 @@ def bounded_work_queue(root):
     pending = peak = 0
     with patch.object(ProcessPoolExecutor, "submit", watched):
         report = audit(source, 2)
-    assert pending == 0 and peak <= 4, f"unconsumed audit chunks: {peak}"
+    assert pending == 0 and 0 < peak <= 4, f"unconsumed audit chunks: {peak}"
     assert report["input_count"] == 17 and report["totals"] == {"verified": 17}
     assert [entry["path"] for entry in report["entries"]] == [f"owned{i:02}.xml" for i in range(17)]
     empty = root / "empty-audit"

@@ -310,6 +310,8 @@ def compile_job(paths, *, catalog=None):
     except UnresolvedSourceContract as error:
         result = {**identity, "status": "failed", "reason": str(error), "source_contract": error.issues,
                   "source_field_examples": error.examples}
+        if error.normalizations:
+            result["numeric_normalizations"] = error.normalizations
         if error.type_normalizations:
             result["source_type_normalizations"] = error.type_normalizations
         return result
