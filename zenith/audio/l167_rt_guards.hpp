@@ -1,7 +1,7 @@
-// 【模块职责】提供音频回调末级的非有限熔断、非规格化数清零、跨平台 RAII FTZ/DAZ 守卫、一阶超低频隔直与 0 dBFS 安全钳位。
+// 【模块职责】提供音频回调末级的非有限熔断、非规格化数清零、跨平台 RAII FTZ/DAZ 守卫、一阶超低频隔直、0 dBFS 安全钳位与 BS.1770-4 软限幅。
 // 【上游入口与下游输出】供 Mixer、RoomBus、Hoa16、Biquad、Beat、Filter、Ear 调用，输入原始双精度/浮点样本并输出受限安全样本。
 // 【线程模型与不变量】逐样本无锁、无堆分配、noexcept；遇 NaN/Inf 自动复位内部状态并输出 0；离开回调作用域时逐比特恢复浮点控制字。
-// 【安全修改指南（供人类与轻量 AI 阅读）】保持极点 R=0.9993，核查 x86-64/SSE2、ARM64 与回退架构编译，变更后须跑故障注入与衰减探针回归。
+// 【安全修改指南（供人类与轻量 AI 阅读）】保持极点 R=0.9993 与 0.30/0.43 软限幅拐点，核查 x86-64/SSE2、ARM64 与回退架构编译，变更后须跑故障注入与衰减探针回归。
 
 #pragma once
 
@@ -29,6 +29,21 @@ inline float sanitize_clamp(double value) noexcept {
         return 0.0f;
     }
     return static_cast<float>(std::clamp(value, -1.0, 1.0));
+}
+
+inline float limit(double sample) noexcept {
+    if (!std::isfinite(sample)) {
+        return 0.0f;
+    }
+    // BS.1770-4 附件二四相插值：最大行绝对值和 16571/8192；上界 0.43 留出相间峰值余量。
+    const double amplitude = std::abs(sample);
+    if (amplitude <= 0.30) {
+        return std::clamp(static_cast<float>(sample), -1.0f, 1.0f);
+    }
+    const double excess = amplitude - 0.30;
+    const double eased = 0.30 + (0.13 * excess) / (0.13 + excess);
+    const float shaped = static_cast<float>(std::copysign(eased, sample));
+    return std::isfinite(shaped) ? std::clamp(shaped, -1.0f, 1.0f) : 0.0f;
 }
 
 struct DcBlocker {
