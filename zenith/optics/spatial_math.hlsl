@@ -13,9 +13,9 @@ bool isFiniteRgb(float3 rgb) {
 }
 
 float3 cleanRgb(float3 rgb) {
-    float r = isFiniteFloat(rgb.x) ? rgb.x : 0.0;
-    float g = isFiniteFloat(rgb.y) ? rgb.y : 0.0;
-    float b = isFiniteFloat(rgb.z) ? rgb.z : 0.0;
+    float r = isFiniteFloat(rgb.x) ? clamp(rgb.x, 0.0, 65504.0) : 0.0;
+    float g = isFiniteFloat(rgb.y) ? clamp(rgb.y, 0.0, 65504.0) : 0.0;
+    float b = isFiniteFloat(rgb.z) ? clamp(rgb.z, 0.0, 65504.0) : 0.0;
     return float3(r, g, b);
 }
 

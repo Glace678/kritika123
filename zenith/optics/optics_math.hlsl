@@ -87,23 +87,38 @@ float3 fromYCoCg(float3 value) {
 }
 
 float4 tangentFrame(float3 j) {
-    if (isnan(j.x) || isinf(j.x) || isnan(j.y) || isinf(j.y) || isnan(j.z) || isinf(j.z)) {
+    if (!isFinite3(j)) {
         return float4(1.0, 0.0, 0.0, 0.0);
     }
-    float trace = j.x + j.z;
-    float orientation = j.x - j.z;
-    float spectralGap = sqrt(orientation * orientation + 4.0 * j.y * j.y);
-    float largest = 0.5 * (trace + spectralGap);
-    if (spectralGap <= 0.00000001 * max(trace, 1.0)) {
+    float maxAbs = max(max(abs(j.x), abs(j.y)), abs(j.z));
+    float scale = 1.0;
+    float3 sj = j;
+    float isoFloor = 1.0;
+    float denomEps = 0.00001;
+    if (maxAbs > 1.0e16) {
+        scale = maxAbs;
+        sj = j / scale;
+        isoFloor = 1.0 / scale;
+        denomEps = max(0.00001 / scale, 1.0e-30);
+    }
+    float trace = sj.x + sj.z;
+    float orientation = sj.x - sj.z;
+    float spectralGap = sqrt(orientation * orientation + 4.0 * sj.y * sj.y);
+    float largestScaled = 0.5 * (trace + spectralGap);
+    float largest = largestScaled * scale;
+    if (!isFiniteScalar(largest)) {
+        largest = largestScaled < 0.0 ? -3.402823e38 : 3.402823e38;
+    }
+    if (spectralGap <= 0.00000001 * max(trace, isoFloor)) {
         return float4(1.0, 0.0, 0.0, largest);
     }
     // 直接用谱隙与对角差求特征方向，避免近平谱时以两个大数相减。
-    float2 selected = float2(2.0 * j.y, spectralGap - orientation);
+    float2 selected = float2(2.0 * sj.y, spectralGap - orientation);
     if (orientation >= 0.0) {
-        selected = float2(spectralGap + orientation, 2.0 * j.y);
+        selected = float2(spectralGap + orientation, 2.0 * sj.y);
     }
     float selLen = length(selected);
-    if (isnan(selLen) || isinf(selLen) || selLen <= 0.00000001) {
+    if (!isFiniteScalar(selLen) || selLen <= 0.00000001) {
         return float4(1.0, 0.0, 0.0, largest);
     }
     float2 normal = selected / selLen;
@@ -111,7 +126,8 @@ float4 tangentFrame(float3 j) {
     if (tangent.x < 0.0 || (tangent.x == 0.0 && tangent.y < 0.0)) {
         tangent = -tangent;
     }
-    return float4(tangent, spectralGap / (trace + 0.00001), largest);
+    float coherence = clamp(spectralGap / (max(trace, 0.0) + denomEps), 0.0, 1.0);
+    return float4(tangent, coherence, largest);
 }
 
 float texelSnap(float position, float worldTexel) {
