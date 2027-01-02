@@ -286,6 +286,9 @@ public static class P20LauncherChoicesRegression
         TestL153AvLockRetryAndTimeout(txDir);
         TestL153PostCommitRollback(txDir);
         TestL153StartupRecovery(txDir);
+        TestL153MalformedXmlAndCorruptBackupRecovery(txDir);
+        TestL153ReparsePointRejection(txDir);
+        TestL153CrossVolumeRollbackFallback(txDir);
 
         string snapshot = L153FaultDiagnostics.FormatSnapshot();
         Need(!snapshot.Contains(txDir) && !snapshot.Contains("option.xml"),
@@ -439,6 +442,147 @@ public static class P20LauncherChoicesRegression
         Need(BytesSame(File.ReadAllBytes(emptyTarget), emptyBackup), "empty target not restored");
         Need(BytesSame(File.ReadAllBytes(healthyTarget), healthyBytes), "healthy target overwritten");
         Need(Directory.GetFiles(recDir, "*.l153.*").Length == 0, "L153 recovery left residue");
+    }
+
+    private static void TestL153MalformedXmlAndCorruptBackupRecovery(string txDir)
+    {
+        string xmlDir = Path.Combine(txDir, "malformed-xml");
+        Directory.CreateDirectory(xmlDir);
+        string optionPath = Path.Combine(xmlDir, "option.xml");
+        string backupPath = optionPath + ".l153.bak.test1";
+        byte[] truncatedXml = Encoding.UTF8.GetBytes("<Option><Broken");
+        byte[] validBackup = Encoding.UTF8.GetBytes("<Option><Ok value='1'/></Option>");
+        File.WriteAllBytes(optionPath, truncatedXml);
+        File.WriteAllBytes(backupPath, validBackup);
+
+        long beforeOk = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK);
+        int restored = L153AtomicTransaction.RecoverPendingBackups(xmlDir);
+        Need(restored == 1, "non-zero truncated XML must be restored from valid backup");
+        Need(BytesSame(File.ReadAllBytes(optionPath), validBackup), "restored XML bytes mismatch");
+        Need(!File.Exists(backupPath), "valid backup must be cleaned after restore");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK) == beforeOk + 1L,
+             "L153_TX_ROLLBACK_OK must increment on malformed XML restore");
+
+        string badBackupForHealthy = optionPath + ".l153.bak.bad1";
+        File.WriteAllBytes(badBackupForHealthy, truncatedXml);
+        int ignored = L153AtomicTransaction.RecoverPendingBackups(xmlDir);
+        Need(ignored == 0, "healthy XML with corrupt backup must not restore");
+        Need(BytesSame(File.ReadAllBytes(optionPath), validBackup), "healthy XML bytes must not be altered");
+
+        string corruptDir = Path.Combine(txDir, "corrupt-both");
+        Directory.CreateDirectory(corruptDir);
+        string brokenTarget = Path.Combine(corruptDir, "launcher-player-video.xml");
+        string corruptBackup = brokenTarget + ".l153.bak.bad2";
+        byte[] corruptTargetBytes = Encoding.UTF8.GetBytes("<Option><Truncated");
+        File.WriteAllBytes(brokenTarget, corruptTargetBytes);
+        File.WriteAllBytes(corruptBackup, truncatedXml);
+        long beforeFail = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_FAILED);
+        int refused = L153AtomicTransaction.RecoverPendingBackups(corruptDir);
+        Need(refused == 0, "corrupt XML backup must not overwrite target");
+        Need(BytesSame(File.ReadAllBytes(brokenTarget), corruptTargetBytes), "corrupt backup altered target");
+        Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_FAILED) == beforeFail + 1L,
+             "corrupt XML backup must record L153_TX_ROLLBACK_FAILED");
+    }
+
+    private static void TestL153ReparsePointRejection(string txDir)
+    {
+        string rpDir = Path.Combine(txDir, "reparse-check");
+        Directory.CreateDirectory(rpDir);
+        string target = Path.Combine(rpDir, "option.xml");
+        string backup = target + ".l153.bak.rp1";
+        string stage = target + ".l153.stage.rp1";
+        byte[] truncated = Encoding.UTF8.GetBytes("<Option><Broken");
+        byte[] valid = Encoding.UTF8.GetBytes("<Option><Safe value='1'/></Option>");
+        File.WriteAllBytes(target, truncated);
+        File.WriteAllBytes(backup, valid);
+        File.WriteAllBytes(stage, valid);
+
+        long beforeFail = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_FAILED);
+        try
+        {
+            L153AtomicTransaction.AttributeReaderOverride = delegate(string p)
+            {
+                bool mark = string.Equals(p, target, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(p, stage, StringComparison.OrdinalIgnoreCase);
+                return mark ? (FileAttributes.Normal | FileAttributes.ReparsePoint) : File.GetAttributes(p);
+            };
+            Need(ExpectIoFailure(() => L153AtomicTransaction.Commit(
+                target, valid, null, L153AtomicTransaction.ValidateXmlBytes)),
+                "CommitInternal must reject reparse point target");
+            Need(L153AtomicTransaction.RecoverPendingBackups(rpDir) == 0,
+                "RecoverPendingBackups must reject reparse point target");
+            Need(BytesSame(File.ReadAllBytes(target), truncated), "reparse target was modified");
+            Need(File.Exists(backup) && File.Exists(stage), "reparse backup/stage was deleted");
+            Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_FAILED) >= beforeFail + 2L,
+                "reparse point rejection must record L153_TX_ROLLBACK_FAILED");
+
+            L153AtomicTransaction.AttributeReaderOverride = delegate(string p)
+            {
+                bool isDir = string.Equals(p, rpDir, StringComparison.OrdinalIgnoreCase);
+                return isDir ? (FileAttributes.Directory | FileAttributes.ReparsePoint) : File.GetAttributes(p);
+            };
+            Need(ExpectIoFailure(() => L153AtomicTransaction.Commit(
+                target, valid, null, L153AtomicTransaction.ValidateXmlBytes)),
+                "CommitInternal must reject reparse point parent directory");
+            Need(L153AtomicTransaction.RecoverPendingBackups(rpDir) == 0,
+                "RecoverPendingBackups must reject reparse point baseDir");
+        }
+        finally
+        {
+            L153AtomicTransaction.AttributeReaderOverride = null;
+        }
+        AssertRunEntryBoundarySkipsRecovery(rpDir, target, backup, truncated);
+    }
+
+    private static void AssertRunEntryBoundarySkipsRecovery(
+        string rpDir, string target, string backup, byte[] truncated)
+    {
+        StringWriter err = new StringWriter();
+        int exitCode = Program.RunEntry(
+            rpDir, new string[] { "--self-test", "--self-test-out", @"..\..\escape.json" }, err);
+        Need(exitCode == 9, "RunEntry must return 9 on boundary failure");
+        Need(File.Exists(backup) && BytesSame(File.ReadAllBytes(target), truncated),
+             "RunEntry must not trigger recovery when boundary guard fails");
+    }
+
+    private static void TestL153CrossVolumeRollbackFallback(string txDir)
+    {
+        string xvolDir = Path.Combine(txDir, "cross-volume");
+        Directory.CreateDirectory(xvolDir);
+        string target = Path.Combine(xvolDir, "option.xml");
+        string backup = target + ".l153.bak.xvol1";
+        byte[] truncated = Encoding.UTF8.GetBytes("<Option><Broken");
+        byte[] valid = Encoding.UTF8.GetBytes("<Option><CrossVolume value='1'/></Option>");
+        File.WriteAllBytes(target, truncated);
+        File.WriteAllBytes(backup, valid);
+
+        long beforeOk = L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK);
+        try
+        {
+            L153AtomicTransaction.RestoreReplaceOverride = delegate(string src, string dst)
+            {
+                throw new PlatformNotSupportedException("simulated non-NTFS volume");
+            };
+            int restored = L153AtomicTransaction.RecoverPendingBackups(xvolDir);
+            Need(restored == 1, "cross-volume fallback must restore backup");
+            Need(BytesSame(File.ReadAllBytes(target), valid), "cross-volume restored bytes mismatch");
+            Need(!File.Exists(backup), "cross-volume fallback must clean backup after SHA-256 verify");
+            Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK) == beforeOk + 1L,
+                 "cross-volume fallback must record L153_TX_ROLLBACK_OK");
+
+            byte[] next = Encoding.UTF8.GetBytes("<Option><CrossVolume value='2'/></Option>");
+            bool postFailed = ExpectIoFailure(() => L153AtomicTransaction.CommitInternal(
+                target, next, null, L153AtomicTransaction.ValidateXmlBytes, null,
+                delegate(string p) { throw new IOException("simulated post-commit verify failure"); }));
+            Need(postFailed, "post-commit failure must still throw");
+            Need(BytesSame(File.ReadAllBytes(target), valid), "post-commit cross-volume rollback failed");
+            Need(L153FaultDiagnostics.CountOf(L153FaultCode.L153_TX_ROLLBACK_OK) == beforeOk + 2L,
+                 "post-commit cross-volume rollback must record L153_TX_ROLLBACK_OK");
+        }
+        finally
+        {
+            L153AtomicTransaction.RestoreReplaceOverride = null;
+        }
     }
 
     private static bool ExpectIoFailure(Action action)

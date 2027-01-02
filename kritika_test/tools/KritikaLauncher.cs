@@ -66,7 +66,6 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         string baseDir = InstallDirectory(AppDomain.CurrentDomain.BaseDirectory);
-        L153AtomicTransaction.RecoverPendingBackups(baseDir);
         return RunEntry(baseDir, args, Console.Error);
     }
 
@@ -86,12 +85,20 @@ internal static partial class Program
         try
         {
             L153ProcessBoundaryGuard.VerifyBeforeLaunch(baseDir, safeArgs);
+            L153AtomicTransaction.RecoverPendingBackups(baseDir);
             return DispatchCommand(baseDir, safeArgs);
         }
         catch (L153BoundaryViolationException boundaryError)
         {
-            Console.Error.WriteLine(boundaryError.Message);
-            ShowError("启动器进程边界校验未通过：\r\n" + boundaryError.Message);
+            if (errorOut != null && !ReferenceEquals(errorOut, Console.Error))
+            {
+                errorOut.WriteLine(boundaryError.Message);
+            }
+            else
+            {
+                Console.Error.WriteLine(boundaryError.Message);
+                ShowError("启动器进程边界校验未通过：\r\n" + boundaryError.Message);
+            }
             return 9;
         }
         catch (Exception error)
