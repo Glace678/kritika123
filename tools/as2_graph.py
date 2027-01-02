@@ -117,7 +117,7 @@ class Graph:
         sites = []
         wrapper_sites = []
         wanted = collections.defaultdict(set)
-        for scope, fr, at, kind, event, arity, payload, clip, owner, method in self.calls:
+        for scope, fr, _at, kind, event, _arity, _payload, clip, owner, method in self.calls:
             if kind != "ui.protocol_method":
                 continue
             _, linkage, _ = frame_info(scope, fr)

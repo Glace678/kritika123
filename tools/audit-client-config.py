@@ -47,7 +47,7 @@ def scan_registered_fields(insns, wz):
     literals = []
     ctors = []
     sections = collections.Counter()
-    for va, n, op, arg in insns(0x449AA0, 0x45CAE4):
+    for va, _n, op, arg in insns(0x449AA0, 0x45CAE4):
         if op == "push" and arg.startswith("0x"):
             v = int(arg, 16)
             s = wz(v)
@@ -95,7 +95,7 @@ def scan_option_fields(insns, wz):
     def xmllabel(value):
         return bool(value and IDENT.fullmatch(value) and value not in ("true", "false"))
 
-    for va, n, op, arg in insns(0xD83740, 0xD83AEE):
+    for va, _n, op, arg in insns(0xD83740, 0xD83AEE):
         if op == "push" and arg.startswith("0x"):
             name = wz(int(arg, 16))
             if xmllabel(name):
@@ -105,7 +105,7 @@ def scan_option_fields(insns, wz):
     # In this reader a late-bound lookup on ESI is followed by cmp al,1. A second
     # matching push in the same short block participates in the typed value read.
     reader = list(insns(0xD856C0, 0xD87854))
-    for i, (va, n, op, arg) in enumerate(reader):
+    for i, (va, _n, op, arg) in enumerate(reader):
         if op != "push" or not arg.startswith("0x"):
             continue
         name = wz(int(arg, 16))
