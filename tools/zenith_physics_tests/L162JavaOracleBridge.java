@@ -71,8 +71,8 @@ public final class L162JavaOracleBridge {
       firstMismatchJson = String.format(
           Locale.ROOT,
           "{\"seed\":%d,\"entry\":\"%s\",\"field\":\"%s\",\"cpp_hex\":\"0x%016x\","
-              + "\"java_hex\":\"0x%016x\",\"ulp_diff\":%d}",
-          seed, ENTRY_NAMES[entry], field, cppBits, javaBits, ulp);
+              + "\"java_hex\":\"0x%016x\",\"ulp_diff\":%s}",
+          seed, ENTRY_NAMES[entry], field, cppBits, javaBits, Long.toUnsignedString(ulp));
     }
   }
 
@@ -165,6 +165,9 @@ public final class L162JavaOracleBridge {
 
   private static MemorySegment readHull(Arena arena, ByteBuffer buf) {
     int count = buf.getInt();
+    if (count < 0 || count > HULL_VERTS) {
+      throw new IllegalArgumentException("invalid hull vertex count: " + count);
+    }
     buf.getInt();
     MemorySegment xyz = arena.allocate(HULL_VERTS * 3 * 8L, 8);
     for (int i = 0; i < HULL_VERTS * 3; i++) {
@@ -234,6 +237,9 @@ public final class L162JavaOracleBridge {
           default -> throw new IllegalArgumentException("unknown entry: " + entry);
         }
       }
+    }
+    if (buf.hasRemaining()) {
+      throw new IllegalArgumentException("unexpected trailing bytes: " + buf.remaining());
     }
     String digest = HexFormat.of().formatHex(sha.digest());
     if (mismatches == 0) {
