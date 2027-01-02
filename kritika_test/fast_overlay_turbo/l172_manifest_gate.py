@@ -17,6 +17,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from l172_fs_guard import find_symlink_component, safe_walk_directory
+
 SCHEMA_VERSION = "kritika-turbo-sha256-lock.v1"
 DEFAULT_LOCK_FILENAME = "turbo_sha256_lock.json"
 DEFAULT_ALLOW_EXTRA_PATTERNS: tuple[str, ...] = (
@@ -198,16 +202,27 @@ def _verify_single_entry(
     if parse_issue is not None or expected_sha is None or expected_bytes is None:
         return parse_issue
 
+    symlink_part = find_symlink_component(turbo_root, rel_path)
+    if symlink_part is not None:
+        return AuditIssue(
+            rel_path, "symlink_rejected",
+            f"Symlink component rejected in locked path: {symlink_part}",
+            expected_sha256=expected_sha, expected_bytes=expected_bytes,
+        )
+
     target = (turbo_root / rel_path).resolve()
     if not target.is_relative_to(turbo_root) or not target.is_file():
         return AuditIssue(
-            path=rel_path,
-            kind="missing",
-            message="Protected file is missing on disk",
-            expected_sha256=expected_sha,
-            expected_bytes=expected_bytes,
+            rel_path, "missing", "Protected file is missing on disk",
+            expected_sha256=expected_sha, expected_bytes=expected_bytes,
         )
-    actual_sha, actual_bytes = compute_file_digest(target)
+    try:
+        actual_sha, actual_bytes = compute_file_digest(target)
+    except OSError as exc:
+        return AuditIssue(
+            rel_path, "file_read_error", f"Failed to read protected file: {exc}",
+            expected_sha256=expected_sha, expected_bytes=expected_bytes,
+        )
     if actual_sha == expected_sha and actual_bytes == expected_bytes:
         return None
     kind = "sha256_mismatch" if actual_sha != expected_sha else "size_mismatch"
@@ -229,15 +244,29 @@ def _scan_unregistered_files(
     turbo_root: Path,
     registered: set[str],
     allow_patterns: tuple[str, ...],
+    flagged_symlinks: set[str] | None = None,
 ) -> list[AuditIssue]:
     issues: list[AuditIssue] = []
-    for candidate in sorted(turbo_root.rglob("*")):
-        if not candidate.is_file():
-            continue
-        rel_path = candidate.relative_to(turbo_root).as_posix()
+    skip_symlinks = flagged_symlinks or set()
+    walk_result = safe_walk_directory(turbo_root)
+    for sym in walk_result.symlinks:
+        if sym.rel_path not in skip_symlinks:
+            issues.append(AuditIssue(path=sym.rel_path, kind="symlink_rejected", message=sym.message))
+
+    for rel_path, candidate in walk_result.files:
         if rel_path in registered or _is_allowed_extra(rel_path, allow_patterns):
             continue
-        actual_sha, actual_bytes = compute_file_digest(candidate)
+        try:
+            actual_sha, actual_bytes = compute_file_digest(candidate)
+        except OSError as exc:
+            issues.append(
+                AuditIssue(
+                    path=rel_path,
+                    kind="file_read_error",
+                    message=f"Failed to read unregistered file: {exc}",
+                )
+            )
+            continue
         issues.append(
             AuditIssue(
                 path=rel_path,
@@ -288,7 +317,10 @@ def verify_turbo_lock(
         if entry_issue is not None:
             issues.append(entry_issue)
 
-    issues.extend(_scan_unregistered_files(turbo_root, set(files_map), allow_patterns))
+    flagged_symlinks = {issue.path for issue in issues if issue.kind == "symlink_rejected"}
+    issues.extend(
+        _scan_unregistered_files(turbo_root, set(files_map), allow_patterns, flagged_symlinks)
+    )
     return ManifestAuditResult(
         ok=len(issues) == 0,
         turbo_dir=turbo_root,
@@ -324,11 +356,12 @@ def refresh_turbo_lock(
                 known_drift = existing_drift
 
     pattern_tuple = tuple(allow_patterns)
+    walk_result = safe_walk_directory(turbo_root)
+    if walk_result.symlinks:
+        paths = ", ".join(sym.rel_path for sym in walk_result.symlinks)
+        raise ValueError(f"Cannot refresh lockfile while symlinks exist: {paths}")
     files_map: dict[str, dict[str, Any]] = {}
-    for candidate in sorted(turbo_root.rglob("*")):
-        if not candidate.is_file():
-            continue
-        rel_path = candidate.relative_to(turbo_root).as_posix()
+    for rel_path, candidate in walk_result.files:
         if _is_allowed_extra(rel_path, pattern_tuple):
             continue
         digest, size = compute_file_digest(candidate)
