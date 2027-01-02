@@ -302,11 +302,10 @@ public:
             apply(message);
         }
         for (unsigned pos = 0; pos < frames; ++pos) {
-            double left = input[pos * channels];
-            double right = input[pos * channels + (channels - 1)];
-            if (!std::isfinite(left) || !std::isfinite(right)) {
-                left = 0;
-                right = 0;
+            bool abnormal = false;
+            const double left = sanitize_input_sample(input[pos * channels], abnormal);
+            const double right = sanitize_input_sample(input[pos * channels + (channels - 1)], abnormal);
+            if (abnormal) {
                 ++invalid_count;
             }
             float out_left = static_cast<float>(std::clamp(left, -1.0, 1.0));
