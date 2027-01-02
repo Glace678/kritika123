@@ -15,6 +15,10 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from l172_fs_guard import read_bytes_safe, safe_walk_directory
+
 EPS = 1e-6
 
 SPEED_RATE_TAMPER = "SPEED_RATE_TAMPER"
@@ -25,6 +29,8 @@ HIT_INTERVAL_TAMPER = "HIT_INTERVAL_TAMPER"
 DROPRULE_TAMPER = "DROPRULE_TAMPER"
 UNVERIFIED_ACTION_XML = "UNVERIFIED_ACTION_XML"
 XML_PARSE_ERROR = "XML_PARSE_ERROR"
+SYMLINK_TAMPER = "SYMLINK_TAMPER"
+FILE_READ_ERROR = "FILE_READ_ERROR"
 
 XML_DECL_RE = re.compile(r"^\s*<\?xml\b[^?]*\?>\s*", re.IGNORECASE | re.DOTALL)
 STOCK_DROP_RESOURCE_RE = re.compile(r"^/Database/Item/DropRules/DropRules[A-Za-z0-9_]*\.xml$")
@@ -386,41 +392,46 @@ def _prefix_violations(rel_str: str, items: list[TamperViolation], target: list[
 def _audit_single_turbo_xml(
     xml_path: Path, rel_path: Path, stock_dir: Path | None, violations: list[TamperViolation]
 ) -> None:
-    raw = xml_path.read_bytes()
     rel_str = rel_path.as_posix()
+    raw, read_err = read_bytes_safe(xml_path)
+    if raw is None:
+        violations.append(TamperViolation(FILE_READ_ERROR, rel_str, "<readable_file>", "", f"file read error: {read_err}"))
+        return
     if xml_path.name.lower() == "dropruleinfos.xml":
         _prefix_violations(rel_str, audit_drop_rule_xml(raw), violations)
         return
-
     try:
         root = parse_xml_root(raw)
     except (ET.ParseError, UnicodeDecodeError, ValueError) as exc:
         violations.append(TamperViolation(XML_PARSE_ERROR, rel_str, "<valid_xml>", "", f"XML parse error: {exc}"))
         return
-
     if not (_is_action_xml_path(rel_path) or _contains_combat_semantics(root)):
         return
-
     if stock_dir is None or not (stock_dir / rel_path).is_file():
         violations.append(TamperViolation(UNVERIFIED_ACTION_XML, rel_str, "<stock_baseline_required>", rel_str, "unverified combat XML in turbo"))
         return
-
-    _prefix_violations(rel_str, audit_action_xml_diff((stock_dir / rel_path).read_bytes(), raw), violations)
+    stock_raw, stock_err = read_bytes_safe(stock_dir / rel_path)
+    if stock_raw is None:
+        violations.append(TamperViolation(FILE_READ_ERROR, rel_str, "<readable_stock_file>", "", f"stock read error: {stock_err}"))
+        return
+    _prefix_violations(rel_str, audit_action_xml_diff(stock_raw, raw), violations)
 
 
 def audit_turbo_directory(turbo_dir: Path, stock_dir: Path | None = None) -> GateReport:
-    """Verify that turbo_dir contains no unverified combat XML or illegal DropRuleInfos.xml."""
+    """Verify that turbo_dir contains no symlinks, unverified combat XML, or illegal DropRuleInfos.xml."""
     resolved = Path(turbo_dir)
     if not resolved.is_dir():
         err = TamperViolation(XML_PARSE_ERROR, str(resolved), "<directory>", "<missing>", "turbo directory not found")
         return GateReport(passed=False, turbo_dir=str(resolved), scanned_files=0, violations=[err])
-
-    xml_files = sorted(resolved.rglob("*.xml"))
-    violations: list[TamperViolation] = []
-    for xml_path in xml_files:
-        _audit_single_turbo_xml(xml_path, xml_path.relative_to(resolved), stock_dir, violations)
-
-    return GateReport(passed=len(violations) == 0, turbo_dir=str(resolved), scanned_files=len(xml_files), violations=violations)
+    walk = safe_walk_directory(resolved)
+    violations = [
+        TamperViolation(SYMLINK_TAMPER, s.rel_path, "<regular_entry>", s.target or "<dangling>", s.message)
+        for s in walk.symlinks
+    ]
+    xml_entries = [(rel, path) for rel, path in walk.files if rel.lower().endswith(".xml")]
+    for rel_str, xml_path in xml_entries:
+        _audit_single_turbo_xml(xml_path, Path(rel_str), stock_dir, violations)
+    return GateReport(passed=not violations, turbo_dir=str(resolved), scanned_files=len(xml_entries), violations=violations)
 
 
 def main(argv: list[str] | None = None) -> int:

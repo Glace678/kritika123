@@ -14,6 +14,10 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from l172_fs_guard import read_bytes_safe, safe_walk_directory
+
 UTF8_BOM = b"\xef\xbb\xbf"
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
@@ -321,14 +325,21 @@ SEMANTIC_CHECKERS = {
 
 def audit_directory(target_dir: Path) -> list[Finding]:
     findings: list[Finding] = []
-    discovered = sorted(p.relative_to(target_dir).as_posix() for p in target_dir.rglob("*.xml"))
-    discovered_set = set(discovered)
+    walk_result = safe_walk_directory(target_dir)
+    for sym in walk_result.symlinks:
+        findings.append(Finding(sym.rel_path, "symlink_rejected", sym.entry_type, sym.message))
+
+    xml_entries = [(rel, path) for rel, path in walk_result.files if rel.lower().endswith(".xml")]
+    discovered_set = {rel for rel, _ in xml_entries}
     for expected in EXPECTED_XML_FILES:
         if expected not in discovered_set:
             findings.append(Finding(expected, "missing_xml", expected, f"required XML file missing: {expected}"))
 
-    for rel_path in discovered:
-        raw = (target_dir / rel_path).read_bytes()
+    for rel_path, xml_path in xml_entries:
+        raw, read_err = read_bytes_safe(xml_path)
+        if raw is None:
+            findings.append(Finding(rel_path, "file_read_error", "os_error", f"failed to read XML file: {read_err}"))
+            continue
         header_findings, root = check_encoding_and_header(rel_path, raw)
         findings.extend(header_findings)
         checker = SEMANTIC_CHECKERS.get(rel_path)
