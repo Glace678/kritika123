@@ -231,6 +231,8 @@ def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
     swr = body("six_way_vfx.hlsl", "SixWayResolve")
     scas = body("shadow_math.hlsl", "snapCascade")
     sp = body("spatial_math.hlsl", "spatialResolve")
+    cr = body("spatial_math.hlsl", "cleanRgb")
+    tf_ok = all(tok in tf for tok in ("0.00000001", "0.00001", "max(trace, 0.0)", "clamp(", "1.0e16", "isFiniteScalar")) and "65504.0" in cr
 
     return [
         case("N01_cel_math_hairLobe", "cel_math.hlsl", POS_EPS_RE.search(hl) and ("dot(" in hl or "length(" in hl) and "normalize(" not in hl.replace("safeNormalize", ""), "hairLobe 零向量 normalize 与 pow(0) 正底数保护"),
@@ -241,7 +243,7 @@ def run_numeric_suite(fn_map: dict[str, dict[str, str]]) -> list[dict]:
         case("N06_cel_brdf_kullaConty", "cel_brdf.hlsl", len(re.findall(r"max\s*\(", kc)) >= 2, "kullaConty(spectral=1,eAvg=0) 多散射分母保护"),
         case("N07_cel_brdf_cinematicHueFilm", "cel_brdf.hlsl", "max(" in cf and ("isfinite" in cf or "isnan" in cf), "cinematicHueFilm NaN 与零曝光跨度保护"),
         case("N08_optics_math_centerRay", "optics_math.hlsl", "0.0" in ar and "abs(delta)" in ar, "centerRay/axisReach delta=0 与 extent=0 有限性"),
-        case("N09_optics_math_tangentFrame", "optics_math.hlsl", "0.00000001" in tf and "0.00001" in tf, "tangentFrame 各向同性/零张量谱隙回退"),
+        case("N09_optics_math_tangentFrame", "optics_math.hlsl+spatial_math.hlsl", tf_ok, "tangentFrame 负迹/大幅值溢出保护与 cleanRgb HDR 上限钳制"),
         case("N10_optics_math_texelSnap_pcss", "optics_math.hlsl", "max(" in ts and "meanBlocker <= 0.0" in pc, "texelSnap(worldTexel=0) 除零与 pcssPenumbra 保护"),
         case("N11_temporal_math_fastFraction", "temporal_math.hlsl", "max(" in ff, "fastFraction(fastAt=0) 除零保护"),
         case("N12_temporal_pixels_feedback", "temporal_pixels.hlsl", bool(re.search(r"\b(?:isfinite|isnan)\s*\(", tm)), "TemporalMain 历史反馈 NaN/Inf 毒化拦截"),
