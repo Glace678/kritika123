@@ -67,11 +67,6 @@ internal static partial class Program
         return true;
     }
 
-    private static bool IsServerReady(int[] ports)
-    {
-        return IsServerReady("127.0.0.1", ports);
-    }
-
     private static bool SendControlVerb(string controlJsonPath, string verb, int? ownPid = null)
     {
         if (!File.Exists(controlJsonPath))
