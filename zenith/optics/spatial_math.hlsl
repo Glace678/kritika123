@@ -70,7 +70,8 @@ float ellipticWeight(float2 offset, float2 tangent, float coherence) {
 float3 spatialResolve(float2 coordinate, float4 frame) {
     int2 anchor = int2(floor(coordinate));
     float2 subpixel = coordinate - float2(anchor);
-    float3 anchorSample = cleanRgb(scenePixel(anchor));
+    float3 center = scenePixel(anchor);
+    float3 anchorSample = cleanRgb(center);
     float3 most = anchorSample;
     float3 least = anchorSample;
     float3 color = float3(0.0, 0.0, 0.0);
@@ -84,7 +85,10 @@ float3 spatialResolve(float2 coordinate, float4 frame) {
             }
             int2 offset = int2(col, row);
             float weight = ellipticWeight(float2(offset) - subpixel, frame.xy, frame.z);
-            float3 sampleValue = scenePixel(anchor + offset);
+            float3 sampleValue = center;
+            if (col != 0 || row != 0) {
+                sampleValue = scenePixel(anchor + offset);
+            }
             if (!isFiniteRgb(sampleValue)) {
                 continue;
             }
