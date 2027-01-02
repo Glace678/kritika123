@@ -17,14 +17,14 @@ from xml.etree.ElementTree import ParseError
 from compile_sbf4 import InvalidSourceField, action_path, compile_xml_bytes, must_keep_xml, xml_paths
 from sbf4_roundtrip_verify import InvalidSbf4, verify_bytes
 from sbf4_manifest import publish_new_json
-from sbf4_schema import plain_document
+from sbf4_xml_physical import validate_plain_document
 from sbf4_work_queue import apply_chunk
 from sbf4_numeric_source import SourceReview
 
 
 def inspect_plain(raw, record):
     try:
-        plain_document(raw)
+        validate_plain_document(raw)
     except LookupError as error:  # Expat cannot decode the manifest's declared charset.
         return {**record, "status": "invalid_encoding", "error": type(error).__name__}
     return {**record, "status": "plain_xml"}
