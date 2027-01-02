@@ -17,6 +17,7 @@ if str(TURBO_DIR) not in sys.path:
     sys.path.insert(0, str(TURBO_DIR))
 
 from l172_action_anticheat_gate import (  # noqa: E402
+    ACTION_STATE_CYCLE,
     ARMOR_FRAME_TAMPER,
     CANCEL_WINDOW_TAMPER,
     COOLTIME_TAMPER,
@@ -28,6 +29,8 @@ from l172_action_anticheat_gate import (  # noqa: E402
     audit_drop_rule_xml,
     audit_turbo_directory,
     detect_action_state_cycles,
+    extract_action_transitions,
+    parse_xml_root,
 )
 
 STOCK_ACTION_XML = b"""<?xml version="1.0" encoding="utf-8"?>
@@ -210,6 +213,117 @@ class TestBaselineCyclesAndDirectoryGate(unittest.TestCase):
             self.assertFalse(report.passed)
             self.assertIn(UNVERIFIED_ACTION_XML, codes)
             self.assertIn(DROPRULE_TAMPER, codes)
+
+
+class TestActionXmlCycleGateEndToEnd(unittest.TestCase):
+    """End-to-end XML byte-stream and directory regression tests for ACTION_STATE_CYCLE."""
+
+    def test_single_file_self_loop_blocked_in_xml_diff(self) -> None:
+        self_loop_xml = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<allm version="(0,0)"><ActionList>'
+            b'<Action id="SkillA"><NextAction value="SkillA"/></Action>'
+            b"</ActionList></allm>"
+        )
+        violations = audit_action_xml_diff(self_loop_xml, self_loop_xml)
+        cycle_violations = [v for v in violations if v.code == ACTION_STATE_CYCLE]
+        self.assertEqual(len(cycle_violations), 1)
+        self.assertEqual(cycle_violations[0].stock_value, "<acyclic>")
+        self.assertEqual(cycle_violations[0].candidate_value, "SkillA -> SkillA")
+
+    def test_single_file_multi_node_and_dual_cycles_blocked_in_xml_diff(self) -> None:
+        dual_cycle_xml = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<allm version="(0,0)"><ActionList>'
+            b'<Action id="SkillA"><LinkAction id="Link1" target="SkillB"/></Action>'
+            b'<Action id="SkillB"><CancelLink to="SkillA"/></Action>'
+            b'<Action id="Dash"><TargetAction>Dash</TargetAction></Action>'
+            b"</ActionList></allm>"
+        )
+        transitions = extract_action_transitions(parse_xml_root(dual_cycle_xml))
+        self.assertEqual(transitions, {"SkillA": ["SkillB"], "SkillB": ["SkillA"], "Dash": ["Dash"]})
+
+        violations = audit_action_xml_diff(dual_cycle_xml, dual_cycle_xml)
+        cycle_paths = {v.candidate_value for v in violations if v.code == ACTION_STATE_CYCLE}
+        self.assertEqual(cycle_paths, {"SkillA -> SkillB -> SkillA", "Dash -> Dash"})
+
+    def test_single_file_cycle_blocked_in_turbo_directory_with_and_without_stock(self) -> None:
+        cyclic_xml = (
+            b'<allm version="(0,0)"><ActionList>'
+            b'<Action id="SkillA" NextAction="SkillB"/>'
+            b'<Action id="SkillB"><LinkAction action="SkillA"/></Action>'
+            b"</ActionList></allm>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            turbo_dir = Path(tmp) / "turbo"
+            stock_dir = Path(tmp) / "stock"
+            for base in (turbo_dir, stock_dir):
+                action_dir = base / "Database" / "Action"
+                action_dir.mkdir(parents=True)
+                (action_dir / "Warrior.xml").write_bytes(cyclic_xml)
+
+            report_with_stock = audit_turbo_directory(turbo_dir, stock_dir)
+            self.assertFalse(report_with_stock.passed)
+            cycle_v = [v for v in report_with_stock.violations if v.code == ACTION_STATE_CYCLE]
+            self.assertEqual(len(cycle_v), 1)
+            self.assertEqual(cycle_v[0].candidate_value, "SkillA -> SkillB -> SkillA")
+
+            report_no_stock = audit_turbo_directory(turbo_dir)
+            self.assertFalse(report_no_stock.passed)
+            codes = {v.code for v in report_no_stock.violations}
+            self.assertIn(UNVERIFIED_ACTION_XML, codes)
+            self.assertIn(ACTION_STATE_CYCLE, codes)
+
+    def test_cross_file_cycle_blocked_in_turbo_directory(self) -> None:
+        xml_a = (
+            b'<allm version="(0,0)"><ActionList>'
+            b'<Action id="SkillA"><LinkAction target="SkillB"/></Action>'
+            b"</ActionList></allm>"
+        )
+        xml_b = (
+            b'<allm version="(0,0)"><ActionList>'
+            b'<Action id="SkillB"><CancelLink next="SkillA"/></Action>'
+            b"</ActionList></allm>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            turbo_dir = Path(tmp) / "turbo"
+            stock_dir = Path(tmp) / "stock"
+            for base in (turbo_dir, stock_dir):
+                action_dir = base / "Database" / "Action"
+                action_dir.mkdir(parents=True)
+                (action_dir / "WarriorA.xml").write_bytes(xml_a)
+                (action_dir / "WarriorB.xml").write_bytes(xml_b)
+
+            report = audit_turbo_directory(turbo_dir, stock_dir)
+            self.assertFalse(report.passed)
+            cycle_v = [v for v in report.violations if v.code == ACTION_STATE_CYCLE]
+            self.assertEqual(len(cycle_v), 1)
+            self.assertEqual(cycle_v[0].stock_value, "<acyclic>")
+            self.assertEqual(cycle_v[0].candidate_value, "SkillA -> SkillB -> SkillA")
+
+    def test_acyclic_dag_action_xml_passes_zero_false_positives(self) -> None:
+        dag_xml = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<allm version="(0,0)"><ActionList>'
+            b'<Action id="Idle"><LinkAction target="Slash1"/><CancelLink next="Dash"/></Action>'
+            b'<Action id="Slash1"><NextAction value="Slash2"/></Action>'
+            b'<Action id="Slash2"><TargetAction>IdleEnd</TargetAction></Action>'
+            b'<Action id="Dash"><SpeedRate value="1.00"/></Action>'
+            b"</ActionList></allm>"
+        )
+        self.assertEqual(audit_action_xml_diff(dag_xml, dag_xml), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            turbo_dir = Path(tmp) / "turbo"
+            stock_dir = Path(tmp) / "stock"
+            for base in (turbo_dir, stock_dir):
+                action_dir = base / "Database" / "Action"
+                action_dir.mkdir(parents=True)
+                (action_dir / "WarriorDag.xml").write_bytes(dag_xml)
+
+            report = audit_turbo_directory(turbo_dir, stock_dir)
+            self.assertTrue(report.passed, msg=f"unexpected violations: {report.violations}")
+            self.assertEqual(report.violations, [])
 
 
 if __name__ == "__main__":
