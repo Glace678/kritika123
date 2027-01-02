@@ -184,7 +184,7 @@ SweepCase buildSweep(uint64_t seed, uint32_t tag)
 {
     std::mt19937_64 rng(seed ^ 0xA1B2C3D40004ULL);
     SweepCase s{};
-    s.skin = (seed % 2 == 0) ? 0.0 : uniform(rng, 0.0, 0.002);
+    s.skin = ((rng() & 1ULL) == 0ULL) ? 0.0 : uniform(rng, 0.0, 0.002);
     fillBox(s.a, uniform(rng, 0.01, 0.08), uniform(rng, 0.01, 0.08), uniform(rng, 0.01, 0.08));
     fillBox(s.b, uniform(rng, 0.001, 0.02), 0.6, 0.6);
     if (tag == 2 || tag == 3)
@@ -261,9 +261,9 @@ void writeHull(std::ostream &os, const HullInput &h)
     writeDoubles(os, h.angular, 3);
 }
 
-void emitRecord(std::ostream &os, uint64_t seed, uint32_t entry, bool perturb)
+void emitRecord(std::ostream &os, uint64_t seed, uint32_t entry, uint64_t scenarioSeq, bool perturb)
 {
-    const uint32_t tag = scenarioTag(seed);
+    const uint32_t tag = scenarioTag(scenarioSeq);
     writeRaw(os, seed);
     writeRaw(os, entry);
     writeRaw(os, tag);
@@ -323,14 +323,16 @@ uint64_t maxArrayUlp(const double *a, const double *b, size_t n)
     return best;
 }
 
-uint64_t probeEntryMxcsr(uint32_t entry, uint64_t seed)
+struct MxcsrDiff { uint64_t maxUlp = 0; bool statusMismatch = false; };
+
+MxcsrDiff probeEntryMxcsr(uint32_t entry, uint64_t seed)
 {
     const uint32_t tag = scenarioTag(seed);
     if (entry == 0)
     {
         auto a = buildContact(seed, tag), b = a;
         runContact(a); runPolluted([&] { runContact(b); });
-        return maxArrayUlp(a.impOut, b.impOut, 3);
+        return {maxArrayUlp(a.impOut, b.impOut, 3), a.ret != b.ret};
     }
     if (entry == 1)
     {
@@ -342,19 +344,21 @@ uint64_t probeEntryMxcsr(uint32_t entry, uint64_t seed)
             best = std::max({best, ulpDistance(a.out[i].h, b.out[i].h), ulpDistance(a.out[i].hu, b.out[i].hu),
                              ulpDistance(a.out[i].hv, b.out[i].hv), ulpDistance(a.out[i].bed, b.out[i].bed)});
         }
-        return best;
+        return {best, a.ret != b.ret};
     }
     if (entry == 2)
     {
         auto a = buildRotation(seed, tag), b = a;
         runRotation(a); runPolluted([&] { runRotation(b); });
-        return maxArrayUlp(a.stateOut, b.stateOut, 7);
+        return {maxArrayUlp(a.stateOut, b.stateOut, 7), a.ret != b.ret};
     }
     auto a = buildSweep(seed, tag), b = a;
     runSweep(a); runPolluted([&] { runSweep(b); });
-    return std::max({ulpDistance(a.out.fraction, b.out.fraction), maxArrayUlp(a.out.normal, b.out.normal, 3),
-                     maxArrayUlp(a.out.point, b.out.point, 3), ulpDistance(a.out.lower, b.out.lower),
-                     ulpDistance(a.out.upper, b.out.upper)});
+    const uint64_t ulp = std::max({ulpDistance(a.out.fraction, b.out.fraction), maxArrayUlp(a.out.normal, b.out.normal, 3),
+                                   maxArrayUlp(a.out.point, b.out.point, 3), ulpDistance(a.out.lower, b.out.lower),
+                                   ulpDistance(a.out.upper, b.out.upper)});
+    const bool statusMismatch = (a.ret != b.ret) || (a.out.advances != b.out.advances) || (a.out.gjk != b.out.gjk);
+    return {ulp, statusMismatch};
 }
 
 void runMxcsrMonitor(uint32_t perEntry)
@@ -373,11 +377,11 @@ void runMxcsrMonitor(uint32_t perEntry)
         for (uint32_t i = 0; i < perEntry; ++i)
         {
             const uint64_t seed = 100000ULL + e * 10000ULL + i;
-            const uint64_t ulp = probeEntryMxcsr(e, seed);
-            if (ulp > 0)
+            const MxcsrDiff diff = probeEntryMxcsr(e, seed);
+            if (diff.maxUlp > 0 || diff.statusMismatch)
             {
                 if (mismatched++ == 0) { firstSeed = seed; }
-                maxUlp = std::max(maxUlp, ulp);
+                maxUlp = std::max(maxUlp, diff.maxUlp);
             }
         }
         const bool ok = (mismatched == 0);
@@ -424,11 +428,17 @@ int main(int argc, char **argv)
     if (mode == "perturb")
     {
         writeHeader(os, 1, 1);
-        emitRecord(os, hasSeed ? singleSeed : (777000ULL + entry), entry % 4, true);
+        const uint64_t seed = hasSeed ? singleSeed : (777000ULL + entry);
+        emitRecord(os, seed, entry % 4, seed, true);
         return 0;
     }
     const uint32_t total = hasSeed ? 4U : samples;
     writeHeader(os, total, 0);
-    for (uint32_t i = 0; i < total; ++i) { emitRecord(os, hasSeed ? singleSeed : (1ULL + i), i % 4, false); }
+    for (uint32_t i = 0; i < total; ++i)
+    {
+        const uint64_t seed = hasSeed ? singleSeed : (1ULL + i);
+        const uint64_t seq = hasSeed ? singleSeed : static_cast<uint64_t>(i / 4);
+        emitRecord(os, seed, i % 4, seq, false);
+    }
     return 0;
 }
