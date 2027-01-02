@@ -131,25 +131,25 @@ class SourceReview(Counter):
             return
         trail = []
         remaining = [iter(enumerate(root, 1))]
-        while remaining and self.pending_nodes:
-            entry = next(remaining[-1], None)
-            if entry is None:
+        while remaining:
+            for ordinal, child in remaining[-1]:
+                sample = self.pending_nodes.pop(child, None)
+                if sample is not None:
+                    steps = [{"element": label, "child_index": index} for label, index in trail]
+                    steps.append({"element": child.tag, "child_index": ordinal})
+                    sample["source_path"] = {"root": root.tag, "steps": steps}
+                    if not self.pending_nodes:
+                        return
+                elif len(child):
+                    # Keep only ancestor containers, never a tuple per ordinary leaf.
+                    trail.append((child.tag, ordinal))
+                    remaining.append(iter(enumerate(child, 1)))
+                    break
+            else:
+                # This container ran out of children: resume its parent.
                 remaining.pop()
                 if trail:
                     trail.pop()
-                continue
-            ordinal, child = entry
-            trail.append((child.tag, ordinal))
-            sample = self.pending_nodes.pop(child, None)
-            if sample is not None:
-                sample["source_path"] = {
-                    "root": root.tag,
-                    "steps": [{"element": label, "child_index": index} for label, index in trail],
-                }
-            elif len(child):
-                remaining.append(iter(enumerate(child, 1)))
-                continue
-            trail.pop()
 
 
 class UnresolvedSourceContract(ValueError):
