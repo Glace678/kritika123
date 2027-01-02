@@ -189,6 +189,7 @@ RecordedClip captureClip(unsigned totalTicks, unsigned clipCount)
 }
 
 void testValidBaselines(Runner &runner, const RecordedClip &shortClip,
+                        const RecordedClip &base0HistoryClip,
                         const RecordedClip &midClip, const RecordedClip &fullClip)
 {
     auto verifyOne = [&](const std::string &name, const RecordedClip &c) {
@@ -203,8 +204,90 @@ void testValidBaselines(Runner &runner, const RecordedClip &shortClip,
                       ok ? "" : ("wrote=" + std::to_string(wrote) + " expected=" + std::to_string(expectedBytes)));
     };
     verifyOne("base0_short_5_frames", shortClip);
+    verifyOne("base0_history6_5_frames", base0HistoryClip);
     verifyOne("mid_range_60_frames", midClip);
     verifyOne("full_window_600_frames", fullClip);
+}
+
+void testMultiBackend(Runner &runner, unsigned backendsMask,
+                      const RecordedClip &shortClip, const RecordedClip &base0HistoryClip,
+                      const RecordedClip &midClip, const RecordedClip &fullClip)
+{
+    runner.record("multi_backend", "backends_mask_has_scalar", (backendsMask & 1U) != 0,
+                  "backends_mask=" + std::to_string(backendsMask));
+
+    const std::array<std::pair<const char *, const RecordedClip *>, 4> clips = {{
+        {"base0_short_5_frames", &shortClip},
+        {"base0_history6_5_frames", &base0HistoryClip},
+        {"mid_range_60_frames", &midClip},
+        {"full_window_600_frames", &fullClip},
+    }};
+    const unsigned midReq = midClip.count * frameBytes;
+    const unsigned histReq = base0HistoryClip.count * frameBytes;
+
+    for (unsigned mode = 1; mode <= 2; ++mode)
+    {
+        if ((backendsMask & (1U << mode)) == 0)
+        {
+            continue;
+        }
+        const std::string tag = (mode == 1) ? "sse2_" : "avx2_";
+        for (const auto &[clipName, clipPtr] : clips)
+        {
+            const RecordedClip &c = *clipPtr;
+            const unsigned expectedBytes = c.count * frameBytes;
+            std::unique_ptr<std::uint8_t[]> exactIn(new std::uint8_t[c.packet.size()]);
+            std::memcpy(exactIn.get(), c.packet.data(), c.packet.size());
+            std::vector<std::uint8_t> out(expectedBytes, kPlaySentinel);
+            const unsigned wrote = kpu_duel_play(exactIn.get(), static_cast<unsigned>(c.packet.size()),
+                                                 mode, out.data(), expectedBytes);
+            const bool ok = !c.packet.empty() && wrote == expectedBytes && out == c.expectedStates;
+            runner.record("multi_backend", tag + "valid_" + clipName, ok,
+                          ok ? "" : ("mode=" + std::to_string(mode) + " wrote=" + std::to_string(wrote)));
+        }
+
+        // Representative truncation rejections on non-scalar backend
+        {
+            std::vector<std::uint8_t> hdrTrunc(midClip.packet.begin(), midClip.packet.begin() + 16);
+            runner.expectRejectPlay("multi_backend", tag + "reject_header_trunc_16",
+                                    hdrTrunc, 16, mode, midReq);
+            const unsigned tailCut = static_cast<unsigned>(midClip.packet.size()) - 1U;
+            std::vector<std::uint8_t> tailTrunc(midClip.packet.begin(), midClip.packet.begin() + tailCut);
+            runner.expectRejectPlay("multi_backend", tag + "reject_tail_trunc_minus_1",
+                                    tailTrunc, tailCut, mode, midReq);
+        }
+
+        // Representative invalid float rejections on non-scalar backend
+        {
+            std::vector<std::uint8_t> nanCopy = midClip.packet;
+            store64(nanCopy.data() + clip::header + 48 + 8, 0x7ff8000000000000ULL);
+            reseal(nanCopy);
+            runner.expectRejectPlay("multi_backend", tag + "reject_left_x_qNaN",
+                                    nanCopy, static_cast<unsigned>(nanCopy.size()), mode, midReq);
+
+            std::vector<std::uint8_t> infCopy = midClip.packet;
+            store64(infCopy.data() + clip::header + 176 + 8 + 5 * 8, 0x7ff0000000000000ULL);
+            reseal(infCopy);
+            runner.expectRejectPlay("multi_backend", tag + "reject_right_vy_pos_Inf",
+                                    infCopy, static_cast<unsigned>(infCopy.size()), mode, midReq);
+        }
+
+        // Representative deep field rejections on non-scalar backend
+        {
+            std::vector<std::uint8_t> uidCopy = midClip.packet;
+            store64(uidCopy.data() + clip::header + 48, 0ULL);
+            reseal(uidCopy);
+            runner.expectRejectPlay("multi_backend", tag + "reject_uid_left_0",
+                                    uidCopy, static_cast<unsigned>(uidCopy.size()), mode, midReq);
+
+            std::vector<std::uint8_t> lagCopy = base0HistoryClip.packet;
+            const unsigned frame1Off = clip::header + frameBytes;
+            clip::store(lagCopy.data() + frame1Off + 48 + 56 + 4 * Field::Lag, 2U);
+            reseal(lagCopy);
+            runner.expectRejectPlay("multi_backend", tag + "reject_base0_tick1_left_lag_gt_tick",
+                                    lagCopy, static_cast<unsigned>(lagCopy.size()), mode, histReq);
+        }
+    }
 }
 
 void testNullAndCapacity(Runner &runner, const RecordedClip &midClip)
@@ -404,10 +487,13 @@ void testInvalidFloats(Runner &runner, const RecordedClip &midClip)
     }
 }
 
-void testDeepFieldAttacks(Runner &runner, const RecordedClip &midClip, const RecordedClip &shortClip)
+void testDeepFieldAttacks(Runner &runner, const RecordedClip &midClip,
+                          const RecordedClip &shortClip, const RecordedClip &base0HistoryClip,
+                          unsigned backendsMask)
 {
     const unsigned midReq = midClip.count * frameBytes;
     const unsigned shortReq = shortClip.count * frameBytes;
+    const unsigned histReq = base0HistoryClip.count * frameBytes;
 
     auto runMidMutated = [&](const std::string &name, auto mutator) {
         std::vector<std::uint8_t> copy = midClip.packet;
@@ -504,9 +590,49 @@ void testDeepFieldAttacks(Runner &runner, const RecordedClip &midClip, const Rec
         storeDouble(b.data() + rightOff + 8, 0.64);
     });
 
-    // Recorded step row invalid input words & corrupted step CRC
+    // Unmasked Lag > tick check on base == 0, history >= 2 (tick == 1 frame, frame 0 untouched):
+    // frame 0 passes duel_playback.hpp memcmp, and Lag=2 <= limits[Lag](9) passes duel_packet.hpp:L156,
+    // so rejection comes uniquely from duel_packet.hpp:L185 (Lag <= tick).
+    const unsigned histBase = clip::load(base0HistoryClip.packet.data() + 16);
+    const unsigned histCount = clip::load(base0HistoryClip.packet.data() + 20);
+    const unsigned frame1Off = clip::header + frameBytes;
+    const std::uint64_t frame1Tick = (base0HistoryClip.packet.size() >= frame1Off + frameBytes)
+        ? clip::wide(base0HistoryClip.packet.data() + frame1Off + 4)
+        : UINT64_MAX;
+    runner.record("deep_field_attacks", "base0_history6_layout_invariants",
+                  histBase == 0U && histCount == 6U && frame1Tick == 1ULL && 2U <= maxRewind,
+                  "base=" + std::to_string(histBase) + " history=" + std::to_string(histCount)
+                      + " frame1Tick=" + std::to_string(frame1Tick));
+
+    auto runBase0Tick1Mutated = [&](const std::string &name, auto mutator) {
+        std::vector<std::uint8_t> copy = base0HistoryClip.packet;
+        mutator(copy);
+        const bool frame0Untouched = std::memcmp(copy.data() + clip::header,
+                                                 base0HistoryClip.packet.data() + clip::header,
+                                                 frameBytes) == 0;
+        if (copy == base0HistoryClip.packet || !frame0Untouched)
+        {
+            runner.record("deep_field_attacks", name, false,
+                          !frame0Untouched ? "frame 0 was unexpectedly modified" : "mutation was a no-op");
+            return;
+        }
+        reseal(copy);
+        runner.expectRejectPlay("deep_field_attacks", name, copy,
+                                static_cast<unsigned>(copy.size()), 0, histReq);
+    };
+    runBase0Tick1Mutated("base0_tick1_left_lag_gt_tick", [&](auto &b) {
+        clip::store(b.data() + frame1Off + 48 + 56 + 4 * Field::Lag, 2U);
+    });
+    runBase0Tick1Mutated("base0_tick1_right_lag_gt_tick", [&](auto &b) {
+        clip::store(b.data() + frame1Off + 176 + 56 + 4 * Field::Lag, 2U);
+    });
+
+    // Recorded step row invalid input words & corrupted step CRC (first and last record)
     const unsigned historyCount = clip::load(midClip.packet.data() + 20);
+    const unsigned warmCount = clip::load(midClip.packet.data() + 24);
+    const unsigned frameCount = clip::load(midClip.packet.data() + 12);
     const unsigned recordsOff = clip::header + historyCount * frameBytes;
+    const unsigned lastRecordOff = recordsOff + (warmCount + frameCount - 1U) * clip::record;
     runMidMutated("record_left_word_lr", [&](auto &b) { clip::store(b.data() + recordsOff, 0x3U); });
     runMidMutated("record_right_word_ud", [&](auto &b) { clip::store(b.data() + recordsOff + 4, 0xCU); });
     runMidMutated("record_left_word_rtt_2001", [&](auto &b) { clip::store(b.data() + recordsOff, 2001U << 8); });
@@ -515,6 +641,89 @@ void testDeepFieldAttacks(Runner &runner, const RecordedClip &midClip, const Rec
         const auto cur = clip::load(b.data() + recordsOff + 8);
         clip::store(b.data() + recordsOff + 8, cur ^ 0x1U);
     });
+
+    // Tail step record exact-boundary attacks
+    runMidMutated("last_record_left_word_lr", [&](auto &b) { clip::store(b.data() + lastRecordOff, 0x3U); });
+    runMidMutated("last_record_right_word_ud", [&](auto &b) { clip::store(b.data() + lastRecordOff + 4, 0xCU); });
+    runMidMutated("last_record_left_word_rtt_2001", [&](auto &b) { clip::store(b.data() + lastRecordOff, 2001U << 8); });
+    runMidMutated("last_record_right_word_interp_101", [&](auto &b) {
+        clip::store(b.data() + lastRecordOff + 4, 101U << 19);
+    });
+    runMidMutated("last_record_step_crc_mismatch", [&](auto &b) {
+        const auto cur = clip::load(b.data() + lastRecordOff + 8);
+        clip::store(b.data() + lastRecordOff + 8, cur ^ 0x1U);
+    });
+    {
+        const unsigned fullSize = static_cast<unsigned>(midClip.packet.size());
+        const unsigned cut = fullSize - 1U;
+        std::vector<std::uint8_t> rawTailTrunc(midClip.packet.begin(), midClip.packet.begin() + cut);
+        runner.expectRejectPlay("deep_field_attacks", "last_record_trunc_fullsize_minus_1_raw",
+                                rawTailTrunc, cut, 0, midReq);
+        std::vector<std::uint8_t> resealedTailTrunc = rawTailTrunc;
+        clip::store(resealedTailTrunc.data() + 4, cut);
+        reseal(resealedTailTrunc);
+        runner.expectRejectPlay("deep_field_attacks", "last_record_trunc_fullsize_minus_1_resealed",
+                                resealedTailTrunc, cut, 0, midReq);
+    }
+
+    // Deterministic 1,000-iteration single-bit-flip sweep under ASan+LSan with exact-sized heap buffers
+    {
+        std::vector<unsigned> activeModes;
+        for (unsigned m = 0; m <= 2; ++m)
+        {
+            if (backendsMask & (1U << m))
+            {
+                activeModes.push_back(m);
+            }
+        }
+        if (activeModes.empty())
+        {
+            activeModes.push_back(0U);
+        }
+        const unsigned pktSize = static_cast<unsigned>(midClip.packet.size());
+        std::unique_ptr<std::uint8_t[]> exactIn(new std::uint8_t[pktSize]);
+        std::memcpy(exactIn.get(), midClip.packet.data(), pktSize);
+        std::unique_ptr<std::uint8_t[]> exactOut(new std::uint8_t[midReq]);
+        std::memset(exactOut.get(), kPlaySentinel, midReq);
+
+        std::uint64_t rng = 0x4C3136325F415341ULL;
+        auto nextRand = [&]() -> std::uint64_t {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            return rng * 0x2545F4914F6CDD1DULL;
+        };
+
+        bool allRejected = true;
+        std::string failDetail;
+        for (unsigned iter = 0; iter < 1000U; ++iter)
+        {
+            const unsigned byteIdx = static_cast<unsigned>(nextRand() % pktSize);
+            const std::uint8_t bitMask = static_cast<std::uint8_t>(1U << (nextRand() % 8U));
+            const unsigned mode = activeModes[iter % activeModes.size()];
+            exactIn[byteIdx] ^= bitMask;
+            const unsigned rc = kpu_duel_play(exactIn.get(), pktSize, mode, exactOut.get(), midReq);
+            exactIn[byteIdx] ^= bitMask;
+            bool sentinelClean = true;
+            for (unsigned j = 0; j < midReq; ++j)
+            {
+                if (exactOut[j] != kPlaySentinel)
+                {
+                    sentinelClean = false;
+                    break;
+                }
+            }
+            if (rc != 0 || !sentinelClean)
+            {
+                allRejected = false;
+                failDetail = "iter=" + std::to_string(iter) + " byte=" + std::to_string(byteIdx)
+                    + " mode=" + std::to_string(mode) + " rc=" + std::to_string(rc)
+                    + " clean=" + (sentinelClean ? "1" : "0");
+                break;
+            }
+        }
+        runner.record("deep_field_attacks", "cpp_bit_flip_sweep_1000", allRejected, failDetail);
+    }
 }
 
 void testRecorderAndClipApi(Runner &runner)
@@ -572,6 +781,112 @@ void testRecorderAndClipApi(Runner &runner)
                   "wrote=" + std::to_string(wrote356) + " playRc=" + std::to_string(playRc));
 
     kpu_duel_release(room);
+
+    // KO ending clip (count=0) lifecycle: capture -> exact-cap export/play -> withdraw via correct -> restore
+    constexpr std::uint64_t koLeftUid = 501ULL;
+    constexpr std::uint64_t koRightUid = 502ULL;
+    KpuDuel *koRoom = kpu_duel_create(koLeftUid, koRightUid, 0);
+    const bool koArmed = (koRoom != nullptr) && (kpu_duel_record(koRoom) == 1);
+    std::vector<std::uint8_t> koHistory;
+    std::vector<std::uint32_t> leftInputs;
+    std::vector<std::uint8_t> probeBuf(clip::capacity(clip::maximum), kClipSentinel);
+    unsigned koTick = 0;
+    unsigned endingLen = 0;
+    for (unsigned tick = 1; koArmed && tick <= 600U; ++tick)
+    {
+        bool pressed = false;
+        for (unsigned start : {9U, 115U, 221U})
+        {
+            if (tick >= start && (tick - start) < 60U && ((tick - start) % 11U == 0U))
+            {
+                pressed = true;
+                break;
+            }
+        }
+        const std::uint32_t a = (pressed ? 16U : 0U) | (220U << 8) | (80U << 19);
+        const std::uint32_t b = (180U << 8) | (40U << 19);
+        if (kpu_duel_step(koRoom, a, b) != 1)
+        {
+            break;
+        }
+        leftInputs.push_back(a);
+        std::array<std::uint8_t, frameBytes> frame{};
+        if (kpu_duel_history(koRoom, tick, frame.data(), frameBytes) != frameBytes)
+        {
+            break;
+        }
+        koHistory.insert(koHistory.end(), frame.begin(), frame.end());
+        const unsigned got = kpu_duel_clip(koRoom, 0, probeBuf.data(), static_cast<unsigned>(probeBuf.size()));
+        if (got > 0)
+        {
+            koTick = tick;
+            endingLen = got;
+            break;
+        }
+    }
+    runner.record("recorder_and_clip_api", "ko_ending_captured",
+                  koArmed && koTick > 0 && endingLen > clip::header,
+                  "koTick=" + std::to_string(koTick) + " endingLen=" + std::to_string(endingLen));
+
+    if (koTick > 0 && endingLen > clip::header)
+    {
+        checkClipReject("ko_ending_cap_minus_1_rejected", koRoom, 0, endingLen - 1U);
+
+        std::unique_ptr<std::uint8_t[]> exactEnd(new std::uint8_t[endingLen]);
+        std::memset(exactEnd.get(), kClipSentinel, endingLen);
+        const unsigned wroteEnd = kpu_duel_clip(koRoom, 0, exactEnd.get(), endingLen);
+        const unsigned endCount = (wroteEnd == endingLen) ? clip::load(exactEnd.get() + 12) : 0U;
+        const unsigned endLast = (wroteEnd == endingLen) ? clip::load(exactEnd.get() + 8) : 0U;
+        const unsigned endPlayBytes = endCount * frameBytes;
+        std::vector<std::uint8_t> endPlayed(endPlayBytes, kPlaySentinel);
+        const unsigned endPlayRc = (wroteEnd == endingLen && endPlayBytes > 0)
+            ? kpu_duel_play(exactEnd.get(), endingLen, 0, endPlayed.data(), endPlayBytes)
+            : 0U;
+        const std::size_t expectedStart = (koTick - endCount) * frameBytes;
+        const bool historyMatch = (endPlayRc == endPlayBytes)
+            && (endLast == koTick)
+            && (expectedStart + endPlayBytes <= koHistory.size())
+            && (std::memcmp(endPlayed.data(), koHistory.data() + expectedStart, endPlayBytes) == 0);
+        runner.record("recorder_and_clip_api", "ko_ending_exact_cap_playable_and_matches_history",
+                      wroteEnd == endingLen && historyMatch,
+                      "wroteEnd=" + std::to_string(wroteEnd) + " endCount=" + std::to_string(endCount)
+                          + " endLast=" + std::to_string(endLast) + " playRc=" + std::to_string(endPlayRc));
+
+        // Withdraw decisive frame input via kpu_duel_correct -> count=0 must return 0 and preserve 0x55 sentinel
+        const std::uint32_t origInput = leftInputs[koTick - 1U];
+        const int withdrew = kpu_duel_correct(koRoom, koTick, koLeftUid, 0U);
+        std::unique_ptr<std::uint8_t[]> withdrawnBuf(new std::uint8_t[endingLen]);
+        std::memset(withdrawnBuf.get(), kClipSentinel, endingLen);
+        const unsigned afterWithdraw = kpu_duel_clip(koRoom, 0, withdrawnBuf.get(), endingLen);
+        bool withdrawSentinelClean = true;
+        for (unsigned i = 0; i < endingLen; ++i)
+        {
+            if (withdrawnBuf[i] != kClipSentinel)
+            {
+                withdrawSentinelClean = false;
+                break;
+            }
+        }
+        runner.record("recorder_and_clip_api", "ko_ending_withdrawn_after_correct",
+                      withdrew == 1 && afterWithdraw == 0 && withdrawSentinelClean,
+                      "withdrew=" + std::to_string(withdrew) + " afterWithdraw=" + std::to_string(afterWithdraw)
+                          + " clean=" + (withdrawSentinelClean ? "1" : "0"));
+
+        // Restore original decisive frame input -> count=0 must return byte-identical ending clip
+        const int restored = kpu_duel_correct(koRoom, koTick, koLeftUid, origInput);
+        std::unique_ptr<std::uint8_t[]> restoredBuf(new std::uint8_t[endingLen]);
+        std::memset(restoredBuf.get(), kClipSentinel, endingLen);
+        const unsigned afterRestore = kpu_duel_clip(koRoom, 0, restoredBuf.get(), endingLen);
+        const bool bytesMatch = (afterRestore == endingLen)
+            && (std::memcmp(restoredBuf.get(), exactEnd.get(), endingLen) == 0);
+        runner.record("recorder_and_clip_api", "ko_ending_restored_byte_exact",
+                      restored == 1 && bytesMatch,
+                      "restored=" + std::to_string(restored) + " afterRestore=" + std::to_string(afterRestore));
+    }
+    if (koRoom)
+    {
+        kpu_duel_release(koRoom);
+    }
 }
 
 } // namespace
@@ -579,17 +894,20 @@ void testRecorderAndClipApi(Runner &runner)
 int main()
 {
     Runner runner;
+    const unsigned backendsMask = kpu_duel_backends();
     const auto shortClip = captureClip(5, 5);
+    const auto base0HistoryClip = captureClip(10, 5);
     const auto midClip = captureClip(120, 60);
     const auto fullClip = captureClip(650, 600);
 
-    testValidBaselines(runner, shortClip, midClip, fullClip);
+    testValidBaselines(runner, shortClip, base0HistoryClip, midClip, fullClip);
+    testMultiBackend(runner, backendsMask, shortClip, base0HistoryClip, midClip, fullClip);
     testNullAndCapacity(runner, midClip);
     testTruncatedStreams(runner, midClip);
     testTrailingAndOversized(runner, midClip);
     testHeaderAttacks(runner, midClip);
     testInvalidFloats(runner, midClip);
-    testDeepFieldAttacks(runner, midClip, shortClip);
+    testDeepFieldAttacks(runner, midClip, shortClip, base0HistoryClip, backendsMask);
     testRecorderAndClipApi(runner);
 
     // Read-only arithmetic observation (does NOT call Storage::end(0) in-process).
@@ -599,6 +917,8 @@ int main()
     std::cout << "  \"passed\": " << runner.passed << ",\n";
     std::cout << "  \"failed\": " << runner.failed << ",\n";
     std::cout << "  \"total\": " << (runner.passed + runner.failed) << ",\n";
+    std::cout << "  \"backends_mask\": " << backendsMask << ",\n";
+    std::cout << "  \"cpp_bit_flips\": 1000,\n";
     std::cout << "  \"categories\": {\n";
     bool first = true;
     for (const auto &[cat, count] : runner.categoryPassed)

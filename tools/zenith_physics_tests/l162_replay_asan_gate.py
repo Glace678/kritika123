@@ -42,11 +42,25 @@ PLAIN_FLAGS = [
 ]
 
 SANITIZER_ENV = {
-    "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1:halt_on_error=1",
+    "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1:halt_on_error=1",
     "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1",
 }
 
-SANITIZER_ERROR_RE = re.compile(r"AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:")
+SANITIZER_ERROR_RE = re.compile(
+    r"AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:"
+)
+
+EXPECTED_BOUNDARY_BASE_CASES = 262
+EXPECTED_CASES_PER_EXTRA_BACKEND = 10
+EXPECTED_CPP_BIT_FLIPS = 1000
+EXPECTED_CONTROLS_REJECTION = {
+    "bit_flips": 10000,
+    "resealed_invalid_fields": 16,
+    "invalid_lengths_or_modes": 4,
+    "truncated_header_sizes": 33,
+    "trailing_garbage": 2,
+    "resealed_invalid_floats": 48,
+}
 
 
 def sha256_file(path: Path) -> str:
@@ -302,9 +316,16 @@ def build_readonly_header_audit_warnings(boundary_summary: dict) -> list[dict]:
     ]
 
 
+def query_host_backends_mask(lib_path: Path) -> int:
+    native = ct.CDLL(str(lib_path.resolve(strict=True)))
+    native.kpu_duel_backends.argtypes = []
+    native.kpu_duel_backends.restype = ct.c_uint32
+    return int(native.kpu_duel_backends())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="L162 standalone C++ ASan/UBSan malformed packet boundary & portable_bits gate."
+        description="L162 standalone C++ ASan/LSan/UBSan malformed packet boundary & portable_bits gate."
     )
     parser.add_argument("--output", required=True, type=Path, help="Fresh external output directory.")
     args = parser.parse_args()
@@ -320,15 +341,32 @@ def main() -> int:
     boundary = build_and_run_boundary_asan(output)
     portable_bits = build_and_run_portable_bits_asan(output)
     controls_rejection = run_replay_controls_rejection(output)
+    host_backends_mask = query_host_backends_mask(output / "libkritika_physics_controls.so")
     warnings = build_readonly_header_audit_warnings(boundary)
 
+    backends_mask = boundary.get("backends_mask", 0)
+    backends_ok = (
+        isinstance(backends_mask, int)
+        and (backends_mask & 1) == 1
+        and (backends_mask & ~7) == 0
+        and backends_mask == host_backends_mask
+    )
+    extra_backends = ((backends_mask >> 1) & 1) + ((backends_mask >> 2) & 1) if backends_ok else 0
+    expected_boundary_passed = EXPECTED_BOUNDARY_BASE_CASES + extra_backends * EXPECTED_CASES_PER_EXTRA_BACKEND
+    controls_ok = all(
+        controls_rejection.get(key) == expected
+        for key, expected in EXPECTED_CONTROLS_REJECTION.items()
+    )
+
     ok = (
-        boundary.get("passed", 0) >= 222
+        backends_ok
+        and boundary.get("passed", 0) == expected_boundary_passed
         and boundary.get("failed", 1) == 0
+        and boundary.get("cpp_bit_flips") == EXPECTED_CPP_BIT_FLIPS
         and boundary.get("sanitizer_clean", False) is True
         and portable_bits.get("vectors") == 24
         and portable_bits.get("exit") == 0
-        and controls_rejection.get("bit_flips") == 10000
+        and controls_ok
     )
 
     receipt = {
@@ -337,6 +375,7 @@ def main() -> int:
         "output_dir": str(output),
         "asan_flags": ASAN_FLAGS,
         "sanitizer_env": SANITIZER_ENV,
+        "backends_mask": backends_mask,
         "boundary_asan": boundary,
         "portable_bits_asan": portable_bits,
         "replay_controls_rejection": controls_rejection,
@@ -352,6 +391,7 @@ def main() -> int:
         json.dumps(
             {
                 "exit": receipt["exit"],
+                "backends_mask": backends_mask,
                 "boundary_passed": boundary["passed"],
                 "boundary_failed": boundary["failed"],
                 "portable_bits_vectors": portable_bits["vectors"],
