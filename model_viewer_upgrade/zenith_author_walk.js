@@ -211,11 +211,14 @@ function draw(result) {
 }
 
 async function requestBasin() {
+    const hadBasin = basin !== null;
     clearBasin();
     if (!world) {
         return;
     }
-    repaintBasin();
+    if (hadBasin) {
+        repaintBasin();
+    }
     if (!basinToggle.checked) {
         return;
     }
