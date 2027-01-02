@@ -37,13 +37,17 @@ def rigid_palette(transform):
         raise ValueError("A nonrigid transform cannot be silently projected to DQS")
     real = Rotation.from_matrix(matrix).as_quat()
     translation = np.pad(transform[:, :3, 3], ((0, 0), (0, 1)))
-    dual = .5 * mul(translation, real)
+    dual = mul(0.5 * translation, real)
+    if not (np.isfinite(real).all() and np.isfinite(dual).all()):
+        raise ValueError("Expected finite dual quaternion palette")
     return real, dual, deviation
 
 
 def weighted_rotation(weights, real, dual):
     if weights.ndim != 2 or real.shape != dual.shape or len(real) != weights.shape[1]:
         raise ValueError("Inconsistent dual palette")
+    if not (np.isfinite(real).all() and np.isfinite(dual).all()):
+        raise ValueError("Expected finite dual quaternion palette")
     if not np.isfinite(weights).all() or np.any(weights < 0):
         raise ValueError("Expected nonnegative finite weights")
     if np.any(np.count_nonzero(weights, axis=1) > 4) or not np.allclose(weights.sum(axis=1), 1.0):
@@ -53,11 +57,13 @@ def weighted_rotation(weights, real, dual):
     signed = weights * hemisphere
     present = signed @ real
     scale = np.linalg.norm(present, axis=1, keepdims=True)
-    if np.any(scale <= 1e-12):
+    if not np.isfinite(scale).all() or np.any(scale <= 1e-12):
         raise ValueError("Degenerate weighted quaternion")
     real_result = present / scale
     dual_result = (signed @ dual) / scale
     dual_result -= np.sum(real_result * dual_result, axis=1, keepdims=True) * real_result
+    if not (np.isfinite(real_result).all() and np.isfinite(dual_result).all()):
+        raise ValueError("Nonfinite weighted dual quaternion")
     return real_result, dual_result
 
 
@@ -84,4 +90,10 @@ def deform(surface, transforms):
     checks = {"maxBoundMatrixScaleDeviation": deviation,
               "maxDualOrthogonalityError": float(np.max(np.abs(np.sum(orientation * translation, axis=1)))),
               "maxQuaternionUnitError": float(np.max(np.abs(np.linalg.norm(orientation, axis=1) - 1.0)))}
+    if (
+        not np.isfinite(positions).all()
+        or not np.isfinite(normals).all()
+        or not all(np.isfinite(value) for value in checks.values())
+    ):
+        raise ValueError("Nonfinite DQS deformation output")
     return replace(surface, positions=positions, normals=normals), checks
