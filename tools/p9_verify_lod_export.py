@@ -54,7 +54,7 @@ def order(doc):
     root = doc["scenes"][doc["scene"]]["nodes"]
     queue = [(r, None) for r in root]
     seen = set()
-    for i, parent in queue:
+    for i, _parent in queue:
         require(0 <= i < len(nodes) and i not in seen, "invalid joint tree")
         seen.add(i)
         queue.extend((j, i) for j in nodes[i].get("children", []))
