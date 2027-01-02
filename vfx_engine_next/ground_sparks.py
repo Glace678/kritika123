@@ -182,13 +182,13 @@ class GroundParticles:
 
     def descendants(self, births, dt):
         alive = self.secondary_age + dt < .08
-        carry = self.secondary[alive].copy()
+        carry = self.secondary[alive]
         carry[:, 6] = dt
         combined = np.concatenate((carry, births))
         elapsed = np.concatenate((self.secondary_age[alive] + dt, births[:, 6]))
         moving = combined[:, 6] > 0.
         if moving.any():
-            paths = combined[moving].copy()
+            paths = combined[moving]
             paths[:, 5] -= 9.81 * paths[:, 6]
             advanced, _ = self.integrate(paths, "secondary")
             combined[moving, :6] = advanced[:, :6]
@@ -209,8 +209,8 @@ class GroundParticles:
 
     def display(self, sim, dt):
         chosen = sim.kind == 2
-        positions = sim.pos[chosen].copy()
-        positions[:, 0] += sim.sites[sim.kind[chosen]]
+        positions = sim.pos[chosen]
+        positions[:, 0] += sim.sites[2]
         all_points = np.concatenate((positions, self.secondary[:, :3] - self.anchor))
         velocities = np.concatenate((sim.vel[chosen], self.secondary[:, 3:6]))
         result = project(all_points, velocities, dt)
